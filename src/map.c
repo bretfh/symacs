@@ -1,6 +1,7 @@
 /*** map.c -- Maps
  *
  * Copyright (C) 2007 Sebastian Freundt
+ * Copyright (C) 2026 Stephen R Youngs <steve@sxemacs.org>
  *
  * Author:  Sebastian Freundt <hroptatyr@sxemacs.org>
  *
@@ -32,12 +33,6 @@
  * WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE
  * OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN
  * IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
- *
- ***
- * Comment:
- * All the code below is just a first (tacky) draught.  It is optimised
- * in a way, but still, the ardent worshippers of the DRY principle
- * would tar and feather me for that.
  *
  ***/
 
@@ -331,52 +326,39 @@ __advance_multi_index_comb()
 static inline bool
 __advance_multi_index_comb(size_t idx[], size_t len, int arity)
 {
-	register long int i;
+	register long int i = arity - 1;
 
-	for (i = arity-1; (i >= 0) && idx[i] >= len - arity + i; i--);
-	idx[i]++;
-	for (; ++i < arity; ) {
-		idx[i] = idx[i-1]+1;
+	while (i >= 0 && idx[i] == len - arity + i) {
+		i--;
 	}
-	return (idx[i-1] < len);
+
+	if (i < 0) {
+		return false;
+	}
+
+	idx[i]++;
+	for (long int j = i + 1; j < arity; j++) {
+		idx[j] = idx[j - 1] + 1;
+	}
+
+	return true;
 }
 
 static inline void
 __advance_multi_index_4()
 	__attribute__((always_inline));
 static inline void
-__advance_multi_index_4(
-	size_t *midx[], size_t flen[], long int j /*nseqs*/, size_t arity[])
+__advance_multi_index_4(size_t *midx[], size_t flen[], size_t nseqs, size_t arity[])
 {
-/* like __a_m_v_3(), also allowing for differently-sized families
- * and multiplicities thereof, but for for combinatorial indexing,
- * i.e. the order goes
- * [1,2]->[1,3]->[2,3] for arity (., 3) */
-	--j;
-	if (LIKELY(__advance_multi_index_comb(midx[j], flen[j], arity[j]))) {
-		/* if there's more to come, bingo */
-		return;
-	}
-	/* otherwise reinitialise the mindex we're currently shagging */
-	__initialise_multi_index(midx[j], arity[j]);
+	ssize_t j = nseqs - 1;
 
-	--j;
-	if (LIKELY(__advance_multi_index_comb(midx[j], flen[j], arity[j]))) {
-		return;
-	}
-	/* otherwise reinitialise the mindex we're currently shagging */
-	__initialise_multi_index(midx[j], arity[j]);
-
-	/* now loop mode */
-	while (j-- > 0) {
-		if (LIKELY(__advance_multi_index_comb(
-				   midx[j], flen[j], arity[j]))) {
+	while (j >= 0) {
+		if (LIKELY(__advance_multi_index_comb(midx[j], flen[j], arity[j]))) {
 			return;
 		}
-		/* otherwise reinitialise the mindex we're currently shagging */
 		__initialise_multi_index(midx[j], arity[j]);
+		j--;
 	}
-	return;
 }
 
 
@@ -613,7 +595,7 @@ __nfam_min_size(Lisp_Object fam[], size_t nfam)
 {
 	size_t res;
 
-	/* catch the horst-case */
+	/* catch the edge case */
 	if (UNLIKELY(nfam == 0)) {
 		return 0UL;
 	}
@@ -633,7 +615,7 @@ __nfam_min_size_a(Lisp_Object fam[], size_t nfam, size_t arity[])
 {
 	size_t res;
 
-	/* catch the horst-case */
+	/* catch the edge case */
 	if (UNLIKELY(nfam == 0)) {
 		return 0UL;
 	}
@@ -656,13 +638,12 @@ __nfam_cart_sum_size(size_t *sum, size_t *cart, size_t nfsz[],
  * the union set, returns the sum of cartesian and union, and puts
  * intermediately computed family sizes int nfsz */
 
-	/* catch the horst-case */
+	/* catch the edge case */
 	if (UNLIKELY(nfam == 0)) {
 		*sum = *cart = 0;
 		return 0UL;
 	} else if (nfam == 1) {
-		/* another horst case
-		 * just 1 fam should always call fam_size() */
+		/* single family case */
 		return *sum = *cart = nfsz[0] = __fam_size(fam[0]);
 	}
 	/* otherwise unroll a little */
@@ -710,13 +691,12 @@ __nfam_cart_sum_size_a(size_t *sum, size_t *cart, size_t *midxsz,
  * sum of cartesian and union, and puts intermediately computed family
  * sizes into nfsz */
 
-	/* catch the horst-case */
+	/* catch the edge case */
 	if (UNLIKELY(nfam == 0)) {
 		*sum = *cart = *midxsz = 0;
 		return 0UL;
 	} else if (nfam == 1) {
-		/* another horst case
-		 * just 1 fam should always call fam_size() */
+		/* single family case */
 		*sum = *cart = nfsz[0] = __fam_size(fam[0]);
 		__my_pow_insitu(cart, *midxsz = arity[0]);
 		return *sum + *cart;
@@ -739,26 +719,17 @@ __nfam_cart_sum_size_a(size_t *sum, size_t *cart, size_t *midxsz,
 
 static inline size_t
 __nfam_comb_sum_size_a(size_t *sum, size_t *comb, size_t *midxsz,
-		       size_t nfsz[],
-		       Lisp_Object fam[], size_t nfam, size_t arity[])
+                       size_t nfsz[], Lisp_Object fam[], size_t nfam,
+                       size_t arity[])
 {
-/* computes the size of the cartesian set (returned), the maximum size of
- * the union set and the multiplicity of the multi-index (which is the
- * cross sum of the arity array) returns the sum of cartesian and union,
- * and puts intermediately computed family sizes into nfsz */
-
-	/* catch the horst-case */
 	if (UNLIKELY(nfam == 0)) {
 		*sum = *comb = *midxsz = 0;
 		return 0UL;
 	} else if (nfam == 1) {
-		/* another horst case
-		 * just 1 fam should always call fam_size() */
 		*sum = nfsz[0] = __fam_size(fam[0]);
 		*comb = __ncombinations(nfsz[0], *midxsz = arity[0]);
 		return *sum + *comb;
 	}
-	/* otherwise unroll a little */
 	nfsz[0] = __fam_size(fam[0]);
 	nfsz[1] = __fam_size(fam[1]);
 	*sum = nfsz[0] + nfsz[1];
@@ -782,13 +753,12 @@ __nfam_perm_sum_size(size_t *sum, size_t *cart, size_t *perm, size_t nfsz[],
  * the union set, returns the sum of cartesian and union, and puts
  * intermediately computed family sizes int nfsz */
 
-	/* catch the horst-case */
+	/* catch the edge case */
 	if (UNLIKELY(nfam == 0)) {
 		*sum = *cart = *perm = 0;
 		return 0UL;
 	} else if (nfam == 1) {
-		/* another horst case
-		 * just 1 fam should always call fam_size() */
+		/* single family case */
 		*perm = 1;
 		return *sum = *cart = nfsz[0] = __fam_size(fam[0]);
 	}
@@ -816,13 +786,12 @@ __nfam_perm_sum_size_a(size_t *sum, size_t *var, size_t *perm, size_t *midxsz,
  * cross sum of the arity array) returns the sum of cartesian and union,
  * and puts intermediately computed family sizes into nfsz */
 
-	/* catch the horst-case */
+	/* catch the edge case */
 	if (UNLIKELY(nfam == 0)) {
 		*sum = *var = *perm = *midxsz = 0;
 		return 0UL;
 	} else if (nfam == 1) {
-		/* another horst case
-		 * just 1 fam should always call fam_size() */
+		/* single family case */
 		*sum = nfsz[0] = __fam_size(fam[0]);
 		*perm = __factorial(*midxsz = arity[0]);
 		*var = __ncombinations(nfsz[0], arity[0]) * *perm;
@@ -997,8 +966,7 @@ __ncomb(Lisp_Object tgts[], size_t tlen,
 			}
 			/* apply fun */
 			tgts[l++] = Ffuncall(countof(fc), fc);
-			/* increment, fooking back'n'forth-loop-based
-			 * IMPROVE THAT */
+			/* advance combinatorial index */
 			(void)__advance_multi_index_comb(idx, slen, arity);
 		}
 	} else if (LIKELY(!NILP(fun))) {
@@ -1012,8 +980,7 @@ __ncomb(Lisp_Object tgts[], size_t tlen,
 			v[0] = gf(arity, v);
 			/* apply fun */
 			tgts[l++] = Ffuncall(2, fc);
-			/* increment, fooking back'n'forth-loop-based
-			 * IMPROVE THAT */
+			/* advance combinatorial index */
 			(void)__advance_multi_index_comb(idx, slen, arity);
 		}
 	} else {
@@ -1026,8 +993,7 @@ __ncomb(Lisp_Object tgts[], size_t tlen,
 			}
 			/* glue */
 			tgts[l++] = tgf(arity, v);
-			/* increment, fooking back'n'forth-loop-based
-			 * IMPROVE THAT */
+			/* advance combinatorial index */
 			(void)__advance_multi_index_comb(idx, slen, arity);
 		}
 	}
@@ -1149,13 +1115,12 @@ _2perm(Lisp_Object tgts[], size_t tlen,
 }
 
 static void
-_comb_2perm(Lisp_Object *tgts, size_t tlen,
-	    Lisp_Object *supp, size_t slen,
-	    Lisp_Object fun, glue_f gf)
+_comb_2perm(Lisp_Object *tgts, size_t tlen, Lisp_Object *supp, size_t slen,
+            Lisp_Object fun, glue_f gf)
 {
-/* loop over everything in supp and form combinations thereof,
- * apply S_2 on them
- * assumes that everything is gcpro'd correctly */
+	/* loop over everything in supp and form combinations thereof,
+	   apply S_2 on them
+	   assumes that everything is gcpro'd correctly */
 	Lisp_Object v[2] = {Qnil, Qnil};
 
 	if (LIKELY(!NILP(fun) && gf == NULL)) {
@@ -1166,17 +1131,14 @@ _comb_2perm(Lisp_Object *tgts, size_t tlen,
 				l = __2perm_fun(tgts, tlen, v, 2, fun, l);
 			}
 		}
-
 	} else if (LIKELY(!NILP(fun))) {
 		for (size_t i = 0, l = 0; i < slen-1; i++) {
 			for (size_t j = i+1; j < slen; j++) {
 				v[0] = supp[i];
 				v[1] = supp[j];
-				l = __2perm_glue_fun(
-					tgts, tlen, v, 2, fun, gf, l);
+				l = __2perm_glue_fun(tgts, tlen, v, 2, fun, gf, l);
 			}
 		}
-
 	} else {
 		glue_f tgf = gf ? gf : Flist;
 		for (size_t i = 0, l = 0; i < slen-1; i++) {
@@ -1391,13 +1353,12 @@ __3perm_glue(Lisp_Object tgts[], size_t SXE_UNUSED(tlen),
 }
 
 static void
-_comb_3perm(Lisp_Object *tgts, size_t tlen,
-	    Lisp_Object *supp, size_t slen,
-	    Lisp_Object fun, glue_f gf)
+_comb_3perm(Lisp_Object *tgts, size_t tlen, Lisp_Object *supp, size_t slen,
+            Lisp_Object fun, glue_f gf)
 {
-/* loop over everything in supp and form combinations thereof,
- * apply S_3 on them
- * assumes that everything is gcpro'd correctly */
+	/* loop over everything in supp and form combinations thereof,
+	   apply S_3 on them
+	   assumes that everything is gcpro'd correctly */
 	Lisp_Object v[3] = {Qnil, Qnil, Qnil};
 
 	if (LIKELY(!NILP(fun) && gf == NULL)) {
@@ -1407,12 +1368,10 @@ _comb_3perm(Lisp_Object *tgts, size_t tlen,
 					v[0] = supp[i];
 					v[1] = supp[j];
 					v[2] = supp[k];
-					l = __3perm_fun(
-						tgts, tlen, v, 3, fun, l);
+					l = __3perm_fun(tgts, tlen, v, 3, fun, l);
 				}
 			}
 		}
-
 	} else if (LIKELY(!NILP(fun))) {
 		for (size_t i = 0, l = 0; i < slen-2; i++) {
 			for (size_t j = i+1; j < slen-1; j++) {
@@ -1420,12 +1379,10 @@ _comb_3perm(Lisp_Object *tgts, size_t tlen,
 					v[0] = supp[i];
 					v[1] = supp[j];
 					v[2] = supp[k];
-					l = __3perm_glue_fun(
-						tgts, tlen, v, 3, fun, gf, l);
+					l = __3perm_glue_fun(tgts, tlen, v, 3, fun, gf, l);
 				}
 			}
 		}
-
 	} else {
 		glue_f tgf = gf ? gf : Flist;
 		for (size_t i = 0, l = 0; i < slen-2; i++) {
@@ -1434,8 +1391,7 @@ _comb_3perm(Lisp_Object *tgts, size_t tlen,
 					v[0] = supp[i];
 					v[1] = supp[j];
 					v[2] = supp[k];
-					l = __3perm_glue(
-						tgts, tlen, v, 3, tgf, l);
+					l = __3perm_glue(tgts, tlen, v, 3, tgf, l);
 				}
 			}
 		}
@@ -1583,18 +1539,11 @@ __Sn_fun(Lisp_Object tgts[], size_t tlen,
 	 size_t offset)
 	__attribute__((always_inline));
 static inline size_t
-__Sn_fun(Lisp_Object tgts[], size_t tlen,
-	 Lisp_Object supp[], size_t slen,
-	 Lisp_Object fun,
-	 size_t offset)
+__Sn_fun(Lisp_Object tgts[], size_t tlen, Lisp_Object supp[], size_t slen,
+         Lisp_Object fun, size_t offset)
 {
-/* apply FUN on S_n on (the first SLEN elements of) SUPP
- * put results into TGTS
- * assumes that everything is gcpro'd correctly
- * also assumes that tlen == __factorial(slen) */
 	Lisp_Object arr[slen+1], *v = &arr[1];
 
-	/* setup, partially unrolled */
 	arr[0] = fun;
 	v[0] = supp[0];
 	v[1] = supp[1];
@@ -1603,13 +1552,12 @@ __Sn_fun(Lisp_Object tgts[], size_t tlen,
 		v[i] = supp[i];
 	}
 
-	/* now we're in the setting ... */
-	/* we enter the perm loop now, the first addition is the vector
-	 * times identity permutation */
+	size_t step = 1;
 	while (tlen-- > 0) {
 		tgts[offset++] = Ffuncall(countof(arr), arr);
-		/* permute the working vector */
-		__bruhat(v, offset);
+		if (tlen > 0) {
+			__bruhat(v, step++);
+		}
 	}
 	return offset;
 }
@@ -1621,18 +1569,11 @@ __Sn_glue_fun(Lisp_Object tgts[], size_t tlen,
 	      size_t offset)
 	__attribute__((always_inline));
 static inline size_t
-__Sn_glue_fun(Lisp_Object tgts[], size_t tlen,
-	      Lisp_Object supp[], size_t slen,
-	      Lisp_Object fun, glue_f gf,
-	      size_t offset)
+__Sn_glue_fun(Lisp_Object tgts[], size_t tlen, Lisp_Object supp[], size_t slen,
+              Lisp_Object fun, glue_f gf, size_t offset)
 {
-/* apply FUN on glue of S_n on (the first SLEN elements of) SUPP
- * put results into TGTS
- * assumes that everything is gcpro'd correctly
- * also assumes that tlen == __factorial(slen) */
 	Lisp_Object arr[slen+1], *v = &arr[1];
 
-	/* setup, partially unrolled */
 	arr[0] = fun;
 	v[0] = supp[0];
 	v[1] = supp[1];
@@ -1641,18 +1582,15 @@ __Sn_glue_fun(Lisp_Object tgts[], size_t tlen,
 		v[i] = supp[i];
 	}
 
-	/* now we're in the setting ... */
-	/* we enter the perm loop now, the first addition is the vector
-	 * times identity permutation */
+	size_t step = 1;
 	while (tlen-- > 0) {
-		/* backup that first slot */
 		volatile Lisp_Object tmp = v[0];
 		v[0] = gf(slen, v);
 		tgts[offset++] = Ffuncall(2, arr);
-		/* recover from backup slot */
 		v[0] = tmp;
-		/* permute the working vector */
-		__bruhat(v, offset);
+		if (tlen > 0) {
+			__bruhat(v, step++);
+		}
 	}
 	return offset;
 }
@@ -1664,18 +1602,11 @@ __Sn_glue(Lisp_Object tgts[], size_t tlen,
 	  size_t offset)
 	__attribute__((always_inline));
 static inline size_t
-__Sn_glue(Lisp_Object tgts[], size_t tlen,
-	  Lisp_Object supp[], size_t slen,
-	  glue_f gf,
-	  size_t offset)
+__Sn_glue(Lisp_Object tgts[], size_t tlen, Lisp_Object supp[], size_t slen,
+          glue_f gf, size_t offset)
 {
-/* glue of S_n on (the first SLEN elements of) SUPP
- * put results into TGTS
- * assumes that everything is gcpro'd correctly
- * also assumes that tlen == __factorial(slen) */
 	Lisp_Object arr[slen];
 
-	/* setup, partially unrolled */
 	arr[0] = supp[0];
 	arr[1] = supp[1];
 	arr[2] = supp[2];
@@ -1683,13 +1614,12 @@ __Sn_glue(Lisp_Object tgts[], size_t tlen,
 		arr[i] = supp[i];
 	}
 
-	/* now we're in the setting ... */
-	/* we enter the perm loop now, the first addition is the vector
-	 * times identity permutation */
+	size_t step = 1;
 	while (tlen-- > 0) {
 		tgts[offset++] = gf(countof(arr), arr);
-		/* permute the working vector */
-		__bruhat(arr, offset);
+		if (tlen > 0) {
+			__bruhat(arr, step++);
+		}
 	}
 	return offset;
 }
@@ -1760,8 +1690,7 @@ _comb_Sn(Lisp_Object tgts[], size_t tlen,
 			}
 			/* do the rain dance */
 			l = __Sn_fun(tgts, np, v, arity, fun, l);
-			/* increment, fooking back'n'forth-loop-based
-			 * IMPROVEME*/
+			/* advance combinatorial index */
 			(void)__advance_multi_index_comb(idx, slen, arity);
 		}
 	} else if (LIKELY(!NILP(fun))) {
@@ -1776,8 +1705,7 @@ _comb_Sn(Lisp_Object tgts[], size_t tlen,
 			}
 			/* do the rain dance */
 			l = __Sn_glue_fun(tgts, np, v, arity, fun, gf, l);
-			/* increment, fooking back'n'forth-loop-based
-			 * IMPROVEME*/
+			/* advance combinatorial index */
 			(void)__advance_multi_index_comb(idx, slen, arity);
 		}
 	} else {
@@ -1793,8 +1721,7 @@ _comb_Sn(Lisp_Object tgts[], size_t tlen,
 			}
 			/* do the rain dance */
 			l = __Sn_glue(tgts, np, v, arity, tgf, l);
-			/* increment, fooking back'n'forth-loop-based
-			 * IMPROVEME*/
+			/* advance combinatorial index */
 			(void)__advance_multi_index_comb(idx, slen, arity);
 		}
 	}
@@ -2044,7 +1971,6 @@ __comb_1seq(Lisp_Object seq, Lisp_Object fun, size_t arity,
 	struct gcpro gcpro1;
 
 	if (UNLIKELY(arity == 0 || nc == 0)) {
-		/* expherts only */
 		return __dress_result(result_type, NULL, 0);
 	}
 
@@ -2064,7 +1990,6 @@ __comb_1seq(Lisp_Object seq, Lisp_Object fun, size_t arity,
 	switch (arity) {
 	case 1:
 		/* the same as pntw mode */
-		/* expherts only */
 		if (UNLIKELY(NILP(fun) || nc == 0UL)) {
 			rvals = &vals[nc];
 			break;
@@ -2099,78 +2024,67 @@ __comb_1seq(Lisp_Object seq, Lisp_Object fun, size_t arity,
 
 static Lisp_Object
 __perm_1seq(Lisp_Object seq, Lisp_Object fun, size_t arity,
-	    glue_f gluef, Lisp_Object result_type)
+            glue_f gluef, Lisp_Object result_type)
 {
 	size_t fs = __fam_size(seq);
 	size_t nv = __nvariations(fs, arity != -1UL ? arity : (arity = fs));
-	/* C99 we need you */
+
+	if (nv == 0) {
+		return __dress_result(result_type, NULL, 0);
+	}
+
 	size_t maxsz = __sys_stk_free() / sizeof(Lisp_Object);
-	size_t leni =
-		/* leave room for stuff after us,
-		 * we call a function on this, so leave plenty of space */
-		nv * 3 < maxsz
-		? nv + fs
-		: 0;
-	Lisp_Object __vals[leni], *vals, *rvals = NULL, result;
-	int speccnt = 0;
+	size_t leni = (nv * 3 + fs < maxsz) ? (nv + fs) : 0;
+	Lisp_Object __vals[leni > 0 ? leni : 1];
+	Lisp_Object *vals, *rvals;
+	Lisp_Object result;
 	struct gcpro gcpro1;
 
 	if (UNLIKELY(leni == 0)) {
-		speccnt = specpdl_depth();
 		vals = xnew_array(Lisp_Object, nv + fs);
-		record_unwind_protect(free_malloced_ptr, make_opaque_ptr(vals));
 	} else {
 		vals = __vals;
 	}
 
-	if (UNLIKELY(arity == 0)) {
-		/* expherts only */
-		return __dress_result(result_type, NULL, 0);
+	rvals = vals + nv;
+
+	/* explode sequence into rvals */
+	seq_explode((void *)rvals, fs, (seq_t)seq);
+
+	GCPRO1(vals[0]);
+	gcpro1.nvars = nv + fs;
+
+	if (arity == 1) {
+		Lisp_Object arr[2] = {fun, Qnil};
+		for (size_t i = 0; i < fs; i++) {
+			if (!NILP(fun) && gluef == NULL) {
+				arr[1] = rvals[i];
+				vals[i] = Ffuncall(2, arr);
+			} else if (!NILP(fun)) {
+				arr[1] = gluef(1, &rvals[i]);
+				vals[i] = Ffuncall(2, arr);
+			} else if (gluef != NULL) {
+				vals[i] = gluef(1, &rvals[i]);
+			} else {
+				vals[i] = rvals[i];
+			}
+		}
+	} else if (arity == 2) {
+		_comb_2perm(vals, nv, rvals, fs, fun, gluef);
+	} else if (arity == 3) {
+		_comb_3perm(vals, nv, rvals, fs, fun, gluef);
+	} else {
+		_comb_Sn(vals, nv, rvals, fs, fun, gluef, arity);
 	}
 
-	/* explode the sequence */
-	memset(vals, 0, (nv) * sizeof(Lisp_Object));
-	(void)seq_explode((void*restrict*)&vals[nv], fs, (seq_t)seq);
-
-	GCPROn(vals, nv + fs);
-	switch (arity) {
-	case 1:
-		/* the same as pntw mode */
-		/* expherts only */
-		if (UNLIKELY(NILP(fun) || nv == 0UL)) {
-			rvals = &vals[nv];
-			break;
-		}
-
-		for (size_t i = nv; i < nv+fs; i++) {
-			Lisp_Object args[2] = {fun, vals[i]};
-			vals[i] = Ffuncall(2, args);
-		}
-		rvals = &vals[nv];
-		break;
-	case 2:
-		_comb_2perm(vals, nv, &vals[nv], fs, fun, gluef);
-		rvals = vals;
-		break;
-	case 3:
-		_comb_3perm(vals, nv, &vals[nv], fs, fun, gluef);
-		rvals = vals;
-		break;
-	default:
-		if (LIKELY(fs != arity)) {
-			_comb_Sn(vals, nv, &vals[nv], fs, fun, gluef, arity);
-		} else {
-			/* optimised for mere permutations */
-			_Sn(vals, nv, &vals[nv], fs /*== arity*/, fun, gluef);
-		}
-		rvals = vals;
-		break;
-	}
-	result = __dress_result(result_type, rvals, nv);
 	UNGCPRO;
+
+	result = __dress_result(result_type, vals, nv);
+
 	if (UNLIKELY(leni == 0)) {
-		unbind_to(speccnt, Qnil);
+		xfree(vals);
 	}
+
 	return result;
 }
 
@@ -2193,7 +2107,6 @@ __cart_1seq(Lisp_Object seq, Lisp_Object fun, size_t arity,
 	struct gcpro gcpro1;
 
 	if (UNLIKELY(arity == 0)) {
-		/* expherts only */
 		return __dress_result(result_type, NULL, 0);
 	}
 
@@ -2213,7 +2126,6 @@ __cart_1seq(Lisp_Object seq, Lisp_Object fun, size_t arity,
 	switch (arity) {
 	case 1:
 		/* the same as pntw mode */
-		/* expherts only */
 		if (UNLIKELY(NILP(fun) || nc == 0UL)) {
 			break;
 		}
@@ -2260,7 +2172,6 @@ __pntw_1seq(Lisp_Object seq, Lisp_Object fun, size_t arity,
 	Lisp_Object __vals[leni+1], *vals, *seqelts, result;
 
 	if (arity > nseq) {
-		/* expherts alarm */
 		return __dress_result(result_type, NULL, 0);
 	}
 	if (UNLIKELY(leni == 0)) {
@@ -2730,7 +2641,7 @@ __cart_nseq(Lisp_Object seqs[], size_t nseqs, Lisp_Object fun, size_t arity,
 	Lisp_Object __vals[leni], *vals, result;
 	struct gcpro gcpro1, gcpro2, gcpro3;
 
-	/* catch some horst cases */
+	/* catch some edge cases */
 	if (ncart == 0) {
 		return __dress_result(result_type, NULL, 0);
 	} /* actually now we ought to catch the case ncart == nsum
@@ -2832,7 +2743,7 @@ __cart_nseq2(Lisp_Object seqs[], size_t nseqs, Lisp_Object fun,
 	Lisp_Object __vals[leni], *vals, result;
 	struct gcpro gcpro1, gcpro2, gcpro3;
 
-	/* catch some horst cases */
+	/* catch some edge cases */
 	if (ncart == 0) {
 		return __dress_result(result_type, NULL, 0);
 	} /* actually now we ought to catch the case ncart == nsum
@@ -2964,37 +2875,23 @@ static Lisp_Object
 __comb_nseq2(Lisp_Object seqs[], size_t nseqs, Lisp_Object fun,
 	     glue_f gf, Lisp_Object result_type, size_t arity[])
 {
-/* this is the dodgiest one, since
- * comb(seq1, seq2, ..., seqn) => cart(comb(seq1), comb(seq2), ..., comb(seqn))
- */
+	/* comb(seq1, seq2, ..., seqn) => cart(comb(seq1), comb(seq2), ..., comb(seqn)) */
 	size_t nseqsz[nseqs];
-	size_t nsum, ncomb, midxsz /* size of the multi index */, l = 0;
-	/* computes the size of the cartesian set, the maximum size of
-	 * the union set and the multiplicity of the multi-index (which is the
-	 * cross sum of the arity array) returns the sum of cartesian and union,
-	 * and puts intermediately computed family sizes into nseqsz[] */
-	size_t nsz = __nfam_comb_sum_size_a(
-		&nsum, &ncomb, &midxsz, nseqsz, seqs, nseqs, arity);
-	/* C99 we need you */
+	size_t nsum = 0, ncomb = 0, midxsz = 0, l = 0;
+	size_t nsz = __nfam_comb_sum_size_a(&nsum, &ncomb, &midxsz, nseqsz, seqs, nseqs, arity);
+
 	Lisp_Object *expls[nseqs];
-	/* the multi indices, we have a big one, and a custom one */
-	size_t __midx[midxsz], *midx[nseqs]; /* the multi indices */
-	Lisp_Object fc[midxsz+1], *v = &fc[1];
+	size_t __midx[midxsz > 0 ? midxsz : 1], *midx[nseqs > 0 ? nseqs : 1];
+	Lisp_Object fc[midxsz + 1], *v = &fc[1];
+
 	size_t maxsz = __sys_stk_free() / sizeof(Lisp_Object);
-	size_t leni =
-		/* leave room for stuff after us,
-		 * we call a function on this, so leave plenty of space */
-		nsz * 3 < maxsz
-		? nsz
-		: 0;
-	Lisp_Object __vals[leni], *vals, result;
+	size_t leni = (nsz * 3 < maxsz) ? nsz : 0;
+	Lisp_Object __vals[leni > 0 ? leni : 1], *vals, result;
 	struct gcpro gcpro1, gcpro2, gcpro3;
 
-	/* catch some horst cases */
 	if (ncomb == 0) {
 		return __dress_result(result_type, NULL, 0);
-	} /* actually now we ought to catch the case ncart == nsum
-	   * which is nseqs == 1 */
+	}
 
 	if (UNLIKELY(leni == 0)) {
 		vals = xnew_array(Lisp_Object, nsz);
@@ -3002,126 +2899,70 @@ __comb_nseq2(Lisp_Object seqs[], size_t nseqs, Lisp_Object fun,
 		vals = __vals;
 	}
 
-	/* initialise the value space */
 	memset(vals, 0, nsz * sizeof(Lisp_Object));
-	/* initialise the explosion pointers and ... */
-	expls[0] = &vals[ncomb];
-	seq_explode((void**)expls[0], nseqsz[0], (seq_t)seqs[0]);
-	expls[1] = expls[0] + nseqsz[0];
-	seq_explode((void**)expls[1], nseqsz[1], (seq_t)seqs[1]);
-	/* ... the multi-multi-index */
-	midx[0] = &__midx[0];
-	__initialise_multi_index(midx[0], arity[0]);
-	midx[1] = &__midx[arity[0]];
-	__initialise_multi_index(midx[1], arity[1]);
-	/* and the rest of the explosion pointers, gosh, that's going
-	 * to be an Index War */
-	for (size_t i = 2; i < nseqs; i++) {
-		expls[i] = expls[i-1] + nseqsz[i-1];
-		seq_explode((void**)expls[i], nseqsz[i], (seq_t)seqs[i]);
-		midx[i] = &__midx[arity[i-1]];
+
+	size_t moff = 0;
+	for (size_t i = 0; i < nseqs; i++) {
+		if (i > 0) {
+			expls[i] = expls[i - 1] + nseqsz[i - 1];
+		} else {
+			expls[0] = &vals[ncomb];
+		}
+		seq_explode((void *)expls[i], nseqsz[i], (seq_t)seqs[i]);
+		midx[i] = &__midx[moff];
 		__initialise_multi_index(midx[i], arity[i]);
+		moff += arity[i];
 	}
-	/* further setup */
+
 	fc[0] = fun;
 
 	GCPRO1nn(fun, vals, nsz, seqs, nseqs);
+
 	if (LIKELY(!NILP(fun) && gf == NULL)) {
 		while (l < ncomb) {
-			size_t slot;
-			/* fetch the data from the explosions, p-unrolled */
-			v[0] = expls[0][__midx[0]];
-			for (slot = 1; slot < arity[0]; slot++) {
-				/* offload arity[0] slots onto v */
-				v[slot] = expls[0][__midx[slot]];
-			}
-			/* continue with the next arity[1] slots */
-			v[slot] = expls[1][__midx[slot]];
-			slot++;
-			for (size_t j = 1; j < arity[1]; slot++, j++) {
-				v[slot] = expls[1][__midx[slot]];
-			}
-			/* now the rest of the crowd */
-			for (size_t i = 2; i < nseqs; i++) {
-				v[slot] = expls[i][__midx[slot]];
-				slot++;
-				for (size_t j = 1; j < arity[i]; slot++, j++) {
-					v[slot] = expls[i][__midx[slot]];
+			size_t slot = 0;
+			for (size_t i = 0; i < nseqs; i++) {
+				for (size_t j = 0; j < arity[i]; j++, slot++) {
+					v[slot] = expls[i][midx[i][j]];
 				}
 			}
-			/* apply fun */
 			vals[l++] = Ffuncall(countof(fc), fc);
-			/* advance the multi-index */
 			__advance_multi_index_4(midx, nseqsz, nseqs, arity);
 		}
 	} else if (LIKELY(!NILP(fun))) {
 		while (l < ncomb) {
-			size_t slot;
-			/* fetch the data from the explosions, p-unrolled */
-			v[0] = expls[0][__midx[0]];
-			for (slot = 1; slot < arity[0]; slot++) {
-				/* offload arity[0] slots onto v */
-				v[slot] = expls[0][__midx[slot]];
-			}
-			/* continue with the next arity[1] slots */
-			v[slot] = expls[1][__midx[slot]];
-			slot++;
-			for (size_t j = 1; j < arity[1]; slot++, j++) {
-				v[slot] = expls[1][__midx[slot]];
-			}
-			/* now the rest of the crowd */
-			for (size_t i = 2; i < nseqs; i++) {
-				v[slot] = expls[i][__midx[slot]];
-				slot++;
-				for (size_t j = 1; j < arity[i]; slot++, j++) {
-					v[slot] = expls[i][__midx[slot]];
+			size_t slot = 0;
+			for (size_t i = 0; i < nseqs; i++) {
+				for (size_t j = 0; j < arity[i]; j++, slot++) {
+					v[slot] = expls[i][midx[i][j]];
 				}
 			}
-			/* glue */
-			v[0] = gf(countof(__midx), v);
-			/* apply fun */
+			v[0] = gf(midxsz, v);
 			vals[l++] = Ffuncall(2, fc);
-			/* advance the multi-index */
 			__advance_multi_index_4(midx, nseqsz, nseqs, arity);
 		}
 	} else {
 		glue_f tgf = gf ? gf : Flist;
-
 		while (l < ncomb) {
-			size_t slot;
-
-			/* fetch the data from the explosions, p-unrolled */
-			v[0] = expls[0][__midx[0]];
-			for (slot = 1; slot < arity[0]; slot++) {
-				/* offload arity[0] slots onto v */
-				v[slot] = expls[0][__midx[slot]];
-			}
-			/* continue with the next arity[1] slots */
-			v[slot] = expls[1][__midx[slot]];
-			slot++;
-			for (size_t j = 1; j < arity[1]; slot++, j++) {
-				v[slot] = expls[1][__midx[slot]];
-			}
-			/* now the rest of the crowd */
-			for (size_t i = 2; i < nseqs; i++) {
-				v[slot] = expls[i][__midx[slot]];
-				slot++;
-				for (size_t j = 1; j < arity[i]; slot++, j++) {
-					v[slot] = expls[i][__midx[slot]];
+			size_t slot = 0;
+			for (size_t i = 0; i < nseqs; i++) {
+				for (size_t j = 0; j < arity[i]; j++, slot++) {
+					v[slot] = expls[i][midx[i][j]];
 				}
 			}
-			/* glue */
-			vals[l++] = tgf(countof(__midx), v);
-			/* advance the multi-index */
+			vals[l++] = tgf(midxsz, v);
 			__advance_multi_index_4(midx, nseqsz, nseqs, arity);
 		}
 	}
+
 	UNGCPRO;
 
 	result = __dress_result(result_type, vals, ncomb);
+
 	if (UNLIKELY(leni == 0)) {
 		xfree(vals);
 	}
+
 	return result;
 }
 
@@ -3147,7 +2988,7 @@ __perm_nseq(Lisp_Object seqs[], size_t nseqs, Lisp_Object fun, size_t arity,
 	Lisp_Object __vals[leni], *vals, result;
 	struct gcpro gcpro1, gcpro2, gcpro3;
 
-	/* catch some horst cases */
+	/* catch some edge cases */
 	if (ncp == 0) {
 		return __dress_result(result_type, NULL, 0);
 	} /* actually now we ought to catch the case nperm == nsum
@@ -3329,7 +3170,7 @@ __perm_nseq2(Lisp_Object seqs[], size_t nseqs, Lisp_Object fun,
 	Lisp_Object __vals[leni], *vals, result;
 	struct gcpro gcpro1, gcpro2, gcpro3;
 
-	/* catch some horst cases */
+	/* catch some edge cases */
 	if (nvar == 0) {
 		return __dress_result(result_type, NULL, 0);
 	} /* actually now we ought to catch the case ncart == nsum
@@ -3356,8 +3197,7 @@ __perm_nseq2(Lisp_Object seqs[], size_t nseqs, Lisp_Object fun,
 	/* ... the multi-multi-index */
 	midx[0] = &__midx[0];
 	__initialise_multi_index(midx[0], arity[0]);
-	/* and the rest of the explosion pointers, gosh, that's going
-	 * to be an Index War */
+	/* setup remaining explosion pointers */
 	for (size_t i = 2; i < nseqs; i++) {
 		expls[i] = expls[i-1] + nseqsz[i-1];
 		seq_explode((void**)expls[i], nseqsz[i], (seq_t)seqs[i]);
@@ -3915,7 +3755,6 @@ requires a `different separator'.
 	if (nfams == 0 ||
 	    (NILP(fun) && EQ(mode, Qvoid)) ||
 	    EQ(arity, Qzero)) {
-		/* looks like an exphert is here */
 		return __dress_result(res_type, NULL, 0);
 	}
 	/* now, fill in default values */
