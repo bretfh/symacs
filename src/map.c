@@ -1,6 +1,7 @@
 /*** map.c -- Maps
  *
  * Copyright (C) 2007 Sebastian Freundt
+ * Copyright (C) 2026 Stephen R Youngs <steve@sxemacs.org>
  *
  * Author:  Sebastian Freundt <hroptatyr@sxemacs.org>
  *
@@ -32,12 +33,6 @@
  * WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE
  * OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN
  * IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
- *
- ***
- * Comment:
- * All the code below is just a first (tacky) draught.  It is optimised
- * in a way, but still, the ardent worshippers of the DRY principle
- * would tar and feather me for that.
  *
  ***/
 
@@ -600,7 +595,7 @@ __nfam_min_size(Lisp_Object fam[], size_t nfam)
 {
 	size_t res;
 
-	/* catch the horst-case */
+	/* catch the edge case */
 	if (UNLIKELY(nfam == 0)) {
 		return 0UL;
 	}
@@ -620,7 +615,7 @@ __nfam_min_size_a(Lisp_Object fam[], size_t nfam, size_t arity[])
 {
 	size_t res;
 
-	/* catch the horst-case */
+	/* catch the edge case */
 	if (UNLIKELY(nfam == 0)) {
 		return 0UL;
 	}
@@ -643,13 +638,12 @@ __nfam_cart_sum_size(size_t *sum, size_t *cart, size_t nfsz[],
  * the union set, returns the sum of cartesian and union, and puts
  * intermediately computed family sizes int nfsz */
 
-	/* catch the horst-case */
+	/* catch the edge case */
 	if (UNLIKELY(nfam == 0)) {
 		*sum = *cart = 0;
 		return 0UL;
 	} else if (nfam == 1) {
-		/* another horst case
-		 * just 1 fam should always call fam_size() */
+		/* single family case */
 		return *sum = *cart = nfsz[0] = __fam_size(fam[0]);
 	}
 	/* otherwise unroll a little */
@@ -697,13 +691,12 @@ __nfam_cart_sum_size_a(size_t *sum, size_t *cart, size_t *midxsz,
  * sum of cartesian and union, and puts intermediately computed family
  * sizes into nfsz */
 
-	/* catch the horst-case */
+	/* catch the edge case */
 	if (UNLIKELY(nfam == 0)) {
 		*sum = *cart = *midxsz = 0;
 		return 0UL;
 	} else if (nfam == 1) {
-		/* another horst case
-		 * just 1 fam should always call fam_size() */
+		/* single family case */
 		*sum = *cart = nfsz[0] = __fam_size(fam[0]);
 		__my_pow_insitu(cart, *midxsz = arity[0]);
 		return *sum + *cart;
@@ -760,13 +753,12 @@ __nfam_perm_sum_size(size_t *sum, size_t *cart, size_t *perm, size_t nfsz[],
  * the union set, returns the sum of cartesian and union, and puts
  * intermediately computed family sizes int nfsz */
 
-	/* catch the horst-case */
+	/* catch the edge case */
 	if (UNLIKELY(nfam == 0)) {
 		*sum = *cart = *perm = 0;
 		return 0UL;
 	} else if (nfam == 1) {
-		/* another horst case
-		 * just 1 fam should always call fam_size() */
+		/* single family case */
 		*perm = 1;
 		return *sum = *cart = nfsz[0] = __fam_size(fam[0]);
 	}
@@ -794,13 +786,12 @@ __nfam_perm_sum_size_a(size_t *sum, size_t *var, size_t *perm, size_t *midxsz,
  * cross sum of the arity array) returns the sum of cartesian and union,
  * and puts intermediately computed family sizes into nfsz */
 
-	/* catch the horst-case */
+	/* catch the edge case */
 	if (UNLIKELY(nfam == 0)) {
 		*sum = *var = *perm = *midxsz = 0;
 		return 0UL;
 	} else if (nfam == 1) {
-		/* another horst case
-		 * just 1 fam should always call fam_size() */
+		/* single family case */
 		*sum = nfsz[0] = __fam_size(fam[0]);
 		*perm = __factorial(*midxsz = arity[0]);
 		*var = __ncombinations(nfsz[0], arity[0]) * *perm;
@@ -975,8 +966,7 @@ __ncomb(Lisp_Object tgts[], size_t tlen,
 			}
 			/* apply fun */
 			tgts[l++] = Ffuncall(countof(fc), fc);
-			/* increment, fooking back'n'forth-loop-based
-			 * IMPROVE THAT */
+			/* advance combinatorial index */
 			(void)__advance_multi_index_comb(idx, slen, arity);
 		}
 	} else if (LIKELY(!NILP(fun))) {
@@ -990,8 +980,7 @@ __ncomb(Lisp_Object tgts[], size_t tlen,
 			v[0] = gf(arity, v);
 			/* apply fun */
 			tgts[l++] = Ffuncall(2, fc);
-			/* increment, fooking back'n'forth-loop-based
-			 * IMPROVE THAT */
+			/* advance combinatorial index */
 			(void)__advance_multi_index_comb(idx, slen, arity);
 		}
 	} else {
@@ -1004,8 +993,7 @@ __ncomb(Lisp_Object tgts[], size_t tlen,
 			}
 			/* glue */
 			tgts[l++] = tgf(arity, v);
-			/* increment, fooking back'n'forth-loop-based
-			 * IMPROVE THAT */
+			/* advance combinatorial index */
 			(void)__advance_multi_index_comb(idx, slen, arity);
 		}
 	}
@@ -1702,8 +1690,7 @@ _comb_Sn(Lisp_Object tgts[], size_t tlen,
 			}
 			/* do the rain dance */
 			l = __Sn_fun(tgts, np, v, arity, fun, l);
-			/* increment, fooking back'n'forth-loop-based
-			 * IMPROVEME*/
+			/* advance combinatorial index */
 			(void)__advance_multi_index_comb(idx, slen, arity);
 		}
 	} else if (LIKELY(!NILP(fun))) {
@@ -1718,8 +1705,7 @@ _comb_Sn(Lisp_Object tgts[], size_t tlen,
 			}
 			/* do the rain dance */
 			l = __Sn_glue_fun(tgts, np, v, arity, fun, gf, l);
-			/* increment, fooking back'n'forth-loop-based
-			 * IMPROVEME*/
+			/* advance combinatorial index */
 			(void)__advance_multi_index_comb(idx, slen, arity);
 		}
 	} else {
@@ -1735,8 +1721,7 @@ _comb_Sn(Lisp_Object tgts[], size_t tlen,
 			}
 			/* do the rain dance */
 			l = __Sn_glue(tgts, np, v, arity, tgf, l);
-			/* increment, fooking back'n'forth-loop-based
-			 * IMPROVEME*/
+			/* advance combinatorial index */
 			(void)__advance_multi_index_comb(idx, slen, arity);
 		}
 	}
@@ -1986,7 +1971,6 @@ __comb_1seq(Lisp_Object seq, Lisp_Object fun, size_t arity,
 	struct gcpro gcpro1;
 
 	if (UNLIKELY(arity == 0 || nc == 0)) {
-		/* expherts only */
 		return __dress_result(result_type, NULL, 0);
 	}
 
@@ -2006,7 +1990,6 @@ __comb_1seq(Lisp_Object seq, Lisp_Object fun, size_t arity,
 	switch (arity) {
 	case 1:
 		/* the same as pntw mode */
-		/* expherts only */
 		if (UNLIKELY(NILP(fun) || nc == 0UL)) {
 			rvals = &vals[nc];
 			break;
@@ -2124,7 +2107,6 @@ __cart_1seq(Lisp_Object seq, Lisp_Object fun, size_t arity,
 	struct gcpro gcpro1;
 
 	if (UNLIKELY(arity == 0)) {
-		/* expherts only */
 		return __dress_result(result_type, NULL, 0);
 	}
 
@@ -2144,7 +2126,6 @@ __cart_1seq(Lisp_Object seq, Lisp_Object fun, size_t arity,
 	switch (arity) {
 	case 1:
 		/* the same as pntw mode */
-		/* expherts only */
 		if (UNLIKELY(NILP(fun) || nc == 0UL)) {
 			break;
 		}
@@ -2191,7 +2172,6 @@ __pntw_1seq(Lisp_Object seq, Lisp_Object fun, size_t arity,
 	Lisp_Object __vals[leni+1], *vals, *seqelts, result;
 
 	if (arity > nseq) {
-		/* expherts alarm */
 		return __dress_result(result_type, NULL, 0);
 	}
 	if (UNLIKELY(leni == 0)) {
@@ -2661,7 +2641,7 @@ __cart_nseq(Lisp_Object seqs[], size_t nseqs, Lisp_Object fun, size_t arity,
 	Lisp_Object __vals[leni], *vals, result;
 	struct gcpro gcpro1, gcpro2, gcpro3;
 
-	/* catch some horst cases */
+	/* catch some edge cases */
 	if (ncart == 0) {
 		return __dress_result(result_type, NULL, 0);
 	} /* actually now we ought to catch the case ncart == nsum
@@ -2763,7 +2743,7 @@ __cart_nseq2(Lisp_Object seqs[], size_t nseqs, Lisp_Object fun,
 	Lisp_Object __vals[leni], *vals, result;
 	struct gcpro gcpro1, gcpro2, gcpro3;
 
-	/* catch some horst cases */
+	/* catch some edge cases */
 	if (ncart == 0) {
 		return __dress_result(result_type, NULL, 0);
 	} /* actually now we ought to catch the case ncart == nsum
@@ -3008,7 +2988,7 @@ __perm_nseq(Lisp_Object seqs[], size_t nseqs, Lisp_Object fun, size_t arity,
 	Lisp_Object __vals[leni], *vals, result;
 	struct gcpro gcpro1, gcpro2, gcpro3;
 
-	/* catch some horst cases */
+	/* catch some edge cases */
 	if (ncp == 0) {
 		return __dress_result(result_type, NULL, 0);
 	} /* actually now we ought to catch the case nperm == nsum
@@ -3190,7 +3170,7 @@ __perm_nseq2(Lisp_Object seqs[], size_t nseqs, Lisp_Object fun,
 	Lisp_Object __vals[leni], *vals, result;
 	struct gcpro gcpro1, gcpro2, gcpro3;
 
-	/* catch some horst cases */
+	/* catch some edge cases */
 	if (nvar == 0) {
 		return __dress_result(result_type, NULL, 0);
 	} /* actually now we ought to catch the case ncart == nsum
@@ -3217,8 +3197,7 @@ __perm_nseq2(Lisp_Object seqs[], size_t nseqs, Lisp_Object fun,
 	/* ... the multi-multi-index */
 	midx[0] = &__midx[0];
 	__initialise_multi_index(midx[0], arity[0]);
-	/* and the rest of the explosion pointers, gosh, that's going
-	 * to be an Index War */
+	/* setup remaining explosion pointers */
 	for (size_t i = 2; i < nseqs; i++) {
 		expls[i] = expls[i-1] + nseqsz[i-1];
 		seq_explode((void**)expls[i], nseqsz[i], (seq_t)seqs[i]);
@@ -3776,7 +3755,6 @@ requires a `different separator'.
 	if (nfams == 0 ||
 	    (NILP(fun) && EQ(mode, Qvoid)) ||
 	    EQ(arity, Qzero)) {
-		/* looks like an exphert is here */
 		return __dress_result(res_type, NULL, 0);
 	}
 	/* now, fill in default values */
