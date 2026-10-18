@@ -64,6 +64,7 @@ int lookup_syntax_properties;
 Lisp_Object Qsyntax_table_p;
 
 int words_include_escapes;
+int comment_start_requires_whitespace;
 
 int parse_sexp_ignore_comments;
 
@@ -123,6 +124,19 @@ static Bufpos find_start_value;
 static struct buffer *find_start_buffer;
 static Bufpos find_start_begv;
 static int find_start_modiff;
+
+#define COMMENT_START_PRECEDING_OK(b, p)                                \
+  ((p) <= BUF_BEGV (b)                                                  \
+   || ({                                                                \
+        Bufpos _scan = (p) - 1;                                         \
+        Emchar _curr = BUF_FETCH_CHAR ((b), (p));                       \
+        while (_scan > BUF_BEGV (b)                                     \
+               && BUF_FETCH_CHAR ((b), _scan) == _curr)                 \
+          _scan--;                                                      \
+        Emchar _pc = BUF_FETCH_CHAR ((b), _scan);                       \
+        (_scan <= BUF_BEGV (b)                                          \
+         || _pc == '\n' || _pc == ' ' || _pc == '\t');                  \
+      }))
 
 /* Find a defun-start that is the last one before POS (or nearly the last).
    We record what we find, so that another call in the same area
@@ -899,8 +913,11 @@ find_start_of_comment(struct buffer *buf, Bufpos from, Bufpos stop,
 		/* Record comment-starters according to that
 		   quote-parity to the comment-end.  */
 		if (code == Scomment && styles_match_p) {
-			comstart_parity = parity;
-			comstart_pos = from;
+			if (!comment_start_requires_whitespace
+			    || COMMENT_START_PRECEDING_OK(buf, from)) {
+				comstart_parity = parity;
+				comstart_pos = from;
+			}
 		}
 
 		/* If we find another earlier comment-ender,
@@ -1053,14 +1070,19 @@ COUNT defaults to 1, and BUFFER defaults to the current buffer.
 			code = SYNTAX_FROM_CODE(syncode);
 
 			if (code == Scomment) {
-				/* we have encountered a single character comment start
-				   sequence, and we are ignoring all text inside comments.
-				   we must record the comment style this character begins
-				   so that later, only a comment end of the same style actually
-				   ends the comment section */
-				comstyle =
-				    SYNTAX_CODE_COMMENT_1CHAR_MASK(syncode)
-				    == SYNTAX_COMMENT_STYLE_A ? 0 : 1;
+				if (comment_start_requires_whitespace
+				    && !COMMENT_START_PRECEDING_OK(buf, from)) {
+					code = Spunct;
+				} else {
+					/* we have encountered a single character comment start
+					   sequence, and we are ignoring all text inside comments.
+					   we must record the comment style this character begins
+					   so that later, only a comment end of the same style actually
+					   ends the comment section */
+					comstyle =
+						SYNTAX_CODE_COMMENT_1CHAR_MASK(syncode)
+						== SYNTAX_COMMENT_STYLE_A ? 0 : 1;
+				}
 			}
 
 			else if (code == Scomment_fence) {
@@ -1232,9 +1254,14 @@ scan_lists(struct buffer * buf, Bufpos from, int count, int depth,
 
 			/* a 1-char comment start sequence */
 			if (code == Scomment && parse_sexp_ignore_comments) {
-				comstyle =
-				    SYNTAX_CODE_COMMENT_1CHAR_MASK(syncode) ==
-				    SYNTAX_COMMENT_STYLE_A ? 0 : 1;
+				if (comment_start_requires_whitespace
+				    && !COMMENT_START_PRECEDING_OK(buf, from - 1)) {
+					code = Spunct;
+				} else {
+					comstyle =
+					    SYNTAX_CODE_COMMENT_1CHAR_MASK(syncode) ==
+					    SYNTAX_COMMENT_STYLE_A ? 0 : 1;
+				}
 			}
 
 			/* else, a 2-char comment start sequence? */
@@ -1310,7 +1337,9 @@ scan_lists(struct buffer * buf, Bufpos from, int count, int depth,
 				comstyle = ST_COMMENT_STYLE;
 				/* falls through! */
 			case Scomment:
-				if (!parse_sexp_ignore_comments)
+				if (!parse_sexp_ignore_comments
+				    || (comment_start_requires_whitespace
+					&& !COMMENT_START_PRECEDING_OK(buf, from -1)))
 					break;
 				UPDATE_SYNTAX_CACHE_FORWARD(from);
 				{
@@ -1869,9 +1898,14 @@ scan_sexps_forward(struct buffer *buf, struct lisp_parse_state *stateptr,
 		   comment-ender sequence (or single char) of the same style
 		   actually terminates the comment section. */
 		if (code == Scomment) {
-			state.comstyle = SYNTAX_CODE_COMMENT_1CHAR_MASK(syncode)
-			    == SYNTAX_COMMENT_STYLE_A ? 0 : 1;
-			state.comstr_start = from - 1;
+			if (comment_start_requires_whitespace
+			    && !COMMENT_START_PRECEDING_OK(buf, from - 1)) {
+				code = Spunct;
+			} else {
+				state.comstyle = SYNTAX_CODE_COMMENT_1CHAR_MASK(syncode)
+				    == SYNTAX_COMMENT_STYLE_A ? 0 : 1;
+				state.comstr_start = from - 1;
+			}
 		}
 
 		/* a generic comment delimiter? */
@@ -2297,6 +2331,12 @@ relevant only for open/close type.
 Non-nil means `forward-word', etc., should treat escape chars part of words.
 									 */ );
 	words_include_escapes = 0;
+
+	DEFVAR_BOOL("comment-start-requires-whitespace", &comment_start_requires_whitespace	/*
+Non-nil means a single-character comment start (like `#`) is only recognised
+if at the start of a line, or preceded by whitespace or more `#`s.
+									 */ );
+	comment_start_requires_whitespace = 0;
 
 	no_quit_in_re_search = 0;
 }
