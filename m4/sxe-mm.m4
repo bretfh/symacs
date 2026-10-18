@@ -27,7 +27,6 @@ AC_DEFUN([SXE_MM_CHECK_XPM], [
 
 	AC_MSG_CHECKING([for Xpm (more recent than 3.4f)])
 	AC_RUN_IFELSE([AC_LANG_SOURCE([[
-#define XPM_NUMBERS
 #include <X11/xpm.h>
 int main(int c, char **v)
 {
@@ -192,6 +191,7 @@ AC_DEFUN([_SXE_MM_CHECK_PNG_VERSION], [dnl
 	AC_RUN_IFELSE([AC_LANG_SOURCE([[
 #if defined HAVE_PNG_H
 # include <png.h>
+# include <string.h>
 #endif /* HAVE_PNG_H */
 
 int main(int c, char **v)

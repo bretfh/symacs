@@ -549,7 +549,7 @@ AC_DEFUN([SXE_DEBUGFLAGS], [dnl
 	debugflags=""
 	## gdb
 	if test "$sxe_cv_c_flags__ggdb3" = "yes"; then
-		debugflags="$debugflags -ggdb3"
+		debugflags="$debugflags -ggdb3 -std=gnu17"
 	elif test "$sxe_cv_c_flags__ggdb" = "yes"; then
 		debugflags="$debugflags -ggdb"
 	fi

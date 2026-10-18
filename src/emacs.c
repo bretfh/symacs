@@ -216,6 +216,8 @@ version 18.59 released October 31, 1992.
 # include <sys/personality.h>
 #endif
 
+#include <sys/wait.h>
+
 /* for the reinit funs */
 #include "skiplist.h"
 #include "dllist.h"
@@ -2730,13 +2732,13 @@ main(int argc, char **argv, char **envp)
 
 #ifdef HAVE_GLIBC
 	if (initialized && (malloc_state_ptr != NULL)) {
+#if 0
 		int rc = malloc_set_state(malloc_state_ptr);
 		if (rc != 0) {
 			stderr_out("malloc_set_state failed, rc = %d\n",
 				   rc);
 			abort();
 		}
-#if 0
 		free(malloc_state_ptr);
 #endif
 		/* mmap works in glibc-2.1, glibc-2.0 (Non-Mule only)
