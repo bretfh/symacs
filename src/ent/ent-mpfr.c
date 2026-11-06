@@ -780,6 +780,53 @@ ent_mod_BIGFR_T(Lisp_Object l, Lisp_Object r)
 	bigfr_sub(ent_scratch_bigfr, XBIGFR_DATA(l), ent_scratch_bigfr);
 	return ent_mpfr_wipe_indef(ent_scratch_bigfr);
 }
+
+static Lisp_Object
+ent_mod_BIGFR_T_INT_T(Lisp_Object l, Lisp_Object r)
+{
+	if (ent_int(r) == 0)
+		Fsignal(Qarith_error, Qnil);
+
+	bigfr_set_prec(ent_scratch_bigfr, XBIGFR_GET_PREC(l));
+	bigfr_set_long(ent_scratch_bigfr, ent_int(r));
+	return ent_mod_BIGFR_T(l, make_bigfr_bfr(ent_scratch_bigfr));
+}
+
+static Lisp_Object
+ent_mod_INT_T_BIGFR_T(Lisp_Object l, Lisp_Object r)
+{
+	if (bigfr_sign(XBIGFR_DATA(r)) == 0)
+		Fsignal(Qarith_error, Qnil);
+
+	bigfr_set_prec(ent_scratch_bigfr, XBIGFR_GET_PREC(r));
+	bigfr_set_long(ent_scratch_bigfr, ent_int(l));
+	return ent_mod_BIGFR_T(make_bigfr_bfr(ent_scratch_bigfr), r);
+}
+
+#ifdef HAVE_FPFLOAT
+static Lisp_Object
+ent_mod_BIGFR_T_FLOAT_T(Lisp_Object l, Lisp_Object r)
+{
+	if (XFLOAT_DATA(r) == 0.0f)
+		Fsignal(Qarith_error, Qnil);
+
+	bigfr_set_prec(ent_scratch_bigfr, XBIGFR_GET_PREC(l));
+	bigfr_set_fpfloat(ent_scratch_bigfr, XFLOAT_DATA(r));
+	return ent_mod_BIGFR_T(l, make_bigfr_bfr(ent_scratch_bigfr));
+}
+
+static Lisp_Object
+ent_mod_FLOAT_T_BIGFR_T(Lisp_Object l, Lisp_Object r)
+{
+	if (bigfr_sign(XBIGFR_DATA(r)) == 0)
+		Fsignal(Qarith_error, Qnil);
+
+	bigfr_set_prec(ent_scratch_bigfr, XBIGFR_GET_PREC(r));
+	bigfr_set_fpfloat(ent_scratch_bigfr, XFLOAT_DATA(l));
+	return ent_mod_BIGFR_T(make_bigfr_bfr(ent_scratch_bigfr), r);
+}
+#endif
+
 #ifdef bigfr_pow
 static Lisp_Object
 ent_pow_BIGFR_T_integer(Lisp_Object l, Lisp_Object r)
@@ -1404,6 +1451,16 @@ ent_mpfr_binary_optable_init(void)
 	/* remainders */
 	ent_binop_register(ASE_BINARY_OP_MOD,
 			   BIGFR_T, BIGFR_T, ent_mod_BIGFR_T);
+	ent_binop_register(ASE_BINARY_OP_MOD,
+			   BIGFR_T, INT_T, ent_mod_BIGFR_T_INT_T);
+	ent_binop_register(ASE_BINARY_OP_MOD,
+			   INT_T, BIGFR_T, ent_mod_INT_T_BIGFR_T);
+#ifdef HAVE_FPFLOAT
+	ent_binop_register(ASE_BINARY_OP_MOD,
+			   BIGFR_T, FLOAT_T, ent_mod_BIGFR_T_FLOAT_T);
+	ent_binop_register(ASE_BINARY_OP_MOD,
+			   FLOAT_T, BIGFR_T, ent_mod_FLOAT_T_BIGFR_T);
+#endif
 	ent_binop_register(ASE_BINARY_OP_REM,
 			   BIGFR_T, BIGFR_T, ent_rem_BIGFR_T);
 	ent_binop_register(ASE_BINARY_OP_REM,
