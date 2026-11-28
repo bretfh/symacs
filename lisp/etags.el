@@ -265,18 +265,19 @@ the current buffer."
     (when tags-file-name
       (setq result (nconc result (list tags-file-name))))
     ;; Lets see if we can deal with "include" TAGS files here
-    (let ((tag-files result)
-	  inc-files)
-      (while tag-files
-	(set-buffer (find-file-noselect (car tag-files)))
-	(when (setq inc-files (tag-table-include-files))
-	  (tag-loop for file in inc-files
-	    do (with-current-buffer (find-file-noselect file)
-		 (or (and (tag-table-include-files)
-			  (setq inc-files (append inc-files
-						  (tag-table-include-files))))
-		     (setq result (append result (list file)))))))
-	(setq tag-files (cdr tag-files))))
+    (let ((queue (copy-sequence result))
+	  seen)
+      (while queue
+	(let ((cur (pop queue)))
+	  (unless (member cur seen)
+	    (push cur seen)
+	    (with-current-buffer (get-tag-table-buffer cur)
+	      (tag-dolist (inc (tag-table-include-files))
+		(setq inc (symlink-expand-file-name
+			   (expand-file-name inc default-directory)))
+		(unless (member inc seen)
+		  (push inc result)
+		  (setq queue (append queue (list inc))))))))))
     (or result (error "Buffer has no associated tag tables"))
     (delete-duplicates (nreverse result) :test 'equal)))
 
@@ -368,15 +369,20 @@ If appropriate, reverting the buffer, and possibly build a completion-table."
 		(progn
 		  (if tags-exuberant-ctags-optimization-p
 		      (add-to-tag-completion-table-exuberant-ctags)
-		    (let ((multi (tag-table-include-files)))
-		      (if multi
-			  (tag-loop for file in multi
-			    do (with-current-buffer (find-file-noselect file)
-				 (or (and (tag-table-include-files)
-					  (setq multi (append multi
-							      (tag-table-include-files))))
-				     (add-to-tag-completion-table))))
-			(add-to-tag-completion-table))))
+		    (let ((queue (list buffer-file-name))
+			  seen)
+		      (while queue
+			(let ((file (pop queue)))
+			  (unless (member file seen)
+			    (push file seen)
+			    (with-current-buffer (find-file-noselect file)
+			      (unless (eq tag-table-completion-status t)
+				(add-to-tag-completion-table)
+				(setq tag-table-completion-status t))
+			      (tag-dolist (inc (tag-table-include-files))
+				(setq inc (expand-file-name inc default-directory))
+				(unless (member inc seen)
+				  (setq queue (append queue (list inc)))))))))))
 		  (setq tag-table-completion-status t))
 	      ;; Allow user to C-g out correctly
 	      (quit
@@ -430,39 +436,20 @@ File name returned is relative to tag table file's directory."
 (defvar tag-table-files-bloom (make-bloom)
   "Bloom filter for tag table file list.")
 
-(defun tag-table-files-from-includes ()
-  "Used by `tag-table-files' when dealing with included tables."
-  (let ((tables (tag-table-include-files)))
-    (tag-loop for tag-table in tables
-      do (with-current-buffer (find-file-noselect tag-table)
-	   (or (and (tag-table-include-files)
-		    (setq tables (append tables
-					 (tag-table-include-files))))
-	       (tag-table-files tag-table))))))
-
 (defun tag-table-files (tag-table)
   "Returns a list of the files referenced by TAG-TABLE."
   (with-current-buffer (get-tag-table-buffer tag-table)
-    (if (tag-table-include-files)
-	(tag-table-files-from-includes)
-      (let (file files prev size)
+    (let (file files)
+      (save-excursion
 	(goto-char (point-min))
-	(while (not (eobp))
-	  (forward-line 1)
-	  (end-of-line)
-	  (skip-chars-backward "^,\n")
-	  (setq prev (point)
-		size (read (current-buffer)))
-	  (goto-char prev)
-	  (setq file (expand-file-name (buffer-substring (1- (point))
-							 (point-at-bol))
-				       default-directory))
+	(while (re-search-forward "^\f\n\\(.+\\),[0-9]+\n" nil t)
+	  (setq file (expand-file-name (match-string 1) default-directory))
 	  (unless (bloom-owns-p tag-table-files-bloom file)
 	    (bloom-add tag-table-files-bloom file)
-	    (push file files))
-	  (forward-line 1)
-	  (forward-char size))
-	(setq tag-table-files (append tag-table-files files))))
+	    (push file files))))
+      (setq tag-table-files (append tag-table-files (nreverse files))))
+    (tag-dolist (inc (nreverse (tag-table-include-files)))
+      (tag-table-files (expand-file-name inc default-directory)))
     tag-table-files))
 
 (defun tag-table-directories (tag-table)
@@ -578,7 +565,10 @@ work with xemacs etags."
 	filename file-type name name2 name3)
     ;; Loop over the files mentioned in the TAGS file for each file,
     ;; try to find its major-mode, then process tags appropriately.
-    (while (looking-at tags-file-pattern)
+    (while (progn
+	     (while (looking-at "^\f\n.+?,include\n")
+	       (goto-char (match-end 0)))
+	     (looking-at tags-file-pattern))
       (goto-char (match-end 0))
       (setq filename (file-name-sans-versions (match-string 1))
 	    ;; We used to check auto-mode-alist for the proper
