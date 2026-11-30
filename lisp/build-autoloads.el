@@ -73,14 +73,12 @@
 			       :separator "\\|"
 			       :result-type #'concat module-extensions)
 		 'list t 1))
-	 (dir-bloom (make-bloom))
 	 directories)
     (mapfam
      #'(lambda (f)
 	 (let ((d (file-basename (file-dirname f))))
-	   (unless (bloom-owns-p dir-bloom d)
-	     (bloom-add dir-bloom d)
-	     (setq directories (cons d directories)))))
+	   (unless (member d directories)
+	     (push d directories))))
      :result-type 'void files)
     directories))
 

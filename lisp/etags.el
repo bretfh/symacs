@@ -433,24 +433,29 @@ File name returned is relative to tag table file's directory."
 	(push (match-string 1) files)))
     files))
 
-(defvar tag-table-files-bloom (make-bloom)
-  "Bloom filter for tag table file list.")
-
-(defun tag-table-files (tag-table)
+(defun tag-table-files (tag-table &optional seen visited)
   "Returns a list of the files referenced by TAG-TABLE."
-  (with-current-buffer (get-tag-table-buffer tag-table)
-    (let (file files)
-      (save-excursion
-	(goto-char (point-min))
-	(while (re-search-forward "^\f\n\\(.+\\),[0-9]+\n" nil t)
-	  (setq file (expand-file-name (match-string 1) default-directory))
-	  (unless (bloom-owns-p tag-table-files-bloom file)
-	    (bloom-add tag-table-files-bloom file)
-	    (push file files))))
-      (setq tag-table-files (append tag-table-files (nreverse files))))
-    (tag-dolist (inc (nreverse (tag-table-include-files)))
-      (tag-table-files (expand-file-name inc default-directory)))
-    tag-table-files))
+  (setq tag-table (symlink-expand-file-name tag-table))
+  (let ((seen (or seen (make-hash-table :test #'equal)))
+	(visited (or visited (make-hash-table :test #'equal)))
+	files)
+    (unless (gethash tag-table visited)
+      (puthash tag-table t visited)
+      (with-current-buffer (get-tag-table-buffer tag-table)
+	(save-excursion
+	  (goto-char (point-min))
+	  (while (re-search-forward "^\f\n\\(.+\\),[0-9]+\n" nil t)
+	    (let ((file (expand-file-name (match-string 1) default-directory)))
+	      (unless (gethash file seen)
+		(puthash file t seen)
+		(push file files)))))
+	(setq files (nreverse files))
+	(tag-dolist (inc (nreverse (tag-table-include-files)))
+	  (setq files (nconc files
+			     (tag-table-files
+			      (expand-file-name inc default-directory)
+			      seen visited))))))
+    files))
 
 (defun tag-table-directories (tag-table)
   "Return a sorted list of directories referenced by TAG-TABLE."
@@ -463,10 +468,12 @@ File name returned is relative to tag table file's directory."
 (defun buffer-tag-table-files ()
   "Returns a list of all files referenced by all TAGS tables that
 this buffer uses."
-  (when (zerop (bloom-size tag-table-files-bloom))
+  (let ((seen (make-hash-table :test #'equal))
+	(visited (make-hash-table :test #'equal))
+	files)
     (tag-loop for table in (buffer-tag-table-list)
-      do (tag-table-files table)))
-  tag-table-files)
+      do (setq files (nconc files (tag-table-files table seen visited))))
+    (setq tag-table-files files)))
 
 
 ;; Building the completion table
