@@ -189,8 +189,9 @@ With one argument, reciprocates the argument.
 }
 
 DEFUN("%", Fent_binop_rem, 2, 2, 0,	/*
-Return remainder of first arg divided by second.
-Both must be integers, characters or markers.
+Return remainder of NUMBER1 divided by NUMBER2.
+The result has the sign of NUMBER1.
+Both arguments must be numbers, characters or markers.
 */
       (number1, number2))
 {

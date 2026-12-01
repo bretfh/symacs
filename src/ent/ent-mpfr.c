@@ -761,11 +761,68 @@ ent_inv_BIGFR_T(Lisp_Object r)
 	bigfr_div(ent_scratch_bigfr, ent_scratch_bigfr, XBIGFR_DATA(r));
 	return ent_mpfr_wipe_indef(ent_scratch_bigfr);
 }
+
 static Lisp_Object
-ent_rem_BIGFR_T(Lisp_Object unused, Lisp_Object r)
+ent_rem_BIGFR_T(Lisp_Object l, Lisp_Object r)
 {
-	return Qent_mpfr_zero;
+	if (bigfr_sign(XBIGFR_DATA(r)) == 0)
+		Fsignal(Qarith_error, Qnil);
+
+	bigfr_set_prec(ent_scratch_bigfr,
+		       max(XBIGFR_GET_PREC(l), XBIGFR_GET_PREC(r)));
+	bigfr_div(ent_scratch_bigfr, XBIGFR_DATA(l), XBIGFR_DATA(r));
+	bigfr_trunc(ent_scratch_bigfr, ent_scratch_bigfr);
+	bigfr_mul(ent_scratch_bigfr, ent_scratch_bigfr, XBIGFR_DATA(r));
+	bigfr_sub(ent_scratch_bigfr, XBIGFR_DATA(l), ent_scratch_bigfr);
+	return ent_mpfr_wipe_indef(ent_scratch_bigfr);
 }
+
+static Lisp_Object
+ent_rem_BIGFR_T_INT_T(Lisp_Object l, Lisp_Object r)
+{
+	if (ent_int(r) == 0)
+		Fsignal(Qarith_error, Qnil);
+
+	bigfr_set_prec(ent_scratch_bigfr, XBIGFR_GET_PREC(l));
+	bigfr_set_long(ent_scratch_bigfr, ent_int(r));
+	return ent_rem_BIGFR_T(l, make_bigfr_bfr(ent_scratch_bigfr));
+}
+
+static Lisp_Object
+ent_rem_INT_T_BIGFR_T(Lisp_Object l, Lisp_Object r)
+{
+	if (bigfr_sign(XBIGFR_DATA(r)) == 0)
+		Fsignal(Qarith_error, Qnil);
+
+	bigfr_set_prec(ent_scratch_bigfr, XBIGFR_GET_PREC(r));
+	bigfr_set_long(ent_scratch_bigfr, ent_int(l));
+	return ent_rem_BIGFR_T(make_bigfr_bfr(ent_scratch_bigfr), r);
+}
+
+#ifdef HAVE_FPFLOAT
+static Lisp_Object
+ent_rem_BIGFR_T_FLOAT_T(Lisp_Object l, Lisp_Object r)
+{
+	if (XFLOAT_DATA(r) == 0.0f)
+		Fsignal(Qarith_error, Qnil);
+
+	bigfr_set_prec(ent_scratch_bigfr, XBIGFR_GET_PREC(l));
+	bigfr_set_fpfloat(ent_scratch_bigfr, XFLOAT_DATA(r));
+	return ent_rem_BIGFR_T(l, make_bigfr_bfr(ent_scratch_bigfr));
+}
+
+static Lisp_Object
+ent_rem_FLOAT_T_BIGFR_T(Lisp_Object l, Lisp_Object r)
+{
+	if (bigfr_sign(XBIGFR_DATA(r)) == 0)
+		Fsignal(Qarith_error, Qnil);
+
+	bigfr_set_prec(ent_scratch_bigfr, XBIGFR_GET_PREC(r));
+	bigfr_set_fpfloat(ent_scratch_bigfr, XFLOAT_DATA(l));
+	return ent_rem_BIGFR_T(make_bigfr_bfr(ent_scratch_bigfr), r);
+}
+#endif
+
 static Lisp_Object
 ent_mod_BIGFR_T(Lisp_Object l, Lisp_Object r)
 {
@@ -1464,24 +1521,14 @@ ent_mpfr_binary_optable_init(void)
 	ent_binop_register(ASE_BINARY_OP_REM,
 			   BIGFR_T, BIGFR_T, ent_rem_BIGFR_T);
 	ent_binop_register(ASE_BINARY_OP_REM,
-			   INT_T, BIGFR_T, ent_rem_BIGFR_T);
+			   BIGFR_T, INT_T, ent_rem_BIGFR_T_INT_T);
 	ent_binop_register(ASE_BINARY_OP_REM,
-			   INDEF_T, BIGFR_T, ent_rem_BIGFR_T);
-#if defined HAVE_MPZ && (defined WITH_GMP || defined WITH_MP)
+			   INT_T, BIGFR_T, ent_rem_INT_T_BIGFR_T);
+#ifdef HAVE_FPFLOAT
 	ent_binop_register(ASE_BINARY_OP_REM,
-			   BIGZ_T, BIGFR_T, ent_rem_BIGFR_T);
-#endif
-#if defined HAVE_MPQ && defined WITH_GMP
+			   BIGFR_T, FLOAT_T, ent_rem_BIGFR_T_FLOAT_T);
 	ent_binop_register(ASE_BINARY_OP_REM,
-			   BIGQ_T, BIGFR_T, ent_rem_BIGFR_T);
-#endif
-#if defined HAVE_MPF && defined WITH_GMP
-	ent_binop_register(ASE_BINARY_OP_REM,
-			   BIGF_T, BIGFR_T, ent_rem_BIGFR_T);
-#endif
-#if HAVE_FPFLOAT
-	ent_binop_register(ASE_BINARY_OP_REM,
-			   FLOAT_T, BIGFR_T, ent_rem_BIGFR_T);
+			   FLOAT_T, BIGFR_T, ent_rem_FLOAT_T_BIGFR_T);
 #endif
 
 #ifdef bigfr_pow

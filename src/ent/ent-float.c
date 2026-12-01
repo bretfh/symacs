@@ -184,14 +184,27 @@ ent_div_FLOAT_T_INT_T(Lisp_Object l, Lisp_Object r)
 }
 
 static inline Lisp_Object
-ent_rem_FLOAT_T(Lisp_Object SXE_UNUSED(l), Lisp_Object SXE_UNUSED(r))
+ent_rem_FLOAT_T(Lisp_Object l, Lisp_Object r)
 {
-	return make_float(0.0);
+	if (XFLOAT_DATA(r) == 0)
+		Fsignal(Qarith_error, Qnil);
+	return make_float(fmod(XFLOAT_DATA(l), XFLOAT_DATA(r)));
 }
+
 static inline Lisp_Object
-ent_rem_FLOAT_T_INT_T(Lisp_Object SXE_UNUSED(l), Lisp_Object SXE_UNUSED(r))
+ent_rem_FLOAT_T_INT_T(Lisp_Object l, Lisp_Object r)
 {
-	return make_float(0.0);
+	if (ent_int(r) == 0)
+		Fsignal(Qarith_error, Qnil);
+	return make_float(fmod(XFLOAT_DATA(l), ent_int(r)));
+}
+
+static inline Lisp_Object
+ent_rem_INT_T_FLOAT_T(Lisp_Object l, Lisp_Object r)
+{
+	if (XFLOAT_DATA(r) == 0)
+		Fsignal(Qarith_error, Qnil);
+	return make_float(fmod(ent_int(l), XFLOAT_DATA(r)));
 }
 
 static inline Lisp_Object
@@ -475,7 +488,7 @@ ent_float_binary_optable_init(void)
 	ent_binop_register(ASE_BINARY_OP_REM,
 			   FLOAT_T, INT_T, ent_rem_FLOAT_T_INT_T);
 	ent_binop_register(ASE_BINARY_OP_REM,
-			   INT_T, FLOAT_T, ent_rem_FLOAT_T);
+			   INT_T, FLOAT_T, ent_rem_INT_T_FLOAT_T);
 	ent_binop_register(ASE_BINARY_OP_MOD,
 			   FLOAT_T, FLOAT_T, ent_mod_FLOAT_T);
 	ent_binop_register(ASE_BINARY_OP_MOD,
