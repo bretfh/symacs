@@ -533,8 +533,8 @@ this buffer uses."
 (defconst tags-DEFUN-pattern
   (concat "DEFUN[ \t]*(\"\\([^\"]+\\)\",[ \t]*" #r"\(\(\sw\|\s_\)+\),"
 	  tags-explicit-name-pattern))
-;; \1 matches an array name.  Explicit names unused?
-(defconst tags-array-pattern ".*[ \t]+\\([^ \[]+\\)\\[")
+;; \1 matches an array name.
+(defconst tags-array-pattern "\\(?:.*[ \t]+\\)?\\**\\(\\(\\sw\\|\\s_\\)+\\)\\[")
 ;; \2 matches a Lispish name, \5 (from tags-explicit-name-pattern) matches
 ;; explicit name.
 (defconst tags-def-pattern
@@ -617,11 +617,13 @@ work with xemacs etags."
 	      ((and (eq file-type 'c-mode)
 		    (looking-at ".*\\["))
 	       ;; Array
-	       (cond ((not (looking-at tags-array-pattern))
-		      (message "array definition doesn't fit pattern")
-		      (setq name nil))
+	       (cond ((looking-at "[^\177\n]*\177\\([^\n\001]+\\)\001")
+		      (setq name (match-string 1)))
+		     ((looking-at tags-array-pattern)
+		      (setq name (match-string 1)))
 		     (t
-		      (setq name (match-string 1)))))
+		      (message "array definition doesn't fit pattern")
+		      (setq name nil))))
 	      ((and (eq file-type 'scheme-mode)
 		    (looking-at tags-schemish-pattern))
 	       ;; Something Schemish (is this really necessary??)

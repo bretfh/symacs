@@ -2844,7 +2844,7 @@ The name is assumed to begin with a capital letter.")
 			      'font-lock-reference-face 'font-lock-type-face))))
 
 	  ;; Keywords followed by a type list:
-	  (list (concat #r"\<\(implements\|throws\)\>\ s*"
+	  (list (concat #r"\<\(implements\|throws\)\>\s *"
 			java-font-lock-identifier-regexp)
 		'(2 (if (equal (char-after (match-end 0)) ?.)
 			font-lock-reference-face font-lock-type-face))
