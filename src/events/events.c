@@ -1576,7 +1576,7 @@ void format_event_object(char *buf, Lisp_Event * event, int brief)
 	case button_press_event: {
 		mouse_p++;
 		mod = event->event.button.modifiers;
-		key = make_char(event->event.button.button + '0');
+		key = Qnil;
 		break;
 	}
 	case magic_event: {
@@ -1653,8 +1653,10 @@ void format_event_object(char *buf, Lisp_Event * event, int brief)
 	if (mod & XEMACS_MOD_SHIFT)
 		modprint("shift-", "Sh-");
 	if (mouse_p) {
-		modprint1("button");
-		--mouse_p;
+		buf += sprintf(buf, "button%d", event->event.button.button);
+		if (--mouse_p)
+			strcpy(buf, "up");
+		return;
 	}
 #undef modprint
 #undef modprint1
