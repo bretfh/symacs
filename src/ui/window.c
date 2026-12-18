@@ -808,6 +808,10 @@ invalidate_vertical_divider_cache_in_window(struct window *w, void *u_n_u_s_e_d)
    value is a "theoretical" one */
 int window_divider_width(struct window *w)
 {
+	/* Batch stream windows have no divider specifier or painted edge. */
+	if (FRAME_STREAM_P(WINDOW_XFRAME(w)))
+		return 0;
+
 	/* the shadow thickness can be negative. This means that the divider
 	   will have a depressed look */
 

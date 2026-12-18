@@ -7,6 +7,10 @@
 (defun sxcl-native-check (ok test)
   (unless ok (error "Native SXCL check failed %S" test)))
 
+(save-window-excursion
+  (let ((window-min-width 3))
+    (sxcl-native-check (windowp (split-window-horizontally)) 'batch-horizontal-split)))
+
 ;; All three input paths use the same UCS table, including after GC.
 (let* ((codes '(0 10 65 233 955 8212 20013 65535 128512 1114111))
        (text (apply 'string (mapcar 'ucs-char codes)))
