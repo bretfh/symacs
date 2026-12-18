@@ -13,6 +13,14 @@ For a live walkthrough with the first example already evaluated, use
 This opens an editable copy of cl-port/tour.sxcl alongside its results.
 Use C-c C-e after a form. C-u C-c C-e compiles that form before running it.
 
+For a live buffer method and a source index into the compiler, run
+
+    cl-port/run --wayland -l "$PWD/cl-port/tower.el"
+
+Use C-c C-s on an index row to see that definition in the other window.
+The minibuffer accepts C-g and graphical Escape. To test cancellation
+and source navigation, run cl-port/harbor/test --minibuffer.
+
 This uses the sibling ~/git/cl/harbor checkout (or set SXCL_HARBOR).
 In *SXCL*, try SXCL > Evaluate into Values Window at the end of the
 last form. F10 s v and C-c C-e run the same command. The other window

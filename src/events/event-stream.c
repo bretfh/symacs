@@ -2885,6 +2885,7 @@ event (either synchronous or asynchronous) it will return immediately.
 	unsigned long msecs = lisp_number_to_milliseconds(seconds, 1);
 	Lisp_Object event, result;
 	struct gcpro gcpro1;
+	int requeue = 0;
 	int id;
 	int count;
 
@@ -2946,6 +2947,12 @@ event (either synchronous or asynchronous) it will return immediately.
 	recursive_sit_for = Qt;
 
 	while (1) {
+		/* A timer or process filter can supply typeahead while we
+		   wait. Leave it in place and retire the internal event. */
+		if (!NILP(Vunread_command_events) || !NILP(Vunread_command_event)) {
+			result = Qnil;
+			goto DONE_LABEL;
+		}
 		/* If there is no user input pending, then redisplay. */
 		if (!event_stream_event_pending_p(1) && NILP(nodisplay)) {
 			run_pre_idle_hook();
@@ -2975,6 +2982,7 @@ event (either synchronous or asynchronous) it will return immediately.
 				   not the next command.  sleep-for and
 				   accept-process-output continue looping
 				   so they check QUIT again implicitly. */
+			requeue = 1;
 			result = Qnil;
 			goto DONE_LABEL;
 		}
@@ -3021,7 +3029,7 @@ event (either synchronous or asynchronous) it will return immediately.
 	   no user-events on the queue, or else we would not have reached this
 	   point at all.
 	 */
-	if (NILP(result)) {
+	if (requeue) {
 		enqueue_command_event(event);
 	} else {
 		Fdeallocate_event(event);

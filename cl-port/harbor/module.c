@@ -21,6 +21,16 @@ Open the graphical view. Return nil if the display is unavailable.
 	return view_open() ? Qt : Qnil;
 }
 
+DEFUN("sxview-watch-fd", Fsxview_watch_fd, 0, 0, 0, /*
+Duplicate the Wayland descriptor for connect-file-descriptor, or nil.
+The process filter must let sxview-event read the input.
+*/
+      ())
+{
+	int fd = view_watch_fd();
+	return fd < 0 ? Qnil : make_int(fd);
+}
+
 DEFUN("sxview-close", Fsxview_close, 0, 0, 0, /*
 Release all native view resources.
 */
@@ -284,6 +294,7 @@ Commit the frame to the compositor.
 void EMOD_PUBINIT(void)
 {
 	DEFSUBR(Fsxview_open);
+	DEFSUBR(Fsxview_watch_fd);
 	DEFSUBR(Fsxview_clipboard_p);
 	DEFSUBR(Fsxview_paste);
 	DEFSUBR(Fsxview_copy);

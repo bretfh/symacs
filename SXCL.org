@@ -486,6 +486,58 @@ caller's result slot ahead of the public arguments. An Elisp caller
 supplies nil for the slot. The same function can be a buffer hook and
 return several values to a caller in SXCL. Try [[file:cl-port/interop.el][the editing hook]].
 
+** Who compiles the compiler?
+
+Open [[file:cl-port/tower.el][the source index]] with the running method in [[file:cl-port/tower.sxcl][tower.sxcl]].
+
+#+begin_src sh
+cl-port/run --wayland -l "$PWD/cl-port/tower.el"
+#+end_src
+
+Put point on a symbol row and use =C-c C-s= to visit its definition
+in the other window. Try =C-c C-e= after each of the four expressions
+below the method. A prefix argument runs the byte compiler first.
+
+#+begin_src lisp
+(defmethod tower-name ((b buffer))
+  (values (buffer-name b) b))
+#+end_src
+
+Start at the first line of [[file:cl-port/sxcl.el][sxcl.el]]. Elisp loads the package resolver,
+ordinary lambda lists, debugging support, emitter and file compiler.
+The =sxcl-defun= macro already uses that emitter to define
+=sxcl--apply-expander=. This is a little piece of SXCL in the
+bootstrap file. The library loop loads thirteen modules, beginning
+with [[file:cl-port/core.sxcl][core.sxcl]]. With =--compiled=, the same Elisp bootstrap loads
+the corresponding =.sxclc= units through =sxcl--link-unit=.
+
+The first interesting turn is at =sxcl--expand=. It calls a macro
+written in SXCL. [[file:cl-port/methods.sxcl::(defmacro defmethod][defmethod]] generates a call to =sxcl--ensure-generic=
+and another to =sxcl--register-method=. The generic's closure calls
+=sxcl--dispatch=. This is how ordinary library code extends what
+the compiler understands. The editor can replace the macro live.
+
+The actual lowering for =(tower-name (current-buffer))= follows.
+
+#+begin_src emacs-lisp
+(sxcl--capture
+ (function (lambda (sxcl-slot)
+             (sxcl--invoke sxcl-slot 'tower-name (current-buffer)))))
+#+end_src
+
+At the C boundary [[file:src/eval.c::funcall_sxcl_closure][funcall_sxcl_closure]] passes the code, environment,
+caller slot and arguments on one GC-protected frame. The method's
+second result is the buffer being edited. The Elisp caller sees
+its name. Replacing a method changes the behavior of the existing
+generic without rebuilding the editor.
+
+The compiler cannot yet rebuild itself. First move [[file:cl-port/sxcl-lambda.el::(defun sxcl--parameters][sxcl--parameters]]
+behind the same interface, with the Elisp parser as the seed. Compare
+both parsers on supplied-p variables, leftmost duplicate keywords,
+destructuring and malformed forms. Compile the new parser with itself
+and run the second build in a fresh editor. Repeat for =sxcl--expand=
+and =sxcl--emit-form=. The bytecode back end would still be inherited.
+
 ** Follow the fourth example in the tour
 
 Take =(values 42 3/2)=. [[file:cl-port/sxcl-source.el::(defun sxcl-eval-values][sxcl-eval-values]] resolves symbols and
@@ -739,6 +791,39 @@ argument, error cases, and what gets changed in the buffer.
    they handle badly. A lower intermediate representation would need
    to carry lexical cells, dynamic bindings, exits, value destinations
    and source sites for both dialects.
+
+** Unmodified package milestones
+
+Use [[file:cl-port/probe-packages][probe-packages]] with trusted package entry files followed by =--= and
+their dependency directories. It runs each load in a fresh editor,
+ignores GNU bytecode, stages the matching GNU =format-spec.el= and
+=subr-x.el= sources, and exits nonzero on any loading failure.
+
+#+begin_src sh
+cl-port/probe-packages "$org/org.el" "$transient/transient.el" "$magit/magit.el" -- \
+  "$compat" "$cond_let" "$dash" "$llama" "$with_editor" "$transient"
+#+end_src
+
+On 2026-12-18 the Guix sources used GNU Emacs 30.2, Compat 31.0.0.1,
+cond-let 1.1.2, Dash 2.20.0, llama 1.0.4 and with-editor 3.5.0.
+The first run hit =?0= in the =pcase= inside =format-spec--parse-flags=.
+Character literals and integer codes now match in [[file:lisp/pcase.el][pcase]]. The same
+cases run interpreted and byte compiled in both editors.
+
+| Unmodified entry | First remaining failure | Useful end-to-end check |
+|------------------+-------------------------+-------------------------|
+| Org 9.8.3 | declare-function | Visit this document, fold a subtree, change a TODO, save and reopen a copy |
+| Transient 0.13.1 | version< | Open a prefix, change an infix, invoke a suffix, cancel and restore the old maps |
+| Magit 4.5.0 | version< | Show status in a disposable repository, stage one hunk, refresh and unstage |
+
+These are the first failures in this load path. Each package must
+eventually pass from its source and from bytecode compiled here.
+Verify actual side effects against GNU Emacs. In particular, check
+Org's text properties and invisible regions, Transient's EIEIO
+objects and command loop, and Magit's process filters and sections.
+Any reuse of SXCL generic dispatch must preserve Elisp argument
+and method selection rules. Never fake a provided feature to get
+past a dependency.
 
 * What we take from Miser
 
@@ -1599,8 +1684,8 @@ function's calling convention.
    overlays, text properties and undo across multiple commands. Match
    data and inactive marks deserve explicit coverage before assuming
    GNU package compatibility.
-5. Give Wayland its own frame geometry and wake the editor on input
-   readiness. Exercise primary selection, resizing and input methods.
+5. Give Wayland its own frame geometry. Exercise primary selection,
+   resizing and input methods.
    Check cursor position against mouse hit testing across fonts.
 
 ** Harbor display experiment
@@ -1641,8 +1726,28 @@ column with the menu bar, toolbar, editor viewport and echo area. Closing the gr
   window's =window-hscroll=. The range follows the longest visible
   logical line, accounting for tabs and the truncation glyph.
 - [[file:cl-port/harbor/view.c][The Wayland client]] handles xdg-shell, shared buffers, the pointer,
-  XKB translation and repeat. [[file:cl-port/harbor/view.el][The driver]] polls every 20 ms and queues
-  clicks and keys in order for the ordinary editor command loop.
+  XKB translation and repeat. [[file:cl-port/harbor/view.el][The driver]] gives the editor a duplicate
+  display descriptor. The process filter lets libwayland read it and
+  queues input for the command loop. A 20 ms timer still handles
+  repeat, outgoing transfers, fallback polling and redisplay.
+
+*** Cancelling a completion
+
+[[file:lisp/minibuf.el::(defun temp-minibuffer-message][temp-minibuffer-message]] waits up to two seconds in =sit-for=. The
+old wait checked unread input only on entry. A filter or timer can
+enqueue a key during the wait. [[file:src/events/event-stream.c::DEFUN("sit-for"][Fsit_for]] now returns nil and leaves
+that key for the command loop. Only a real command event taken off
+the stream needs requeueing. Graphical Escape follows =C-g= in the
+minibuffer. The terminal ESC prefix keeps its ordinary meaning.
+
+The private Sway test measures from sending a shortcut on a persistent
+virtual keyboard to observing the committed prompt state. A 10 ms
+probe samples that state. This includes scheduling and probe overhead
+and excludes monitor scanout. On 2026-12-18 the three =C-g= samples
+after =[No match]= fell from 1993, 2003 and 2009 ms to 18, 21 and
+23 ms. Escape originally timed out at three seconds and now took
+18 ms. Find File took 18 to 26 ms to open in this run. Check remote
+paths and slow file handlers separately.
 
 *** Testing the view
 
@@ -1659,6 +1764,8 @@ and exercises nested splits, the debugger, inspector, resize and close. The
 cl-port/check --wayland
 cl-port/check --wayland --compiled
 cl-port/check --wayland --wtype
+cl-port/harbor/test --minibuffer
+cl-port/harbor/test --minibuffer --compiled
 #+end_src
 
 Look under =cl-port/.build/harbor/test/wayland/= for event logs and

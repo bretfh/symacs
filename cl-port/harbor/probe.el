@@ -73,7 +73,8 @@
   (unless (equal sxcl-probe-size sxcl-view-size)
     (setq sxcl-probe-size sxcl-view-size)
     (when sxcl-view-size (sxcl-probe-log (format "decoration %s" sxcl-view-decoration)))
-    (sxcl-probe-log (if sxcl-view-size (apply 'format "size %d %d" sxcl-view-size) "closed")))
+    (sxcl-probe-log (if sxcl-view-size (apply 'format "size %d %d" sxcl-view-size) "closed"))
+    (sxcl-probe-log (if sxcl-view-watch "watch open" "watch closed")))
   (when (and (eq major-mode 'sxcl-debugger-mode) sxcl--debug-paused)
     (sxcl-probe-log (format "stopped %s" (car (aref (sxcl--selected-frame) 7)))))
   (when (eq major-mode 'sxcl-inspector-mode)
@@ -92,3 +93,13 @@
   (when (boundp 'sxcl-proof) (sxcl-probe-log (format "proof %s" sxcl-proof)))
   (when (fboundp 'harbor-test) (sxcl-probe-log (format "evaluated-form %s" (harbor-test)))))
 (add-timeout 0.1 'sxcl-probe-state nil 0.1)
+
+;; Observe committed frames, including temporary completion messages.
+(defvar sxcl-probe-painted nil)
+(defun sxcl-probe-frame (unused)
+  (let ((prompt (nth 3 sxcl-view-stamp)))
+    (unless (equal prompt sxcl-probe-painted)
+      (setq sxcl-probe-painted prompt)
+      (sxcl-probe-log (concat "paint " (or prompt "closed"))))))
+(when (getenv "SXCL_PROBE_MINI")
+  (add-timeout 0.01 'sxcl-probe-frame nil 0.01))

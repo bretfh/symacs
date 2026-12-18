@@ -1,0 +1,82 @@
+;;; tower.el --- Visit a running compiler by symbol. GPL-3.0-or-later
+(defconst sxcl-tower-stages
+  '(("Read and resolve"
+     ("src/lread.c" "Fread" "DEFUN(\"read\", Fread,")
+     ("cl-port/sxcl-source.el" "sxcl-eval-values" "sxcl--top-level")
+     ("cl-port/sxcl-packages.el" "sxcl--read-symbol"))
+    ("Expand the method"
+     ("cl-port/sxcl.el" "sxcl--expand" "sxcl--apply-expander")
+     ("cl-port/methods.sxcl" "defmethod" "sxcl--generic-form" "sxcl--register-method"))
+    ("Lower and compile"
+     ("cl-port/sxcl.el" "sxcl--collect" "sxcl--emit-form" "sxcl--lambda")
+     ("cl-port/sxcl-lambda.el" "sxcl--parameters")
+     ("lisp/lexical.el" "lexical--finish")
+     ("cl-port/sxcl-compile.el" "sxcl--compile-unit" "sxcl--link-unit")
+     ("lisp/bytecomp.el" "byte-compile"))
+    ("Execute and dispatch"
+     ("src/bytecode.c" "execute_optimized_program" "execute_optimized_program(")
+     ("src/eval.c" "Fsxcl_capture" "DEFUN(\"sxcl--capture\",")
+     ("src/eval.c" "Fsxcl_invoke" "DEFUN(\"sxcl--invoke\",")
+     ("src/eval.c" "funcall_sxcl_closure" "funcall_sxcl_closure(")
+     ("cl-port/methods.sxcl" "sxcl--dispatch" "sxcl--applicable" "sxcl--run-chain")
+     ("cl-port/classes.sxcl" "class-of")
+     ("src/buffer.c" "Fbuffer_name" "DEFUN(\"buffer-name\", Fbuffer_name,")
+     ("src/eval.c" "Fsxcl_values" "DEFUN(\"sxcl--values\",")
+     ("cl-port/native.el" "sxcl-values-render"))))
+
+(defun sxcl-tower-location (file symbol)
+  (with-current-buffer (find-file-noselect (expand-file-name file (concat sxcl-directory "../")))
+    (save-excursion
+      (goto-char (point-min))
+      (let ((case-fold-search nil))
+        (unless (re-search-forward
+                 (if (string-match "\\.c$" file)
+                     (concat "^" (regexp-quote symbol))
+                   (concat "^(\\(defun\\|defmacro\\|sxcl-defun\\) " (regexp-quote symbol) " "))
+                 nil t)
+          (error "Cannot locate %s in %s" symbol file))
+        (cons (current-buffer) (line-beginning-position))))))
+
+(defun sxcl-tower-visit ()
+  "Put the definition named on this index line in the other window."
+  (interactive)
+  (let ((entry (get-text-property (line-beginning-position) 'sxcl-source)))
+    (unless entry (error "Move to a source row below the examples"))
+    (let ((target (apply 'sxcl-tower-location entry)))
+      (unless (noninteractive)
+        (let ((window (if (one-window-p t) (display-buffer (car target) t) (next-window))))
+          (set-window-buffer window (car target))
+          (set-window-point window (cdr target))
+          (set-window-start window (cdr target))))
+      target)))
+
+(defun sxcl-tower ()
+  "Explore a method and the code that compiles it."
+  (interactive)
+  (switch-to-buffer (generate-new-buffer "*SXCL Tower*"))
+  (setq default-directory sxcl-directory)
+  (insert-file-contents (expand-file-name "tower.sxcl" sxcl-directory))
+  (sxcl-mode)
+  (let ((map (make-sparse-keymap)))
+    (set-keymap-parents map (list sxcl-mode-map))
+    (define-key map "\C-c\C-s" 'sxcl-tower-visit)
+    (use-local-map map))
+  (goto-char (point-max))
+  (insert "\n;; C-c C-s on a symbol below opens its source beside you.\n")
+  (dolist (stage sxcl-tower-stages)
+    (insert "\n;; " (car stage) "\n")
+    (dolist (row (cdr stage))
+      (let ((file (car row)) (c (string-match "\\.c$" (car row))))
+        (dolist (name (if c (list (cadr row)) (cdr row)))
+          (let ((start (point)))
+            (insert (format ";;   %-27s %s\n" name (file-name-nondirectory file)))
+            (put-text-property start (1- (point)) 'sxcl-source
+                               (list file (if c (nth 2 row) name))))))))
+  (set-buffer-modified-p nil)
+  (goto-char (point-min))
+  (search-forward "(buffer-name b) b))")
+  (sxcl-eval-last-sexp)
+  (search-forward "(tower-name (current-buffer))")
+  (sxcl-eval-other-window))
+
+(sxcl-tower)

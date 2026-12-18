@@ -5,6 +5,8 @@
 (sxcl-load-file (expand-file-name "pane.sxcl" sxcl-harbor-dir))
 
 (defvar sxcl-view-timer nil)
+(defvar sxcl-view-watch nil)
+(defvar sxcl-view-pending nil)
 (defvar sxcl-view-stamp nil)
 (defvar sxcl-view-size nil)
 (defvar sxcl-view-decoration nil
@@ -32,6 +34,10 @@
 (defun sxcl-view-event (n mods)
   ;; The backend supplies an event-time keysym, with Shift already applied
   ;; to printable characters. Leave prefix state entirely to SXEmacs.
+  ;; A physical Escape in the graphical minibuffer cancels like C-g.
+  ;; Keep the terminal ESC prefix and modified Escape events intact.
+  (when (and (= n -4) (zerop mods) (> (minibuffer-depth) 0))
+    (setq n (char-int ?g) mods 1))
   ;; Shift-Insert and C-S-v follow the same local bindings as C-y.
   (when (or (and (= n -15) (= mods 8))
             (and (= mods 9) (memq n (list (char-int ?v) (char-int ?V)))))
@@ -49,8 +55,12 @@
 (defun sxcl-harbor-close ()
   "Close the optional view, leaving the editor and buffers running."
   (interactive)
+  (remove-hook 'pre-idle-hook 'sxcl-view-refresh-prompt)
+  (when sxcl-view-watch
+    (delete-process sxcl-view-watch)
+    (setq sxcl-view-watch nil))
   (when sxcl-view-timer (disable-timeout sxcl-view-timer))
-  (setq sxcl-view-timer nil sxcl-view-size nil sxcl-view-decoration nil sxcl-view-main nil
+  (setq sxcl-view-timer nil sxcl-view-pending nil sxcl-view-size nil sxcl-view-decoration nil sxcl-view-main nil
         sxcl-view-stamp nil sxcl-view-hits nil sxcl-harbor-pane nil)
   (sxcl-control-reset)
   (sxcl-view-clipboard nil)
@@ -62,7 +72,9 @@
          (sxcl-view-prompt
           (when mini
             (with-current-buffer (window-buffer active)
-              (concat (sxview-prompt) (buffer-string) "|"))))
+              (concat (sxview-prompt)
+                      (buffer-substring (point-min) (point)) "|"
+                      (buffer-substring (point) (point-max))))))
          (sxcl-view-echo (or (and sxcl-menu-open "RET  Choose     Arrows  Navigate     ESC  Cancel")
                              (nth 3 (assoc sxcl-control-hover sxcl-tool-specs))
                              (let ((msg (current-message)))
@@ -81,19 +93,34 @@
                      (setq sxcl-view-stamp stamp))
             (sxview-end)))))))
 
+(defun sxcl-view-refresh-prompt ()
+  ;; The command has run. Paint before going back to sleep, including
+  ;; the first frame after leaving a recursive edit.
+  (when (and sxcl-view-size (not sxcl-view-running)
+             (or (> (minibuffer-depth) 0) (nth 3 sxcl-view-stamp)))
+    (let ((sxcl-view-running t))
+      (save-match-data (sxcl-view-draw)))))
+
 (defun sxcl-view-control-event (event)
   (if (eq (car event) 'key)
       (apply 'sxcl-menu-key (cdr event))
     (sxcl-control-pointer event)))
 
+(defun sxcl-view-readable (process unused)
+  ;; FILTER-DOES-READ. Return zero to stop after this dispatch.
+  (when (eq process sxcl-view-watch) (sxcl-view-pump nil))
+  0)
+
 (defun sxcl-view-pump (unused)
-  ;; Timer callbacks run on the command loop. Never enter a second event
+  ;; Both callbacks run on the command loop. Never enter a second event
   ;; loop or interpret a key inside a native callback.
   (when (and sxcl-harbor-pane (not sxcl-view-running))
     (let ((sxcl-view-running t) (budget 128) event input)
       (condition-case problem
           (progn
-            (while (and sxcl-harbor-pane (> budget 0) (setq event (sxview-event)))
+            (while (and sxcl-harbor-pane (> budget 0)
+                        (setq event (or sxcl-view-pending (sxview-event))))
+              (setq sxcl-view-pending nil)
               (setq budget (1- budget))
               (cond ((eq (car event) 'close) (sxcl-harbor-close))
                     ((eq (car event) 'decoration)
@@ -117,12 +144,16 @@
                      (push (make-event 'misc-user
                                        (list 'function 'sxcl-view-control-event
                                              'object event)) input))
+                    ((and input (eq (car event) 'key) (= (cadr event) -4))
+                     ;; An earlier key in this batch might open or close
+                     ;; the minibuffer. Resolve Escape after it runs.
+                     (setq sxcl-view-pending event budget 0))
                     ((eq (car event) 'key)
                      (let ((key (apply 'sxcl-view-event (cdr event))))
                        (when key (push key input))))))
             (when input
               (setq unread-command-events (append unread-command-events (nreverse input))))
-            (when sxcl-view-size (save-match-data (sxcl-view-draw))))
+            (when (and sxcl-view-size (not input)) (save-match-data (sxcl-view-draw))))
         (error (sxcl-harbor-close)
                (message "Harbor view: %s" (error-message-string problem)))))))
 
@@ -140,6 +171,12 @@
         (progn
           (setq sxcl-harbor-pane (sxcl-harbor-new (current-buffer))
                 sxcl-view-timer (add-timeout 0.02 'sxcl-view-pump nil 0.02))
+          (let ((fd (sxview-watch-fd)))
+            (when fd
+              (setq sxcl-view-watch (connect-file-descriptor "sxcl-wayland" nil fd fd))
+              (set-process-filter sxcl-view-watch 'sxcl-view-readable t)
+              (process-kill-without-query sxcl-view-watch)))
+          (add-hook 'pre-idle-hook 'sxcl-view-refresh-prompt)
           (sxcl-view-clipboard t)
           (add-hook 'kill-emacs-hook 'sxcl-harbor-close))
       (error (sxcl-harbor-close) (signal (car problem) (cdr problem))))))

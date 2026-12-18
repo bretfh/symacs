@@ -1,0 +1,20 @@
+;; SXCL   /   How does a buffer acquire a method?
+;; C-c C-e evaluates the form before point.
+;; C-u C-c C-e compiles it first. C-M-x installs an edit.
+
+(defmethod tower-name ((b buffer))
+  (values (buffer-name b) b))
+
+(tower-name (current-buffer))
+
+;; Elisp calls the same generic and gets the primary result.
+(elisp:funcall #'tower-name (current-buffer))
+
+;; The macro itself lives in methods.sxcl.
+(macroexpand-1
+ '(defmethod tower-name ((b buffer))
+    (values (buffer-name b) b)))
+
+;; The editor still lowers a call through the Elisp bootstrap.
+(elisp:lexical--finish
+ (elisp:sxcl--collect '(tower-name (current-buffer)) nil))

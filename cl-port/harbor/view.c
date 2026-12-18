@@ -1,9 +1,11 @@
 /* One xdg toplevel for SXCL's Harbor view. SPDX-License-Identifier: GPL-3.0-or-later */
 #define _GNU_SOURCE
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/select.h>
 #include <unistd.h>
 #include <time.h>
 #include <cairo.h>
@@ -364,6 +366,18 @@ int view_open(void)
 	wl_surface_commit(v.surface);
 	wl_display_flush(v.display);
 	return 1;
+}
+
+/* The editor owns this handle. Only libwayland may read the socket. */
+int view_watch_fd(void)
+{
+	if (!v.display || v.closed) return -1;
+	int fd = fcntl(wl_display_get_fd(v.display), F_DUPFD_CLOEXEC, 3);
+	if (fd >= FD_SETSIZE) {
+		close(fd);
+		return -1;
+	}
+	return fd;
 }
 
 int view_paste(unsigned char **text, size_t *len)

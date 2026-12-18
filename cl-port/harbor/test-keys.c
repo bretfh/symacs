@@ -131,7 +131,30 @@ int main(int argc, char **argv)
 	free(text);
 	wl_display_roundtrip(display);
 	usleep(350000);
-	if (!strcmp(argv[2], "M-:")) {
+	if (!strcmp(argv[2], "minibuffer")) {
+		/* Keep one keymap and seat for the whole latency test. */
+		int key;
+		while ((key = getchar()) != EOF) {
+			switch (key) {
+			case 'm':
+				send_key(KEY_LEFTALT, 1); tap(KEY_X); send_key(KEY_LEFTALT, 0);
+				break;
+			case 'f':
+				send_key(KEY_LEFTCTRL, 1); tap(KEY_X); tap(KEY_F); send_key(KEY_LEFTCTRL, 0);
+				break;
+			case 'g':
+				send_key(KEY_LEFTCTRL, 1); tap(KEY_G); send_key(KEY_LEFTCTRL, 0);
+				break;
+			case 'e': tap(KEY_ESC); break;
+			case 'b': tap(KEY_LEFT); break;
+			case 'd': tap(KEY_BACKSPACE); break;
+			case 'z': tap(KEY_Z); break;
+			case 'r': tap(KEY_ENTER); break;
+			default: return 2;
+			}
+			wl_display_flush(display);
+		}
+	} else if (!strcmp(argv[2], "M-:")) {
 		send_key(KEY_LEFTALT, 1); send_key(KEY_LEFTSHIFT, 1); tap(KEY_SEMICOLON);
 		send_key(KEY_LEFTSHIFT, 0); send_key(KEY_LEFTALT, 0);
 	} else if (!strcmp(argv[2], "M-x")) {

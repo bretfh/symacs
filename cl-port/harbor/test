@@ -6,8 +6,9 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
 os.chdir(root)
-if set(sys.argv[1:]) - {'--inside', '--compiled', '--wtype', '--clipboard'}:
-    sys.exit('usage: cl-port/harbor/test [--compiled] [--wtype] [--clipboard]')
+if set(sys.argv[1:]) - {'--inside', '--compiled', '--wtype', '--clipboard', '--minibuffer'}:
+    sys.exit('usage: cl-port/harbor/test [--compiled] [--wtype] [--clipboard] [--minibuffer]')
+mini_only = '--minibuffer' in sys.argv
 clipboard_only = '--clipboard' in sys.argv
 compiled = '--compiled' in sys.argv
 use_wtype = '--wtype' in sys.argv
@@ -25,6 +26,8 @@ if '--inside' not in sys.argv:
 profile = ('wtype' if use_wtype else 'us') + ('-compiled' if compiled else '')
 if clipboard_only:
     profile += '-clipboard'
+if mini_only:
+    profile += '-minibuffer'
 build = Path(os.environ.get('SXCL_BUILD_ROOT') or root / 'cl-port/.build')
 out = build / 'harbor/test/wayland' / profile
 out.mkdir(parents=True, exist_ok=True)
@@ -101,6 +104,45 @@ def drag(x, y, to_x, to_y):
 def click(x, y):
     point_device(f'm {x} {y} + -')
 
+def minibuffer_test():
+    keys = input_device('minibuffer')
+    time.sleep(.55)
+    results = {}
+    def timed(label, stroke, frame):
+        start = len(probe.read_text())
+        then = time.monotonic()
+        keys.stdin.write(stroke)
+        keys.stdin.flush()
+        while frame not in probe.read_text()[start:]:
+            if time.monotonic() - then > 3:
+                raise RuntimeError(f'{label} did not paint {frame!r} in 3s')
+            time.sleep(.004)
+        ms = round(1000 * (time.monotonic() - then))
+        results.setdefault(label, []).append(ms)
+        print(label, ms, 'ms', flush=True)
+    try:
+        for i in range(3):
+            timed('Find file', b'f', 'paint Find file:')
+            timed('C-g file', b'g', 'paint closed')
+            timed('M-x', b'm', 'paint M-x')
+            timed('typing', b'zzzzzz', 'zzzzzz|')
+            timed('bad command', b'r', '[No match]')
+            timed('C-g no match', b'g', 'paint closed')
+        timed('M-x', b'm', 'paint M-x')
+        timed('typing', b'zzzzzz', 'zzzzzz|')
+        timed('bad command', b'r', '[No match]')
+        timed('edit after no match', b'd', 'paint M-x zzzzz|')
+        timed('move left', b'b', 'paint M-x zzzz|z')
+        timed('Escape', b'e', 'paint closed')
+        timed('Find file', b'f', 'paint Find file:')
+        type_keys('README')
+        timed('visit README', b'r', 'paint closed')
+        wait_for(lambda: seen('selected README'), 'visit README')
+        assert max(map(max, results.values())) < 500, results
+    finally:
+        keys.stdin.close()
+        keys.wait(timeout=5)
+
 def clipboard_test():
     # Exercise the public shortcuts with a separate clipboard owner.
     # No keystroke synthesis for pasted newlines, quotes or tabs.
@@ -161,6 +203,8 @@ try:
     probe = out / 'events'
     probe.write_text('')
     os.environ['SXCL_VIEW_PROBE'] = str(probe)
+    if mini_only:
+        os.environ['SXCL_PROBE_MINI'] = '1'
     pid, master = pty.fork()
     if not pid:
         # SXEmacs uses the PTY dimensions for its actual window layout.
@@ -179,12 +223,24 @@ try:
     def seen(text):
         return text in probe.read_text()
     wait_for(lambda: seen('size 1120 720'), 'map')
+    wait_for(lambda: seen('watch open'), 'Wayland input descriptor')
     wait_for(lambda: seen('decoration server'), 'server-side decorations')
     time.sleep(.35)
     wait_for(lambda: seen('interior 3 70 1114 617'), 'single window border')
     if clipboard_only:
         clipboard_test()
         print('Wayland clipboard passed')
+        sys.exit(0)
+    if mini_only:
+        minibuffer_test()
+        chord('M-:', '-M','alt','-k','colon','-m','alt')
+        type_keys('(load (expand-file-name "tower.el" sxcl-directory))','-k','Return')
+        wait_for(lambda: seen('windows (*SXCL Tower* *SXCL Values*)'), 'live method')
+        shot('tower')
+        chord('C-End','-M','ctrl','-k','End','-m','ctrl')
+        type_keys('-k','Up','-M','ctrl','-k','c','-k','s','-m','ctrl')
+        wait_for(lambda: seen('windows (*SXCL Tower* native.el)'), 'source beside tower')
+        shot('source')
         sys.exit(0)
     shot('workspace')
     expect(lambda: click(20, 48), 'find-file prompt')
@@ -303,6 +359,7 @@ try:
     shot('resized')
     run('swaymsg','[app_id="sxemacs-cl"] kill')
     wait_for(lambda: seen('closed'),'xdg close')
+    wait_for(lambda: seen('watch closed'),'Wayland input detached')
     print('Wayland', profile, 'passed map, toolbar, menu, keys, values, click, borders, both scrollbars, splits, macro expansion, stepping, inspector, resize, clipboard and close')
     print('Event log and screenshots in', out)
 finally:

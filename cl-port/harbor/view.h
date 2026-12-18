@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 struct view_event { const char *type; int a, b; };
 int view_open(void);
+int view_watch_fd(void);
 void view_close(void);
 struct view_event view_poll(void);
 int view_begin(void);
