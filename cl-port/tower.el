@@ -9,7 +9,8 @@
      ("cl-port/sxcl.el" "sxcl--apply-expander")
      ("cl-port/methods.sxcl" "defmethod" "sxcl--generic-form" "sxcl--register-method"))
     ("Lower and compile"
-     ("cl-port/sxcl.el" "sxcl--collect" "sxcl--emit-form" "sxcl--lambda")
+     ("cl-port/sxcl.el" "sxcl--collect" "sxcl--emit" "sxcl--lambda")
+     ("cl-port/emit.sxcl" "sxcl--emit-form")
      ("cl-port/sxcl-lambda.el" "sxcl--parameters")
      ("cl-port/lambda.sxcl" "sxcl--parse-parameters")
      ("lisp/lexical.el" "lexical--finish")

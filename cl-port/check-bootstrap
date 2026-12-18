@@ -6,7 +6,8 @@ port=$(cd "$(dirname "$0")" && pwd)
 case ${1:-} in
     parser) module=lambda ;;
     expand) module=expand ;;
-    *) echo "usage: cl-port/check-bootstrap parser|expand" >&2; exit 2 ;;
+    emit) module=emit ;;
+    *) echo "usage: cl-port/check-bootstrap parser|expand|emit" >&2; exit 2 ;;
 esac
 suite=$1
 root=${SXCL_BUILD_ROOT:-$port/.build}
