@@ -34,7 +34,13 @@ esac
 if [ "$target" = x11 ]; then
     : "${DISPLAY:?Native X11 requires an X server or Xwayland}"
     export SXCL_XFT_FONT="${SXCL_XFT_FONT-monospace:pixelsize=17}"
-    set -- -geometry "${SXCL_GEOMETRY:-118x32}" -fn fixed -xrm '*Font: fixed' \
+    export SXCL_XFT_MENU_FONT="${SXCL_XFT_MENU_FONT-sans:bold:pixelsize=14}"
+    set -- -geometry "${SXCL_GEOMETRY:-118x32}" -fn fixed -ib 5 -xrm '*Font: fixed' \
+        -xrm 'Emacs*menubar*Background: #28e4e5' \
+        -xrm 'Emacs*menubar*Foreground: #102b37' \
+        -xrm 'Emacs*menubar*buttonForeground: #142b86' \
+        -xrm 'Emacs*menubar*highlightForeground: #770000' \
+        -xrm 'Emacs*menubar*marginWidth: 5' -xrm 'Emacs*menubar*spacing: 16' \
         -xrm 'Emacs.bold.attributeForeground: #f6c177' \
         -xrm 'Emacs.italic.attributeForeground: #87d1c0' \
         -xrm 'Emacs.bold-italic.attributeForeground: #e8a8c8' \

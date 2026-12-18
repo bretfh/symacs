@@ -25,6 +25,9 @@ typedef struct _XlwMenu_part {
 	XmFontList fallback_font_list;
 #else
 	XFontStruct *font;
+# ifdef HAVE_XFT
+	struct xlw_xft *xft;
+# endif
 # ifdef USE_XFONTSET
 	XFontSet font_set;
 # endif

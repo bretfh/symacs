@@ -59,7 +59,9 @@
 # define XmNbottomShadowPixmap	"bottomShadowPixmap"
 # define XmCBottomShadowPixmap	"BottomShadowPixmap"
 # define XmUNSPECIFIED_PIXMAP   2
-# define XmRHorizontalDimension	"HorizontalDimension"
+/* Plain Xt has a Dimension converter. The horizontal and vertical
+   variants only exist when Motif registers them. */
+# define XmRHorizontalDimension	XtRDimension
 # define XmNspacing		"spacing"
 # define XmCSpacing		"Spacing"
 # define XmNindicatorSize	"indicatorSize"
@@ -70,7 +72,7 @@
 # define XmCMarginHeight	"MarginHeight"
 # define XmNmarginWidth		"marginWidth"
 # define XmCMarginWidth		"MarginWidth"
-# define XmRVerticalDimension	"VerticalDimension"
+# define XmRVerticalDimension	XtRDimension
 #endif
 
 typedef struct _XlwMenuRec *XlwMenuWidget;

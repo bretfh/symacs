@@ -28,6 +28,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
 #include "lisp.h"
 
 #include "console-x.h"
+#ifdef HAVE_XFT
+#include <X11/Xft/Xft.h>
+#endif
 #include "xintrinsicp.h"	/* CoreP.h needs this */
 #include <X11/CoreP.h>		/* Numerous places access the fields of
 				   a core widget directly.  We could
@@ -2468,6 +2471,12 @@ static void x_delete_frame(struct frame *f)
 	assert(FRAME_X_SHELL_WIDGET(f) != 0);
 	dpy = XtDisplay(FRAME_X_SHELL_WIDGET(f));
 
+#ifdef HAVE_XFT
+	if (FRAME_X_DATA(f)->text_draw) {
+		XftDrawDestroy(FRAME_X_DATA(f)->text_draw);
+		FRAME_X_DATA(f)->text_draw = NULL;
+	}
+#endif
 #ifdef EXTERNAL_WIDGET
 	expect_x_error(dpy);
 	/* for obscure reasons having (I think) to do with the internal

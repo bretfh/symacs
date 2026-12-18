@@ -35,6 +35,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
 #include <X11/StringDefs.h>
 #include <X11/cursorfont.h>
 #include <X11/bitmaps/gray>
+#if defined(HAVE_XFT) && !defined(NEED_MOTIF)
+#define XLW_XFT
+#include <X11/Xft/Xft.h>
+#endif
 
 #ifdef NEED_MOTIF
 #include <Xm/Xm.h>
@@ -375,6 +379,81 @@ close_to_reference_time(Widget w, Time reference_time, XEvent * ev)
 	     < (Time) XtGetMultiClickTime(XtDisplay(w)));
 }
 
+#ifdef XLW_XFT
+/* One font and drawing context per Lucid widget, shared by its submenus.
+   Keep the Xt font for labels in a locale-specific external encoding. */
+struct xlw_xft {
+	XftFont *font;
+	XftDraw *draw;
+	XColor colors[4];
+};
+
+static void menu_xft_init(XlwMenuWidget mw)
+{
+	const char *name = getenv("SXCL_XFT_MENU_FONT");
+	XftFont *font;
+	mw->menu.xft = NULL;
+	if (!name || !*name)
+		return;
+	font = XftFontOpenName(XtDisplay(mw), XScreenNumberOfScreen(XtScreen(mw)), name);
+	if (font) {
+		mw->menu.xft = XtNew(struct xlw_xft);
+		mw->menu.xft->font = font;
+		mw->menu.xft->draw = NULL;
+	}
+}
+
+static int menu_xft_label(XlwMenuWidget mw, const char *label)
+{
+	if (!mw->menu.xft)
+		return 0;
+	while (*label)
+		if ((unsigned char)*label++ >= 128)
+			return 0;
+	return 1;
+}
+
+static int menu_xft_width(XlwMenuWidget mw, const char *s, int len)
+{
+	XGlyphInfo ext;
+	XftTextExtents8(XtDisplay(mw), mw->menu.xft->font,
+			(const FcChar8 *)s, len, &ext);
+	return ext.xOff;
+}
+
+static int menu_xft_draw(XlwMenuWidget mw, Window window, int x, int y,
+			  GC gc, const char *s, int len)
+{
+	struct xlw_xft *text = mw->menu.xft;
+	int disabled = gc == mw->menu.inactive_gc || gc == mw->menu.inactive_button_gc;
+	int index = gc == mw->menu.highlight_gc ? 1 :
+		gc == mw->menu.title_gc ? 2 :
+		(gc == mw->menu.button_gc || gc == mw->menu.inactive_button_gc) ? 3 : 0;
+	XColor *c = &text->colors[index];
+	/* Stippled core GCs become translucent glyphs on XRender. */
+	XftColor ink = { c->pixel, { c->red >> disabled, c->green >> disabled,
+				     c->blue >> disabled, 0xffff >> disabled } };
+	if (!text->draw) {
+		Visual *visual = CopyFromParent;
+		Widget p = XtParent(mw);
+		while (visual == CopyFromParent && p) {
+			if (XtIsShell(p))
+				visual = ((ShellWidget)p)->shell.visual;
+			p = XtParent(p);
+		}
+		if (!visual)
+			visual = DefaultVisualOfScreen(XtScreen(mw));
+		text->draw = XftDrawCreate(XtDisplay(mw), window, visual, mw->core.colormap);
+		if (!text->draw)
+			return 0;
+	} else if (XftDrawDrawable(text->draw) != window)
+		XftDrawChange(text->draw, window);
+	XftDrawString8(text->draw, &ink, text->font, x, y + mw->menu.font_ascent,
+		       (const FcChar8 *)s, len);
+	return 1;
+}
+#endif
+
 /* Size code */
 static int string_width(XlwMenuWidget mw,
 #ifdef NEED_MOTIF
@@ -389,6 +468,10 @@ static int string_width(XlwMenuWidget mw,
 	XmStringExtent(mw->menu.font_list, s, &width, &height);
 	return width;
 #else
+# ifdef XLW_XFT
+	if (menu_xft_label(mw, s))
+		return menu_xft_width(mw, s, strlen(s));
+# endif
 # ifdef USE_XFONTSET
 	XRectangle ri, rl;
 	XmbTextExtents(mw->menu.font_set, s, strlen(s), &ri, &rl);
@@ -466,6 +549,10 @@ static int string_width_u(XlwMenuWidget mw,
 	XtFree(chars);
 	return width;
 #else
+# ifdef XLW_XFT
+	if (menu_xft_label(mw, newchars))
+		return menu_xft_width(mw, newchars, j);
+# endif
 # ifdef USE_XFONTSET
 	XmbTextExtents(mw->menu.font_set, newchars, j, &ri, &rl);
 	return rl.width;
@@ -783,6 +870,11 @@ static void string_draw(XlwMenuWidget mw, Window window, int x, int y, GC gc,
 #endif
     )
 {
+#ifdef XLW_XFT
+	if (menu_xft_label(mw, string) &&
+	    menu_xft_draw(mw, window, x, y, gc, string, strlen(string)))
+		return;
+#endif
 #ifdef NEED_MOTIF
 	XmStringDraw(XtDisplay(mw), window, mw->menu.font_list, string, gc, x, y, 1000,	/* ???? width */
 		     XmALIGNMENT_BEGINNING, 0,	/* ???? layout_direction */
@@ -804,6 +896,16 @@ string_draw_range(XlwMenuWidget mw,
 		  Window window,
 		  int x, int y, GC gc, char *string, int start, int end)
 {
+#ifdef XLW_XFT
+	/* Test the entire label so the mnemonic and other fragments use
+	   the same metrics as string_width_u, even for mixed scripts. */
+	if (menu_xft_label(mw, string)) {
+		if (end <= start)
+			return 0;
+		if (menu_xft_draw(mw, window, x, y, gc, string + start, end - start))
+			return menu_xft_width(mw, string + start, end - start);
+	}
+#endif
 #ifdef NEED_MOTIF
 	Dimension width, height;
 	XmString newstring;
@@ -2500,6 +2602,16 @@ static void make_drawing_gcs(XlwMenuWidget mw)
 	XGCValues xgcv;
 	unsigned long flags = (GCFont | GCForeground | GCBackground);
 
+#ifdef XLW_XFT
+	if (mw->menu.xft) {
+		XColor *c = mw->menu.xft->colors;
+		c[0].pixel = mw->menu.foreground;
+		c[1].pixel = mw->menu.highlight_foreground;
+		c[2].pixel = mw->menu.title_foreground;
+		c[3].pixel = mw->menu.button_foreground;
+		XQueryColors(XtDisplay(mw), mw->core.colormap, c, 4);
+	}
+#endif
 #ifdef NEED_MOTIF
 	xgcv.font = default_font_of_font_list(mw->menu.font_list)->fid;
 #else
@@ -2803,6 +2915,15 @@ static void extract_font_extents(XlwMenuWidget mw)
 	mw->menu.font_descent = mw->menu.font->descent;
 # endif
 #endif				/* NEED_MOTIF */
+#ifdef XLW_XFT
+	if (mw->menu.xft) {
+		XftFont *font = mw->menu.xft->font;
+		if (font->ascent > mw->menu.font_ascent)
+			mw->menu.font_ascent = font->ascent;
+		if (font->descent > mw->menu.font_descent)
+			mw->menu.font_descent = font->descent;
+	}
+#endif
 }
 
 #ifdef NEED_MOTIF
@@ -2896,6 +3017,9 @@ XlwMenuInitialize(Widget request, Widget new, ArgList args, Cardinal * num_args)
 		mw->menu.font_list = mw->menu.fallback_font_list;
 #endif
 
+#ifdef XLW_XFT
+	menu_xft_init(mw);
+#endif
 	make_drawing_gcs(mw);
 	make_shadow_gcs(mw);
 	extract_font_extents(mw);
@@ -2986,6 +3110,14 @@ static void XlwMenuDestroy(Widget w)
 
 	release_drawing_gcs(mw);
 	release_shadow_gcs(mw);
+#ifdef XLW_XFT
+	if (mw->menu.xft) {
+		if (mw->menu.xft->draw)
+			XftDrawDestroy(mw->menu.xft->draw);
+		XftFontClose(XtDisplay(mw), mw->menu.xft->font);
+		XtFree((char *)mw->menu.xft);
+	}
+#endif
 
 	/* this doesn't come from the resource db but is created explicitly
 	   so we must free it ourselves. */

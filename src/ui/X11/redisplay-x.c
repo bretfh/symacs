@@ -735,7 +735,7 @@ static XftColor xft_face_color(Lisp_Object obj)
 
 /* Xft doesn't inherit the Xlib GC's clip or background. Intersect the
    run and the damage rectangle here, including cursor-only redraws. */
-static int xft_output_run(struct device *d, Window win, XftFont *font,
+static int xft_output_run(struct frame *f, Window win, XftFont *font,
 			  struct textual_run *run, struct face_cachel *face,
 			  int x, int baseline, int width, int top, int height,
 			  int left, int right, int clear)
@@ -746,35 +746,44 @@ static int xft_output_run(struct device *d, Window win, XftFont *font,
 	left = max(left, x);
 	right = min(right, x + width);
 	if (left >= right || height <= 0) return 1;
-	XftDraw *draw = XftDrawCreate(DEVICE_X_DISPLAY(d), win,
-				      DEVICE_X_VISUAL(d), DEVICE_X_COLORMAP(d));
-	if (!draw) return 0;
+	/* A widget can be unrealized and realized with a new XID. A plain
+	   resize or a different split on the same drawable needs no change. */
+	XftDraw *draw = FRAME_X_DATA(f)->text_draw;
+	if (!draw) {
+		struct device *d = XDEVICE(f->device);
+		draw = XftDrawCreate(DEVICE_X_DISPLAY(d), win,
+				     DEVICE_X_VISUAL(d), DEVICE_X_COLORMAP(d));
+		if (!draw) return 0;
+		FRAME_X_DATA(f)->text_draw = draw;
+	} else if (XftDrawDrawable(draw) != win) {
+		XftDrawChange(draw, win);
+	}
 	XRectangle clip = {0, 0, right - left, height};
-	XftDrawSetClipRectangles(draw, left, top, &clip, 1);
+	if (!XftDrawSetClipRectangles(draw, left, top, &clip, 1))
+		return 0;
 	XftColor fg = xft_face_color(face->foreground);
 	XftColor bg = xft_face_color(face->background);
 	if (clear)
 		XftDrawRect(draw, &bg, left, top, right - left, height);
 	if (face->dim) fg.color.alpha = 0x8888;
 	XftDrawString8(draw, &fg, font, x, baseline, run->ptr, run->len);
-	XftDrawDestroy(draw);
 	return 1;
 }
 #endif
 
 static void
-x_draw_text_run(struct device *d, Window win, GC gc, Lisp_Font_Instance *font,
+x_draw_text_run(struct frame *f, Window win, GC gc, Lisp_Font_Instance *font,
                 struct textual_run *run, struct face_cachel *face,
                 struct display_line *dl, int x, int width,
                 int left, int right, int clear)
 {
 #ifdef HAVE_XFT
-	if (xft_output_run(d, win, FONT_INSTANCE_XFT(font), run, face,
+	if (xft_output_run(f, win, FONT_INSTANCE_XFT(font), run, face,
 			   x, dl->ypos, width, DISPLAY_LINE_YPOS(dl),
 			   DISPLAY_LINE_HEIGHT(dl), left, right, clear))
 		return;
 #endif
-	Display *dpy = DEVICE_X_DISPLAY(d);
+	Display *dpy = DEVICE_X_DISPLAY(XDEVICE(f->device));
 	if (run->dimension == 1)
 		(clear ? XDrawImageString : XDrawString)
 		    (dpy, win, gc, x, dl->ypos, (char *)run->ptr, run->len);
@@ -1020,7 +1029,7 @@ x_output_string(struct window *w, struct display_line *dl,
 		struct face_cachel *ink =
 		    cursor && cursor_cachel && focus && NILP(bar_cursor_value)
 		    ? cursor_cachel : cachel;
-		x_draw_text_run(d, x_win, gc, fi, runs + i, ink, dl, xpos,
+		x_draw_text_run(f, x_win, gc, fi, runs + i, ink, dl, xpos,
 				this_width, clip_start, clip_end, !bgc);
 
 		/* We draw underlines in the same color as the text. */
@@ -1130,7 +1139,7 @@ x_output_string(struct window *w, struct display_line *dl,
 					   DISPLAY_LINE_YPOS(dl), clip_box, 1,
 					   Unsorted);
 
-			x_draw_text_run(d, x_win, cgc, fi, runs + i, cursor_cachel,
+			x_draw_text_run(f, x_win, cgc, fi, runs + i, cursor_cachel,
 					dl, xpos, this_width, cursor_start,
 					cursor_start + cursor_width, 1);
 

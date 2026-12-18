@@ -1372,10 +1372,41 @@ same cells used for mouse input. The launcher sets =SXCL_GEOMETRY= to
 =118x32= and =SXCL_XFT_FONT= to ~monospace:pixelsize=17~ by default.
 Try ~SXCL_XFT_FONT='' cl-port/run --x11~ for the server font.
 
-This first pass covers fixed-width, single-byte Latin-1 runs. Other
-fonts keep the core X path. Xt widgets still use the old fonts and can
-warn about missing charsets on startup. Full Unicode shaping, input
-methods and display scaling need further work.
+Editor Xft covers fixed-width, single-byte Latin-1 runs. Each X frame
+owns a drawing context. Lucid menus measure and draw ASCII labels with
+=SXCL_XFT_MENU_FONT= (default ~sans:bold:pixelsize=14~). Set it to the
+empty string for Xt fonts. Other labels use the old path. Xt can still
+warn about missing charsets. Full shaping and input methods remain open.
+
+Try =F10 s v= in the workspace. The menu invokes the same command as
+=C-c C-e=. The wheel scrolls the window under the pointer by three lines
+or one with Shift. The X11 test shrinks and restores the frame, invokes
+the menu and scrolls one split while typing focus stays in the other.
+
+** What would we actually port?
+
+Lucid built [[https://www.xemacs.org/Documentation/21.5/html/internals_3.html][Lucid Emacs for Energize]]. The [[file:src/ui/lwlib/lwlib.c][Lucid Widget Library]] translates
+[[file:src/ui/lwlib/lwlib.h][widget descriptions]] into Xt widgets. It has its own [[file:src/ui/lwlib/xlwmenu.c][menu]] and
+[[file:src/ui/lwlib/xlwscrollbar.c][scrollbar]] implementations and adapters for Motif and Athena. Even
+the [[file:src/ui/X11/toolbar-x.c][X toolbar]] lives outside it. Keep the [[file:etc/toolbar/][original artwork]] available.
+Keep lwlib local to X and fix defects that affect editing.
+
+The more valuable interface is already here. [[file:src/ui/console.h][Console methods]] supply
+font metrics to layout. [[file:src/ui/redisplay-output.c::now actually output the block][Redisplay]] sends changed blocks to the device.
+The command loop still owns input, keymaps and the minibuffer. Keep
+these responsibilities together across the two Lisp dialects.
+
+The [[file:cl-port/harbor/view.el][Harbor experiment]] polls a selected buffer. It established that we can
+run some Harbor classes and layout methods inside the editor. The
+[[file:../../cl/harbor/harbor.asd][full Harbor systems]] also need a MOP, foreign calls and display libraries.
+GTK is a separate host option. This checkout retains a [[file:src/ChangeLog.GTK.XEmacs][GTK change log]].
+
+A useful test before committing to another toolkit follows.
+Take a source window and a live inspector on the same frame. Change
+an extent from SXCL, collect, resize and click the changed text. Check
+the face, buffer position and object identity, then invoke the same
+command by key and by menu. Start with the existing device methods.
+Only extract code once a second consumer shows what they lack.
 
 * Where to go next
 

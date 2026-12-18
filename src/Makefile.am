@@ -314,10 +314,13 @@ config.values: config.h
 SXE_SHOW_DUMP = $$($(BITCHENV) $(DESTDIR)$(bindir)/sxemacs -sd)
 SXEDMP_FILENAME=sxemacs.dmp
 
+## Running editors can still have the old dump mapped. Publish a complete
+## replacement by rename, and stop here if the dump process failed.
 sxemacs.dmp: $(SXEMACS) $(archlib_DATA) $(bldlispdir)/update-elc.stamp
 	if test -e "$(bldlispdir)/update-elc.stamp"; then \
 		$(BITCHENV) $(SXEMACS) -nd -batch \
-				-l $(sxelispdir)/loadup.el --dump $@; \
+				-l $(sxelispdir)/loadup.el --dump "$@.tmp" && \
+			mv -f "$@.tmp" "$@" || exit 1; \
 		if test -e "$(LT_OBJDIR)/$(LT_CONVENIENCE_PREFIX)sxemacs"; then \
 			(cd $(LT_OBJDIR); \
 			$(LN_S) -f "../$@" "$(LT_CONVENIENCE_PREFIX)$@"); \

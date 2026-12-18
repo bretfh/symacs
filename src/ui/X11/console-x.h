@@ -264,6 +264,10 @@ struct x_frame {
 	/* The widget of the edit portion of this frame; this is an EmacsFrame,
 	   and the window of this widget is what the redisplay code draws on. */
 	Widget edit_widget;
+#ifdef HAVE_XFT
+	/* One render context for the edit widget, including split windows. */
+	struct _XftDraw *text_draw;
+#endif
 
 	/* Lists the widgets above the text area, in the proper order.
 	   Used by the EmacsManager. */
