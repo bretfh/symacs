@@ -2663,6 +2663,15 @@ dnl ----------------------
 if test "$with_x11" = "yes" -a "$with_x" != "no"; then
 	SXE_CHECK_XTOOLKITS
 	SXE_CHECK_XT_DEPENDENCIES
+	AC_MSG_CHECKING([for Xft text rendering])
+	if test -n "$PKG_CONFIG" && "$PKG_CONFIG" --exists xft; then
+		AC_MSG_RESULT([yes])
+		AC_DEFINE([HAVE_XFT], [1], [Use Xft for native X11 editor text])
+		X_CFLAGS="$X_CFLAGS `$PKG_CONFIG --cflags xft`"
+		libs_x="`$PKG_CONFIG --libs xft` $libs_x"
+	else
+		AC_MSG_RESULT([no])
+	fi
 else
 	with_menubars=no
 	with_scrollbars=no

@@ -569,8 +569,13 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
     "editor" "workspace" "headings" "inspector" "debugger"))
 
 (defun sxcl--library-file (name compiled)
-  (expand-file-name (if compiled (concat ".build/" name ".sxclc")
-                      (concat name ".sxcl")) sxcl-directory))
+  ;; The bytecode header includes the build's full SXEmacs version.
+  ;; Rebuilding the graphical library must leave the TTY library usable.
+  (if compiled
+      (expand-file-name (concat (if (featurep 'x) "x11/" "") name ".sxclc")
+                        (or (getenv "SXCL_BUILD_ROOT")
+                            (expand-file-name ".build" sxcl-directory)))
+    (expand-file-name (concat name ".sxcl") sxcl-directory)))
 
 (defun sxcl-compile-library ()
   "Compile the editor's SXCL library for the next run with --compiled."
@@ -583,6 +588,7 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
 (dolist (module sxcl-library)
   (let ((path (sxcl--library-file module sxcl-compiled-library)))
     (when (and sxcl-compiled-library (not (file-readable-p path)))
-      (error "Missing %s. Run cl-port/run -batch -f sxcl-compile-library" path))
+      (error "Missing %s. Run cl-port/run %s-batch -f sxcl-compile-library"
+             path (if (featurep 'x) "--x11 " "")))
     (sxcl-load-file path)))
 (provide 'sxcl)

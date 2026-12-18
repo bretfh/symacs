@@ -29,7 +29,7 @@ existing Elisp with the same objects.
 | Keep running | Change in small steps | Defer until there is a failing example |
 |--------------+-----------------------+----------------------------------------|
 | Buffers, markers, extents, undo | Scoping, calls, return values | Text storage and redisplay rewrite |
-| Keymaps, command loop, TTY | Command metadata and debugger | Replacing the event loop |
+| Keymaps, command loop, TTY and X11 | Command metadata and debugger | Replacing the event loop |
 | Collector and portable dumper | Closure representation, GC roots | A new object layout |
 | Elisp reader and compiler | Separate CL reader and package rules | Whole-package GNU emulation |
 
@@ -48,10 +48,37 @@ available for reference, especially the device and redisplay interfaces.
 
 * Try it on Guix
 
-For the optional graphical view, see [[*Harbor as the editor UI][Harbor as the editor UI]].
+From this checkout, build and open the graphical editor on X11 or Xwayland.
 
-Run these commands from the checkout. Skip the build if the terminal
-editor is current.
+#+begin_src sh
+cl-port/build --x11
+cl-port/run --x11
+#+end_src
+
+The third value in the right window is the buffer on the left. Change
+=n= from 6 to 8. Switch windows with =C-x o= and type =g=. We read the
+form at its marker again and get 56, 2 and the same buffer. Move down
+to the third row. =RET= or a middle click inspects the object held by
+that row. In the values window, =d= visits the source and =q= closes
+the results and releases the references.
+
+Back in the source, put point just after the final parenthesis. Type
+=C-u C-c C-e= to compile and run the edited form. The results window
+records which version ran. To open a file directly, try
+=cl-port/run --x11 cl-port/editor.sxcl=.
+
+#+begin_src sh
+cl-port/run --x11 -batch -f sxcl-compile-library
+cl-port/run --x11 --compiled
+cl-port/check-x11
+cl-port/check-x11 --compiled
+#+end_src
+
+The [[file:cl-port/check-x11][X11 tests]] start a private Xvfb server, send keys and a mouse click,
+and check commands and values inside the running editor. They save
+the frame and the command log under =cl-port/.build/x11-test/=.
+
+For a terminal, build once and start the editor with these commands.
 
 #+begin_src sh
 cl-port/build
@@ -65,8 +92,6 @@ following commands. The default launcher still loads source.
 #+begin_src sh
 cl-port/run -batch -f sxcl-compile-library
 cl-port/run --compiled
-# Or, for the optional graphical view
-cl-port/harbor/run --compiled
 #+end_src
 
 The [[file:cl-port/run][launcher]] opens =*SXCL*= with point after a form. Type =C-j=.
@@ -79,6 +104,7 @@ counter keeps its value. Ordinary Elisp still runs in =*scratch*=.
 |-------------------+--------|
 | =C-j= | Print the last form's values as a comment |
 | =C-x C-e= | Echo the last form's values |
+| =C-c C-e= | Keep the values in a second window. A prefix compiles the form |
 | =C-M-x= | Evaluate the enclosing definition |
 | =C-c C-k= | Evaluate the buffer in source order |
 | =C-c C-r= | Evaluate a region |
@@ -351,7 +377,9 @@ Ordinary Elisp =.elc= files still lack this package information.
 
 The launcher uses =-vanilla= and clears inherited GNU Emacs load paths.
 [[file:cl-port/build][The build script]] copies tracked working files, including unstaged
-edits, to =cl-port/.build/source= and builds in the sibling =tty= directory.
+edits, to =cl-port/.build/source= and builds in the sibling =tty= or =x11=
+directory. Set =SXCL_BUILD_ROOT= to an absolute path for a separate build
+and use that same environment for the launcher and X11 tests.
 Include new C sources in that snapshot before relying on them. The
 language files under =cl-port/= load directly from the checkout.
 
@@ -421,8 +449,9 @@ syntax are another separate problem.
                                 |
              one collector, one set of editor objects
            buffers, markers, hooks and the command loop
+             frames, windows, extents, faces and redisplay
                        /                   \
-                 TTY redisplay         Harbor prototype
+                    TTY                 X11 / Xt
 #+end_example
 
 Both reads enter [[file:src/lread.c][lread.c]]. The SXCL path is selected for the buffer being
@@ -826,8 +855,9 @@ have run. Source locations still refer to the original file.
   trusted code. A runtime error can leave earlier definitions installed.
 - The format is local to this fork. The loader checks a format version
   and the editor version. Recompile after changing the compiler, macros
-  or library sources. Compiled startup reads =cl-port/.build/*.sxclc=
-  in the same order as the source library. The Elisp bootstrap still
+  or library sources. TTY startup reads =cl-port/.build/*.sxclc= and
+  X11 reads =cl-port/.build/x11/*.sxclc= in source order. Their version
+  strings can differ even in one checkout. The Elisp bootstrap still
   loads from source. No automatic dependency rebuild happens on startup.
 - This subset lacks pathname objects and the secondary diagnostic values
   of ANSI =compile-file=.
@@ -1325,6 +1355,28 @@ larger gap remains between the two editors. These numbers predate the
 package and recovery changes. Revisit them after the editing and display
 paths have representative workloads.
 
+* Native editor windows
+
+Look at the [[https://www.sxemacs.org/screenshots.html][original frames]] and the [[file:configure.ac::Type of menubars][toolkit choices]].
+SXEmacs used Xt. Its Lucid menus imitate Motif. This build uses Lucid
+menus and scrollbars, Athena dialogs and widgets, and the original XPM
+toolbar. The [[file:cl-port/x11.el][frame defaults]] select colors and toolbar commands. The
+[[file:cl-port/native.el][values window, keymap and font lock]] work on the editor's own buffers.
+The same values commands work in a terminal. A split, a click and a
+call to =current-buffer= all see the same windows and buffers.
+
+The X server here supplies a small bitmap font. [[file:src/ui/X11/objects-x.c][Font instances]] can
+now carry an Xft font and publish its metrics to the layout engine.
+[[file:src/ui/X11/redisplay-x.c][X redisplay]] draws the resulting runs and clips cursor updates to the
+same cells used for mouse input. The launcher sets =SXCL_GEOMETRY= to
+=118x32= and =SXCL_XFT_FONT= to ~monospace:pixelsize=17~ by default.
+Try ~SXCL_XFT_FONT='' cl-port/run --x11~ for the server font.
+
+This first pass covers fixed-width, single-byte Latin-1 runs. Other
+fonts keep the core X path. Xt widgets still use the old fonts and can
+warn about missing charsets on startup. Full Unicode shaping, input
+methods and display scaling need further work.
+
 * Where to go next
 
 The language work starts at [[*Where GNU cl-lib belongs][the Elisp compatibility plan]].
@@ -1339,9 +1391,9 @@ option alone says little about which files are safe to retire.
 
 The first cleanup targets are duplicated language rules and display
 logic. A package owns a function's calling convention. The editor owns
-window geometry, faces, keymaps and text layout. The Harbor experiment
-should eventually use that data directly. Avoid growing a second
-redisplay implementation in the view.
+window geometry, faces, keymaps and text layout. Use the native X11
+and TTY backends as references for a Wayland device. Feed input to the
+command loop and draw the runs the editor already laid out.
 
 1. Extend the iteration and sequence tests using more real editor code.
    Move more editor commands into packages as they become expressible in
@@ -1355,10 +1407,10 @@ redisplay implementation in the view.
    overlays, text properties and undo across multiple commands. Match
    data and inactive marks deserve explicit coverage before assuming
    GNU package compatibility.
-5. Keep the TTY path usable during Wayland work. Defer performance tuning
-   until the commands and display path are representative.
+5. Exercise selection, clipboard, resizing and input methods in native
+   frames. Check cursor position against mouse hit testing across fonts.
 
-** Harbor as the editor UI
+** Harbor display experiment
 
 From a terminal in a graphical session, use either launcher below. Both
 use the same live SXCL and Elisp session. The regular =cl-port/run= path
@@ -1434,9 +1486,8 @@ input stack. Screenshots and logs are in =cl-port/.build/harbor/test/=.
 
 *** What to keep
 
-Keep the Harbor tree and editor-owned keymaps. Use direct Wayland for
-this machine while keeping SDL3 available for portability experiments.
-Both were tested under Sway only. A backend decision for everyday use
+Keep the input experiments as references. Both Harbor paths were
+tested under Sway only. A backend decision for everyday use
 needs real keyboard layouts, Compose, AltGr, IME preedit and commit,
 selection and clipboard tests.
 
@@ -1444,8 +1495,8 @@ This is a keyboard-driven companion to a TTY session. It shows one buffer
 with simple token colors. It lacks native SXEmacs frame geometry, split
 windows, face and extent rendering, pointer support, full Unicode shaping,
 input methods and HiDPI scaling. A proper editor display should consume
-SXEmacs redisplay data and wake on input readiness. Keep Harbor for the
-surrounding widgets and use the same input tests for the next backend.
+SXEmacs redisplay data and wake on input readiness. Reuse the input
+tests for the next backend.
 
 Two ideas from the other local systems are worth testing later. Pine's
 derived regions suggest trying a live view attached to buffer extents.

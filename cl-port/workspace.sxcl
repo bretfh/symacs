@@ -138,7 +138,7 @@
             ";; C-c C-k evaluates this buffer.  A prefix compiles each form.\n"
             ";; C-c C-i inspects the preceding form.  M-. visits source.\n"
             ";; C-c C-d debugs a definition. C-c C-b debugs this buffer.\n"
-            ";; Try C-j below, then C-c C-k and M-x count-up.\n\n"
+            ";; Edit n below, then C-c C-e.  C-x o visits the values.\n\n"
             "(defvar *count* 0)\n\n"
             "(defun count-up (&optional (step 1))\n"
             "  \"Advance a buffer-independent counter by STEP.\"\n"

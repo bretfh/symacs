@@ -2,27 +2,45 @@
 # A separate source snapshot keeps autoreconf and generated Lisp out of Git.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-if [ "${1:-}" != --inside ]; then
-    exec guix shell gcc-toolchain make libtool autoconf automake pkg-config \
-        texinfo@6.8 ncurses bison flex gmp -- bash cl-port/build --inside
+target=tty
+case ${1:-} in
+    --x11) target=x11; shift ;;
+    --tty) shift ;;
+esac
+deps=()
+options=(--without-x --with-image=none)
+prefix=
+if [[ $target == x11 ]]; then
+    deps=(libx11 libxt libxmu libxext libxaw libxpm libxft fontconfig libxrender
+          xorgproto libice libsm libxinerama libxrandr libxfixes libxau freetype
+          libxkbfile xbitmaps bzip2)
+    options=(--with-x --with-toolbars --with-menubars=lucid --with-scrollbars=lucid
+             --with-athena=xaw --with-dialogs=athena --with-widgets=athena --with-image=xpm)
+    prefix=x11-
 fi
-out=$PWD/cl-port/.build
-mkdir -p "$out/source" "$out/tty"
+if [ "${1:-}" != --inside ]; then
+    [[ $# == 0 ]] || { echo 'usage: cl-port/build [--tty|--x11]' >&2; exit 2; }
+    exec guix shell gcc-toolchain make libtool autoconf automake pkg-config \
+        texinfo@6.8 ncurses bison flex gmp "${deps[@]}" -- bash cl-port/build "--$target" --inside
+fi
+out=${SXCL_BUILD_ROOT:-$PWD/cl-port/.build}
+mkdir -p "$out/source" "$out/$target"
+out=$(cd "$out" && pwd)
 # Use the tracked working files, including local edits, without .git metadata.
 git ls-files -z -- . ':!cl-port' | tar -cf - --null -T - | tar -xf - -C "$out/source"
 cd "$out/source"
 unset PHAMMER HAMMER EMACSLOADPATH EMACSNATIVELOADPATH
 GIT=false bash autogen.sh > "$out/bootstrap.log" 2>&1
-cd "$out/tty"
-bash ../source/configure --without-x --with-tty --without-ffi \
+cd "$out/$target"
+bash ../source/configure "${options[@]}" --with-tty --without-ffi \
     --with-modules=none --without-openssl --without-postgresql --without-ldap \
-    --with-sound=none --with-image=none --with-media=none > "$out/configure.log" 2>&1
-make -j"${JOBS:-6}" > "$out/make.log" 2>&1
+    --with-sound=none --with-media=none > "$out/${prefix}configure.log" 2>&1
+make -j"${JOBS:-6}" > "$out/${prefix}make.log" 2>&1
 # An incremental dump can regenerate even the empty module autoload file
 # after the normal compilation pass. Keep batch output free of stale-file
 # diagnostics and ensure the editor reads the current generated source.
 if [[ modules/auto-autoloads.el -nt modules/auto-autoloads.elc ]]; then
     src/sxemacs -vanilla -batch -f batch-byte-compile \
-        "$PWD/modules/auto-autoloads.el" >> "$out/make.log" 2>&1 </dev/null
+        "$PWD/modules/auto-autoloads.el" >> "$out/${prefix}make.log" 2>&1 </dev/null
 fi
-echo "$out/tty/src/sxemacs"
+echo "$out/$target/src/sxemacs"

@@ -34,6 +34,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
 #include "xgccache.h"
 #include "glyphs-x.h"
 #include "objects-x.h"
+#ifdef HAVE_XFT
+#include <X11/Xft/Xft.h>
+#endif
 
 #include "buffer.h"
 #include "debug.h"
@@ -723,6 +726,63 @@ x_get_gc(struct device *d, Lisp_Object font, Lisp_Object fg, Lisp_Object bg,
 	return gc_cache_lookup(DEVICE_X_GC_CACHE(d), &gcv, mask);
 }
 
+#ifdef HAVE_XFT
+static XftColor xft_face_color(Lisp_Object obj)
+{
+	XColor c = COLOR_INSTANCE_X_COLOR(XCOLOR_INSTANCE(obj));
+	return (XftColor){c.pixel, {c.red, c.green, c.blue, 0xffff}};
+}
+
+/* Xft doesn't inherit the Xlib GC's clip or background. Intersect the
+   run and the damage rectangle here, including cursor-only redraws. */
+static int xft_output_run(struct device *d, Window win, XftFont *font,
+			  struct textual_run *run, struct face_cachel *face,
+			  int x, int baseline, int width, int top, int height,
+			  int left, int right, int clear)
+{
+	if (!font || run->dimension != 1 || !COLOR_INSTANCEP(face->foreground)
+	    || !COLOR_INSTANCEP(face->background))
+		return 0;
+	left = max(left, x);
+	right = min(right, x + width);
+	if (left >= right || height <= 0) return 1;
+	XftDraw *draw = XftDrawCreate(DEVICE_X_DISPLAY(d), win,
+				      DEVICE_X_VISUAL(d), DEVICE_X_COLORMAP(d));
+	if (!draw) return 0;
+	XRectangle clip = {0, 0, right - left, height};
+	XftDrawSetClipRectangles(draw, left, top, &clip, 1);
+	XftColor fg = xft_face_color(face->foreground);
+	XftColor bg = xft_face_color(face->background);
+	if (clear)
+		XftDrawRect(draw, &bg, left, top, right - left, height);
+	if (face->dim) fg.color.alpha = 0x8888;
+	XftDrawString8(draw, &fg, font, x, baseline, run->ptr, run->len);
+	XftDrawDestroy(draw);
+	return 1;
+}
+#endif
+
+static void
+x_draw_text_run(struct device *d, Window win, GC gc, Lisp_Font_Instance *font,
+                struct textual_run *run, struct face_cachel *face,
+                struct display_line *dl, int x, int width,
+                int left, int right, int clear)
+{
+#ifdef HAVE_XFT
+	if (xft_output_run(d, win, FONT_INSTANCE_XFT(font), run, face,
+			   x, dl->ypos, width, DISPLAY_LINE_YPOS(dl),
+			   DISPLAY_LINE_HEIGHT(dl), left, right, clear))
+		return;
+#endif
+	Display *dpy = DEVICE_X_DISPLAY(d);
+	if (run->dimension == 1)
+		(clear ? XDrawImageString : XDrawString)
+		    (dpy, win, gc, x, dl->ypos, (char *)run->ptr, run->len);
+	else
+		(clear ? XDrawImageString16 : XDrawString16)
+		    (dpy, win, gc, x, dl->ypos, (XChar2b *)run->ptr, run->len);
+}
+
 /*****************************************************************************
  x_output_string
 
@@ -957,20 +1017,11 @@ x_output_string(struct window *w, struct display_line *dl,
 					   Unsorted);
 		}
 
-		if (runs[i].dimension == 1)
-			(bgc ? XDrawString : XDrawImageString) (dpy, x_win, gc,
-								xpos, dl->ypos,
-								(char *)runs[i].
-								ptr,
-								runs[i].len);
-		else
-			(bgc ? XDrawString16 : XDrawImageString16) (dpy, x_win,
-								    gc, xpos,
-								    dl->ypos,
-								    (XChar2b *)
-								    runs[i].ptr,
-								    runs[i].
-								    len);
+		struct face_cachel *ink =
+		    cursor && cursor_cachel && focus && NILP(bar_cursor_value)
+		    ? cursor_cachel : cachel;
+		x_draw_text_run(d, x_win, gc, fi, runs + i, ink, dl, xpos,
+				this_width, clip_start, clip_end, !bgc);
 
 		/* We draw underlines in the same color as the text. */
 		if (cachel->underline) {
@@ -1079,15 +1130,9 @@ x_output_string(struct window *w, struct display_line *dl,
 					   DISPLAY_LINE_YPOS(dl), clip_box, 1,
 					   Unsorted);
 
-			if (runs[i].dimension == 1)
-				XDrawImageString(dpy, x_win, cgc, xpos,
-						 dl->ypos, (char *)runs[i].ptr,
-						 runs[i].len);
-			else
-				XDrawImageString16(dpy, x_win, cgc, xpos,
-						   dl->ypos,
-						   (XChar2b *) runs[i].ptr,
-						   runs[i].len);
+			x_draw_text_run(d, x_win, cgc, fi, runs + i, cursor_cachel,
+					dl, xpos, this_width, cursor_start,
+					cursor_start + cursor_width, 1);
 
 			XSetClipMask(dpy, cgc, None);
 			XSetClipOrigin(dpy, cgc, 0, 0);

@@ -3,15 +3,21 @@
 set -eu
 port=$(cd "$(dirname "$0")" && pwd)
 unset EMACSLOADPATH EMACSNATIVELOADPATH
-exe="$port/.build/tty/src/sxemacs"
-if [ ! -x "$exe" ]; then
-    echo "First run cl-port/build to build SXEmacs." >&2
-    exit 1
-fi
+target=tty
 unset SXCL_COMPILED_LIBRARY
-if [ "${1:-}" = --compiled ]; then
-    export SXCL_COMPILED_LIBRARY=1
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --x11) target=x11 ;;
+        --compiled) export SXCL_COMPILED_LIBRARY=1 ;;
+        *) break ;;
+    esac
     shift
+done
+export SXCL_BUILD_ROOT="${SXCL_BUILD_ROOT:-$port/.build}"
+exe="$SXCL_BUILD_ROOT/$target/src/sxemacs"
+if [ ! -x "$exe" ]; then
+    echo "First run cl-port/build --$target to build SXEmacs." >&2
+    exit 1
 fi
 case ${1:-} in
     -batch)
@@ -22,6 +28,16 @@ case ${1:-} in
         export SXCL_INPUT="$2"
         exec "$exe" -vanilla -batch -l "$port/sxcl.el" -eval \
             '(progn (princ (sxcl-format-values (sxcl-eval-string (getenv "SXCL_INPUT")))) (terpri))' ;;
-    "") set -- -f sxcl-scratch ;;
+    "") if [ "$target" = x11 ]; then set -- -f sxcl-native-workspace
+        else set -- -f sxcl-scratch; fi ;;
 esac
-exec "$exe" -vanilla -l "$port/sxcl.el" "$@"
+if [ "$target" = x11 ]; then
+    : "${DISPLAY:?Native X11 requires an X server or Xwayland}"
+    export SXCL_XFT_FONT="${SXCL_XFT_FONT-monospace:pixelsize=17}"
+    set -- -geometry "${SXCL_GEOMETRY:-118x32}" -fn fixed -xrm '*Font: fixed' \
+        -xrm 'Emacs.bold.attributeForeground: #f6c177' \
+        -xrm 'Emacs.italic.attributeForeground: #87d1c0' \
+        -xrm 'Emacs.bold-italic.attributeForeground: #e8a8c8' \
+        -l "$port/x11.el" "$@"
+fi
+exec "$exe" -vanilla -l "$port/sxcl.el" -l "$port/native.el" "$@"

@@ -54,10 +54,16 @@ struct x_font_instance_data {
 	/* X-specific information */
 	Lisp_Object truename;
 	XFontStruct *font;
+#ifdef HAVE_XFT
+	struct _XftFont *xft;
+#endif
 };
 
 #define X_FONT_INSTANCE_DATA(f) ((struct x_font_instance_data *) (f)->data)
 #define FONT_INSTANCE_X_FONT(f) (X_FONT_INSTANCE_DATA (f)->font)
+#ifdef HAVE_XFT
+#define FONT_INSTANCE_XFT(f) (X_FONT_INSTANCE_DATA (f)->xft)
+#endif
 #define FONT_INSTANCE_X_TRUENAME(f) (X_FONT_INSTANCE_DATA (f)->truename)
 
 #endif				/* HAVE_X_WINDOWS */

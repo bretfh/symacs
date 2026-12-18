@@ -32,6 +32,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
 
 #include "console-x.h"
 #include "objects-x.h"
+#ifdef HAVE_XFT
+#include <X11/Xft/Xft.h>
+#include <strings.h>
+#endif
 
 #include "buffer.h"
 #include "ui/device.h"
@@ -351,6 +355,49 @@ static int x_valid_color_name_p(struct device *d, Lisp_Object color)
 /*                           font instances                             */
 /************************************************************************/
 
+#ifdef HAVE_XFT
+/* Xt widgets and the XLFD machinery still use the core font. Only use
+   Xft on single-byte Latin-1 faces, where the encoded run is also a
+   sequence of Unicode code points. Publish the actual cell dimensions
+   to redisplay so hit testing and the cursor use the same grid. */
+static void x_try_fixed_xft(Display *dpy, Lisp_Font_Instance *f)
+{
+	const char *pattern = egetenv("SXCL_XFT_FONT");
+	XFontStruct *core = FONT_INSTANCE_X_FONT(f);
+	unsigned long atom;
+	FONT_INSTANCE_XFT(f) = NULL;
+	if (!pattern || !*pattern || core->max_byte1 ||
+	    core->min_bounds.width != core->max_bounds.width ||
+	    !XGetFontProperty(core, XA_FONT, &atom))
+		return;
+	char *name = XGetAtomName(dpy, atom);
+	if (!name) return;
+	static const char suffix[] = "-iso8859-1";
+	size_t length = strlen(name);
+	int latin1 = length >= sizeof(suffix) - 1 &&
+	    !strcasecmp(name + length - (sizeof(suffix) - 1), suffix);
+	XFree(name);
+	if (!latin1) return;
+
+	XftFont *font = XftFontOpenName(dpy, DefaultScreen(dpy), pattern);
+	if (!font) return;
+	XGlyphInfo narrow, wide;
+	XftTextExtents8(dpy, font, (const FcChar8 *)"i", 1, &narrow);
+	XftTextExtents8(dpy, font, (const FcChar8 *)"W", 1, &wide);
+	if (wide.xOff <= 0 || narrow.xOff != wide.xOff ||
+	    font->ascent <= 0 || font->descent < 0) {
+		XftFontClose(dpy, font);
+		return;
+	}
+	FONT_INSTANCE_XFT(f) = font;
+	f->width = wide.xOff;
+	f->ascent = font->ascent;
+	f->descent = font->descent;
+	f->height = font->ascent + font->descent;
+	f->proportional_p = 0;
+}
+#endif
+
 static int
 x_initialize_font_instance(Lisp_Font_Instance * f, Lisp_Object name,
 			   Lisp_Object device, Error_behavior errb)
@@ -437,6 +484,9 @@ x_initialize_font_instance(Lisp_Font_Instance * f, Lisp_Object name,
 	f->proportional_p = (xf->min_bounds.width != xf->max_bounds.width ||
 			     (x_handle_non_fully_specified_fonts &&
 			      !xf->all_chars_exist));
+#ifdef HAVE_XFT
+	x_try_fixed_xft(dpy, f);
+#endif
 
 	return 1;
 }
@@ -460,6 +510,10 @@ static void x_finalize_font_instance(Lisp_Font_Instance * f)
 		if (DEVICE_LIVE_P(XDEVICE(f->device))) {
 			Display *dpy = DEVICE_X_DISPLAY(XDEVICE(f->device));
 
+#ifdef HAVE_XFT
+			if (FONT_INSTANCE_XFT(f))
+				XftFontClose(dpy, FONT_INSTANCE_XFT(f));
+#endif
 			XFreeFont(dpy, FONT_INSTANCE_X_FONT(f));
 		}
 		xfree(f->data);

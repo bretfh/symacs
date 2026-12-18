@@ -1,0 +1,92 @@
+;;; native-tests.el --- Native editing and live values  -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Run in a fresh editor with cl-port/run -batch -l cl-port/native-tests.el.
+(unless (noninteractive) (error "Run native-tests.el in batch mode"))
+(load (expand-file-name "native.el" sxcl-directory) nil t)
+
+(defun sxcl-native-check (ok test)
+  (unless ok (error "Native SXCL check failed %S" test)))
+
+(sxcl-native-workspace)
+(let ((source (current-buffer)) (results sxcl-values-buffer))
+  (sxcl-native-check (and (eq major-mode 'sxcl-mode)
+                          (eq (key-binding "\C-c\C-e") 'sxcl-eval-other-window))
+                     'source-selected)
+  (dolist (item (cdr sxcl-native-menu))
+    (when (vectorp item)
+      (sxcl-native-check (commandp (aref item 1)) item)))
+  ;; Batch mode suppresses automatic fontification. Use the same parser
+  ;; and keyword rules as the window redisplay code.
+  (font-lock-reset-defaults)
+  (font-lock-set-defaults-1 t)
+  (font-lock-fontify-region (point-min) (point-max))
+  (save-excursion
+    (goto-char (point-min))
+    (dolist (pair '(("defvar" . font-lock-keyword-face)
+                    ("*count*" . font-lock-variable-name-face)
+                    ("defun" . font-lock-keyword-face)
+                    ("count-up" . font-lock-function-name-face)
+                    ("interactive" . font-lock-keyword-face)
+                    ("incf" . font-lock-keyword-face)
+                    ("values" . font-lock-keyword-face)))
+      (search-forward (car pair))
+      (sxcl-native-check (eq (get-text-property (1- (point)) 'face) (cdr pair)) pair)))
+  (with-current-buffer results
+    (sxcl-native-check (and buffer-read-only
+                            (equal sxcl-values-objects (list 42 3/2 source))
+                            (eq (key-binding "g") 'sxcl-values-repeat)
+                            (eq (key-binding "\r") 'sxcl-values-inspect))
+                       'initial-results))
+  (goto-char (point-max))
+  (insert "\n(values nil 17 (list 1 2))")
+  (let ((current-prefix-arg '(4)))
+    (call-interactively 'sxcl-eval-other-window))
+  (sxcl-native-check (eq results sxcl-values-buffer) 'reuse-buffer)
+  (save-excursion
+    (goto-char (point-min))
+    (insert ";; Move all source markers.\n")
+    (search-forward "17")
+    (replace-match "23"))
+  (garbage-collect)
+  (with-current-buffer results
+    (sxcl-native-check (and sxcl-values-compiled
+                            (equal sxcl-values-objects '(nil 17 (1 2)))
+                            (eq (get-text-property (point) 'sxcl-value-index) 0))
+                       'compiled-values)
+    (sxcl-values-repeat)
+    (sxcl-native-check (equal sxcl-values-objects '(nil 23 (1 2))) 'repeat-after-edit))
+  (switch-to-buffer results)
+  (forward-line 2)
+  (let ((expected (nth 2 sxcl-values-objects)))
+    (command-execute (key-binding "\r"))
+    (sxcl-native-check (and (eq major-mode 'sxcl-inspector-mode)
+                            (eq expected (sxcl-inspected-object sxcl-inspection-state)))
+                       'inspect-original-list)
+    (sxcl-inspector-close))
+  (switch-to-buffer source)
+  (goto-char (point-max))
+  (insert "\n(values)")
+  (sxcl-eval-other-window)
+  (with-current-buffer results
+    (sxcl-native-check (and (null sxcl-values-objects)
+                            (string-match "(no values)" (buffer-string))) 'zero-values))
+  (insert "\n(error \"unexpected auto-evaluation\")")
+  (sxcl-native-workspace)
+  (sxcl-native-check (eq source (current-buffer)) 'reopen-existing)
+  (with-temp-buffer
+    (emacs-lisp-mode)
+    (sxcl-native-check (not (eq (key-binding "\C-c\C-e") 'sxcl-eval-other-window))
+                       'local-bindings))
+  (with-temp-buffer
+    (sxcl-mode)
+    (insert "(defun sxcl-native-increment (n) (1+ n))")
+    (sxcl-compile-defun)
+    (sxcl-native-check (= 42 (sxcl-native-increment 41)) 'compiled-command)
+    (insert "\n(sxcl-native-increment 5)")
+    (sxcl-eval-other-window))
+  (with-current-buffer results
+    (sxcl-native-check (condition-case nil (progn (sxcl-values-repeat) nil) (error t))
+                       'dead-source)
+    (sxcl-values-close))
+  (sxcl-native-check (not (buffer-live-p results)) 'release-results))
+(princ "Native SXCL font lock, commands, values, replay and inspector passed\n")
