@@ -10,6 +10,7 @@
 (require 'sxcl)
 (require 'font-lock)
 (load (expand-file-name "unicode.el" sxcl-directory) nil t)
+(load (expand-file-name "elisp-version.el" sxcl-directory) nil t)
 
 ;; Keep the editor's Lisp syntax table, comment and string parser, and
 ;; rules for Lisp definitions. Extend the keyword list only in SXCL.

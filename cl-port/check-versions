@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Compare the same expressions on GNU Emacs and the SXCL editor.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+cd "$(dirname "$0")/.."
+port=$PWD/cl-port
+gnu=(guix shell emacs-minimal -- emacs)
+if [[ -n ${GNU_EMACS:-} ]]; then gnu=("$GNU_EMACS"); fi
+check=(-l "$port/versions-tests.el" -f sxcl-test-versions)
+expected=$("${gnu[@]}" -Q --batch "${check[@]}")
+actual=$("$port/run" -batch -l "$port/native.el" -eval '
+    (progn
+      (unless (equal (car (version-to-list emacs-version)) emacs-major-version)
+        (error "Failed to parse running SXEmacs version"))
+      (dolist (emacs-version (list "SXEmacs: v22.1.17" "SXEmacs: 22.1.17-24-ge7878a2"))
+        (unless (equal (version-to-list emacs-version) (quote (22 1 17)))
+          (error "Failed to parse %S" emacs-version))))' "${check[@]}")
+diff -u <(printf '%s\n' "$expected") <(printf '%s\n' "$actual")
+echo "$(wc -l <<<"$actual") Elisp version examples agree with GNU Emacs."
