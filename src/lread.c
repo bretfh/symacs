@@ -1776,7 +1776,7 @@ static Lisp_Object read0(Lisp_Object readcharfun)
 	return val;
 }
 
-static Emchar read_escape(Lisp_Object readcharfun)
+static Emchar read_escape(Lisp_Object readcharfun, int character_literal)
 {
 	/* This function can GC */
 	Emchar c = readchar(readcharfun);
@@ -1819,7 +1819,7 @@ static Emchar read_escape(Lisp_Object readcharfun)
 			signal_error(Qend_of_file,
 				     list1(READCHARFUN_MAYBE(readcharfun)));
 		if (c == '\\')
-			c = read_escape(readcharfun);
+			c = read_escape(readcharfun, character_literal);
 		return c | 0200;
 
 		/* Originally, FSF_KEYS provided a degree of FSF Emacs
@@ -1855,7 +1855,7 @@ static Emchar read_escape(Lisp_Object readcharfun)
       if (c < 0)								\
 	signal_error (Qend_of_file, list1 (READCHARFUN_MAYBE (readcharfun)));	\
       if (c == '\\')								\
-	c = read_escape (readcharfun);						\
+	c = read_escape (readcharfun, character_literal);			\
       return c | mask
 
 	case 'S':
@@ -1872,6 +1872,16 @@ static Emchar read_escape(Lisp_Object readcharfun)
 #undef shift_modifier
 #undef FSF_LOSSAGE
 
+#else
+	case 's':
+		/* GNU ?\s denotes a space.  Leave strings and the s- prefix
+		   alone.  Super keys use event descriptors in SXEmacs. */
+		if (character_literal) {
+			c = readchar(readcharfun);
+			unreadchar(readcharfun, c);
+			return c == '-' ? 's' : ' ';
+		}
+		return 's';
 #endif				/* FSF_KEYS */
 
 	case 'C':
@@ -1887,7 +1897,7 @@ static Emchar read_escape(Lisp_Object readcharfun)
 			signal_error(Qend_of_file,
 				     list1(READCHARFUN_MAYBE(readcharfun)));
 		if (c == '\\')
-			c = read_escape(readcharfun);
+			c = read_escape(readcharfun, character_literal);
 		/* FSFmacs junk for non-ASCII controls.
 		   Not used here. */
 		if (c == '?')
@@ -2511,7 +2521,7 @@ read_string(Lisp_Object readcharfun, Emchar delim, int raw)
 				c = readchar(readcharfun);
 			} else {
 				/* otherwise, backslash escapes the next char */
-				c = read_escape(readcharfun);
+				c = read_escape(readcharfun, 0);
 			}
 		}
 		/* c is -1 if \ newline has just been seen */
@@ -3033,7 +3043,7 @@ retry:
 					     (readcharfun)));
 
 		if (c == '\\')
-			c = read_escape(readcharfun);
+			c = read_escape(readcharfun, 1);
 		return make_char(c);
 	}
 
