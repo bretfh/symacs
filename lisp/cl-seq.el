@@ -240,7 +240,7 @@ Keywords supported:  :test :test-not :key :count :start :end :from-end"
     (if (<= (or cl-count (setq cl-count 8000000)) 0)
 	cl-seq
       (if (or (nlistp cl-seq) (and cl-from-end (< cl-count 4000000)))
-	  (let ((cl-i (cl-position cl-item cl-seq cl-start cl-end
+	  (let ((cl-i (cl-seq--position cl-item cl-seq cl-start cl-end
 				   cl-from-end)))
 	    (if cl-i
 		(let ((cl-res (apply 'delete* cl-item (append cl-seq nil)
@@ -300,7 +300,7 @@ Keywords supported:  :test :test-not :key :count :start :end :from-end"
 	  (if (and cl-from-end (< cl-count 4000000))
 	      (let (cl-i)
 		(while (and (>= (setq cl-count (1- cl-count)) 0)
-			    (setq cl-i (cl-position cl-item cl-seq cl-start
+			    (setq cl-i (cl-seq--position cl-item cl-seq cl-start
 						    cl-end cl-from-end)))
 		  (if (= cl-i 0) (setq cl-seq (cdr cl-seq))
 		    (let ((cl-tail (nthcdr (1- cl-i) cl-seq)))
@@ -364,14 +364,14 @@ Also see: `delq', `delete', `delete*', `remove', `remove*'."
 (defun remove-duplicates (cl-seq &rest cl-keys)
   "Return a copy of SEQ with all duplicate elements removed.
 Keywords supported:  :test :test-not :key :start :end :from-end"
-  (cl-delete-duplicates cl-seq cl-keys t))
+  (cl-seq--delete-duplicates cl-seq cl-keys t))
 
 (defun delete-duplicates (cl-seq &rest cl-keys)
   "Remove all duplicate elements from SEQ (destructively).
 Keywords supported:  :test :test-not :key :start :end :from-end"
-  (cl-delete-duplicates cl-seq cl-keys nil))
+  (cl-seq--delete-duplicates cl-seq cl-keys nil))
 
-(defun cl-delete-duplicates (cl-seq cl-keys cl-copy)
+(defun cl-seq--delete-duplicates (cl-seq cl-keys cl-copy)
   (if (listp cl-seq)
       (cl-parsing-keywords (:test :test-not :key (:start 0) :end :from-end :if)
 	  ()
@@ -380,7 +380,7 @@ Keywords supported:  :test :test-not :key :start :end :from-end"
 	      (setq cl-end (- (or cl-end (length cl-seq)) cl-start))
 	      (while (> cl-end 1)
 		(setq cl-i 0)
-		(while (setq cl-i (cl-position (cl-check-key (car cl-p))
+		(while (setq cl-i (cl-seq--position (cl-check-key (car cl-p))
 					       (cdr cl-p) cl-i (1- cl-end)))
 		  (if cl-copy (setq cl-seq (copy-sequence cl-seq)
 				    cl-p (nthcdr cl-start cl-seq) cl-copy nil))
@@ -392,13 +392,13 @@ Keywords supported:  :test :test-not :key :start :end :from-end"
 	      cl-seq)
 	  (setq cl-end (- (or cl-end (length cl-seq)) cl-start))
 	  (while (and (cdr cl-seq) (= cl-start 0) (> cl-end 1)
-		      (cl-position (cl-check-key (car cl-seq))
+		      (cl-seq--position (cl-check-key (car cl-seq))
 				   (cdr cl-seq) 0 (1- cl-end)))
 	    (setq cl-seq (cdr cl-seq) cl-end (1- cl-end)))
 	  (let ((cl-p (if (> cl-start 0) (nthcdr (1- cl-start) cl-seq)
 			(setq cl-end (1- cl-end) cl-start 1) cl-seq)))
 	    (while (and (cdr (cdr cl-p)) (> cl-end 1))
-	      (if (cl-position (cl-check-key (car (cdr cl-p)))
+	      (if (cl-seq--position (cl-check-key (car (cdr cl-p)))
 			       (cdr (cdr cl-p)) 0 (1- cl-end))
 		  (progn
 		    (if cl-copy (setq cl-seq (copy-sequence cl-seq)
@@ -408,7 +408,7 @@ Keywords supported:  :test :test-not :key :start :end :from-end"
 		(setq cl-p (cdr cl-p)))
 	      (setq cl-end (1- cl-end) cl-start (1+ cl-start)))
 	    cl-seq)))
-    (let ((cl-res (cl-delete-duplicates (append cl-seq nil) cl-keys nil)))
+    (let ((cl-res (cl-seq--delete-duplicates (append cl-seq nil) cl-keys nil)))
       (if (stringp cl-seq) (concat cl-res) (vconcat cl-res)))))
 
 (defun substitute (cl-new cl-old cl-seq &rest cl-keys)
@@ -421,7 +421,7 @@ Keywords supported:  :test :test-not :key :count :start :end :from-end"
     (if (or (eq cl-old cl-new)
 	    (<= (or cl-count (setq cl-from-end nil cl-count 8000000)) 0))
 	cl-seq
-      (let ((cl-i (cl-position cl-old cl-seq cl-start cl-end)))
+      (let ((cl-i (cl-seq--position cl-old cl-seq cl-start cl-end)))
 	(if (not cl-i)
 	    cl-seq
 	  (setq cl-seq (copy-sequence cl-seq))
@@ -514,9 +514,11 @@ Return the index of the matching item, or nil if not found.
 Keywords supported:  :test :test-not :key :start :end :from-end"
   (cl-parsing-keywords (:test :test-not :key :if :if-not
 			(:start 0) :end :from-end) ()
-    (cl-position cl-item cl-seq cl-start cl-end cl-from-end)))
+    (cl-seq--position cl-item cl-seq cl-start cl-end cl-from-end)))
 
-(defun cl-position (cl-item cl-seq cl-start &optional cl-end cl-from-end)
+;; Internal callers have already parsed the keywords and bound cl-test,
+;; cl-key and friends.  The public cl-position accepts keyword arguments.
+(defun cl-seq--position (cl-item cl-seq cl-start &optional cl-end cl-from-end)
   (if (listp cl-seq)
       (let ((cl-p (nthcdr cl-start cl-seq)))
 	(or cl-end (setq cl-end 8000000))
@@ -617,7 +619,7 @@ Keywords supported:  :test :test-not :key :start1 :end1 :start2 :end2 :from-end"
 	     (cl-if nil) cl-pos)
 	(setq cl-end2 (- cl-end2 (1- cl-len)))
 	(while (and (< cl-start2 cl-end2)
-		    (setq cl-pos (cl-position cl-first cl-seq2
+		    (setq cl-pos (cl-seq--position cl-first cl-seq2
 					      cl-start2 cl-end2 cl-from-end))
 		    (apply 'mismatch cl-seq1 cl-seq2
 			   ':start1 (1+ cl-start1) ':end1 cl-end1
@@ -675,6 +677,10 @@ Keywords supported:  :test :test-not :key"
 	(member cl-item cl-list)
       (memq cl-item cl-list))))
 
+(defun cl-member (cl-item cl-list &rest cl-keys)
+  "Return the tail of LIST starting with ITEM, using :key, :test or :test-not."
+  (apply 'member* cl-item cl-list cl-keys))
+
 (defun member-if (cl-pred cl-list &rest cl-keys)
   "Find the first item satisfying PREDICATE in LIST.
 Return the sublist of LIST whose car matches.
@@ -688,6 +694,7 @@ Keywords supported:  :key"
   (apply 'member* nil cl-list ':if-not cl-pred cl-keys))
 
 (defun cl-adjoin (cl-item cl-list &rest cl-keys)
+  "Add ITEM to LIST unless already present, using :key, :test or :test-not."
   (if (cl-parsing-keywords (:key) t
 	(apply 'member* (cl-check-key cl-item) cl-list cl-keys))
       cl-list

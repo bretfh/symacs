@@ -441,7 +441,8 @@ The file that says =(require 'cl-lib)= is Elisp. A package can use
 decision with the caller all the way through macro expansion.
 
 #+begin_src emacs-lisp
-;; GNU Emacs 30.2, with cl-lib
+;; GNU Emacs 30.2 and this fork
+(require 'cl-lib)
 (cl-loop for x in '(3 5) collect (/ x 2))    ; (1 2)
 (cl-values 1 2)                               ; one list
 (cl-position 2 [1 2 3 2] :from-end t)         ; 3
@@ -453,19 +454,48 @@ decision with the caller all the way through macro expansion.
 (values 1 2)                                  ; two values
 #+end_src
 
-The starting editor dumps [[file:lisp/cl.el][cl.el]]. Its =position= parses keywords and
-calls a private =cl-position= with a starting index. Giving the latter
-name to =position= would make the function call itself. Check both the
-callers and the argument list before taking a name for GNU Elisp.
+The starting editor dumps [[file:lisp/cl.el][cl.el]]. Its =position= parsed keywords and
+called a private =cl-position= with a starting index. Giving the latter
+name to =position= would have made the function call itself. The same
+thing happened with =delete-duplicates= and a private copy flag.
+
+[[file:lisp/cl-seq.el][cl-seq.el]] now keeps both helpers under =cl-seq--=. The old entry points
+and the public keyword calls in [[file:lisp/cl-lib.el][cl-lib.el]] reach the same search and
+duplicate removal code. =cl-member= now accepts =:key= and =:test=.
+The existing =cl-adjoin= already takes keywords. The remaining overlaps
+to check include arithmetic, float limits and pretty printing.
+
+The first subset also covers Elisp list-valued returns, loops, blocks,
+function and macro definitions, destructuring and updates to existing
+places. The macros expand into the editor's Elisp forms. Run this in
+the fork to pass a lexical predicate to the Elisp search.
+
+#+begin_src emacs-lisp
+(require 'cl-lib)
+(cl-find-if (sxcl (let ((limit 3))
+                    (lambda (x) (values (> x limit) x))))
+            '(2 4 6))                         ; 4
+#+end_src
+
+The [[file:cl-port/interop-tests.el][mixed tests]] collect garbage before the call, then use the same
+predicate from SXCL to recover both values. [[file:cl-port/cl-lib-tests.el][The portable examples]]
+also run without loading SXCL at all. GNU Emacs 30.2 and the fork agree
+on 17 examples and 126 slices of lists, vectors and strings. Each editor
+compiles the same source and loads its own bytecode in a fresh process.
+
+The feature =cl-lib= currently supplies a subset. In particular a
+successful require says nothing about =lexical-binding=, =gv=,
+=cl-defstruct= or =cl-defgeneric=. For strings the sequence functions
+materialize character codes for GNU predicates. Preserving text
+properties through these conversions is still open.
 
 The compatibility target is unmodified .el source. Compile it here.
 GNU .elc and .eln files are outside that target. Compare interpreted
 and compiled calls with GNU Emacs, including calls through a function
 argument, error cases, and what gets changed in the buffer.
 
-1. Clear private name collisions. Start with sequence functions, then
-   check multiple values and iteration. Keep the old entry points for
-   the editor's own code. Exercise both in one process.
+1. Check remaining name collisions against their callers. Keep exercising
+   the dumped editor's entry points alongside GNU ones in one process.
 2. Bring up lexical binding for Elisp files that request it. Test a
    closure returned by a file after load, collection and shadowing.
    Preserve dynamic binding for old files and declared special variables.
@@ -893,6 +923,7 @@ cl-port/check                    # local tests, no Miser needed
 cl-port/check --all              # also run SXEmacs's batch suite
 cl-port/check --reference        # optional standalone result comparison
 cl-port/check --editing          # compare editor effects with GNU Emacs
+cl-port/check --cl-lib           # same .el file in both editors, then their own .elc
 cl-port/check-generated 160000 100   # first case number and number of trials
 #+end_src
 

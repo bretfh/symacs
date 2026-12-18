@@ -637,7 +637,6 @@ Thus, `(list* A B C D)' is equivalent to `(nconc (list A B C) D)', or to
 (or (and (fboundp 'member) (subrp (symbol-function 'member)))
     (defalias 'member 'cl-maclisp-member))
 
-(defalias 'cl-member 'memq)   ; for compatibility with old CL package
 (defalias 'cl-floor 'floor*)
 (defalias 'cl-ceiling 'ceiling*)
 (defalias 'cl-truncate 'truncate*)

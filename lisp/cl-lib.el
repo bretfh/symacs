@@ -1,0 +1,153 @@
+;;; cl-lib.el --- GNU Elisp entry points for the editor's CL extensions
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;; This is a subset.  Both the compiler and the interpreter must expand
+;; these macros in the caller's Elisp environment.  No SXCL loader is needed.
+;; cl.el, cl-extra.el and cl-seq.el are already part of the dumped editor.
+(require 'cl)
+
+;; GNU Elisp passes character codes to a predicate on a string.  Leave
+;; lists and vectors alone, including the identity of their elements.
+(defun cl-lib--input (sequence)
+  (if (stringp sequence) (mapcar 'char-int sequence) sequence))
+
+(defun cl-lib--item (item sequence)
+  (if (and (stringp sequence) (characterp item)) (char-int item) item))
+
+(defun cl-lib--result (sequence result)
+  (if (stringp sequence) (concat (mapcar 'int-char result)) result))
+
+(defun cl-position (cl-item cl-seq &rest cl-keys)
+  "Return the index of ITEM in SEQ, or nil.  Accept :start, :end, :from-end, :key, :test and :test-not."
+  (apply 'position (cl-lib--item cl-item cl-seq) (cl-lib--input cl-seq) cl-keys))
+
+(defun cl-position-if (cl-pred cl-seq &rest cl-keys)
+  "Return the index of an element of SEQ satisfying PRED."
+  (apply 'position-if cl-pred (cl-lib--input cl-seq) cl-keys))
+
+(defun cl-position-if-not (cl-pred cl-seq &rest cl-keys)
+  "Return the index of an element of SEQ failing PRED."
+  (apply 'position-if-not cl-pred (cl-lib--input cl-seq) cl-keys))
+
+(defun cl-find (cl-item cl-seq &rest cl-keys)
+  "Return the element of SEQ matching ITEM, or nil."
+  (apply 'find (cl-lib--item cl-item cl-seq) (cl-lib--input cl-seq) cl-keys))
+
+(defun cl-find-if (cl-pred cl-seq &rest cl-keys)
+  "Return the element of SEQ satisfying PRED, or nil."
+  (apply 'find-if cl-pred (cl-lib--input cl-seq) cl-keys))
+
+(defun cl-find-if-not (cl-pred cl-seq &rest cl-keys)
+  "Return the element of SEQ failing PRED, or nil."
+  (apply 'find-if-not cl-pred (cl-lib--input cl-seq) cl-keys))
+
+(defun cl-count (cl-item cl-seq &rest cl-keys)
+  "Count occurrences of ITEM in SEQ."
+  (apply 'count (cl-lib--item cl-item cl-seq) (cl-lib--input cl-seq) cl-keys))
+
+(defun cl-count-if (cl-pred cl-seq &rest cl-keys)
+  "Count elements of SEQ satisfying PRED."
+  (apply 'count-if cl-pred (cl-lib--input cl-seq) cl-keys))
+
+(defun cl-count-if-not (cl-pred cl-seq &rest cl-keys)
+  "Count elements of SEQ failing PRED."
+  (apply 'count-if-not cl-pred (cl-lib--input cl-seq) cl-keys))
+
+(defun cl-remove (cl-item cl-seq &rest cl-keys)
+  "Return SEQ without occurrences of ITEM, preserving the input."
+  (cl-lib--result cl-seq
+    (apply 'remove* (cl-lib--item cl-item cl-seq) (cl-lib--input cl-seq) cl-keys)))
+
+(defun cl-remove-if (cl-pred cl-seq &rest cl-keys)
+  "Return SEQ without elements satisfying PRED, preserving the input."
+  (cl-lib--result cl-seq (apply 'remove-if cl-pred (cl-lib--input cl-seq) cl-keys)))
+
+(defun cl-remove-if-not (cl-pred cl-seq &rest cl-keys)
+  "Return elements of SEQ satisfying PRED, preserving the input."
+  (cl-lib--result cl-seq (apply 'remove-if-not cl-pred (cl-lib--input cl-seq) cl-keys)))
+
+(defun cl-remove-duplicates (cl-seq &rest cl-keys)
+  "Return SEQ without duplicates, preserving the input."
+  (cl-lib--result cl-seq (apply 'remove-duplicates (cl-lib--input cl-seq) cl-keys)))
+
+(defun cl-delete-duplicates (cl-seq &rest cl-keys)
+  "Remove duplicates from SEQ, reusing its storage where possible."
+  (cl-lib--result cl-seq (apply 'delete-duplicates (cl-lib--input cl-seq) cl-keys)))
+
+(defun cl-member-if (cl-pred cl-list &rest cl-keys)
+  "Return the tail of LIST starting at the first element satisfying PRED."
+  (apply 'member-if cl-pred cl-list cl-keys))
+
+(defun cl-member-if-not (cl-pred cl-list &rest cl-keys)
+  "Return the tail of LIST starting at the first element failing PRED."
+  (apply 'member-if-not cl-pred cl-list cl-keys))
+
+;; In GNU Elisp these functions pass a single object through the normal
+;; calling convention.  In particular, a list does not imply extra values.
+(defun cl-values (&rest objects)
+  "Return OBJECTS as one list."
+  objects)
+
+(defun cl-values-list (objects)
+  "Return OBJECTS unchanged."
+  objects)
+
+(defun cl-multiple-value-list (expression)
+  "Return the single Elisp result of EXPRESSION."
+  expression)
+
+(defmacro cl-multiple-value-bind (vars form &rest body)
+  "Bind VARS to successive elements of FORM's result and evaluate BODY."
+  (cons 'multiple-value-bind (cons vars (cons form body))))
+
+(defmacro cl-multiple-value-setq (vars form)
+  "Assign successive elements of FORM's result to VARS."
+  (list 'multiple-value-setq vars form))
+
+(defmacro cl-loop (&rest clauses)
+  "Iterate using the editor's Elisp loop clauses."
+  (cons 'loop clauses))
+
+(defmacro cl-block (name &rest body)
+  "Evaluate BODY with a named exit for cl-return-from."
+  (cons 'block (cons name body)))
+
+(defmacro cl-return-from (name &optional result)
+  "Exit the enclosing block named NAME with RESULT."
+  (list 'return-from name result))
+
+(defmacro cl-return (&optional result)
+  "Exit the enclosing unnamed block with RESULT."
+  (list 'return result))
+
+(defmacro cl-defun (name args &rest body)
+  "Define NAME with an extended argument list and an implicit named block."
+  (cons 'defun* (cons name (cons args body))))
+
+(defmacro cl-defmacro (name args &rest body)
+  "Define an Elisp macro with a destructuring argument list."
+  (cons 'defmacro* (cons name (cons args body))))
+
+(defmacro cl-incf (place &optional delta)
+  "Increment PLACE by DELTA, or one."
+  (list 'incf place delta))
+
+(defmacro cl-decf (place &optional delta)
+  "Decrement PLACE by DELTA, or one."
+  (list 'decf place delta))
+
+(defmacro cl-pushnew (item place &rest keys)
+  "Push ITEM onto PLACE unless it is already present."
+  (cons 'pushnew (cons item (cons place keys))))
+
+(defmacro cl-destructuring-bind (pattern form &rest body)
+  "Bind PATTERN to the result of FORM and evaluate BODY."
+  (cons 'destructuring-bind (cons pattern (cons form body))))
+
+(put 'cl-multiple-value-bind 'lisp-indent-function 2)
+(put 'cl-destructuring-bind 'lisp-indent-function 2)
+(put 'cl-block 'lisp-indent-function 1)
+(put 'cl-defun 'lisp-indent-function 'defun)
+(put 'cl-defmacro 'lisp-indent-function 'defun)
+(provide 'cl-lib)
+;;; cl-lib.el ends here

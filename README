@@ -1,6 +1,8 @@
 SXCL development branch (based on SXEmacs)
 Read SXCL.org for the single-heap design, terminal build and tests.
 Run cl-port/build, cl-port/check and cl-port/run from this directory.
+For the first GNU Elisp cl-lib subset, rebuild the editor and run
+cl-port/check --cl-lib. See "Where GNU cl-lib belongs" in SXCL.org.
 For compiled startup, run cl-port/run -batch -f sxcl-compile-library,
 then cl-port/run --compiled or cl-port/harbor/run --compiled.
 Recompile after editing the library. See SXCL.org for .sxclc files.

@@ -42,4 +42,26 @@
         (sxcl (multiple-value-list (elisp:values 1 2)))
         (sxcl (elisp:/ 3 2)) (/ 3 2) (values 1 2))
  '((1 2) ((1 2)) 1 1 (1 2)))
+;; Loading GNU-style entry points must leave the dumped code usable.
+;; The old private names accepted a start index and a copy flag.
+(require 'cl-lib)
+(sxcl-check-form
+ '(list (position 2 [1 2 3 2] :from-end t)
+        (cl-position 2 [1 2 3 2] :from-end t)
+        (remove-duplicates '(1 2 1))
+        (cl-delete-duplicates (list 1 2 1))
+        (remove* 2 '(1 2 3))
+        (substitute 4 2 [1 2 3])
+        (search '(2 3) '(1 2 3)))
+ '(3 3 (2 1) (2 1) (1 3) [1 4 3] 1))
+(sxcl-check-form
+ '(let ((predicate (sxcl (let ((limit 3))
+                           (lambda (x) (values (> x limit) x))))))
+    (garbage-collect)
+    (list (cl-find-if predicate '(2 4 6))
+          (sxcl (multiple-value-list (funcall predicate 4)))
+          (sxcl (multiple-value-list (elisp:cl-values 1 2)))
+          (cl-loop for x in '(3 5) collect (/ x 2))
+          (sxcl (loop for x in '(3 5) collect (/ x 2)))))
+ '(4 (t 4) ((1 2)) (1 2) (3/2 5/2)))
 (princ "SXCL/Elisp hook, package and calling convention checks passed\n")
