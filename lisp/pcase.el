@@ -33,6 +33,12 @@
            bindings test)
       (cond
        ((memq pattern '(_ t)))
+       ;; A GNU character literal and its integer code denote the same
+       ;; pattern. SXEmacs keeps the two objects distinct.
+       ((or (characterp pattern) (integerp pattern))
+        (setq test (list 'equal (if (characterp pattern) (char-int pattern) pattern)
+                         (list 'if (list 'characterp input)
+                               (list 'char-int input) input))))
        ((or (null pattern) (keywordp pattern) (stringp pattern) (numberp pattern)
             (eq op 'quote))
         (setq test (list 'equal input (if (eq op 'quote) pattern (list 'quote pattern)))))

@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Probe trusted, unmodified Elisp sources, one editor per entry point.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+port=$(cd "$(dirname "$0")" && pwd)
+out=${SXCL_BUILD_ROOT:-$port/.build}/package-probe
+if (( $# == 0 )); then
+    echo 'usage: cl-port/probe-packages ENTRY.el ... [-- DEPENDENCY-DIR ...]' >&2
+    exit 2
+fi
+entries=()
+while (( $# )) && [[ $1 != -- ]]; do
+    [[ $1 == *.el && -f $1 ]] || { echo "Expected .el source: $1" >&2; exit 2; }
+    entries+=("$(realpath "$1")")
+    shift
+done
+(( ${#entries[@]} )) || exit 2
+if (( $# )); then shift; fi
+mkdir -p "$out"
+export SXCL_EXTRA=
+for dir in "$@"; do
+    test -d "$dir"
+    SXCL_EXTRA+="$(realpath "$dir"):"
+done
+SXCL_EXTRA+="$out"
+# Avoid exposing the host editor's entire load path or its bytecode.
+gnu=(guix shell emacs-minimal -- emacs)
+if [[ -n ${GNU_EMACS:-} ]]; then gnu=("$GNU_EMACS"); fi
+for lib in format-spec subr-x; do
+    dir=$("${gnu[@]}" -Q --batch --eval "(princ (file-name-directory (locate-library \"$lib\")))")
+    if [[ -f $dir/$lib.el.gz ]]; then
+        gzip -cd "$dir/$lib.el.gz" > "$out/$lib.el"
+    else
+        cp "$dir/$lib.el" "$out/$lib.el"
+    fi
+done
+status=0
+for entry in "${entries[@]}"; do
+    printf '%s\n' "$entry"
+    SXCL_ENTRY="$entry" timeout 20 "$port/run" -batch -l "$port/native.el" -eval '
+      (let* ((file (getenv "SXCL_ENTRY")) (load-ignore-elc-files t)
+             (load-path (cons (file-name-directory file)
+                              (append (split-string (getenv "SXCL_EXTRA") ":") load-path))))
+        (condition-case problem
+            (progn (load file nil t t)
+                   (unless (featurep (intern (file-name-sans-extension (file-name-nondirectory file))))
+                     (error "Source did not provide its feature"))
+                   (princ "Loaded\n"))
+          (error (princ (format "Stopped at %S\n" problem)) (kill-emacs 1))))' </dev/null || status=1
+done
+exit "$status"

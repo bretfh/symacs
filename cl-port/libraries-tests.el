@@ -68,6 +68,11 @@
                     (_ 'bad))
                   (pcase '(1 2 3) (`(,a ,b) (+ a b)) (_ 'fallback))
                   count))
+          (list 'character-cases
+                (pcase 48 (?0 'zero) (_ 'bad))
+                (pcase (aref "0" 0) (48 'zero) (_ 'bad))
+                (pcase ?- (?0 'zero) (?- 'dash) (_ 'bad))
+                (pcase "0" (?0 'bad) (_ 'string)))
           (list 'guard
                 (pcase '(a . 7)
                   ((and `(a . ,v) (guard (> v 3))) (funcall (lambda () v)))
