@@ -4,6 +4,7 @@
 #include <assert.h>
 #include <linux/input-event-codes.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -87,11 +88,24 @@ int main(int argc, char **argv)
 		struct zwlr_virtual_pointer_v1 *pointer =
 			zwlr_virtual_pointer_manager_v1_create_virtual_pointer(pointers, seat);
 		if (wl_display_roundtrip(display) < 0) return 1;
-		/* Sway drives this pointer. EOF from the harness removes it. */
+		/* Send real motion between button transitions, including during
+		   a compositor pointer grab. EOF from the harness removes it. */
 		char c;
-		while (read(STDIN_FILENO, &c, 1) == 1) {
-			zwlr_virtual_pointer_v1_axis(pointer, 1, WL_POINTER_AXIS_VERTICAL_SCROLL,
-				wl_fixed_from_int(c == 'd' ? 10 : -10));
+		unsigned x, y, time = 0;
+		while (scanf(" %c", &c) == 1) {
+			if (c == 'm') {
+				if (scanf("%u %u", &x, &y) != 2) return 1;
+				zwlr_virtual_pointer_v1_motion_absolute(pointer, ++time, x, y, 1120, 720);
+			} else if (c == '+' || c == '-') {
+				zwlr_virtual_pointer_v1_button(pointer, ++time, BTN_LEFT,
+					c == '+' ? WL_POINTER_BUTTON_STATE_PRESSED
+					         : WL_POINTER_BUTTON_STATE_RELEASED);
+			} else {
+				zwlr_virtual_pointer_v1_axis(pointer, ++time,
+					c == 'l' || c == 'r' ? WL_POINTER_AXIS_HORIZONTAL_SCROLL
+					                     : WL_POINTER_AXIS_VERTICAL_SCROLL,
+					wl_fixed_from_int(c == 'd' || c == 'r' ? 10 : -10));
+			}
 			zwlr_virtual_pointer_v1_frame(pointer);
 			if (wl_display_roundtrip(display) < 0) return 1;
 		}

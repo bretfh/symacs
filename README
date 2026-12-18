@@ -14,6 +14,9 @@ to *SXCL Values* with C-x o and press g. The first two values are now
 56 and 2. Press RET on the third to inspect the buffer you edited.
 Click in the source to put point there. C-u C-c C-e compiles first.
 
+Each window has two scrollbars. Drag a thumb or use the wheel over a
+window without moving keyboard focus. Shift-wheel pans horizontally.
+
 Wayland draws the terminal frame's windows. Keep the terminal open.
 Closing the view leaves that editor running. M-x sxcl-harbor-open
 reopens it. The graphical tests run under a private headless Sway.

@@ -51,6 +51,17 @@ static struct {
 /* Wayland callbacks only queue data. Lisp runs in the editor command loop. */
 static void emit(const char *type, int a, int b)
 {
+	/* Do not let a fast pointer queue hundreds of stale drag positions.
+	   Never coalesce across a key or button transition. */
+	if (v.events.size && !strcmp(type, "motion")) {
+		struct view_event *last = (struct view_event *)v.events.data
+			+ v.events.size / sizeof(*last) - 1;
+		if (!strcmp(last->type, type)) {
+			last->a = a;
+			last->b = b;
+			return;
+		}
+	}
 	struct view_event *event = wl_array_add(&v.events, sizeof(*event));
 	if (!event) { v.closed = 1; return; }
 	*event = (struct view_event){type, a, b};
@@ -208,7 +219,11 @@ static void pointer_button(void *p UNUSED, struct wl_pointer *ptr UNUSED,
 static void pointer_axis(void *p UNUSED, struct wl_pointer *ptr UNUSED,
 			 uint32_t time UNUSED, uint32_t axis, wl_fixed_t value)
 {
-	if (v.inside && axis == WL_POINTER_AXIS_VERTICAL_SCROLL && value)
+	if (!v.inside || !value) return;
+	if (axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL ||
+	    (v.state && active(XKB_MOD_NAME_SHIFT)))
+		emit(value > 0 ? "wheel-right" : "wheel-left", v.pointer_x, v.pointer_y);
+	else if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL)
 		emit(value > 0 ? "wheel-down" : "wheel-up", v.pointer_x, v.pointer_y);
 }
 

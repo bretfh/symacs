@@ -1380,6 +1380,25 @@ Git at =e7878a2=. We kept [[file:lisp/x-color.el][x-color.el]] because the termi
 also use those color names. Keep the look of the old editor in Harbor
 and let the command loop decide what a menu item or key does.
 
+** Using the mouse
+
+Keep SXCL comfortable to use with a mouse. For every new editor
+operation, consider how someone browsing the interface would discover
+and invoke it. Give the menu, button and key the same command and the
+same editor objects. Show the key in the menu when there is one.
+
+A scroll gesture belongs to the window under the pointer. I can keep
+typing in one window while I read another, even when both show the
+same buffer. Clicking text explicitly selects that window. The three
+pixel bevel belongs to each whole window, including the modeline and
+both scrollbars. Its edges stay outside the hit rectangles. See the
+[[file:cl-port/.build/harbor/test/wayland/us/nested.png][nested split]] and the [[file:cl-port/.build/harbor/test/wayland/us/panned.png][two views with different horizontal offsets]].
+
+Keep checking the experience end to end. Can I open a file, browse
+definitions, select text, evaluate it, inspect a value and return to
+its source with the pointer? Drag selection and better access to
+inspector actions still need work.
+
 ** Building one editor
 
 [[file:cl-port/build][The build]] stages the tracked editor sources, bootstraps Autotools
@@ -1500,8 +1519,11 @@ column with the menu bar, toolbar, editor viewport and echo area. Closing the gr
   the terminal layout into the surface, clips each window and uses a
   small palette for editor face properties. A click selects the window
   and moves point. Stale targets are ignored. Each leaf has a raised
-  modeline and scrollbar. The arrows scroll one line, the track pages
-  and the wheel scrolls the window under the pointer by three lines.
+  modeline and two scrollbars. The arrows scroll a line or column, the
+  track pages and the thumbs drag. A horizontal wheel, Shift plus
+  vertical wheel, or wheeling over the horizontal bar changes that
+  window's =window-hscroll=. The range follows the longest visible
+  logical line, accounting for tabs and the truncation glyph.
 - [[file:cl-port/harbor/view.c][The Wayland client]] handles xdg-shell, shared buffers, the pointer,
   XKB translation and repeat. [[file:cl-port/harbor/view.el][The driver]] polls every 20 ms and queues
   clicks and keys in order for the ordinary editor command loop.
@@ -1512,8 +1534,9 @@ The [[file:cl-port/harbor/test][test]] runs under private headless Sway. It send
 through a virtual US keyboard and clicks with a virtual pointer. It
 opens the Find file prompt from the toolbar and cancels it. It evaluates
 the scratch form by mouse, =F10 s v= and the normal command keys, checks
-the live buffer, scrolls the lower split while the upper one has focus,
-then exercises the debugger, inspector, resize and close. The
+the live buffer, verifies uniform borders, scrolls the lower window
+and pans the right window without changing focus. It drags both thumbs
+and exercises nested splits, the debugger, inspector, resize and close. The
 =--wtype= variant also uses a synthetic keymap for shortcuts.
 
 #+begin_src sh
@@ -1531,8 +1554,7 @@ modeline produced by its own redisplay.
 
 The single surface still depends on the terminal frame for wrapping
 and the number of visible rows. A standalone graphical device needs
-its own metrics, glyphs and redisplay output. Scrollbar thumb dragging,
-drag selection, clipboard, Compose, AltGr, input methods, HiDPI and full
+its own metrics, glyphs and redisplay output. Drag selection, clipboard, Compose, AltGr, input methods, HiDPI and full
 text shaping still need work or testing. File prompts use the editor
 minibuffer. There is no graphical file dialog or general adapter for
 arbitrary package menus yet.

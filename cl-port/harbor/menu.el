@@ -52,7 +52,7 @@
 
 (defun sxcl-control-reset ()
   (sxcl-menu-close)
-  (setq sxcl-control-down nil sxcl-control-hover nil sxcl-menu-bar nil sxcl-tool-bar nil))
+  (setq sxcl-view-drag nil sxcl-control-down nil sxcl-control-hover nil sxcl-menu-bar nil sxcl-tool-bar nil))
 
 (defun sxcl-menu-shortcut (key)
   (let ((text (key-description key)))
@@ -131,7 +131,10 @@
   (let* ((type (car event)) (x (cadr event)) (y (nth 2 event))
          (hit (sxcl-control-hit x y)))
     (cond
+     ((eq type 'motion)
+      (when sxcl-view-drag (sxcl-view-drag-to x y)))
      ((eq type 'release)
+      (setq sxcl-view-drag nil)
       (let ((down sxcl-control-down))
         (setq sxcl-control-down nil)
         (cond ((and down (integerp hit)) (sxcl-menu-invoke hit))
@@ -144,9 +147,10 @@
              (sxcl-harbor-activate (nth 3 (assoc hit sxcl-menu-bar))))
             (hit nil)
             (sxcl-menu-open (sxcl-menu-close))
-            ((>= y 72) (sxcl-view-click x y))))
-     ((and (not sxcl-menu-open) (>= y 72))
-      (sxcl-view-wheel x y (if (eq type 'wheel-down) 3 -3))))))
+            (t (sxcl-view-click x y))))
+     ((not sxcl-menu-open)
+      (sxcl-view-wheel x y (if (memq type '(wheel-down wheel-right)) 3 -3)
+                       (memq type '(wheel-left wheel-right)))))))
 
 (defun sxcl-menu-label (x baseline text color at size)
   (sxview-label x baseline text color size)
@@ -168,7 +172,6 @@
             (sxcl-menu-label (+ x 7) 20 name (if active #xb00000 #x002633) 0 14))))
     (setq sxcl-tool-bar buttons)
     (sxcl-view-relief 0 31 width 36 'button 'rim 'shade)
-    (sxcl-view-box 0 67 width 5 'paper)
     (dolist (entry buttons)
       (let* ((name (car entry)) (x (cadr entry))
              (down (equal name sxcl-control-down))

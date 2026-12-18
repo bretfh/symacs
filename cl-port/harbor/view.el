@@ -81,9 +81,10 @@
                      (unless (equal (cdr event) sxcl-view-size)
                        (setq sxcl-view-size (cdr event))
                        (apply 'sxcl-harbor-resize sxcl-harbor-pane sxcl-view-size)))
-                    ((eq (car event) 'motion)
+                    ((and (eq (car event) 'motion) (not sxcl-view-drag))
                      (apply 'sxcl-control-move (cdr event)))
-                    ((or (memq (car event) '(press release wheel-down wheel-up))
+                    ((or (memq (car event) '(press release motion wheel-down wheel-up
+                                              wheel-left wheel-right))
                          (and (eq (car event) 'key) (zerop (minibuffer-depth))
                               (or sxcl-menu-open (= (cadr event) -14))))
                      ;; The next key may belong to a newly opened menu or

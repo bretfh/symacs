@@ -86,10 +86,17 @@ def window_key(key, *events):
     expect(lambda: chord('C-x ' + key, '-M', 'ctrl', '-k', 'x', '-m', 'ctrl', '-k', key),
            *events)
 
+def point_device(command):
+    pointer.stdin.write((command + "\n").encode())
+    pointer.stdin.flush()
+
+def drag(x, y, to_x, to_y):
+    expect(lambda: point_device(f'm {x} {y} +'),
+           'drag horizontal' if y == to_y else 'drag vertical')
+    point_device(f'm {to_x} {to_y} -')
+
 def click(x, y):
-    # SWAYSOCK refers only to this test's headless compositor.
-    for action in (f'set {x} {y}', 'press button1', 'release button1'):
-        run('swaymsg', 'seat seat0 cursor ' + action)
+    point_device(f'm {x} {y} + -')
 
 pid = None
 pointer = None
@@ -126,6 +133,7 @@ try:
         return text in probe.read_text()
     wait_for(lambda: seen('size 1120 720'), 'map')
     time.sleep(.35)
+    wait_for(lambda: seen('interior 3 70 1114 617'), 'single window border')
     shot('workspace')
     expect(lambda: click(20, 48), 'find-file prompt')
     shot('toolbar')
@@ -144,7 +152,7 @@ try:
     window_key('o', 'other-window', 'selected *SXCL Values*')
     expect(lambda: type_keys('g'), 'sxcl-values-repeat')
     # The first source line in the 1120x720 workspace, two columns in.
-    expect(lambda: click(26, 82), 'selected *SXCL*', 'source-point 3')
+    expect(lambda: click(30, 82), 'selected *SXCL*', 'source-point 3')
     shot('click')
     expect(lambda: chord('C-End', '-M','ctrl','-k','End','-m','ctrl'), 'end-of-buffer')
     window_key('1', 'delete-other-windows', 'layout single', 'windows (*SXCL*)')
@@ -156,15 +164,33 @@ try:
     for key, command, layout in [('2', 'split-window-vertically', 'vertical'),
                                  ('3', 'split-window-horizontally', 'horizontal')]:
         window_key(key, command, 'layout ' + layout, 'windows (*SXCL* *SXCL*)', 'display rows 2')
+        # Both sides of the common edge keep the same three-pixel
+        # border as the outer frame. The split ratio comes from SXEmacs.
+        lines = probe.read_text().rsplit('windows (*SXCL* *SXCL*)', 1)[1].splitlines()
+        panes = sorted(tuple(map(int, line.split()[1:])) for line in lines
+                       if line.startswith('interior '))
+        (x, y, w, h), (xx, yy, ww, hh) = panes
+        assert (x, y, xx + ww, yy + hh) == (3, 70, 1117, 687), panes
+        if layout == 'vertical':
+            assert xx == x and ww == w and yy - (y + h) == 6, panes
+        else:
+            assert yy == y and hh == h and xx - (x + w) == 6, panes
         shot('split-' + layout)
         if layout == 'vertical':
             # The lower leaf starts at the beginning. Scroll it from the
             # arrow, then wheel back, keeping focus in the upper one.
-            expect(lambda: click(1107, 654), 'lower-start 66')
-            def wheel_up():
-                pointer.stdin.write(b'u')
-                pointer.stdin.flush()
-            expect(wheel_up, 'lower-start 1')
+            expect(lambda: click(1107, 638), 'lower-start 66')
+            expect(lambda: drag(1107, 510, 1107, 400), 'lower-start 1')
+            expect(lambda: click(1107, 638), 'lower-start 66')
+            expect(lambda: point_device('u'), 'lower-start 1')
+        else:
+            # The same buffer is visible twice. Only pan the right leaf.
+            expect(lambda: click(1092, 654), 'offsets 0 1')
+            expect(lambda: point_device('r'), 'offsets 0 4')
+            shot('panned')
+            expect(lambda: drag(850, 654, 575, 654), 'offsets 0 0')
+            window_key('2', 'windows (*SXCL* *SXCL* *SXCL*)', 'display rows 3')
+            shot('nested')
         window_key('1', 'delete-other-windows', 'layout single', 'windows (*SXCL*)')
     start = len(probe.read_text())
     chord('M-:','-M','alt','-k','colon','-m','alt')
@@ -217,7 +243,7 @@ try:
     shot('resized')
     run('swaymsg','[app_id="sxemacs-cl"] kill')
     wait_for(lambda: seen('closed'),'xdg close')
-    print('Wayland', profile, 'passed map, toolbar, menu, keys, values, click, splits, macro expansion, stepping, inspector, resize and close')
+    print('Wayland', profile, 'passed map, toolbar, menu, keys, values, click, borders, both scrollbars, splits, macro expansion, stepping, inspector, resize and close')
     print('Event log and screenshots in', out)
 finally:
     if pid:

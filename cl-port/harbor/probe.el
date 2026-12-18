@@ -5,6 +5,9 @@
     (write-region (point-min) (point-max) (getenv "SXCL_VIEW_PROBE") t 'silent)))
 
 (defun sxcl-probe-command ()
+  (when sxcl-view-drag
+    (sxcl-probe-log (if (sxcl-bar-horizontal (sxcl-drag-bar sxcl-view-drag))
+                        "drag horizontal" "drag vertical")))
   (when (and (eq this-command 'sxcl-macroexpand-last-sexp)
              (equal (current-message) "(if t (progn (insert \"hello\")))")
              (eq (char-before) ?\)))
@@ -25,12 +28,20 @@
          (rendered (count-if 'sxcl-leaf-rows leaves))
          (source-point (and (eq (window-buffer) (get-buffer "*SXCL*")) (window-point)))
          (state (list names (selected-window) (mapcar 'sxcl-leaf-edges leaves)
-                      rendered source-point (mapcar 'sxcl-leaf-start leaves))))
+                      rendered source-point (mapcar 'sxcl-leaf-start leaves)
+                      (mapcar 'sxcl-leaf-hscroll leaves))))
     (unless (or (null leaves) (equal state sxcl-probe-last-state))
       (setq sxcl-probe-last-state state)
       (sxcl-probe-log (format "windows %s" names))
+      ;; Bounds of each interactive interior, including its modeline.
+      (dolist (hit sxcl-view-hits)
+        (sxcl-probe-log
+         (format "interior %d %d %d %d" (sxcl-hit-left hit) (sxcl-hit-top hit)
+                 (sxcl-hit-width hit) (+ (sxcl-hit-height hit) 28))))
       (sxcl-probe-log (format "display rows %d" rendered))
       (when (and (= (length leaves) 2) (eq (selected-window) (sxcl-leaf-window (car leaves))))
+        (sxcl-probe-log (format "offsets %d %d" (sxcl-leaf-hscroll (car leaves))
+                                (sxcl-leaf-hscroll (cadr leaves))))
         (sxcl-probe-log (format "lower-start %d" (sxcl-leaf-start (cadr leaves)))))
       (when source-point (sxcl-probe-log (format "source-point %d" source-point)))
       (sxcl-probe-log (concat "selected " (buffer-name (window-buffer (selected-window)))))

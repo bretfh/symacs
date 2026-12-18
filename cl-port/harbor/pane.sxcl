@@ -47,7 +47,7 @@
 (defun sxcl-harbor-new (buffer)
   (let ((view (make-instance 'sxcl-viewport :buffer buffer :expand 1))
         (menu (sxcl-harbor-strip :menu 31 sxcl-menu-specs))
-        (tools (sxcl-harbor-strip :tools 41 sxcl-tool-specs))
+        (tools (sxcl-harbor-strip :tools 36 sxcl-tool-specs))
         (echo (make-instance 'sxcl-echo :text "C-c C-e  Values     C-c C-i  Inspect     C-c C-d  Debug"
                              :min-height 30)))
     (make-instance 'harbor/wayland:pane :name "SXCL" :shell nil

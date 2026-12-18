@@ -3,7 +3,10 @@
 ;; A frame snapshot is a list of SXEmacs leaf windows in reading order.
 ;; No split ratios, scroll positions or cursors are owned by this view.
 (defstruct sxcl-leaf window buffer edges point start end hscroll modeline stamp rows)
-(defstruct sxcl-hit leaf left top width height pitch cell skip rows thumb)
+(defstruct sxcl-hit leaf left top width height pitch cell skip rows vertical horizontal)
+(defstruct sxcl-bar horizontal extent thumb travel range)
+(defstruct sxcl-drag leaf bar grab origin)
+(defvar sxcl-view-drag nil "Scrollbar grab until release or a change of window geometry.")
 (defvar sxcl-view-hits nil "Text rectangles of the last painted frame.")
 (defvar sxcl-view-echo nil)
 (defvar sxcl-view-prompt nil)
@@ -116,13 +119,16 @@
     (and (window-live-p window) (eq (window-frame window) (selected-frame))
          (eq buffer (window-buffer window)) (buffer-live-p buffer)
          (equal (sxcl-leaf-edges leaf) (window-pixel-edges window))
-         (or scrolling (equal (sxcl-leaf-start leaf) (window-start window)))
-         (equal (sxcl-leaf-hscroll leaf) (window-hscroll window))
+         (or scrolling
+             (and (equal (sxcl-leaf-start leaf) (window-start window))
+                  (equal (sxcl-leaf-hscroll leaf) (window-hscroll window))))
          (with-current-buffer buffer
            (let ((stamp (sxcl-leaf-stamp leaf)))
              (and (= (car stamp) (buffer-modified-tick))
                   (= (cadr stamp) (point-min)) (= (caddr stamp) (point-max))))))))
 
+(defconst sxcl-view-border 3
+  "Inset in pixels on every side of every editor window.")
 (defconst sxcl-view-scroll-width 16)
 (defconst sxcl-view-arrow-height 14)
 
@@ -146,29 +152,78 @@
               (t (scroll-up amount)))
       ((beginning-of-buffer end-of-buffer) nil))))
 
-(defun sxcl-view-wheel (x y delta)
-  "Scroll the editor window at X,Y by DELTA lines, positive towards end."
-  ;; Consecutive wheel events can arrive before the next redisplay.
+(defun sxcl-view-pan (hit amount)
+  (let ((window (sxcl-leaf-window (sxcl-hit-leaf hit)))
+        (bar (sxcl-hit-horizontal hit)))
+    (when bar
+      (let ((step (max 1 (- (window-width window) 2))))
+        (set-window-hscroll
+         window (max 0 (min (sxcl-bar-range bar)
+                            (+ (window-hscroll window)
+                               (cond ((eq amount 'previous) (- step))
+                                     ((eq amount 'next) step)
+                                     (t amount))))))))))
+
+(defun sxcl-view-wheel (x y delta &optional horizontal)
+  "Scroll the window under the pointer, preserving keyboard focus."
   (let ((hit (sxcl-view-hit-at x y t)))
-    (when (and hit (/= delta 0)) (sxcl-view-scroll hit delta))))
+    (when (and hit (/= delta 0))
+      (if (or horizontal (and (sxcl-hit-horizontal hit)
+                              (>= y (+ (sxcl-hit-top hit) (sxcl-hit-height hit)
+                                       (- sxcl-view-scroll-width)))))
+          (sxcl-view-pan hit delta)
+        (sxcl-view-scroll hit delta)))))
+
+(defun sxcl-view-bar-press (hit bar position origin)
+  (let* ((thumb (sxcl-bar-thumb bar))
+         (amount (cond ((< position sxcl-view-arrow-height) -1)
+                       ((>= position (- (sxcl-bar-extent bar) sxcl-view-arrow-height)) 1)
+                       ((< position (car thumb)) 'previous)
+                       ((>= position (cdr thumb)) 'next))))
+    (cond (amount (if (sxcl-bar-horizontal bar) (sxcl-view-pan hit amount)
+                    (sxcl-view-scroll hit amount)))
+          ((> (sxcl-bar-travel bar) 0)
+           ;; Hold the original thumb metrics even if redisplay moves it.
+           (setq sxcl-view-drag
+                 (make-sxcl-drag :leaf (sxcl-hit-leaf hit) :bar bar
+                                 :origin origin :grab (- position (car thumb))))))))
+
+(defun sxcl-view-drag-to (x y)
+  (let* ((drag sxcl-view-drag) (leaf (sxcl-drag-leaf drag))
+         (bar (sxcl-drag-bar drag)) (horizontal (sxcl-bar-horizontal bar))
+         (at (- (if horizontal x y) (sxcl-drag-origin drag) (sxcl-drag-grab drag)
+                sxcl-view-arrow-height))
+         (travel (sxcl-bar-travel bar))
+         (value (/ (+ (* (sxcl-bar-range bar) (max 0 (min travel at))) (/ travel 2)) travel)))
+    (if (or (> (minibuffer-depth) 0) (not (sxcl-view-hit-live-p leaf t)))
+        (setq sxcl-view-drag nil)
+      (let ((window (sxcl-leaf-window leaf)))
+        (if horizontal
+            (set-window-hscroll window value)
+          (with-selected-window window
+            (let ((start (save-excursion
+                           (goto-char (+ (point-min) value))
+                           (vertical-motion 0)
+                           (point))))
+              (set-window-start window start))))))))
 
 (defun sxcl-view-click (x y)
   "Place point in editor text or operate the scrollbar under X,Y."
   (let ((hit (sxcl-view-hit-at x y)))
     (when hit
       (let ((dx (- x (sxcl-hit-left hit))) (dy (- y (sxcl-hit-top hit)))
-            (thumb (sxcl-hit-thumb hit)))
-        (if (and thumb (>= dx (- (sxcl-hit-width hit) sxcl-view-scroll-width)))
-            (cond ((< dy sxcl-view-arrow-height) (sxcl-view-scroll hit -1))
-                  ((>= dy (- (sxcl-hit-height hit) sxcl-view-arrow-height))
-                   (sxcl-view-scroll hit 1))
-                  ((< dy (car thumb)) (sxcl-view-scroll hit 'previous))
-                  ((>= dy (cdr thumb)) (sxcl-view-scroll hit 'next)))
-          (let* ((row (nth (/ dy (sxcl-hit-pitch hit)) (sxcl-hit-rows hit)))
-                 (col (+ (sxcl-hit-skip hit) (/ (max 0 (- dx 5)) (sxcl-hit-cell hit))))
-                 (pos (and row (sxcl-view-row-point row col))))
-            (select-window (sxcl-leaf-window (sxcl-hit-leaf hit)))
-            (goto-char (or pos (point-max)))))))))
+            (v (sxcl-hit-vertical hit)) (h (sxcl-hit-horizontal hit)))
+        (cond ((and v (>= dx (- (sxcl-hit-width hit) sxcl-view-scroll-width)))
+               (when (< dy (sxcl-bar-extent v))
+                 (sxcl-view-bar-press hit v dy (sxcl-hit-top hit))))
+              ((and h (>= dy (- (sxcl-hit-height hit) sxcl-view-scroll-width)))
+               (sxcl-view-bar-press hit h dx (sxcl-hit-left hit)))
+              (t
+               (let* ((row (nth (/ dy (sxcl-hit-pitch hit)) (sxcl-hit-rows hit)))
+                      (col (+ (sxcl-hit-skip hit) (/ (max 0 (- dx 5)) (sxcl-hit-cell hit))))
+                      (pos (and row (sxcl-view-row-point row col))))
+                 (select-window (sxcl-leaf-window (sxcl-hit-leaf hit)))
+                 (goto-char (or pos (point-max))))))))))
 
 (defun sxcl-view-relief (x y width height face light dark)
   (sxcl-view-box x y width height face)
@@ -177,30 +232,70 @@
   (sxcl-view-box x (+ y height -2) width 2 dark)
   (sxcl-view-box (+ x width -2) y 2 height dark))
 
-(defun sxcl-view-arrow (x y down)
+(defun sxcl-view-arrow (x y forward horizontal)
   (dotimes (i 5)
-    (let ((left (- (+ x 7) i)) (row (+ y (if down (- 8 i) (+ 3 i)))))
-      (sxcl-view-box left row (+ 2 (* i 2)) 1 'button)
-      (sxcl-view-box left row 2 1 'rim)
-      (sxcl-view-box (+ left (* i 2)) row 2 1 'shade)))
-  (sxcl-view-box (+ x 3) (+ y (if down 3 8)) 10 1 (if down 'rim 'shade)))
+    (let ((left (- 7 i)) (row (if forward (- 8 i) (+ 3 i))))
+      (if horizontal
+          (progn (sxcl-view-box (+ x row) (+ y left) 1 (+ 2 (* i 2)) 'button)
+                 (sxcl-view-box (+ x row) (+ y left) 1 2 'rim)
+                 (sxcl-view-box (+ x row) (+ y left (* i 2)) 1 2 'shade))
+        (sxcl-view-box (+ x left) (+ y row) (+ 2 (* i 2)) 1 'button)
+        (sxcl-view-box (+ x left) (+ y row) 2 1 'rim)
+        (sxcl-view-box (+ x left (* i 2)) (+ y row) 2 1 'shade))))
+  (let ((base (if forward 3 8)) (color (if forward 'rim 'shade)))
+    (if horizontal (sxcl-view-box (+ x base) (+ y 3) 1 10 color)
+      (sxcl-view-box (+ x 3) (+ y base) 10 1 color))))
 
-(defun sxcl-view-scrollbar (leaf x y height)
-  "Draw the editor's visible range and return its thumb limits relative to Y."
-  (let* ((track (- height (* 2 sxcl-view-arrow-height)))
-         (total (max 1 (- (point-max) (point-min))))
+(defun sxcl-view-longest-line (rows)
+  ;; Include text past the truncation glyph. Measure a wrapped logical
+  ;; line once, using the buffer's tab stops, on repaint only.
+  (save-excursion
+    (let ((end (1- (point-min))) (columns 0))
+      (dolist (row rows)
+        (let ((start (aref row 0)))
+          (when (and (> start end) (<= start (point-max)))
+            (goto-char start)
+            (end-of-line)
+            (setq end (point) columns (max columns (current-column))))))
+      columns)))
+
+(defun sxcl-view-bar-metrics (horizontal extent first span total)
+  (let* ((track (- extent (* 2 sxcl-view-arrow-height)))
+         (range (max 0 (- total span)))
+         (length (min track (max 12 (/ (* track span) (max 1 total)))))
+         (travel (- track length))
+         (offset (if (zerop range) 0 (/ (+ (* travel (min range first)) (/ range 2)) range)))
+         (start (+ sxcl-view-arrow-height offset)))
+    (make-sxcl-bar :horizontal horizontal :extent extent :range range :travel travel
+                   :thumb (cons start (+ start length)))))
+
+(defun sxcl-view-scrollbar (bar x y)
+  (let* ((extent (sxcl-bar-extent bar)) (width sxcl-view-scroll-width)
+         (horizontal (sxcl-bar-horizontal bar))
+         (end (- extent sxcl-view-arrow-height))
+         (thumb (sxcl-bar-thumb bar)) (start (car thumb)) (length (- (cdr thumb) start)))
+    (sxcl-view-relief x y (if horizontal extent width) (if horizontal width extent)
+                      'trough 'shade 'rim)
+    (sxcl-view-arrow (+ x (if horizontal 2 0)) (+ y (if horizontal 0 2)) nil horizontal)
+    (sxcl-view-arrow (+ x (if horizontal end 0)) (+ y (if horizontal 0 end)) t horizontal)
+    (sxcl-view-relief (+ x (if horizontal start 2)) (+ y (if horizontal 2 start))
+                      (if horizontal length (- width 4)) (if horizontal (- width 4) length)
+                      'button 'rim 'shade)
+    bar))
+
+(defun sxcl-view-horizontal-bar (leaf rows width)
+  (let* ((span (max 1 (1- (window-width (sxcl-leaf-window leaf)))))
+         (first (sxcl-leaf-hscroll leaf))
+         (longest (sxcl-view-longest-line rows))
+         ;; Reserve the end and truncation cells as in scrollbar.c.
+         (range (min 32767 (max first (if (< longest span) 0 (- (+ longest 2) span))))))
+    (sxcl-view-bar-metrics t width first span (+ span range))))
+
+(defun sxcl-view-vertical-bar (leaf height)
+  (let* ((total (max 1 (- (point-max) (point-min))))
          (first (max 0 (- (sxcl-leaf-start leaf) (point-min))))
-         (last (min total (- (sxcl-leaf-end leaf) (point-min))))
-         (span (if (= (point-min) (point-max)) total (max 1 (- last first))))
-         (length (min track (max 12 (/ (* track span) total))))
-         (offset (/ (* (- track length) first) (max 1 (- total span))))
-         (start (+ sxcl-view-arrow-height (min (- track length) offset))))
-    (sxcl-view-relief x y sxcl-view-scroll-width height 'trough 'shade 'rim)
-    (sxcl-view-arrow x (+ y 2) nil)
-    (sxcl-view-arrow x (- (+ y height) sxcl-view-arrow-height) t)
-    (sxcl-view-relief (+ x 2) (+ y start) (- sxcl-view-scroll-width 4)
-                      length 'button 'rim 'shade)
-    (cons start (+ start length))))
+         (last (min total (- (sxcl-leaf-end leaf) (point-min)))))
+    (sxcl-view-bar-metrics nil height first (max 1 (- last first)) total)))
 
 (defun sxcl-view-modeline (leaf x y width size cell)
   ;; Decorate the generated string, preserving each window's position,
@@ -231,11 +326,22 @@
                            (substring text minor-start close) 'minor size))))))
 
 (defun sxcl-view-paint-leaf (leaf left top width height)
+  ;; The bevel belongs to the whole leaf. Scrollbars, modeline and hit
+  ;; testing share the same inset, even at a nested split or frame edge.
+  (let ((b sxcl-view-border))
+    (sxview-clip left top width height)
+    (sxcl-view-relief left top width height 'button 'rim 'shade)
+    (when (and (> width (* 2 b)) (> height (* 2 b)))
+      (sxcl-view-paint-interior leaf (+ left b) (+ top b)
+                                (- width (* 2 b)) (- height (* 2 b))))))
+
+(defun sxcl-view-paint-interior (leaf left top width height)
   (let* ((window (sxcl-leaf-window leaf))
          (selected (eq window (selected-window)))
-         (body (max 0 (- height 28)))
-         (scroll (and (>= body 40) (>= width 64)))
-         (content (max 0 (- width 5 (if scroll sxcl-view-scroll-width 0))))
+         (area (max 0 (- height 28)))
+         (scroll (and (>= area 56) (>= width 64)))
+         (body (- area (if scroll sxcl-view-scroll-width 0)))
+         (content (max 0 (- width (if scroll sxcl-view-scroll-width 0))))
          (rows (or (sxcl-leaf-rows leaf)
                    (sxcl-view-fallback leaf (max 1 (/ body 14)))))
          (pitch (max 14 (min 24 (/ body (max 1 (length rows))))))
@@ -254,26 +360,33 @@
       (setq i (1+ i)))
     (setq rows (nthcdr (max 0 (- (1+ cursor-row) visible)) rows))
     (sxview-clip left top width height)
-    (push (make-sxcl-hit :leaf leaf :left left :top top :width (- width 5)
-                         :height body
-                         :thumb (and scroll (sxcl-view-scrollbar leaf (+ left content) top body))
+    (sxcl-view-box left top width height 'paper)
+    (push (make-sxcl-hit :leaf leaf :left left :top top :width width
+                         :height area
+                         :vertical (and scroll (sxcl-view-scrollbar
+                                                (sxcl-view-vertical-bar leaf body)
+                                                (+ left content) top))
+                         :horizontal (and scroll (sxcl-view-scrollbar
+                                                  (sxcl-view-horizontal-bar leaf rows content)
+                                                  left (+ top body)))
                          :pitch pitch :cell cell :skip skip :rows rows)
           sxcl-view-hits)
+    (when scroll
+      (sxcl-view-relief (+ left content) (+ top body) sxcl-view-scroll-width
+                        sxcl-view-scroll-width 'button 'rim 'shade))
     (sxview-clip left top content body)
     (while (and rows (> visible 0))
       (sxcl-view-row (pop rows) (+ left 5) y cell size skip selected)
       (setq y (+ y pitch) visible (1- visible)))
     (sxview-clip left top width height)
-    (when (> left 0) (sxcl-view-relief left top 5 height 'button 'rim 'shade))
     (when (and (>= width 12) (>= height 28))
-      (sxcl-view-modeline leaf (+ left 5) (+ top body) (- width 10) size cell))))
+      (sxcl-view-modeline leaf left (+ top area) width size cell))))
 
 (defun sxcl-view-lines (leaves width top height)
   ;; Scale shared boundaries once in frame coordinates. Even with nested
   ;; splits the adjacent rectangles abut after integer rounding.
   (let ((right 1) (bottom 1))
     (setq sxcl-view-hits nil)
-    (sxcl-view-box 0 top width height 'paper)
     (dolist (leaf leaves)
       (let ((edges (sxcl-leaf-edges leaf)))
         (setq right (max right (nth 2 edges)) bottom (max bottom (nth 3 edges)))))
