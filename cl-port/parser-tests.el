@@ -29,20 +29,10 @@
       (error "Unexpected parser result for %S: %S" example result))
     (prin1-to-string result)))
 
-(defun sxcl-parser-check ()
-  (let ((parser (symbol-function 'sxcl--parse-parameters)))
-    (unless (eq (type-of parser) 'sxcl-closure)
-      (error "The installed parser must be an SXCL closure"))
-    (let ((actual (mapcar 'sxcl-parser-result sxcl-parser-examples)))
-      (unwind-protect
-          (progn
-            (load (sxcl--library-file "lambda" nil) nil t t)
-            (when (eq parser (symbol-function 'sxcl--parse-parameters))
-              (error "The Elisp seed did not load"))
-            (dolist (example sxcl-parser-examples)
-              (unless (equal (pop actual) (sxcl-parser-result example))
-                (error "Seed and SXCL disagree on %S" example))))
-        (fset 'sxcl--parse-parameters parser))))
+(defconst sxcl-bootstrap-module "lambda")
+(defconst sxcl-bootstrap-entries '(sxcl--parse-parameters))
+
+(defun sxcl-bootstrap-results ()
   ;; Exercise the installed parser through ordinary compilation and evaluation.
   (dolist (compiled '(nil t))
     (unless (equal
@@ -53,27 +43,4 @@
                  (f '(1 (2 3)) nil :other nil :other 42))" compiled)
              '((1 2 (3) nil t nil t)))
       (error "Wrong bindings after parser installation (compiled=%S)" compiled)))
-  (message "%d lambda lists agree across Elisp and SXCL" (length sxcl-parser-examples)))
-
-(defun sxcl-parser-bootstrap ()
-  (sxcl-parser-check)
-  (load (sxcl--library-file "lambda" nil) nil t t)
-  (sxcl-compile-library))
-
-(defun sxcl-parser-rebuild ()
-  (sxcl-parser-check)
-  ;; Keep the spelling of private symbols stable between self-builds.
-  (let ((*gensym-counter* 0)
-        (sxcl-parser-installed (symbol-function 'sxcl--parse-parameters))
-        sxcl-parser-used)
-    ;; Fail if the compiler ever bypasses the installed parser.
-    (unwind-protect
-        (progn
-          (fset 'sxcl--parse-parameters
-                (lambda (&rest args)
-                  (setq sxcl-parser-used t)
-                  (apply sxcl-parser-installed args)))
-          (sxcl-compile-file (sxcl--library-file "lambda" nil)
-                             (sxcl--library-file "lambda" t))
-          (unless sxcl-parser-used (error "Rebuild bypassed the SXCL parser")))
-      (fset 'sxcl--parse-parameters sxcl-parser-installed))))
+  (mapcar 'sxcl-parser-result sxcl-parser-examples))

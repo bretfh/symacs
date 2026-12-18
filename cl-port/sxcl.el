@@ -99,11 +99,8 @@
 
 (defconst sxcl--symbol-expansion (make-symbol "sxcl-symbol-expansion"))
 
-(defun sxcl--symbol-macro (name scope)
-  ;; ASSQ stops at the nearest variable binding, including a lexical
-  ;; binding that shadows an outer symbol macro. NIL is a valid expansion.
-  (let ((binding (cdr (assq name scope))))
-    (when (eq (car-safe binding) sxcl--symbol-expansion) binding)))
+;; The emitter needs macro lookup before it can compile CORE.
+(load (expand-file-name "expand.sxcl" sxcl-directory) nil t t)
 
 (defun sxcl--setq (pairs scope)
   (let (steps)
@@ -188,15 +185,6 @@
     (unless tag (error "No enclosing block named %S" name))
     (put tag 'sxcl-used t)
     (sxcl--throw-form tag value scope)))
-
-;; Macro expanders are SXCL closures. Keep them off the Elisp function
-;; cell so loading, for example, SXCL's WHEN does not change Elisp.
-(defun sxcl--macro-function (op scope)
-  (when (symbolp op)
-    (let ((entry (assoc (cons 'function op) scope)))
-      (if entry
-          (unless (symbolp (cdr entry)) (cdr entry))
-        (get op 'sxcl-macro)))))
 
 (defun sxcl--macro-lambda (form scope)
   ;; Every expander receives (form environment). Destructure the actual
@@ -302,16 +290,6 @@ Top-level and ordinary evaluation must see the same symbol macros."
               ((memq (car-safe decl) '(ignore ignorable)))
               (t (error "Unsupported declaration: %S" decl)))))
     (cons scope body)))
-
-(defun sxcl--expand (form scope &optional report)
-  "Expand outer macros. With :once or :all, return (FORM . EXPANDED-P)."
-  (let ((depth 0) macro expansion)
-    (while (and (or (zerop depth) (not (eq report :once)))
-                (or (setq expansion (and form (symbolp form) (sxcl--symbol-macro form scope)))
-                    (setq macro (and (consp form) (sxcl--macro-function (car form) scope)))))
-      (when (> (setq depth (1+ depth)) 100) (error "Recursive macro: %S" form))
-      (setq form (if expansion (cdr expansion) (sxcl--apply-expander macro form scope))))
-    (if report (cons form (> depth 0)) form)))
 
 (defun sxcl--eval-when-mode (form mode)
   "Choose the body mode, or nil to discard. See CLHS 3.2.3.1, figure 3-7."
@@ -565,8 +543,8 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
     (if (eq value absent) (values default nil) (values value t))))
 
 (defconst sxcl-library
-  '("core" "sequences" "places" "lambda" "control" "recovery" "classes" "methods"
-    "class-syntax" "editor" "workspace" "headings" "inspector" "debugger"))
+  '("core" "sequences" "places" "lambda" "expand" "control" "recovery" "classes"
+    "methods" "class-syntax" "editor" "workspace" "headings" "inspector" "debugger"))
 
 (defun sxcl--library-file (name compiled)
   (if compiled
@@ -582,7 +560,28 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
     (sxcl-compile-file (sxcl--library-file module nil) (sxcl--library-file module t)))
   (message "Compiled %d SXCL modules" (length sxcl-library)))
 
-(defvar sxcl-compiled-library (equal (getenv "SXCL_COMPILED_LIBRARY") "1"))
+(defun sxcl--library-current-p ()
+  "Use a single generation of all modules, including macro dependencies."
+  (let (oldest missing)
+    (dolist (module sxcl-library)
+      (let ((file (sxcl--library-file module t)))
+        (cond ((not (file-readable-p file)) (setq missing t))
+              ((or (null oldest) (file-newer-than-file-p oldest file))
+               (setq oldest file)))))
+    (unless missing
+      (let ((inputs (append (mapcar (lambda (name) (sxcl--library-file name nil))
+                                    sxcl-library)
+                            (directory-files sxcl-directory t "^sxcl.*\\.el\\'")
+                            (list (expand-file-name "../lisp/lexical.el" sxcl-directory)
+                                  (expand-file-name "tty/src/sxemacs"
+                                                    (getenv "SXCL_BUILD_ROOT"))))))
+        (while (and inputs (not (file-newer-than-file-p (car inputs) oldest)))
+          (setq inputs (cdr inputs)))
+        (null inputs)))))
+
+(defvar sxcl-compiled-library
+  (let ((mode (getenv "SXCL_COMPILED_LIBRARY")))
+    (or (equal mode "1") (and (equal mode "auto") (sxcl--library-current-p)))))
 (dolist (module sxcl-library)
   (let ((path (sxcl--library-file module sxcl-compiled-library)))
     (when (and sxcl-compiled-library (not (file-readable-p path)))

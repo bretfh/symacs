@@ -5,7 +5,8 @@
      ("cl-port/sxcl-source.el" "sxcl-eval-values" "sxcl--top-level")
      ("cl-port/sxcl-packages.el" "sxcl--read-symbol"))
     ("Expand the method"
-     ("cl-port/sxcl.el" "sxcl--expand" "sxcl--apply-expander")
+     ("cl-port/expand.sxcl" "sxcl--expand" "sxcl--macro-function" "sxcl--symbol-macro")
+     ("cl-port/sxcl.el" "sxcl--apply-expander")
      ("cl-port/methods.sxcl" "defmethod" "sxcl--generic-form" "sxcl--register-method"))
     ("Lower and compile"
      ("cl-port/sxcl.el" "sxcl--collect" "sxcl--emit-form" "sxcl--lambda")

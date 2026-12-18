@@ -1,0 +1,30 @@
+;;; expand.sxcl --- Expand ordinary and symbol macros in lexical scope
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;; Bootstrap these definitions as Elisp before compiling them as SXCL.
+;; Keep to the common subset checked by cl-port/check-expand.
+
+(defun sxcl--symbol-macro (name scope)
+  ;; ASSQ stops at the nearest variable binding, including a lexical
+  ;; binding that shadows an outer symbol macro. NIL is a valid expansion.
+  (let ((binding (cdr (assq name scope))))
+    (when (eq (car-safe binding) sxcl--symbol-expansion) binding)))
+
+;; Macro expanders are SXCL closures. Keep them off the Elisp function
+;; cell so loading, for example, SXCL's WHEN does not change Elisp.
+(defun sxcl--macro-function (op scope)
+  (when (symbolp op)
+    (let ((entry (assoc (cons 'function op) scope)))
+      (if entry
+          (unless (symbolp (cdr entry)) (cdr entry))
+        (get op 'sxcl-macro)))))
+
+(defun sxcl--expand (form scope &optional report)
+  "Expand outer macros. With :once or :all, return (FORM . EXPANDED-P)."
+  (let ((depth 0) macro expansion)
+    (while (and (or (zerop depth) (not (eq report :once)))
+                (or (setq expansion (and form (symbolp form) (sxcl--symbol-macro form scope)))
+                    (setq macro (and (consp form) (sxcl--macro-function (car form) scope)))))
+      (when (> (setq depth (1+ depth)) 100) (error "Recursive macro: %S" form))
+      (setq form (if expansion (cdr expansion) (sxcl--apply-expander macro form scope))))
+    (if report (cons form (> depth 0)) form)))
