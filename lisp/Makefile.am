@@ -39,8 +39,6 @@ bldlispdir = $(abs_top_builddir)/lisp
 bldffidir = $(bldlispdir)/ffi
 bldmuledir = $(bldlispdir)/mule
 bldtermdir = $(bldlispdir)/term
-sxelwlibdir = $(top_srcdir)/src/ui/lwlib
-bldlwlibdir = $(top_builddir)/src/ui/lwlib
 
 lispffidir = $(lispdir)/ffi
 lispmuledir = $(lispdir)/mule
@@ -100,9 +98,7 @@ corelispels =								\
         syntax.el text-mode.el text-props.el toolbar-items.el           \
         toolbar.el tty-init.el undo-stack.el userlock.el version.el     \
         view-less.el wid-browse.el wid-edit.el widget.el                \
-        window-xemacs.el window.el x-color.el x-compose.el x-faces.el   \
-        x-font-menu.el x-init.el x-iso8859-1.el x-misc.el x-mouse.el    \
-        x-scrollbar.el x-select.el x-win-sun.el x-win-xfree86.el
+        window-xemacs.el window.el x-color.el
 
 ffilispels =								\
 	ffi/ffi-curl.el ffi/ffi-gcrypt.el ffi/ffi-libc.el		\
@@ -116,7 +112,7 @@ mulelispels =								\
 	mule/mule-category.el mule/ccl.el mule/mule-charset.el	\
 	mule/mule-cmds.el mule/mule-coding.el mule/mule-help.el		\
 	mule/mule-init.el mule/mule-misc.el mule/mule-tty-init.el	\
-	mule/mule-x-init.el mule/thai-xtis-chars.el mule/thai-xtis.el	\
+	mule/thai-xtis-chars.el mule/thai-xtis.el	\
 	mule/viet-chars.el mule/vietnamese.el
 
 termlispels =								\
@@ -178,7 +174,7 @@ SXEMACS = $(bldsrcdir)/sxemacs
 SXEMACS_DMP = $(SXEMACS).dmp
 AALFILE = $(bldlispdir)/auto-autoloads.el
 BITCH = $(SXEMACS) -batch
-SXE_DYLD_PATH = $(bldsrcdir):$(bldsrcdir)/$(LT_OBJDIR):$(bldlwlibdir):$(bldlwlibdir)/$(LT_OBJDIR):$(DESTDIR)$(libdir)
+SXE_DYLD_PATH = $(bldsrcdir):$(bldsrcdir)/$(LT_OBJDIR):$(DESTDIR)$(libdir)
 BATCHENV = DYLD_LIBRARY_PATH=$(SXE_DYLD_PATH):$$DYLD_LIBRARY_PATH:$(DYLD_LIBRARY_PATH) \
 	LD_LIBRARY_PATH=$(SXE_DYLD_PATH):$$LD_LIBRARY_PATH:$(LD_LIBRARY_PATH) \
 	SHLIB_PATH=$(SXE_DYLD_PATH):$$SHLIB_PATH:$(SHLIB_PATH)

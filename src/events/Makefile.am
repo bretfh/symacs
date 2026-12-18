@@ -34,7 +34,7 @@ abs_builddir = @abs_builddir@
 abs_top_builddir = @abs_top_builddir@
 abs_top_srcdir = @abs_top_srcdir@
 
-AM_CFLAGS = -Demacs $(OPENSSL_CFLAGS) -DUSE_SXEMACS_CONFIG_H -DXTSTRINGDEFINES
+AM_CFLAGS = -Demacs $(OPENSSL_CFLAGS) -DUSE_SXEMACS_CONFIG_H
 AM_CPPFLAGS = -I$(srcdir) -I$(builddir) -I$(top_srcdir)/src -I$(top_builddir)/src -I$(top_builddir) $(c_switch_general) $(LTDLINCL)
 
 headerdir = $(includedir)/$(instvarsepdir)
@@ -53,7 +53,7 @@ libsxeevents_a_sources =						\
 EXTRA_libsxeevents_a_SOURCES =						\
 	event-queue.c workers.c worker-asyneq.c
 libsxeevents_a_SOURCES = $(libsxeevents_a_headers) $(libsxeevents_a_sources)
-libsxeevents_a_CPPFLAGS = $(AM_CPPFLAGS) $(X_CFLAGS)
+libsxeevents_a_CPPFLAGS = $(AM_CPPFLAGS)
 libsxeevents_a_LIBADD = $(libsxeevents_objs)
 libsxeevents_a_DEPENDENCIES = $(libsxeevents_a_LIBADD)
 all_sources += $(libsxeevents_a_sources) $(libsxeevents_objs:.o=.c)

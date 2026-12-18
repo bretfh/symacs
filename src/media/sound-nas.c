@@ -206,16 +206,6 @@ nas_setup_defaults(char **server, int *cnt)
 	/* considering some defaults */
 	NAS_DEBUG("trying to find some defaults\n");
 
-#ifdef HAVE_X_WINDOWS
-	/* check for the device connection of the currently active frame */
-	tmp = Fselected_device(Qnil);
-	if (DEVICEP(tmp) && DEVICE_X_P(XDEVICE(tmp)))
-		server[(*cnt)++] =
-			(char*)XSTRING_DATA(
-				DEVICE_CONNECTION(XDEVICE(tmp)));
-
-	/* tbd: check for conn of the initial frame */
-#endif
 
 	/* try to look for $AUDIOSERVER */
 	if ((server[(*cnt)] = getenv("AUDIOSERVER"))) {
@@ -289,12 +279,6 @@ sound_nas_create(Lisp_Object nas_options)
 		nas_setup_defaults(server, &server_cnt);
 	else if (STRINGP(opt_server))
 		server[server_cnt++] = (char*)XSTRING_DATA(opt_server);
-#ifdef HAVE_X_WINDOWS
-	else if (DEVICEP(opt_server) && DEVICE_X_P(XDEVICE(opt_server)))
-		server[server_cnt++] =
-			(char*)XSTRING_DATA(
-				DEVICE_CONNECTION(XDEVICE(opt_server)));
-#endif
 
 	NAS_DEBUG("trying %d connections\n", server_cnt);
 	for (i = 0; i<server_cnt; i++)

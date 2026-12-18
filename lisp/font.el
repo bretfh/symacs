@@ -584,7 +584,6 @@ The type may be the strings \"px\", \"pix\", or \"pixel\" (pixels), \"pt\" or
 	retval))))
 
 (defun x-font-families-for-device (&optional device no-resetp)
-  (ignore-errors (require 'x-font-menu))
   (or device (setq device (selected-device)))
   (if (boundp 'device-fonts-cache)
       (let ((menu (or (cdr-safe (assq device device-fonts-cache)))))

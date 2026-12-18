@@ -34,7 +34,7 @@ abs_builddir = @abs_builddir@
 abs_top_builddir = @abs_top_builddir@
 abs_top_srcdir = @abs_top_srcdir@
 
-AM_CFLAGS = -Demacs $(OPENSSL_CFLAGS) -DUSE_SXEMACS_CONFIG_H -DXTSTRINGDEFINES
+AM_CFLAGS = -Demacs $(OPENSSL_CFLAGS) -DUSE_SXEMACS_CONFIG_H
 AM_CPPFLAGS = -I$(srcdir) -I$(builddir) -I$(top_builddir) $(c_switch_general) $(LTDLINCL)
 AM_LDFLAGS = $(OPENSSL_LDFLAGS) $(ENT_LDFLAGS) $(LIBLTDL) $(XCCLDFLAGS)
 
@@ -47,8 +47,6 @@ sxesrcdir = $(sxe_srcdir)/src
 bldsrcdir = $(builddir)
 sxelispdir = $(top_srcdir)/lisp
 bldlispdir = $(top_builddir)/lisp
-sxelwlibdir = $(top_srcdir)/src/ui/lwlib
-bldlwlibdir = $(top_builddir)/src/ui/lwlib
 sxeemoddir = $(top_srcdir)/modules
 bldemoddir = $(top_builddir)/modules
 sxelibsrcdir = $(abs_top_srcdir)/lib-src
@@ -77,10 +75,6 @@ pdump_ldadd      += $(libsxecore_a_ldflags)
 # Inverse order of dependency for order dependendant
 # linkers...
 
-if NEED_LIBSXEUIX11
-pdumplibs += $(builddir)/ui/X11/libsxeuiX11.a
-# sxe_subdirs += ui
-endif
 
 if NEED_LIBSXEUITTY
 pdumplibs += $(builddir)/ui/TTY/libsxeuiTTY.a
@@ -132,9 +126,6 @@ nodumplibs  += $(builddir)/mem/libmemalloc.a
 # sxe_subdirs += mem
 # because libsxemem already is there
 endif
-if DESCEND_LWLIB
-nodumplibs += $(builddir)/ui/X11/libsxeX.a
-endif
 
 SUBDIRS += $(sxe_subdirs)
 
@@ -169,12 +160,7 @@ sxemacs_lddep += profile.o
 endif
 sxemacs_lddep += $(statmod_archives)
 sxemacs_lddep += lastfile.o
-if DESCEND_LWLIB
-sxemacs_lddep += $(bldlwlibdir)/libsxelw-Xt.la
-endif
 sxemacs_LDFLAGS = $(AM_LDFLAGS) $(start_flags)
-## hm, rpath is gross, says njsf
-#sxemacs_LDFLAGS += -Wl,-rpath,$(abs_top_builddir)/lwlib/$(LT_OBJDIR)
 sxemacs_LDADD = $(sxemacs_lddep) $(OPENSSL_LIBS)
 sxemacs_LDADD += $(sxemacs_ldadd)		\
 		 $(ld_switch_all) $(ld_libs_all)\
@@ -215,7 +201,7 @@ libsxecore_a_sources =							\
 	strftime.c symbols.c syntax.c sysdep.c undo.c
 libsxecore_a_SOURCES = $(libsxecore_a_headers) $(libsxecore_a_sources)
 EXTRA_libsxecore_a_SOURCES = dumper.c realpath.c
-libsxecore_a_CPPFLAGS = $(AM_CPPFLAGS) $(X_CFLAGS)
+libsxecore_a_CPPFLAGS = $(AM_CPPFLAGS)
 libsxecore_a_LIBADD = $(libsxecore_objs)
 libsxecore_a_DEPENDENCIES = $(libsxecore_a_LIBADD)
 all_sources += $(libsxecore_a_sources) $(libsxecore_objs:.o=.c)
@@ -227,7 +213,7 @@ EXTRA_libcruft_a_SOURCES =						\
 	alloca.c debug.c effi.c emodules-ng.c				\
 	filelock.c getloadavg.c inline.c openssl.c strcat.c tests.c
 libcruft_a_CPPFLAGS =							\
-	$(AM_CPPFLAGS) $(DB_CPPFLAGS) $(FFI_CPPFLAGS) $(X_CFLAGS)
+	$(AM_CPPFLAGS) $(DB_CPPFLAGS) $(FFI_CPPFLAGS)
 libcruft_a_LIBADD = $(libcruft_objs)
 libcruft_a_DEPENDENCIES = $(libcruft_a_LIBADD)
 all_sources += $(libcruft_a_sources) $(extra_objs:.o=.c)
@@ -238,7 +224,7 @@ SXEMACS = $(bldsrcdir)/sxemacs
 AALFILE = $(bldlispdir)/auto-autoloads.el
 AALCFILE = $(bldlispdir)/auto-autoloads.elc
 BITCH = $(SXEMACS) -batch
-SXE_DYLD_PATH = $(bldsrcdir):$(bldsrcdir)/$(LT_OBJDIR):$(bldlwlibdir):$(bldlwlibdir)/$(LT_OBJDIR):$(DESTDIR)$(libdir)
+SXE_DYLD_PATH = $(bldsrcdir):$(bldsrcdir)/$(LT_OBJDIR):$(DESTDIR)$(libdir)
 BATCHENV = $(EXTRA_BATCHENV) \
 	DYLD_LIBRARY_PATH=$(SXE_DYLD_PATH):$$DYLD_LIBRARY_PATH:$(DYLD_LIBRARY_PATH) \
 	LD_LIBRARY_PATH=$(SXE_DYLD_PATH):$$LD_LIBRARY_PATH:$(LD_LIBRARY_PATH) \
@@ -293,7 +279,7 @@ config.values: config.h
 		-e '/^[^ ]*(/d' \
 		-e 's/^\([^ ]*\) \([^"].*[^"]\)$$/\1 "\2"/' \
 		-e 's/^\([^ ]*\) "\([0-9]*\)"$$/\1 \2/' \
-		-e 's/^\(HAVE\|WITH\|ERROR\|LWLIB\)_\([^ ]*\) 1$$/\1_\2 t/' \
+		-e 's/^\(HAVE\|WITH\|ERROR\)_\([^ ]*\) 1$$/\1_\2 t/' \
 		-e 's/^\([^ ]*\) *$$/\1 ""/' \
 		-e 's/\\"/\\\\"/g' \
 		| sort | uniq >> $@

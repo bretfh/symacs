@@ -141,7 +141,6 @@ in dumped-lisp.el and is not itself listed.")
 	(when-feature mule "mule-category")
 	(when-feature mule "mule-misc")
 	(when-feature mule "kinsoku")
-	(when-feature (and mule x) "mule-x-init")
 	(when-feature (and mule tty) "mule-tty-init")
 	(when-feature mule "mule-cmds") ; to sync with Emacs 20.1
 
@@ -196,22 +195,6 @@ in dumped-lisp.el and is not itself listed.")
 ;; Moved to sunpro-load.el - the default only for Sun.
 ;;(pureload "mime-setup")
 ;;; mule-load.el ends here
-
-;; preload InfoDock stuff.  should almost certainly not be here if
-;; id-menus is not here.  infodock needs to figure out a clever way to
-;; advise this stuff or we need to export a clean way for infodock or
-;; others to control this programmatically.
-	(when-feature (and infodock x menubar) "id-menus")
-;; preload the X code.
-	(when-feature x "x-faces")
-	(when-feature x "x-iso8859-1")
-	(when-feature x "x-mouse")
-	(when-feature x "x-select")
-	(when-feature (and x scrollbar) "x-scrollbar")
-	(when-feature x "x-misc")
-	(when-feature x "x-init")
-	(when-feature x "x-win-xfree86")
-	(when-feature x "x-win-sun")
 
 ;; preload the TTY init code.
 	(when-feature tty "tty-init")

@@ -228,11 +228,6 @@ void select_console_1(Lisp_Object console)
 	Vselected_console = console;
 
 	/* #### Schedule this to be removed in 19.14 */
-#ifdef HAVE_X_WINDOWS
-	if (CONSOLE_X_P(XCONSOLE(console)))
-		Vwindow_system = Qx;
-	else
-#endif
 		Vwindow_system = Qnil;
 }
 

@@ -516,24 +516,6 @@ have no effect.
 	int speccount = specpdl_depth();
 
 	struct gcpro gcpro1, gcpro2, gcpro3;
-#ifdef HAVE_X_WINDOWS
-	/* #### icky-poo.  If this is the first X device we are creating,
-	   then retrieve the global face resources.  We have to do it
-	   here, at the same time as (or just before) the device face
-	   resources are retrieved; specifically, it needs to be done
-	   after the device has been created but before any frames have
-	   been popped up or much anything else has been done.  It's
-	   possible for other devices to specify different global
-	   resources (there's a property on each X server's root window
-	   that holds some resources); tough luck for the moment.
-
-	   This is a nasty violation of device independence, but
-	   there's not a whole lot I can figure out to do about it.
-	   The real problem is that the concept of resources is not
-	   generalized away from X.  Similar resource-related
-	   device-independence violations occur in faces.el. */
-	int first_x_device = NILP(Vdefault_x_device) && EQ(type, Qx);
-#endif
 
 	GCPRO3(device, console, name);
 
@@ -577,10 +559,6 @@ have no effect.
 	if (NILP(Vdefault_device) || DEVICE_STREAM_P(XDEVICE(Vdefault_device)))
 		Vdefault_device = device;
 
-#ifdef HAVE_X_WINDOWS
-	if (first_x_device)
-		init_global_resources(d);
-#endif
 	init_device_resources(d);
 
 	MAYBE_DEVMETH(d, finish_init_device, (d, props));
@@ -735,28 +713,6 @@ delete_device_internal(struct device *d, int force,
 		/* #### This should probably be a device method but it is time for
 		   19.14 to go out the door. */
 		/* #### BILL!!! Should this deal with HAVE_MSWINDOWS as well? */
-#ifdef HAVE_X_WINDOWS
-		/* Next delete all frames which have the popup property to avoid
-		   deleting a child after its parent. */
-		DEVICE_FRAME_LOOP(frmcons, d) {
-			struct frame *f = XFRAME(XCAR(frmcons));
-
-			if (FRAME_LIVE_P(f)) {
-				Lisp_Object popup =
-				    Fframe_property(XCAR(frmcons), Qpopup,
-						    Qnil);
-				if (!NILP(popup))
-					delete_frame_internal(f, 1, 1,
-							      from_io_error);
-
-				if (!DEVICE_LIVE_P(d)) {	/* make sure the delete-*-hook didn't
-								   go ahead and delete anything */
-					UNGCPRO;
-					return;
-				}
-			}
-		}
-#endif				/* HAVE_X_WINDOWS */
 
 		DEVICE_FRAME_LOOP(frmcons, d) {
 			struct frame *f = XFRAME(XCAR(frmcons));

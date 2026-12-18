@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #define _GNU_SOURCE
 #include <assert.h>
+#include <linux/input-event-codes.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -9,10 +10,12 @@
 #include <wayland-client.h>
 #include <xkbcommon/xkbcommon.h>
 #include "keyboard.h"
+#include "pointer.h"
 
 static struct wl_seat *seat;
 static struct zwp_virtual_keyboard_manager_v1 *manager;
 static struct zwp_virtual_keyboard_v1 *keyboard;
+static struct zwlr_virtual_pointer_manager_v1 *pointers;
 static struct xkb_state *state;
 
 static void global(void *data, struct wl_registry *registry, uint32_t id,
@@ -24,6 +27,8 @@ static void global(void *data, struct wl_registry *registry, uint32_t id,
 		seat = wl_registry_bind(registry, id, &wl_seat_interface, 1);
 	if (!strcmp(interface, "zwp_virtual_keyboard_manager_v1"))
 		manager = wl_registry_bind(registry, id, &zwp_virtual_keyboard_manager_v1_interface, 1);
+	if (!strcmp(interface, "zwlr_virtual_pointer_manager_v1"))
+		pointers = wl_registry_bind(registry, id, &zwlr_virtual_pointer_manager_v1_interface, 1);
 }
 
 static void send_key(int code, int down)
@@ -33,6 +38,36 @@ static void send_key(int code, int down)
 	xkb_state_update_key(state, code + 8, down ? XKB_KEY_DOWN : XKB_KEY_UP);
 	zwp_virtual_keyboard_v1_modifiers(keyboard,
 		xkb_state_serialize_mods(state, XKB_STATE_MODS_DEPRESSED), 0, 0, 0);
+}
+
+static void tap(int code)
+{
+	send_key(code, 1);
+	send_key(code, 0);
+}
+
+static int shortcut(const char *name)
+{
+	static const struct { const char *name; int prefix, key; } commands[] = {
+		{"C-x C-e", KEY_X, KEY_E}, {"Caps-x Caps-e", KEY_X, KEY_E},
+		{"C-c C-m", KEY_C, KEY_M}, {"C-c C-d", KEY_C, KEY_D},
+		{"C-c C-e", KEY_C, KEY_E}, {"C-x o", KEY_X, KEY_O},
+		{"C-x 1", KEY_X, KEY_1}, {"C-x 2", KEY_X, KEY_2},
+		{"C-x 3", KEY_X, KEY_3}
+	};
+	for (size_t i = 0; i < sizeof(commands) / sizeof(*commands); ++i) {
+		if (strcmp(commands[i].name, name)) continue;
+		int swap = !strcmp(name, "Caps-x Caps-e");
+		int control = swap ? KEY_CAPSLOCK : KEY_LEFTCTRL;
+		int held = swap || strstr(name, " C-") != NULL;
+		send_key(control, 1);
+		tap(commands[i].prefix);
+		if (!held) send_key(control, 0);
+		tap(commands[i].key);
+		if (held) send_key(control, 0);
+		return 1;
+	}
+	return 0;
 }
 
 int main(int argc, char **argv)
@@ -46,7 +81,22 @@ int main(int argc, char **argv)
 	const struct wl_registry_listener listener = {.global = global};
 	wl_registry_add_listener(registry, &listener, NULL);
 	wl_display_roundtrip(display);
-	assert(seat && manager);
+	assert(seat);
+	if (!strcmp(argv[2], "pointer")) {
+		assert(pointers);
+		struct zwlr_virtual_pointer_v1 *pointer =
+			zwlr_virtual_pointer_manager_v1_create_virtual_pointer(pointers, seat);
+		if (wl_display_roundtrip(display) < 0) return 1;
+		/* Sway drives this pointer. EOF from the harness removes it. */
+		char c;
+		if (read(STDIN_FILENO, &c, 1) < 0) return 1;
+		zwlr_virtual_pointer_v1_destroy(pointer);
+		zwlr_virtual_pointer_manager_v1_destroy(pointers);
+		wl_display_flush(display);
+		wl_display_disconnect(display);
+		return 0;
+	}
+	assert(manager);
 	keyboard = zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(manager, seat);
 	struct xkb_context *ctx = xkb_context_new(0);
 	struct xkb_rule_names layout = {.rules="evdev", .model="pc105", .layout="us", .variant="", .options=swap ? "ctrl:swapcaps" : ""};
@@ -62,29 +112,22 @@ int main(int argc, char **argv)
 	free(text);
 	wl_display_roundtrip(display);
 	usleep(350000);
-	/* evdev codes for Left Ctrl, Left Alt, Left Shift, X, E and semicolon */
-	if (swap || !strcmp(argv[2], "C-x C-e")) {
-		int control = swap ? 58 : 29;
-		send_key(control, 1); send_key(45, 1); send_key(45, 0);
-		send_key(18, 1); send_key(18, 0); send_key(control, 0);
-	} else if (!strcmp(argv[2], "C-c C-m") || !strcmp(argv[2], "C-c C-d")) {
-		int key = !strcmp(argv[2], "C-c C-d") ? 32 : 50;
-		send_key(29, 1); send_key(46, 1); send_key(46, 0);
-		send_key(key, 1); send_key(key, 0); send_key(29, 0);
-	} else if (!strcmp(argv[2], "M-:")) {
-		send_key(56, 1); send_key(42, 1); send_key(39, 1);
-		send_key(39, 0); send_key(42, 0); send_key(56, 0);
+	if (!strcmp(argv[2], "M-:")) {
+		send_key(KEY_LEFTALT, 1); send_key(KEY_LEFTSHIFT, 1); tap(KEY_SEMICOLON);
+		send_key(KEY_LEFTSHIFT, 0); send_key(KEY_LEFTALT, 0);
 	} else if (!strcmp(argv[2], "M-x")) {
-		send_key(56, 1); send_key(45, 1); send_key(45, 0); send_key(56, 0);
+		send_key(KEY_LEFTALT, 1); tap(KEY_X); send_key(KEY_LEFTALT, 0);
 	} else if (!strcmp(argv[2], "C-M-x")) {
-		send_key(29, 1); send_key(56, 1); send_key(45, 1);
-		send_key(45, 0); send_key(56, 0); send_key(29, 0);
+		send_key(KEY_LEFTCTRL, 1); send_key(KEY_LEFTALT, 1); tap(KEY_X);
+		send_key(KEY_LEFTALT, 0); send_key(KEY_LEFTCTRL, 0);
+	} else if (!strcmp(argv[2], "C-End")) {
+		send_key(KEY_LEFTCTRL, 1); tap(KEY_END); send_key(KEY_LEFTCTRL, 0);
 	} else if (!strcmp(argv[2], "hold-left")) {
-		send_key(105, 1);
+		send_key(KEY_LEFT, 1);
 		wl_display_roundtrip(display);
 		usleep(850000);
-		send_key(105, 0);
-	} else return 2;
+		send_key(KEY_LEFT, 0);
+	} else if (!shortcut(argv[2])) return 2;
 	wl_display_roundtrip(display);
 	usleep(150000);
 	zwp_virtual_keyboard_v1_destroy(keyboard);

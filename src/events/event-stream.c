@@ -224,10 +224,6 @@ Lisp_Object Vkeyboard_translate_table;
 Lisp_Object Vretry_undefined_key_binding_unshifted;
 Lisp_Object Qretry_undefined_key_binding_unshifted;
 
-#ifdef HAVE_XIM
-/* If composed input is undefined, use self-insert-char */
-Lisp_Object Vcomposed_character_default_binding;
-#endif  /* HAVE_XIM */
 
 /* Console that corresponds to our controlling terminal */
 Lisp_Object Vcontrolling_terminal;
@@ -698,9 +694,6 @@ maybe_echo_keys(struct command_builder *command_builder, int no_snooze)
 	}
 
 	if (minibuf_level == 0 && echo_keystrokes > 0.0
-#if defined (HAVE_X_WINDOWS) && defined (LWLIB_MENUBARS_LUCID)
-	    && !x_kludge_lw_menu_active()
-#endif
 	    ) {
 		if (!no_snooze) {
 			/* #### C-g here will cause QUIT.
@@ -2169,20 +2162,6 @@ The returned event will be one of the following types:
 	/* DO NOT do QUIT anywhere within this function or the functions it
 	   calls.  We want to read the ^G as an event. */
 
-#ifdef LWLIB_MENUBARS_LUCID
-	/*
-	 * #### Fix the menu code so this isn't necessary.
-	 *
-	 * We cannot allow the lwmenu code to be reentered, because the
-	 * code is not written to be reentrant and will crash.  Therefore
-	 * paths from the menu callbacks back into the menu code have to
-	 * be blocked.  Fnext_event is the normal path into the menu code,
-	 * so we signal an error here.
-	 */
-	if (in_menu_callback) {
-		error("Attempt to call next-event inside menu callback");
-	}
-#endif  /* LWLIB_MENUBARS_LUCID */
 
 	if (NILP(event)) {
 		event = Fmake_event(Qnil, Qnil);
@@ -3448,28 +3427,7 @@ command_builder_find_leaf(struct command_builder *builder,
 		}
 	}
 
-	/* if we're currently in a menu accelerator, check there for further
-	   events */
-	/* #### fuck me!  who wrote this crap?  think "abstraction", baby. */
-#if defined(HAVE_X_WINDOWS) && defined(LWLIB_MENUBARS_LUCID)
-	if (x_kludge_lw_menu_active()) {
-		return command_builder_operate_menu_accelerator(builder);
-	} else {
-		result = Qnil;
-		if (EQ(Vmenu_accelerator_enabled, Qmenu_force)) {
-			result = command_builder_find_menu_accelerator(builder);
-		}
-		if (NILP(result)) {
-#endif	/* X_WINDOWS && LWLIB_MENUBARS_LUCID */
-			result = command_builder_find_leaf_1(builder);
-#if defined(HAVE_X_WINDOWS) && defined(LWLIB_MENUBARS_LUCID)
-		}
-		if (NILP(result) &&
-		    EQ(Vmenu_accelerator_enabled, Qmenu_fallback)) {
-			result = command_builder_find_menu_accelerator(builder);
-		}
-	}
-#endif	/* X_WINDOWS && LWLIB_MENUBARS_LUCID */
+	result = command_builder_find_leaf_1(builder);
 
 	/* Check to see if we have a potential function-key-map match. */
 	if (NILP(result)) {
@@ -3536,18 +3494,6 @@ command_builder_find_leaf(struct command_builder *builder,
 		return Vprefix_help_command;
 	}
 
-#ifdef HAVE_XIM
-	/* If keysym is a non-ASCII char, bind it to self-insert-char by
-	   default. */
-	if (XEVENT_TYPE(builder->most_current_event) == key_press_event &&
-	    !NILP(Vcomposed_character_default_binding)) {
-		Lisp_Object keysym =
-			XEVENT(builder->most_current_event)->event.key.keysym;
-		if (CHARP(keysym) && !CHAR_ASCII_P(XCHAR(keysym))) {
-			return Vcomposed_character_default_binding;
-		}
-	}
-#endif  /* HAVE_XIM */
 
 	/* If we read extra events attempting to match a function key but end
 	   up failing, then we release those events back to the command loop
@@ -3977,50 +3923,28 @@ lookup_command_event(struct command_builder *command_builder,
 		GCPRO1(leaf);
 
 		if (KEYMAPP(leaf)) {
-#if defined (HAVE_X_WINDOWS) && defined (LWLIB_MENUBARS_LUCID)
-			if (!x_kludge_lw_menu_active())
-#else
-			if (1)
-#endif
-			{
-				Lisp_Object prompt = Fkeymap_prompt(leaf, Qt);
-				if (STRINGP(prompt)) {
-					/* Append keymap prompt to key echo
-					   buffer */
-					int buf_index =
-						command_builder->echo_buf_index;
-					Bytecount len = XSTRING_LENGTH(prompt);
+			Lisp_Object prompt = Fkeymap_prompt(leaf, Qt);
+			if (STRINGP(prompt)) {
+				/* Append keymap prompt to key echo
+				   buffer */
+				int buf_index =
+					command_builder->echo_buf_index;
+				Bytecount len = XSTRING_LENGTH(prompt);
 
-					if (len + buf_index + 1 <=
-					    command_builder->echo_buf_length) {
-						Bufbyte *echo =
-							command_builder->
-							echo_buf +
-							buf_index;
-						memcpy(echo,
-						       XSTRING_DATA(prompt),
-						       len);
-						echo[len] = 0;
-					}
-					maybe_echo_keys(command_builder, 1);
-				} else {
-					maybe_echo_keys(command_builder, 0);
+				if (len + buf_index + 1 <=
+				    command_builder->echo_buf_length) {
+					Bufbyte *echo =
+						command_builder->
+						echo_buf +
+						buf_index;
+					memcpy(echo,
+					       XSTRING_DATA(prompt),
+					       len);
+					echo[len] = 0;
 				}
-			} else if (!NILP(Vquit_flag)) {
-				Lisp_Object quit_event =
-					Fmake_event(Qnil, Qnil);
-				Lisp_Event *e = XEVENT(quit_event);
-				/* if quit happened during menu acceleration,
-				   pretend we read it */
-				Lisp_Object tmp = Fselected_console();
-				struct console *con = XCONSOLE(tmp);
-				int ch = CONSOLE_QUIT_CHAR(con);
-
-				character_to_event(ch, e, con, 1, 1);
-				e->channel = make_console(con);
-
-				enqueue_command_event(quit_event);
-				Vquit_flag = Qnil;
+				maybe_echo_keys(command_builder, 1);
+			} else {
+				maybe_echo_keys(command_builder, 0);
 			}
 		} else if (!NILP(leaf)) {
 			if (EQ(Qcommand, echo_area_status(f)) &&
@@ -5242,16 +5166,6 @@ Currently only implemented under X Window System.
 						*/ );
 	Vmodifier_keys_sticky_time = make_int(500);
 
-#ifdef HAVE_XIM
-	DEFVAR_LISP("composed-character-default-binding",
-		    &Vcomposed_character_default_binding	/*
-The default keybinding to use for key events from composed input.
-Window systems frequently have ways to allow the user to compose
-single characters in a language using multiple keystrokes.
-SXEmacs sees these as single character keypress events.
-								*/ );
-	Vcomposed_character_default_binding = Qself_insert_command;
-#endif				/* HAVE_XIM */
 
 	Vcontrolling_terminal = Qnil;
 	staticpro(&Vcontrolling_terminal);
@@ -5318,20 +5232,9 @@ void init_event_stream(void)
 #ifdef HAVE_UNIXOID_EVENT_LOOP
 		init_event_unixoid();
 #endif
-#ifdef HAVE_X_WINDOWS
-		if (!strcmp(display_use, "x"))
-			init_event_Xt_late();
-		else
+#ifdef HAVE_TTY
+		init_event_tty_late();
 #endif
-		{
-			/* For TTY's, use the Xt event loop if we can; it allows
-			   us to later open an X connection. */
-#if defined (HAVE_X_WINDOWS) && !defined (DEBUG_TTY_EVENT_STREAM)
-			init_event_Xt_late();
-#elif defined (HAVE_TTY)
-			init_event_tty_late();
-#endif
-		}
 		init_interrupts_late();
 	}
 }

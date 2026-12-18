@@ -29,7 +29,7 @@ existing Elisp with the same objects.
 | Keep running | Change in small steps | Defer until there is a failing example |
 |--------------+-----------------------+----------------------------------------|
 | Buffers, markers, extents, undo | Scoping, calls, return values | Text storage and redisplay rewrite |
-| Keymaps, command loop, TTY and X11 | Command metadata and debugger | Replacing the event loop |
+| Keymaps, command loop, TTY and Wayland | Command metadata and debugger | Replacing the event loop |
 | Collector and portable dumper | Closure representation, GC roots | A new object layout |
 | Elisp reader and compiler | Separate CL reader and package rules | Whole-package GNU emulation |
 
@@ -42,15 +42,15 @@ an evaluator replacement.
 
 The first cleanup has already paid off. The multiple-value experiment used
 a pair of named functions and a symbol property for each definition. One
-callable object now handles both styles of caller. Leave unused backends
-out of the terminal build while we establish coverage. Keep their sources
-available for reference, especially the device and redisplay interfaces.
+callable object now handles both styles of caller. The same principle applies to the
+display. The editor lays out a window once and Harbor can read that
+layout, including the correspondence between text and buffer positions.
 
 * Try it on Guix
 
 From a terminal in the checkout, build and test the Harbor view on Wayland.
-The [[*Harbor display experiment][current implementation]] shares the terminal editor's heap and follows
-the selected buffer. Set =SXCL_HARBOR= to a trusted Harbor checkout if
+The [[*Harbor display experiment][current implementation]] runs in the terminal editor and draws its
+split windows. Keep the terminal open. Set =SXCL_HARBOR= to a trusted Harbor checkout if
 it is outside =~/git/cl/harbor= in this layout.
 
 #+begin_src sh
@@ -65,36 +65,16 @@ Harbor view use the same library. =cl-port/run --wayland --compiled=
 then opens that version. Source changes in =cl-port/= load directly
 on the next source launch.
 
-The X11 build is the reference for full frames, splits and input.
-It also runs under Xwayland.
+In =*SXCL*=, type =C-c C-e= after the last form. The other window shows
+42, 3/2 and the buffer you are editing. Change =n= from 6 to 8. Use
+=C-x o= to select =*SXCL Values*= and type =g=. The source marker lets
+the editor read the edited form again. You get 56, 2 and the same
+buffer. Move to that third row and press =RET= to inspect it. In the
+values window, =d= visits the source and =q= releases the results.
 
-#+begin_src sh
-cl-port/build --x11
-cl-port/run --x11
-#+end_src
-
-The third value in the right window is the buffer on the left. Change
-=n= from 6 to 8. Switch windows with =C-x o= and type =g=. We read the
-form at its marker again and get 56, 2 and the same buffer. Move down
-to the third row. =RET= or a middle click inspects the object held by
-that row. In the values window, =d= visits the source and =q= closes
-the results and releases the references.
-
-Back in the source, put point just after the final parenthesis. Type
-=C-u C-c C-e= to compile and run the edited form. The results window
-records which version ran. To open a file directly, try
-=cl-port/run --x11 cl-port/editor.sxcl=.
-
-#+begin_src sh
-cl-port/run --x11 -batch -f sxcl-compile-library
-cl-port/run --x11 --compiled
-cl-port/check --x11
-cl-port/check --x11 --compiled
-#+end_src
-
-The [[file:cl-port/check-x11][X11 tests]] start a private Xvfb server, send keys and a mouse click,
-and check commands and values inside the running editor. They save
-the frame and the command log under =cl-port/.build/x11-test/=.
+Click in the source to put point there. After the final parenthesis,
+=C-u C-c C-e= compiles and runs the form. To open a file directly,
+try =cl-port/run --wayland cl-port/editor.sxcl=.
 
 For a terminal, build once and start the editor with these commands.
 
@@ -477,8 +457,12 @@ syntax are another separate problem.
              one collector, one set of editor objects
            buffers, markers, hooks and the command loop
              frames, windows, extents, faces and redisplay
-                       /                   \
-                    TTY                 X11 / Xt
+                                |
+                     TTY frame and display rows
+                                |
+                    Harbor pane in the same heap
+                                |
+                        Cairo on Wayland
 #+end_example
 
 Both reads enter [[file:src/lread.c][lread.c]]. The SXCL path is selected for the buffer being
@@ -882,10 +866,9 @@ have run. Source locations still refer to the original file.
   trusted code. A runtime error can leave earlier definitions installed.
 - The format is local to this fork. The loader checks a format version
   and the editor version. Recompile after changing the compiler, macros
-  or library sources. TTY startup reads =cl-port/.build/*.sxclc= and
-  X11 reads =cl-port/.build/x11/*.sxclc= in source order. Their version
-  strings can differ even in one checkout. The Elisp bootstrap still
-  loads from source. No automatic dependency rebuild happens on startup.
+  or library sources. TTY and Wayland read the same
+  =cl-port/.build/*.sxclc= files in source order. The Elisp bootstrap
+  still loads from source. No automatic dependency rebuild happens on startup.
 - This subset lacks pathname objects and the secondary diagnostic values
   of ANSI =compile-file=.
 
@@ -1384,50 +1367,34 @@ paths have representative workloads.
 
 * Native editor windows
 
-Look at the [[https://www.sxemacs.org/screenshots.html][original frames]] and the [[file:configure.ac::Type of menubars][toolkit choices]].
-SXEmacs used Xt. Its Lucid menus imitate Motif. This build uses Lucid
-menus and scrollbars, Athena dialogs and widgets, and the original XPM
-toolbar. The [[file:cl-port/x11.el][frame defaults]] select colors and toolbar commands. The
-[[file:cl-port/native.el][values window, keymap and font lock]] work on the editor's own buffers.
-The same values commands work in a terminal. A split, a click and a
-call to =current-buffer= all see the same windows and buffers.
+The [[https://www.sxemacs.org/screenshots.html][original frames]] and [[file:etc/toolbar/][toolbar artwork]] are the visual reference. The old
+Lucid widgets ran on Xt. The menu bar, dialogs and scrollbars belonged
+to that toolkit layer. A split, a buffer, its faces and its keymap
+belong to the editor. See the [[file:cl-port/native.el][values window]] for an example that works
+from either display.
 
-The X server here supplies a small bitmap font. [[file:src/ui/X11/objects-x.c][Font instances]] can
-now carry an Xft font and publish its metrics to the layout engine.
-[[file:src/ui/X11/redisplay-x.c][X redisplay]] draws the resulting runs and clips cursor updates to the
-same cells used for mouse input. The launcher sets =SXCL_GEOMETRY= to
-=118x32= and =SXCL_XFT_FONT= to ~monospace:pixelsize=17~ by default.
-Try ~SXCL_XFT_FONT='' cl-port/run --x11~ for the server font.
+The X11 device, Xt widgets, X-specific Lisp and SDL experiment are in
+Git at =e7878a2=. We kept [[file:lisp/x-color.el][x-color.el]] because the terminal and minibuffer
+also use those color names. Keep the look of the old editor in Harbor
+and let the command loop decide what a menu item or key does.
 
-Editor Xft covers fixed-width, single-byte Latin-1 runs. Each X frame
-owns a drawing context. Lucid menus measure and draw ASCII labels with
-=SXCL_XFT_MENU_FONT= (default ~sans:bold:pixelsize=14~). Set it to the
-empty string for Xt fonts. Other labels use the old path. Xt can still
-warn about missing charsets. Full shaping and input methods remain open.
+** Building one editor
 
-Try =F10 s v= in the workspace. The menu invokes the same command as
-=C-c C-e=. The wheel scrolls the window under the pointer by three lines
-or one with Shift. The X11 test shrinks and restores the frame, invokes
-the menu and scrolls one split while typing focus stays in the other.
+[[file:cl-port/build][The build]] stages the tracked editor sources, bootstraps Autotools
+when its inputs change and configures one terminal editor under Guix.
+=--wayland= also builds [[file:cl-port/harbor/build][the display module]] against those headers.
+Set =SXCL_BUILD_ROOT= to a fresh absolute directory for a clean build
+and use the same environment for the launcher and tests.
 
-** What would we actually port?
-
-Lucid built [[https://www.xemacs.org/Documentation/21.5/html/internals_3.html][Lucid Emacs for Energize]]. The [[file:src/ui/lwlib/lwlib.c][Lucid Widget Library]] translates
-[[file:src/ui/lwlib/lwlib.h][widget descriptions]] into Xt widgets. It has its own [[file:src/ui/lwlib/xlwmenu.c][menu]] and
-[[file:src/ui/lwlib/xlwscrollbar.c][scrollbar]] implementations and adapters for Motif and Athena. Even
-the [[file:src/ui/X11/toolbar-x.c][X toolbar]] lives outside it. Keep the [[file:etc/toolbar/][original artwork]] available.
-Keep lwlib local to X and fix defects that affect editing.
-
-The more valuable interface is already here. [[file:src/ui/console.h][Console methods]] supply
-font metrics to layout. [[file:src/ui/redisplay-output.c::now actually output the block][Redisplay]] sends changed blocks to the device.
-The command loop still owns input, keymaps and the minibuffer. Keep
-these responsibilities together across the two Lisp dialects.
+Before replacing Autotools, separate the generated headers, Lisp
+autoloads, dump and module build into explicit dependencies. Test a
+small Guix and Make build against the same batch suite and interactive
+sessions. A second build that silently uses an old dump proves little.
 
 ** Harbor on Wayland
 
-Use the existing [[file:../../cl/harbor/harbor.asd][Harbor systems]] for new graphical work. Keep X11
-as a working reference. Reproduce the Lucid look and behavior with
-Harbor styles and widgets. For example, [[file:../../cl/harbor/src/menu/menu.lisp::(defun menu-rows][menu-rows]] already builds
+Use the existing [[file:../../cl/harbor/harbor.asd][Harbor systems]] to reproduce the Lucid look and
+behavior. For example, [[file:../../cl/harbor/src/menu/menu.lisp::(defun menu-rows][menu-rows]] already builds
 buttons, separators and disabled rows. An editor command supplies the
 action. Check that keyboard and pointer invocation find the same
 command and that a redefinition takes effect without restarting.
@@ -1449,17 +1416,16 @@ loaded. The children were =harbor/ui:action=, =harbor/ui:rule= and
 #+end_src
 
 The [[file:cl-port/harbor/view.el][current view]] runs selected classes and layout methods inside SXCL
-and polls a single buffer. It still uses C for the surface and input.
+and reads the frame's leaf windows. C handles the surface and input.
 Loading the full Harbor stack here means supporting the Lisp facilities
 it uses, including the MOP and foreign calls. Track those dependencies
 against actual Harbor source as we develop the language.
 
-The first test for a Wayland frame should exercise the editor itself.
-Take a source window and a live inspector on the same frame. Change
-an extent from SXCL, collect, resize and click the changed text. Check
-the face, buffer position and object identity, then invoke the same
-command by key and by menu. Start with the existing device methods.
-Only extract code once a second consumer shows what they lack.
+The split and click test below exercises the source and its returned
+values. Extend it with a live inspector. Change an extent from SXCL,
+collect, resize and click the changed text. Check the face, buffer
+position and object identity, then invoke a redefined command by key
+and by menu.
 
 * Where to go next
 
@@ -1469,15 +1435,9 @@ The [[*Where a form goes][execution paths]] describe what the editor runs today.
 Keep the editor core small enough to understand. For each inherited
 subsystem, identify its callers, the builds that use it and the behavior
 we intend to preserve. Remove redundant paths once the replacement passes
-the same editing tests. The terminal build already omits X, database
-clients such as PostgreSQL, media and optional modules. An omitted build
-option alone says little about which files are safe to retire.
-
-The first cleanup targets are duplicated language rules and display
-logic. A package owns a function's calling convention. The editor owns
-window geometry, faces, keymaps and text layout. Use the native X11
-and TTY backends as references for a Wayland device. Feed input to the
-command loop and draw the runs the editor already laid out.
+the same editing tests. The editor owns
+window geometry, keymaps, faces and text layout. A package owns a
+function's calling convention.
 
 1. Extend the iteration and sequence tests using more real editor code.
    Move more editor commands into packages as they become expressible in
@@ -1491,30 +1451,20 @@ command loop and draw the runs the editor already laid out.
    overlays, text properties and undo across multiple commands. Match
    data and inactive marks deserve explicit coverage before assuming
    GNU package compatibility.
-5. Bring up a Wayland frame using editor redisplay and Harbor. Exercise
-   selection, clipboard, resizing and input methods. Check cursor
-   position against mouse hit testing across fonts.
+5. Give Wayland its own frame geometry and wake the editor on input
+   readiness. Exercise selection, clipboard, resizing and input methods.
+   Check cursor position against mouse hit testing across fonts.
 
 ** Harbor display experiment
 
-From a terminal in a graphical session, use either launcher below. Both
-use the same live SXCL and Elisp session. The regular =cl-port/run= path
-still works without Harbor or graphical dependencies.
-
-#+begin_src sh
-cl-port/harbor/run
-cl-port/harbor/run --sdl3
-#+end_src
-
-The [[file:cl-port/harbor/run][launcher]] builds an optional extension with Guix on first use. Point
-=SXCL_HARBOR= at a trusted Harbor checkout if it is elsewhere. The
-default sibling checkout is =~/git/cl/harbor= here. We tested revision
-=385894b=. The loader evaluates selected source forms directly.
+Run =cl-port/run --wayland= from a terminal. The [[file:cl-port/harbor/import.el][loader]] evaluates
+selected forms from a trusted Harbor checkout. The first experiment
+used Harbor revision =385894b=.
 
 Use =C-x C-e= at the initial expression or =M-:= for a new one.
 Try =M-x sxcl-harbor-inspect= and follow =tree= with =RET=. This is the
 Harbor pane that is currently drawing the inspector. It contains a
-column with a caption, a viewport holding a live SXEmacs buffer, and an
+column with a caption, a viewport showing the editor windows, and an
 echo area. Closing the graphical view leaves the terminal running.
 =M-x sxcl-harbor-open= can reopen it. Exiting SXEmacs closes both.
 
@@ -1528,60 +1478,47 @@ echo area. Closing the graphical view leaves the terminal running.
   Harbor's graph, theme system, WM, and Wayflan display pump. The native
   surface and shell slots of the Harbor pane are unused.
 - [[file:cl-port/harbor/pane.sxcl][The editor tree]] and its methods run on the editor heap. [[file:cl-port/harbor/paint.el][The paint code]]
-  reads the selected buffer and point. Both backends draw with Cairo.
-  [[file:cl-port/harbor/view.el][The driver]] polls every 20 ms using an SXEmacs timer and feeds key
-  events into the ordinary command loop. Keymaps, prefixes, minibuffer
-  evaluation and editing stay in SXEmacs.
-- [[file:cl-port/harbor/view.c][Direct Wayland]] handles xdg configure, shared buffers, XKB translation
-  and repeat. [[file:cl-port/harbor/sdl.c][SDL3]] uses a window surface, key events for shortcuts and
-  text events for ordinary typing. Select one backend per process.
-  Neither needs a second Lisp runtime.
+  takes the edges, point and scroll position from each editor window.
+  [[file:cl-port/harbor/module.c][The module]] copies its last completed display rows and modeline.
+  A row records the text, cursor column and changes in the mapping
+  from columns to buffer positions. This matters at a tab or a stretch
+  of invisible text. While redisplay catches up after an edit, the view
+  can temporarily draw bounded lines from the buffer.
+- [[file:cl-port/harbor/paint.el][Painting and left clicks]] use the same rectangles. The painter scales
+  the terminal layout into the surface, clips each window and uses a
+  small palette for editor face properties. A click selects the window
+  and moves point. Stale targets are ignored.
+- [[file:cl-port/harbor/view.c][The Wayland client]] handles xdg-shell, shared buffers, the pointer,
+  XKB translation and repeat. [[file:cl-port/harbor/view.el][The driver]] polls every 20 ms and queues
+  clicks and keys in order for the ordinary editor command loop.
 
-*** Comparing keyboard input
+*** Testing the view
 
-The [[file:cl-port/harbor/test][test]] runs a private headless Sway using software rendering. It sends
-physical key codes and modifier changes from a US XKB keymap through
-the compositor. It also tries Caps Lock mapped to Control, checks repeat
-and release, inspects the live pane, resizes the window and requests
-close. Ordinary text is typed with =wtype=. The optional =--wtype= case
-uses that tool's synthetic keymap for the shortcuts as well.
+The [[file:cl-port/harbor/test][test]] runs under private headless Sway. It sends hardware key codes
+through a virtual US keyboard and clicks with a virtual pointer. It
+checks the live values and buffer identity, splits, point after a click,
+keyboard commands, the debugger, inspector, resize and close. The
+=--wtype= variant also uses a synthetic keymap for shortcuts.
 
 #+begin_src sh
-cl-port/harbor/test
-cl-port/harbor/test --sdl3
-cl-port/harbor/test --compiled   # rebuild the library and boot Wayland with it
-cl-port/harbor/test --wtype
-cl-port/harbor/test --sdl3 --wtype  # known failure at Meta-colon
+cl-port/check --wayland
+cl-port/check --wayland --compiled
+cl-port/check --wayland --wtype
 #+end_src
 
-| Probe | Direct Wayland | SDL 3.4.4 on Wayland |
-|-------+----------------+----------------------|
-| US keyboard, =C-x C-e=, =M-:=, =C-M-x= and =M-x= | passed | passed |
-| Remapped Control, held Left and release | passed | passed |
-| Pane identity, resize and close | passed | passed |
-| =C-c C-m= showing the expansion of =when= | passed | untested |
-| Debugger pause, step, step over, continue and result | passed | untested |
-| Synthetic =wtype= modifiers | passed | =M-:= inserted a literal colon |
+Look under =cl-port/.build/harbor/test/wayland/= for event logs and
+screenshots. In =us/split-vertical.png= the same buffer appears twice.
+One window can say Bottom while the other says All. Each needs the
+modeline produced by its own redisplay.
 
-The last command intentionally reports a failure until this discrepancy
-is resolved. The SDL key event lacked Alt in this case. The test does
-not isolate which component lost it. [[https://github.com/lem-project/lem/issues/1867][Lem's SDL2 discussion]] and its
-[[https://github.com/lem-project/lem/pull/1811][sdl2-compat Meta report]] motivated the probe. They concern a different
-input stack. Screenshots and logs are in =cl-port/.build/harbor/test/=.
+*** What remains
 
-*** What to keep
-
-Keep the input experiments as references. Both Harbor paths were
-tested under Sway only. A backend decision for everyday use
-needs real keyboard layouts, Compose, AltGr, IME preedit and commit,
-selection and clipboard tests.
-
-This is a keyboard-driven companion to a TTY session. It shows one buffer
-with simple token colors. It lacks native SXEmacs frame geometry, split
-windows, face and extent rendering, pointer support, full Unicode shaping,
-input methods and HiDPI scaling. A proper editor display should consume
-SXEmacs redisplay data and wake on input readiness. Reuse the input
-tests for the next backend.
+The single surface still depends on the terminal frame for wrapping
+and the number of visible rows. A standalone graphical device needs
+its own metrics, glyphs and redisplay output. Drag selection, scrolling
+with the pointer, clipboard, Compose, AltGr, input methods, HiDPI and
+full text shaping still need work or testing. The original menus,
+toolbar and dialogs have yet to be rendered in Harbor.
 
 Two ideas from the other local systems are worth testing later. Pine's
 derived regions suggest trying a live view attached to buffer extents.

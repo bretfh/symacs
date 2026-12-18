@@ -6374,9 +6374,6 @@ This is a specifier; use `set-specifier' to change it.
 #ifdef HAVE_TTY
 		fb = Fcons(Fcons(list1(Qtty), make_int(1)), fb);
 #endif
-#ifdef HAVE_X_WINDOWS
-		fb = Fcons(Fcons(list1(Qx), make_int(3)), fb);
-#endif
 		set_specifier_fallback(Vvertical_divider_line_width, fb);
 	}
 	set_specifier_caching(Vvertical_divider_line_width,
@@ -6397,11 +6394,6 @@ This is a specifier; use `set-specifier' to change it.
 		Lisp_Object fb = Qnil;
 #ifdef HAVE_TTY
 		fb = Fcons(Fcons(list1(Qtty), Qzero), fb);
-#endif
-#ifdef HAVE_X_WINDOWS
-		/* #### 3D dividers look great on MS Windows with spacing = 0.
-		   Should not the same value be the fallback under X? - kkm */
-		fb = Fcons(Fcons(list1(Qx), make_int(2)), fb);
 #endif
 		set_specifier_fallback(Vvertical_divider_spacing, fb);
 	}

@@ -326,14 +326,6 @@ Fixnum emacs_priority;
 /* #### Delete this when merging the rest of my code */
 int running_asynch_code;
 
-/* If non-zero, a window-system was specified on the command line. */
-int display_arg;
-
-/* Type of display specified.  We cannot use a Lisp symbol here because
-   Lisp symbols may not initialized at the time that we set this
-   variable. */
-const char *display_use;
-
 /* Directory specified on the command line for user packages
    (early-packages).  We cannot use a Lisp symbol here because Lisp
    symbols may not be initialised at the time that we set this. */
@@ -1150,70 +1142,10 @@ DOESNT_RETURN main_1(int argc, char **argv, char **envp, int restart)
 	    || argmatch(argv, argc, "-V", 0, 2, NULL, &skip_args))
 		noninteractive = 1, skip_args--;
 
-	/* Now, figure out which type of console is our first console. */
-
-	display_arg = 0;
-
-	if (noninteractive)
-		display_use = "stream";
-	else
-		display_use = "tty";
-
 #ifndef HAVE_TTY
 	if (inhibit_window_system && !noninteractive)
 		fatal("Sorry, this SXEmacs was not compiled with TTY support");
 #endif
-
-#ifdef HAVE_WINDOW_SYSTEM
-	/* Stupid kludge to catch command-line display spec.  We can't
-	   handle this argument entirely in window-system-dependent code
-	   because we don't even know which window-system-dependent code
-	   to run until we've recognized this argument.  */
-	if (!inhibit_window_system && !noninteractive) {
-#ifdef HAVE_X_WINDOWS
-		char *dpy = 0;
-		int count_before = skip_args;
-
-		if (argmatch(argv, argc, "-d", "--display", 3, &dpy, &skip_args)
-		    || argmatch(argv, argc, "-display", 0, 3, &dpy,
-				&skip_args)) {
-			display_arg = 1;
-			display_use = "x";
-		}
-		/* If we have the form --display=NAME,
-		   convert it into  -d name.
-		   This requires inserting a new element into argv.  */
-		if (dpy != 0 && skip_args - count_before == 1) {
-			char **new =
-			    (char **)xmalloc(sizeof(char *) * (argc + 2));
-			int j;
-
-			for (j = 0; j < count_before + 1; j++)
-				new[j] = argv[j];
-			new[count_before + 1] = "-d";
-			new[count_before + 2] = dpy;
-			for (j = count_before + 2; j < argc; j++)
-				new[j + 1] = argv[j];
-			argv = new;
-			argc++;
-		}
-		/* Change --display to -d, when its arg is separate.  */
-		else if (dpy != 0 && skip_args > count_before
-			 && argv[count_before + 1][1] == '-')
-			argv[count_before + 1] = "-d";
-
-		/* Don't actually discard this arg.  */
-		skip_args = count_before;
-
-		/* If there is a non-empty environment var DISPLAY, set
-		   `display_use', but not `display_arg', which is only to be set
-		   if the display was specified on the command line. */
-		if ((dpy = getenv("DISPLAY")) && dpy[0])
-			display_use = "x";
-
-#endif				/* HAVE_X_WINDOWS */
-	}
-#endif				/* HAVE_WINDOW_SYSTEM */
 
 	noninteractive1 = noninteractive;
 
@@ -1351,9 +1283,6 @@ DOESNT_RETURN main_1(int argc, char **argv, char **envp, int restart)
 		syms_of_elhash();
 		syms_of_emacs();
 		syms_of_eval();
-#ifdef HAVE_X_WINDOWS
-		syms_of_event_Xt();
-#endif
 #ifdef HAVE_DRAGNDROP
 		syms_of_dragdrop();
 #endif
@@ -1435,30 +1364,6 @@ DOESNT_RETURN main_1(int argc, char **argv, char **envp, int restart)
 		syms_of_objects_tty();
 #endif
 
-#ifdef HAVE_X_WINDOWS
-#ifdef HAVE_BALLOON_HELP
-		syms_of_balloon_x();
-#endif
-		syms_of_device_x();
-#ifdef HAVE_DIALOGS
-		syms_of_dialog_x();
-#endif
-		syms_of_frame_x();
-		syms_of_glyphs_x();
-		syms_of_objects_x();
-#ifdef HAVE_MENUBARS
-		syms_of_menubar_x();
-#endif
-		syms_of_select_x();
-#if defined (HAVE_MENUBARS) || defined (HAVE_SCROLLBARS) || defined (HAVE_DIALOGS) || defined (HAVE_TOOLBARS)
-		syms_of_gui_x();
-#endif
-#ifdef HAVE_XIM
-#ifdef XIM_XLIB
-		syms_of_input_method_xlib();
-#endif
-#endif				/* HAVE_XIM */
-#endif				/* HAVE_X_WINDOWS */
 
 #ifdef MULE
 		syms_of_mule();
@@ -1543,27 +1448,6 @@ DOESNT_RETURN main_1(int argc, char **argv, char **envp, int restart)
 		console_type_create_redisplay_tty();
 #endif
 
-#ifdef HAVE_X_WINDOWS
-		console_type_create_x();
-		console_type_create_device_x();
-		console_type_create_frame_x();
-		console_type_create_glyphs_x();
-		console_type_create_select_x();
-#ifdef HAVE_MENUBARS
-		console_type_create_menubar_x();
-#endif
-		console_type_create_objects_x();
-		console_type_create_redisplay_x();
-#ifdef HAVE_SCROLLBARS
-		console_type_create_scrollbar_x();
-#endif
-#ifdef HAVE_TOOLBARS
-		console_type_create_toolbar_x();
-#endif
-#ifdef HAVE_DIALOGS
-		console_type_create_dialog_x();
-#endif
-#endif				/* HAVE_X_WINDOWS */
 
 		/* Now initialize the specifier types and associated symbols.
 		   Other than the first function below, the functions may
@@ -1617,9 +1501,6 @@ DOESNT_RETURN main_1(int argc, char **argv, char **envp, int restart)
 #ifdef HAVE_TTY
 		image_instantiator_format_create_glyphs_tty();
 #endif
-#ifdef HAVE_X_WINDOWS
-		image_instantiator_format_create_glyphs_x();
-#endif				/* HAVE_X_WINDOWS */
 
 		/* Now initialize the lstream types and associated symbols.
 		   Other than the first function below, the functions may
@@ -1723,10 +1604,7 @@ DOESNT_RETURN main_1(int argc, char **argv, char **envp, int restart)
 		vars_of_emacs();
 		vars_of_eval();
 
-#ifdef HAVE_X_WINDOWS
-		vars_of_event_Xt();
-#endif
-#if defined(HAVE_TTY) && (defined (DEBUG_TTY_EVENT_STREAM) || !defined (HAVE_X_WINDOWS))
+#ifdef HAVE_TTY
 		vars_of_event_tty();
 #endif
 		vars_of_event_stream();
@@ -1753,13 +1631,6 @@ DOESNT_RETURN main_1(int argc, char **argv, char **envp, int restart)
 		vars_of_indent();
 		vars_of_insdel();
 		vars_of_intl();
-#ifdef HAVE_XIM
-#ifdef XIM_MOTIF
-		vars_of_input_method_motif();
-#else				/* XIM_XLIB */
-		vars_of_input_method_xlib();
-#endif
-#endif				/* HAVE_XIM */
 		vars_of_keymap();
 		vars_of_lread();
 		vars_of_lstream();
@@ -1814,28 +1685,6 @@ DOESNT_RETURN main_1(int argc, char **argv, char **envp, int restart)
 		vars_of_objects_tty();
 #endif
 
-#ifdef HAVE_X_WINDOWS
-#ifdef HAVE_BALLOON_HELP
-		vars_of_balloon_x();
-#endif
-		vars_of_device_x();
-#ifdef HAVE_DIALOGS
-		vars_of_dialog_x();
-#endif
-		vars_of_frame_x();
-		vars_of_glyphs_x();
-#ifdef HAVE_MENUBARS
-		vars_of_menubar_x();
-#endif
-		vars_of_objects_x();
-		vars_of_select_x();
-#ifdef HAVE_SCROLLBARS
-		vars_of_scrollbar_x();
-#endif
-#if defined (HAVE_MENUBARS) || defined (HAVE_SCROLLBARS) || defined (HAVE_DIALOGS) || defined (HAVE_TOOLBARS)
-		vars_of_gui_x();
-#endif
-#endif				/* HAVE_X_WINDOWS */
 
 #ifdef MULE
 		vars_of_mule();
@@ -1949,9 +1798,6 @@ DOESNT_RETURN main_1(int argc, char **argv, char **envp, int restart)
 		/* These rely on the glyphs just created in the previous function,
 		   and call Fadd_spec_to_specifier(), which relies on various
 		   variables initialized above. */
-#ifdef HAVE_X_WINDOWS
-		complex_vars_of_glyphs_x();
-#endif
 
 		/* This calls Fmake_glyph_internal(). */
 		complex_vars_of_alloc();
@@ -2025,10 +1871,6 @@ DOESNT_RETURN main_1(int argc, char **argv, char **envp, int restart)
 #ifdef HAVE_TTY
 		reinit_console_type_create_tty();
 #endif
-#ifdef HAVE_X_WINDOWS
-		reinit_console_type_create_x();
-		reinit_console_type_create_device_x();
-#endif
 
 		reinit_specifier_type_create();
 		reinit_specifier_type_create_image();
@@ -2060,10 +1902,7 @@ DOESNT_RETURN main_1(int argc, char **argv, char **envp, int restart)
 #endif
 		reinit_vars_of_device();
 		reinit_vars_of_eval();
-#ifdef HAVE_X_WINDOWS
-		reinit_vars_of_event_Xt();
-#endif
-#if defined(HAVE_TTY) && (defined (DEBUG_TTY_EVENT_STREAM) || !defined (HAVE_X_WINDOWS))
+#ifdef HAVE_TTY
 		reinit_vars_of_event_tty();
 #endif
 		reinit_vars_of_event_stream();
@@ -2092,19 +1931,6 @@ DOESNT_RETURN main_1(int argc, char **argv, char **envp, int restart)
 		reinit_vars_of_undo();
 		reinit_vars_of_window();
 
-#ifdef HAVE_X_WINDOWS
-		reinit_vars_of_device_x();
-#ifdef HAVE_SCROLLBARS
-		reinit_vars_of_scrollbar_x();
-#endif
-#ifdef HAVE_MENUBARS
-		reinit_vars_of_menubar_x();
-#endif
-		reinit_vars_of_select_x();
-#if defined (HAVE_MENUBARS) || defined (HAVE_SCROLLBARS) || defined (HAVE_DIALOGS) || defined (HAVE_TOOLBARS)
-		reinit_vars_of_gui_x();
-#endif
-#endif				/* HAVE_X_WINDOWS */
 
 #if defined(MULE) && defined(HAVE_WNN)
 		reinit_vars_of_mule_wnn();
@@ -2193,9 +2019,6 @@ DOESNT_RETURN main_1(int argc, char **argv, char **envp, int restart)
 
 #ifdef SUNPRO
 	init_sunpro();		/* Set up Sunpro usage tracking */
-#endif
-#if defined (HAVE_NATIVE_SOUND) && defined (hp9000s800) && 0
-	init_hpplay();
 #endif
 #ifdef HAVE_TTY
 	init_device_tty();
@@ -2345,6 +2168,9 @@ static const struct standard_args standard_args[] = {
 	{"-geometry", 0, 10, 1},
 	{"-T", "--title", 10, 1},
 	{"-title", 0, 10, 1},
+#if defined (HAVE_NATIVE_SOUND) && defined (hp9000s800) && 0
+	init_hpplay();
+#endif
 	{"-name", "--name", 10, 1},
 	{"-xrm", "--xrm", 10, 1},
 	{"-r", "--reverse-video", 5, 0},

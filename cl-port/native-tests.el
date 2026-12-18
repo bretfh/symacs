@@ -89,4 +89,25 @@
                        'dead-source)
     (sxcl-values-close))
   (sxcl-native-check (not (buffer-live-p results)) 'release-results))
-(princ "Native SXCL font lock, commands, values, replay and inspector passed\n")
+;; Exercise the same hit map in batch without opening a display. Columns
+;; 1 through 3 expand a tab and two hidden characters precede the c.
+(load (expand-file-name "harbor/paint.el" sxcl-directory) nil t)
+(let* ((row [1 "a   bc" nil ((2 . 2) (3 . 2) (5 . 6))])
+       (window (selected-window))
+       (leaf (make-sxcl-leaf
+              :window window :buffer (current-buffer)
+              :edges (window-pixel-edges window) :start (window-start window)
+              :hscroll (window-hscroll window)
+              :stamp (list (buffer-modified-tick) (point-min) (point-max))))
+       (sxcl-view-hits
+        (list (make-sxcl-hit :leaf leaf :left 0 :top 32 :width 100 :height 20
+                             :pitch 20 :cell 10 :skip 0 :rows (list row)))))
+  (sxcl-native-check
+   (equal (mapcar (lambda (col) (sxcl-view-row-point row col)) '(0 1 2 3 4 5 30))
+          '(1 2 2 2 3 6 7)) 'display-columns)
+  (sxcl-view-click 55 42)
+  (sxcl-native-check (= (point) 6) 'display-click)
+  (insert "x")
+  (sxcl-view-click 5 42)
+  (sxcl-native-check (= (point) 7) 'stale-click))
+(princ "Native SXCL font lock, commands, values, replay, inspector and display clicks passed\n")

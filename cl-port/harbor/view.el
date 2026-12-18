@@ -1,4 +1,4 @@
-;;; Live Harbor view of the selected SXEmacs window. GPL-3.0-or-later
+;;; Live Harbor view of the selected SXEmacs frame. GPL-3.0-or-later
 (load (expand-file-name "harbor/import.el" sxcl-directory) nil t)
 (load (expand-file-name "paint.el" sxcl-harbor-dir) nil t)
 (sxcl-load-file (expand-file-name "pane.sxcl" sxcl-harbor-dir))
@@ -30,7 +30,7 @@
   (interactive)
   (when sxcl-view-timer (disable-timeout sxcl-view-timer))
   (setq sxcl-view-timer nil sxcl-view-size nil sxcl-view-main nil
-        sxcl-view-stamp nil sxcl-view-last-buffer nil sxcl-harbor-pane nil)
+        sxcl-view-stamp nil sxcl-view-hits nil sxcl-harbor-pane nil)
   (when (fboundp 'sxview-close) (sxview-close)))
 
 (defun sxcl-view-draw ()
@@ -42,40 +42,48 @@
               (concat (sxview-prompt) (buffer-string) "|"))))
          (sxcl-view-echo (let ((msg (current-message)))
                            (unless (and msg (string-match "^Loading " msg)) msg)))
+         (windows (sxcl-view-snapshots))
          (buffer (if (and mini (buffer-live-p sxcl-view-main))
                      sxcl-view-main (window-buffer active))))
     (setq sxcl-view-main buffer)
     (with-current-buffer buffer
-      (let ((stamp (list sxcl-view-size buffer (point) (buffer-modified-tick)
-                         (point-min) (point-max) mode-name (buffer-name)
+      (let ((stamp (list sxcl-view-size active windows
                          sxcl-view-prompt sxcl-view-echo)))
         (when (and (not (equal sxcl-view-stamp stamp)) (sxview-begin))
           (unwind-protect
-              (progn (sxcl-harbor-paint sxcl-harbor-pane buffer)
+              (progn (sxcl-harbor-paint sxcl-harbor-pane buffer windows)
                      (setq sxcl-view-stamp stamp))
             (sxview-end)))))))
+
+(defun sxcl-view-handle-click (coords)
+  (apply 'sxcl-view-click coords))
 
 (defun sxcl-view-pump (unused)
   ;; Timer callbacks run on the command loop. Never enter a second event
   ;; loop or interpret a key inside a native callback.
   (when (and sxcl-harbor-pane (not sxcl-view-running))
-    (let ((sxcl-view-running t) (budget 128) event keys)
+    (let ((sxcl-view-running t) (budget 128) event input)
       (condition-case problem
           (progn
             (while (and sxcl-harbor-pane (> budget 0) (setq event (sxview-event)))
               (setq budget (1- budget))
               (cond ((eq (car event) 'close) (sxcl-harbor-close))
                     ((eq (car event) 'size)
-                     (setq sxcl-view-stamp nil)
+                     (setq sxcl-view-stamp nil sxcl-view-hits nil)
                      (unless (equal (cdr event) sxcl-view-size)
                        (setq sxcl-view-size (cdr event))
                        (apply 'sxcl-harbor-resize sxcl-harbor-pane sxcl-view-size)))
+                    ((eq (car event) 'click)
+                     ;; Keep clicks and keystrokes in command-loop order.
+                     (push (make-event 'misc-user
+                                       (list 'function 'sxcl-view-handle-click
+                                             'object (cdr event))) input))
                     ((eq (car event) 'key)
                      (let ((key (apply 'sxcl-view-event (cdr event))))
-                       (when key (push key keys))))))
-            (when keys
-              (setq unread-command-events (append unread-command-events (nreverse keys))))
-            (when sxcl-view-size (sxcl-view-draw)))
+                       (when key (push key input))))))
+            (when input
+              (setq unread-command-events (append unread-command-events (nreverse input))))
+            (when sxcl-view-size (save-match-data (sxcl-view-draw))))
         (error (sxcl-harbor-close)
                (message "Harbor view: %s" (error-message-string problem)))))))
 
@@ -85,7 +93,7 @@
   (unless sxcl-view-timer
     (unless (featurep 'sxview)
       (load-module-file
-       (expand-file-name (format "harbor/%s/sxview.so" (or (getenv "SXCL_VIEW") "wayland"))
+       (expand-file-name "harbor/wayland/sxview.so"
                          (or (getenv "SXCL_BUILD_ROOT")
                              (expand-file-name ".build" sxcl-directory)))))
     (unless (sxview-open) (error "Cannot open the graphical view"))

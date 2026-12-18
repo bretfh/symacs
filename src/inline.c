@@ -82,10 +82,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
 #include "database.h"
 #endif
 
-#ifdef HAVE_X_WINDOWS
-#include "ui/X11/glyphs-x.h"
-#include "ui/X11/gui-x.h"
-#endif
 
 #ifdef FILE_CODING
 #include "mule/file-coding.h"

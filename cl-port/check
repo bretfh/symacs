@@ -3,11 +3,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 port=$PWD/cl-port
-out=$port/.build
+out=${SXCL_BUILD_ROOT:-$port/.build}
 unset EMACSLOADPATH EMACSNATIVELOADPATH
 case ${1:-} in
-    --wayland) shift; exec env SXCL_VIEW=wayland "$port/harbor/test" "$@" ;;
-    --x11) shift; exec "$port/check-x11" "$@" ;;
+    --wayland) shift; exec "$port/harbor/test" "$@" ;;
     --editing|--cl-lib|--lexical|--lexical-cl-lib|--libraries|--properties)
         if [[ -n ${GNU_EMACS:-} ]]; then
             gnu=("$GNU_EMACS")
@@ -104,9 +103,10 @@ case ${1:-} in
         diff -u "$out/sbcl.txt" "$out/sxcl.txt"
         echo "$(wc -l < "$out/sxcl.txt") results agree across interpreted SXCL, compiled SXCL, Miser and interpreted SBCL."
         # The compiler and both loaders start in separate editor processes.
+        export SXCL_PHASE_FILE="$out/phase-tests.sxclc"
         {
-            "$port/run" --sxcl-eval '(compile-file "cl-port/phase-tests.sxcl" :output-file "cl-port/.build/phase-tests.sxclc") (phases:events)'
-            "$port/run" --sxcl-eval '(load "cl-port/.build/phase-tests.sxclc") (list (phases:events) (phases:answer) (phases:reader-answer))'
+            "$port/run" --sxcl-eval '(compile-file "cl-port/phase-tests.sxcl" :output-file (elisp:getenv "SXCL_PHASE_FILE")) (phases:events)'
+            "$port/run" --sxcl-eval '(load (elisp:getenv "SXCL_PHASE_FILE")) (list (phases:events) (phases:answer) (phases:reader-answer))'
             "$port/run" --sxcl-eval '(load "cl-port/phase-tests.sxcl") (list (phases:events) (phases:answer) (phases:reader-answer))'
         } > "$out/phase-sxcl.txt"
         guix shell sbcl -- sbcl --noinform --script "$port/phase-reference.lisp" > "$out/phase-sbcl.txt"
@@ -114,7 +114,7 @@ case ${1:-} in
         echo "SXCL and SBCL agree on the reader, destructuring and EVAL-WHEN at compile time, compiled load and source load."
         exit ;;
     ""|--all) ;;
-    *) echo "usage: cl-port/check [--wayland|--x11|--all|--reference|--editing|--cl-lib|--lexical|--lexical-cl-lib|--libraries|--properties]" >&2; exit 2 ;;
+    *) echo "usage: cl-port/check [--wayland|--all|--reference|--editing|--cl-lib|--lexical|--lexical-cl-lib|--libraries|--properties]" >&2; exit 2 ;;
 esac
 mkdir -p "$out/home"
 export HOME="$out/home"

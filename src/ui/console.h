@@ -546,11 +546,7 @@ extern_inline struct console *error_check_console_type(struct console *con,
    too many places where the abstraction is broken.  Need to
    fix. */
 
-#ifdef HAVE_X_WINDOWS
-#define CONSOLE_TYPESYM_X_P(typesym) EQ (typesym, Qx)
-#else
 #define CONSOLE_TYPESYM_X_P(typesym) 0
-#endif
 
 #ifdef HAVE_TTY
 #define CONSOLE_TYPESYM_TTY_P(typesym) EQ (typesym, Qtty)

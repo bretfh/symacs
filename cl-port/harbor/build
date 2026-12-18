@@ -2,41 +2,28 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-export SXCL_VIEW=${SXCL_VIEW:-wayland}
-case "$SXCL_VIEW" in
-  wayland) backend=view.c; deps=(wayland wayland-protocols libxkbcommon);;
-  sdl3) backend=sdl.c; deps=(sdl3 libdecor wayland libxkbcommon);;
-  *) echo "SXCL_VIEW must be wayland or sdl3" >&2; exit 2;;
-esac
 inc=${SXCL_BUILD_ROOT:-$PWD/cl-port/.build}
-out=$inc/harbor/$SXCL_VIEW
+out=$inc/harbor/wayland
 src=$PWD/cl-port/harbor
 test -x "$inc/tty/src/sxemacs" || cl-port/build --tty
 module_current() {
   [[ -f $out/sxview.so ]] || return 1
-  for file in "$src"/{build,draw.c,module.c,view.h,"$backend"} "$inc"/tty/src/{config.h,sxemacs}; do
+  for file in "$src"/{build,draw.c,module.c,view.h,view.c} "$inc"/tty/src/{config.h,sxemacs}; do
     [[ $out/sxview.so -nt $file ]] || return 1
   done
 }
 if [[ ${1-} == --if-needed ]] && module_current; then exit 0; fi
 if [[ ${1-} != --inside ]]; then
-  exec guix shell gcc-toolchain gmp ncurses pkg-config cairo "${deps[@]}" -- bash "$src/build" --inside
+  exec guix shell gcc-toolchain gmp ncurses pkg-config cairo wayland wayland-protocols libxkbcommon -- bash "$src/build" --inside
 fi
 mkdir -p "$out"
 exec 9<"$out"
 flock 9
-if [[ $SXCL_VIEW == wayland ]]; then
-  xdg=$(pkg-config --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml
-  wayland-scanner client-header "$xdg" "$out/xdg.h"
-  wayland-scanner private-code "$xdg" "$out/xdg.c"
-  native=("$src/view.c" "$out/xdg.c")
-  libs=(wayland-client xkbcommon)
-else
-  native=("$src/sdl.c")
-  libs=(sdl3)
-fi
+xdg=$(pkg-config --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml
+wayland-scanner client-header "$xdg" "$out/xdg.h"
+wayland-scanner private-code "$xdg" "$out/xdg.c"
 gcc -std=gnu17 -O2 -Wall -fno-strict-aliasing -fPIC -I"$inc/tty/src" -I"$inc/tty" \
   -I"$inc/source/src" -I"$inc/source" -c "$src/module.c" -o "$out/module.o"
 gcc -std=gnu17 -O2 -Wall -Wextra -fPIC -shared -I"$out" -o "$out/sxview.so.tmp" \
-  "$out/module.o" "$src/draw.c" "${native[@]}" $(pkg-config --cflags --libs "${libs[@]}" cairo)
+  "$out/module.o" "$src/draw.c" "$src/view.c" "$out/xdg.c" $(pkg-config --cflags --libs wayland-client wayland-cursor xkbcommon cairo)
 mv -f "$out/sxview.so.tmp" "$out/sxview.so"

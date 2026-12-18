@@ -1,6 +1,9 @@
 /* SXEmacs primitives for a single Wayland view. SPDX-License-Identifier: GPL-3.0-or-later */
 #include "config.h"
 #include "sxemacs.h"
+#include "ui/faces.h"
+#include "ui/frame.h"
+#include "ui/window.h"
 #include "view.h"
 EXFUN(Fchar_ucs, 1);
 
@@ -51,6 +54,95 @@ Begin a frame when a drawing buffer is available.
 	return view_begin() ? Qt : Qnil;
 }
 
+DEFUN("sxview-clip", Fsxview_clip, 4, 4, 0, /*
+Replace the current surface clip with X Y WIDTH HEIGHT in pixels.
+*/
+      (x, y, width, height))
+{
+	CHECK_INT(x); CHECK_INT(y); CHECK_INT(width); CHECK_INT(height);
+	view_clip(XINT(x), XINT(y), XINT(width), XINT(height));
+	return Qnil;
+}
+
+static Lisp_Object copy_display(Lisp_Object window, int modeline)
+{
+	CHECK_LIVE_WINDOW(window);
+	struct window *w = XWINDOW(window);
+	if (!BUFFERP(w->buffer) || XFRAME(w->frame)->mirror_dirty ||
+	    window_display_buffer(w) != XBUFFER(w->buffer) ||
+	    !INTP(w->last_modified[CURRENT_DISP]) ||
+	    XINT(w->last_modified[CURRENT_DISP]) != BUF_MODIFF(XBUFFER(w->buffer)))
+		return Qnil;
+
+	display_line_dynarr *lines = window_display_lines(w, CURRENT_DISP);
+	if (!lines) return Qnil;
+	Lisp_Object rows = Qnil, row = Qnil, changes = Qnil;
+	struct gcpro gcpro1, gcpro2, gcpro3;
+	GCPRO3(rows, row, changes);
+	/* Bound rows to the same length as sxview-text. No display pointers
+	   escape to Lisp or survive a call to the editor command loop. */
+	Bufbyte text[8192 * MAX_EMCHAR_LEN];
+	for (int i = Dynarr_length(lines) - 1; i >= 0; i--) {
+		struct display_line *dl = Dynarr_atp(lines, i);
+		if (!!dl->modeline != modeline || !dl->display_blocks) continue;
+		Bufpos start = dl->bufpos + dl->offset, next = start;
+		int column = 0, bytes = 0;
+		changes = Qnil;
+		row = make_vector(4, Qnil);
+		XVECTOR_DATA(row)[0] = make_int(start);
+		for (int j = 0; j < Dynarr_length(dl->display_blocks); j++) {
+			struct display_block *db = Dynarr_atp(dl->display_blocks, j);
+			if (db->type != TEXT || !db->runes) continue;
+			for (int k = 0; k < Dynarr_length(db->runes) && column < 8192; k++) {
+				struct rune *r = Dynarr_atp(db->runes, k);
+				if (r->cursor_type == CURSOR_ON)
+					XVECTOR_DATA(row)[2] = make_int(column);
+				Emchar ch = r->type == RUNE_CHAR ? r->object.chr.ch : ' ';
+				if (ch == '\n') break;
+				Bufpos pos = r->bufpos + dl->offset;
+				int n = r->type == RUNE_CHAR ? 1 : r->width;
+				while (n-- > 0 && column < 8192) {
+					if (!modeline && pos != next)
+						changes = Fcons(Fcons(make_int(column), make_int(pos)), changes);
+					bytes += set_charptr_emchar(text + bytes, ch);
+					column++;
+					next = pos + 1;
+				}
+			}
+		}
+		XVECTOR_DATA(row)[1] = make_string(text, bytes);
+		if (modeline) {
+			rows = XVECTOR_DATA(row)[1];
+			break;
+		}
+		XVECTOR_DATA(row)[3] = Fnreverse(changes);
+		rows = Fcons(row, rows);
+	}
+	UNGCPRO;
+	return rows;
+}
+
+DEFUN("sxview-display-lines", Fsxview_display_lines, 1, 1, 0, /*
+Copy the text rows in WINDOW's last completed redisplay.
+Each row holds [start text cursor changes]. Cursor is a string index or
+nil. Changes maps string indices to buffer positions where they cease
+to advance together, e.g. at tabs or invisible text. Return nil if the
+display still belongs to a different buffer or an earlier edit.
+*/
+      (window))
+{
+	return copy_display(window, 0);
+}
+
+DEFUN("sxview-display-modeline", Fsxview_display_modeline, 1, 1, 0, /*
+Return WINDOW's last displayed modeline as a string, or nil if stale.
+Two windows displaying the same buffer can have different modelines.
+*/
+      (window))
+{
+	return copy_display(window, 1);
+}
+
 DEFUN("sxview-fill", Fsxview_fill, 5, 5, 0, /*
 Fill the rectangle X Y WIDTH HEIGHT with COLOR.
 */
@@ -99,6 +191,9 @@ void EMOD_PUBINIT(void)
 	DEFSUBR(Fsxview_event);
 	DEFSUBR(Fsxview_prompt);
 	DEFSUBR(Fsxview_begin);
+	DEFSUBR(Fsxview_clip);
+	DEFSUBR(Fsxview_display_lines);
+	DEFSUBR(Fsxview_display_modeline);
 	DEFSUBR(Fsxview_fill);
 	DEFSUBR(Fsxview_text);
 	DEFSUBR(Fsxview_end);

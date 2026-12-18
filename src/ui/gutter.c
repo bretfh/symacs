@@ -1322,18 +1322,12 @@ See `default-gutter-height' for more information.
 #ifdef HAVE_TTY
 	fb = Fcons(Fcons(list1(Qtty), Qautodetect), fb);
 #endif
-#ifdef HAVE_X_WINDOWS
-	fb = Fcons(Fcons(list1(Qx), Qautodetect), fb);
-#endif
 	if (!NILP(fb))
 		set_specifier_fallback(Vdefault_gutter_height, fb);
 
 	fb = Qnil;
 #ifdef HAVE_TTY
 	fb = Fcons(Fcons(list1(Qtty), Qautodetect), fb);
-#endif
-#ifdef HAVE_X_WINDOWS
-	fb = Fcons(Fcons(list1(Qx), Qautodetect), fb);
 #endif
 	if (!NILP(fb))
 		set_specifier_fallback(Vdefault_gutter_width, fb);
@@ -1416,9 +1410,6 @@ See `default-gutter-height' for more information.
 	fb = Qnil;
 #ifdef HAVE_TTY
 	fb = Fcons(Fcons(list1(Qtty), Qzero), fb);
-#endif
-#ifdef HAVE_X_WINDOWS
-	fb = Fcons(Fcons(list1(Qx), make_int(DEFAULT_GUTTER_BORDER_WIDTH)), fb);
 #endif
 	if (!NILP(fb))
 		set_specifier_fallback(Vdefault_gutter_border_width, fb);

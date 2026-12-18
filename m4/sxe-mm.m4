@@ -3,63 +3,6 @@ dnl sxe-mm.m4 -- Multimedia goodness
 dnl MM tests
 dnl ========
 
-AC_DEFUN([SXE_MM_CHECK_XPM], [
-	## arg #1: action on success
-	## arg #2: action on failure
-	pushdef([MM_SUCC], [$1])
-	pushdef([MM_FAIL], [$2])
-
-	AC_MSG_CHECKING([for xpm support])
-	AC_MSG_RESULT([])
-
-	MM_SUCC
-	if test "$window_system" = "none"; then
-		MM_FAIL
-	fi
-
-	SXE_DUMP_LIBS
-	SXE_LANG_WERROR([off])
-	CPPFLAGS="$CPPFLAGS $X_CFLAGS"
-	LDFLAGS="$LDFLAGS $X_PRE_LIBS $X_LIBS $libs_x"
-	LIBS="$LIBS -lXpm -lX11"
-
-	SXE_CHECK_HEADERS([X11/xpm.h], [:], [MM_FAIL])
-
-	AC_MSG_CHECKING([for Xpm (more recent than 3.4f)])
-	AC_RUN_IFELSE([AC_LANG_SOURCE([[
-#include <X11/xpm.h>
-int main(int c, char **v)
-{
-	return c == 1 ? 0 :
-		XpmIncludeVersion != XpmLibraryVersion() ? 1 :
-		XpmIncludeVersion < 30406 ? 2 : 0 ;
-}]])], [./conftest dummy_arg; xpm_status=$?;
-		if test "$xpm_status" = "0"; then
-			AC_MSG_RESULT([yes])
-		else
-			AC_MSG_RESULT([no])
-			MM_FAIL
-			if test "$xpm_status" = "1"; then
-				AC_MSG_WARN([dnl
-Xpm library version and header file version don't match!
-I have disabled xpm on your behalf.])
-			elif test "$xpm_status" = "2"; then
-				AC_MSG_WARN([dnl
-Xpm library version is too old!
-I have disabled xpm on your behalf.])
-			else
-				AC_MSG_WARN([dnl
-Internal xpm detection logic error!])
-			fi
-		fi], [dnl
-		AC_MSG_RESULT([no])
-		MM_FAIL], [dnl
-		AC_MSG_RESULT([no])
-		MM_FAIL])
-	xe_check_libs=
-	SXE_RESTORE_LIBS
-])dnl SXE_MM_CHECK_XPM
-
 AC_DEFUN([SXE_MM_CHECK_XFACE], [
 	## arg #1: action on success
 	## arg #2: action on failure
@@ -71,10 +14,6 @@ AC_DEFUN([SXE_MM_CHECK_XFACE], [
 
 	SXE_DUMP_LIBS
 	SXE_LANG_WERROR([off])
-	dnl SXE_PREPEND_UNDUP([-I$x_includes], [c_switch_site])
-	dnl SXE_PREPEND_UNDUP([-L$x_libraries], [ld_switch_site])
-	CPPFLAGS="$CPPFLAGS $X_CFLAGS"
-	LDFLAGS="$LDFLAGS $X_LIBS"
 
 	MM_SUCC
 	if test "$window_system" = "none"; then
@@ -117,10 +56,6 @@ AC_DEFUN([SXE_MM_CHECK_JPEG], [
 
 	SXE_DUMP_LIBS
 	SXE_LANG_WERROR([off])
-	dnl SXE_PREPEND_UNDUP([-I$x_includes], [c_switch_site])
-	dnl SXE_PREPEND_UNDUP([-L$x_libraries], [ld_switch_site])
-	CPPFLAGS="$CPPFLAGS $X_CFLAGS"
-	LDFLAGS="$LDFLAGS $X_LIBS"
 
 	MM_SUCC
 	if test "$window_system" = "none"; then
@@ -140,8 +75,7 @@ AC_DEFUN([_SXE_MM_CHECK_PNG_HEADERS], [dnl
 
 	SXE_DUMP_LIBS
 	SXE_LANG_WERROR([off])
-	PNG_CPPFLAGS="$CPPFLAGS $X_CFLAGS"
-	CPPFLAGS="$PNG_CPPFLAGS"
+	PNG_CPPFLAGS="$CPPFLAGS"
 	SXE_CHECK_HEADERS([png.h])
 	SXE_RESTORE_LIBS
 
@@ -160,8 +94,7 @@ AC_DEFUN([_SXE_MM_CHECK_PNG_LIBS], [dnl
 
 	SXE_DUMP_LIBS
 	SXE_LANG_WERROR([off])
-	PNG_LDFLAGS="$LDFLAGS $X_LIBS"
-	LDFLAGS="$PNG_LDFLAGS"
+	PNG_LDFLAGS="$LDFLAGS"
 	AC_CHECK_LIB([png], [png_read_image], [], [], [$INFLATE_LIB])
 	SXE_RESTORE_LIBS
 
@@ -267,10 +200,6 @@ AC_DEFUN([SXE_MM_CHECK_TIFF], [
 
 	SXE_DUMP_LIBS
 	SXE_LANG_WERROR([off])
-	dnl SXE_PREPEND_UNDUP([-I$x_includes], [c_switch_site])
-	dnl SXE_PREPEND_UNDUP([-L$x_libraries], [ld_switch_site])
-	CPPFLAGS="$CPPFLAGS $X_CFLAGS"
-	LDFLAGS="$LDFLAGS $X_LIBS"
 
 	MM_SUCC
 	if test "$window_system" = "none"; then
@@ -1046,9 +975,6 @@ AC_DEFUN([SXE_MM_CHECK_NAS], [
 	SXE_DUMP_LIBS
 
 	MM_SUCC
-	## NAS is often stored inside the X hierarchy, so ...
-	CPPFLAGS="$CPPFLAGS $X_CFLAGS"
-	LDFLAGS="$LDFLAGS $X_LIBS"
 	SXE_CHECK_HEADERS([audio/audiolib.h], [:], [MM_FAIL])
 	AC_CHECK_LIB([audio], [AuOpenServer], [:], [MM_FAIL])
 	AC_CHECK_LIB([audio], [AuCloseServer], [:], [MM_FAIL])
@@ -1063,13 +989,6 @@ AC_DEFUN([SXE_MM_CHECK_NAS], [
 	AC_CHECK_LIB([audio], [AuSetElements], [:], [MM_FAIL])
 	AC_CHECK_LIB([audio], [AuRegisterEventHandler], [:], [MM_FAIL])
 	AC_CHECK_LIB([audio], [AuSetElementParameters], [:], [MM_FAIL])
-
-	dnl If the nas library does not contain the error jump point,
-	dnl then we force safer behavior.
-	AC_EGREP_HEADER([AuXtErrorJump], [audio/Xtutil.h], [], [old_nas=yes])
-	if test "$old_nas" = "yes"; then
-		AC_DEFINE([NAS_NO_ERROR_JUMP], [1], [Description here!])
-	fi
 
 	## restore anything
 	SXE_RESTORE_LIBS

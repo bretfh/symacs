@@ -7,7 +7,9 @@
 #include <unistd.h>
 #include <time.h>
 #include <cairo.h>
+#include <linux/input-event-codes.h>
 #include <wayland-client.h>
+#include <wayland-cursor.h>
 #include <xkbcommon/xkbcommon.h>
 #include "xdg.h"
 #include "view.h"
@@ -27,6 +29,10 @@ static struct {
 	struct wl_shm *shm;
 	struct wl_seat *seat;
 	struct wl_keyboard *keyboard;
+	struct wl_pointer *pointer;
+	struct wl_cursor_theme *cursors;
+	struct wl_surface *cursor_surface;
+	int pointer_x, pointer_y, inside;
 	struct xkb_context *context;
 	struct xkb_state *state;
 	struct xdg_wm_base *wm;
@@ -151,8 +157,69 @@ static const struct wl_keyboard_listener keys = {
 
 static void seat_name(void *p UNUSED, struct wl_seat *s UNUSED, const char *n UNUSED) {}
 
+static void pointer_motion(void *p UNUSED, struct wl_pointer *ptr UNUSED,
+			   uint32_t time UNUSED, wl_fixed_t x, wl_fixed_t y)
+{
+	v.pointer_x = wl_fixed_to_int(x);
+	v.pointer_y = wl_fixed_to_int(y);
+}
+
+static void pointer_enter(void *p, struct wl_pointer *ptr, uint32_t serial,
+			  struct wl_surface *surface, wl_fixed_t x, wl_fixed_t y)
+{
+	v.inside = surface == v.surface;
+	if (!v.inside) return;
+	pointer_motion(p, ptr, 0, x, y);
+	if (!v.cursors) v.cursors = wl_cursor_theme_load(NULL, 24, v.shm);
+	if (!v.cursors) return;
+	struct wl_cursor *cursor = wl_cursor_theme_get_cursor(v.cursors, "text");
+	if (!cursor) cursor = wl_cursor_theme_get_cursor(v.cursors, "xterm");
+	if (!cursor || !cursor->image_count) return;
+	struct wl_cursor_image *image = cursor->images[0];
+	struct wl_buffer *buffer = wl_cursor_image_get_buffer(image);
+	if (!buffer) return;
+	if (!v.cursor_surface)
+		v.cursor_surface = wl_compositor_create_surface(v.compositor);
+	if (!v.cursor_surface) return;
+	wl_pointer_set_cursor(ptr, serial, v.cursor_surface, image->hotspot_x, image->hotspot_y);
+	wl_surface_attach(v.cursor_surface, buffer, 0, 0);
+	wl_surface_damage(v.cursor_surface, 0, 0, image->width, image->height);
+	wl_surface_commit(v.cursor_surface);
+}
+
+static void pointer_leave(void *p UNUSED, struct wl_pointer *ptr UNUSED,
+			  uint32_t serial UNUSED, struct wl_surface *surface UNUSED)
+{
+	v.inside = 0;
+}
+
+static void pointer_button(void *p UNUSED, struct wl_pointer *ptr UNUSED,
+			   uint32_t serial UNUSED, uint32_t time UNUSED,
+			   uint32_t button, uint32_t state)
+{
+	if (v.inside && button == BTN_LEFT && state == WL_POINTER_BUTTON_STATE_PRESSED)
+		emit("click", v.pointer_x, v.pointer_y);
+}
+
+static void pointer_axis(void *p UNUSED, struct wl_pointer *ptr UNUSED,
+			 uint32_t time UNUSED, uint32_t axis UNUSED, wl_fixed_t value UNUSED) {}
+
+/* The seat is bound at version 4, before pointer frames were introduced. */
+static const struct wl_pointer_listener pointer_events = {
+	.enter = pointer_enter, .leave = pointer_leave, .motion = pointer_motion,
+	.button = pointer_button, .axis = pointer_axis
+};
+
 static void capabilities(void *p UNUSED, struct wl_seat *seat, uint32_t caps)
 {
+	if ((caps & WL_SEAT_CAPABILITY_POINTER) && !v.pointer) {
+		v.pointer = wl_seat_get_pointer(seat);
+		wl_pointer_add_listener(v.pointer, &pointer_events, NULL);
+	} else if (!(caps & WL_SEAT_CAPABILITY_POINTER) && v.pointer) {
+		wl_pointer_destroy(v.pointer);
+		v.pointer = NULL;
+		v.inside = 0;
+	}
 	if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !v.keyboard) {
 		v.keyboard = wl_seat_get_keyboard(seat);
 		wl_keyboard_add_listener(v.keyboard, &keys, NULL);
@@ -227,7 +294,7 @@ int view_open(void)
 	xdg_surface_add_listener(v.xdg, &surface_listener, NULL);
 	v.top = xdg_surface_get_toplevel(v.xdg);
 	xdg_toplevel_add_listener(v.top, &top_listener, NULL);
-	xdg_toplevel_set_title(v.top, "SXEmacs CL");
+	xdg_toplevel_set_title(v.top, "SXCL");
 	xdg_toplevel_set_app_id(v.top, "sxemacs-cl");
 	xdg_toplevel_set_min_size(v.top, 420, 230);
 	wl_surface_commit(v.surface);
@@ -333,6 +400,9 @@ void view_close(void)
 	if (v.cr) cairo_destroy(v.cr);
 	discard(&v.images[0]);
 	discard(&v.images[1]);
+	if (v.pointer) wl_pointer_destroy(v.pointer);
+	if (v.cursor_surface) wl_surface_destroy(v.cursor_surface);
+	if (v.cursors) wl_cursor_theme_destroy(v.cursors);
 	if (v.keyboard) wl_keyboard_destroy(v.keyboard);
 	if (v.seat) wl_seat_destroy(v.seat);
 	xkb_state_unref(v.state);

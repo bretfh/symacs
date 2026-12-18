@@ -43,8 +43,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
 #  include "events/worker-asyneq.h"
 #endif	/* EF_USE_ASYNEQ */
 
-/* For `x-device-display' */
-#include "ui/X11/console-x.h"
 #include "ui/device.h"
 
 #define EFFI_CODING	Qnative
@@ -1644,25 +1642,6 @@ SENTINEL is a lisp sentinel function called when the job finished,
 }
 #endif	/* EF_USE_ASYNEQ */
 
-extern struct device *decode_x_device(Lisp_Object device);
-
-DEFUN("x-device-display", Fx_device_display, 0, 1, 0,	/*
-Return DEVICE display as FFI object.
-*/
-      (device))
-{
-#if HAVE_X_WINDOWS
-	Lisp_Object fo;
-
-	fo = Fmake_ffi_object(Qpointer, Qnil);
-	XEFFIO(fo)->fotype = EFFI_FOT_BIND;
-	XEFFIO(fo)->fop.ptr = (void*)DEVICE_X_DISPLAY(decode_x_device(device));
-	return fo;
-#else
-	return Qnil;
-#endif
-}
-
 /* Callbacks */
 #define FFI_CC_CDECL 0
 
@@ -1892,8 +1871,6 @@ syms_of_ffi(void)
 	DEFSUBR(Fffi_call_functionX);
 	defsymbol(&Qffi_jobp, "ffi-job-p");
 #endif
-
-	DEFSUBR(Fx_device_display);
 
 	DEFSUBR(Fffi_make_callback);
 }

@@ -22,6 +22,4 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
    Pay no attention to the man behind the curtain. */
 
 #include <config.h>
-#include <X11/Xlib.h>
-#include "xintrinsicp.h"
 #include "lisp.h"

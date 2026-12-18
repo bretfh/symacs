@@ -2179,25 +2179,6 @@ redisplay_update_line(struct window *w, int first_line, int last_line,
 	Fset_marker(w->last_start[CURRENT_DISP],
 		    Fmarker_position(w->last_start[DESIRED_DISP]), w->buffer);
 
-	/* We don't bother updating the vertical scrollbars here.  This
-	   gives us a performance increase while having minimal loss of
-	   quality to the scrollbar slider size and position since when this
-	   function is called we know that the changes to the buffer were
-	   very localized.  We have to update the horizontal scrollbars,
-	   though, because this routine could cause a change which has a
-	   larger impact on their sizing. */
-	/* #### See if we can get away with only calling this if
-	   max_line_len is greater than the window_char_width. */
-#if defined(HAVE_SCROLLBARS) && defined(HAVE_X_WINDOWS)
-	{
-		extern int stupid_vertical_scrollbar_drag_hack;
-
-		update_window_scrollbars(w, NULL, 1,
-					 stupid_vertical_scrollbar_drag_hack);
-		stupid_vertical_scrollbar_drag_hack = 1;
-	}
-#endif
-
 	redisplay_redraw_cursor(f, 0);
 	MAYBE_DEVMETH(d, window_output_end, (w));
 }

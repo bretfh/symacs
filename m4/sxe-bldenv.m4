@@ -36,7 +36,6 @@ AC_DEFUN([SXE_RILLY_COMPUTE_LD_RUN_PATH], [dnl
 	if test "$add_runtime_path" = "yes" -a -n "$dash_r"; then
 		## Remove runtime paths from current ld switches
 		ld_switch_site=`echo   '' $ld_switch_site   | sed -e 's:^ ::' -e "s/$dash_r[[^ ]]*//g"`
-		ld_switch_x_site=`echo '' $ld_switch_x_site | sed -e 's:^ ::' -e "s/$dash_r[[^ ]]*//g"`
 
 		## Fix up Runtime path
 		## If LD_RUN_PATH is set in environment, use that.
@@ -65,19 +64,13 @@ AC_DEFUN([SXE_RILLY_COMPUTE_LD_RUN_PATH], [dnl
 			rm -f conftest*
 		else
 			## Add all directories with .so files to runpath
-			for arg in $ld_switch_site $ld_switch_x_site; do
+			for arg in $ld_switch_site; do
 				case "$arg" in
 				-L*)
 					SXE_ADD_RUNPATH_DIR(`echo '' "$arg" | sed -e 's:^ ::' -e 's/^-L//'`)
 					;;
 				esac
 			done
-			## Sometimes /opt/SUNWdt/lib is the only
-			## installed Motif available
-			if test "$opsys $need_motif" = "sol2 yes"; then
-				xe_runpath_dir="/opt/SUNWdt/lib";
-				eval "$xe_add_unique_runpath_dir";
-			fi
 		fi dnl Compute $runpath
 
 		if test -n "$runpath"; then

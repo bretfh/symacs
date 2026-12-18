@@ -39,61 +39,7 @@ AC_DEFUN([SXE_CHECK_MULE], [dnl
 	dnl Use -lintl to get internationalized strerror for Mule
 	SXE_CHECK_HEADERS([libintl.h])
 	AC_CHECK_LIB([intl], [strerror], [:], [:])
-
-	AC_MSG_CHECKING([for mule input methods])
-	AC_MSG_RESULT([])
-
-	SXE_CHECK_XIM
-	SXE_CHECK_XFS
 ])dnl SXE_CHECK_MULE
-
-AC_DEFUN([SXE_CHECK_XIM], [dnl
-	## Do we have the XmIm* routines?  And if so, do we want to use them?
-	## XIM seems to be flaky except on Solaris...
-	## test -z "$with_xim" -a "$opsys" != "sol2" && with_xim=no
-	case "$with_xim" in
-	"" | "yes" )
-		AC_MSG_CHECKING([for XIM])
-		AC_MSG_RESULT([])
-		AC_CHECK_LIB([X11], [XOpenIM], [with_xim=xlib], [with_xim=no])
-		dnl XIM + Lesstif is not (yet?) usable
-		if test "$have_motif $have_lesstif" = "yes no"; then
-			AC_CHECK_LIB([Xm], [XmImMbLookupString], [with_xim=motif])
-		fi
-		;;
-	esac
-
-	if test "$with_xim" != "no"; then
-		AC_DEFINE([HAVE_XIM], [1], [Description here!])
-		if test "$with_xim" = "xlib"; then
-			AC_DEFINE([XIM_XLIB], [1], [Description here!])
-			SXE_ADD_MULE_OBJS([input-method-xlib.o])
-		fi
-		if test "$with_xim" = "motif"; then
-			AC_DEFINE([XIM_MOTIF], [1], [Description here!])
-			need_motif=yes
-			SXE_ADD_MULE_OBJS([input-method-motif.o])
-		fi
-		if test "$with_xim" = "motif"; then
-			with_xfs=no
-		fi
-	fi
-])dnl SXE_CHECK_XIM
-
-AC_DEFUN([SXE_CHECK_XFS], [dnl
-	dnl "with_xfs" = "yes"
-	if test "$with_xfs" = "yes"; then
-		AC_MSG_CHECKING([for XFontSet])
-		AC_MSG_RESULT([])
-		AC_CHECK_LIB([X11], [XmbDrawString], [:], [with_xfs=no])
-		if test "$with_xfs" = "yes" -a "$with_menubars" = "lucid"; then
-			AC_DEFINE([USE_XFONTSET], [1], [Description here!])
-			if test "$with_xim" = "no"; then
-				SXE_ADD_MULE_OBJS([input-method-xlib.o])
-			fi
-		fi
-	fi dnl with_xfs
-])dnl SXE_CHECK_XFS
 
 AC_DEFUN([SXE_CHECK_WNN], [dnl
 	dnl Autodetect WNN
@@ -132,7 +78,7 @@ AC_DEFUN([SXE_CHECK_WNN], [dnl
 
 		if test "$have_wnn" = "yes"; then
 			AC_DEFINE([HAVE_WNN], [1], [Description here!])
-			SXE_PREPEND([-l$libwnn], [libs_x])
+			SXE_PREPEND([-l$libwnn], [LIBS])
 			SXE_ADD_MULE_OBJS([mule-wnnfns.o])
 		fi
 		if test "$ac_cv_lib_wnn_jl_dic_list" = "yes" -o \
@@ -166,7 +112,7 @@ AC_DEFUN([SXE_CHECK_CANNA], [dnl
 	AC_CHECK_LIB([canna], [jrKanjiControl], [:], [have_canna=no])
 	if test "$have_canna" = "yes"; then
 		AC_DEFINE([HAVE_CANNA], [1], [Description here!])
-		SXE_PREPEND([-lcanna -lRKC], [libs_x])
+		SXE_PREPEND([-lcanna -lRKC], [LIBS])
 		SXE_ADD_MULE_OBJS([mule-canna.o])
 
 		AC_DEFINE([CANNA2], [], [Description here!])

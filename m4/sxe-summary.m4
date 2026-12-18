@@ -44,17 +44,14 @@ echo "    - Global LDFLAGS:                $LDFLAGS"
 echo "    - C flags"
 echo "              System:                $c_switch_system"
 echo "              General:               $c_switch_general"
-echo "              Window system:         $c_switch_window_system"
 echo "              All:                   $c_switch_all"
 echo "    - Linker flags"
 echo "              System:                $ld_switch_system"
 echo "              General:               $ld_switch_general"
-echo "              Window system:         $ld_switch_window_system"
 echo "              All:                   $ld_switch_all"
 echo "    - Linked libraries:"
 echo "              System:                $ld_libs_system"
 echo "              General:               $ld_libs_general"
-echo "              Window system:         $ld_libs_window_system"
 echo "              All:                   $ld_libs_all"
 echo ""
 echo "  libc version:                      $libc_version"
@@ -149,63 +146,6 @@ dnl summary for EF
 OG_MULTIARG_SUMMARY([experimental-features], [Experimental Features], [  ])
 
 echo "
-Window System:"
-if test "$with_x11" = "yes"; then
-  echo "  Compiling in support for the X window system:"
-  echo "    - X Windows headers location:                 $x_includes"
-  echo "    - X Windows libraries location:               $x_libraries"
-  if test "$with_xauth" != yes; then
-    echo "    - Xau (X authority) not available."
-  fi
-  if test "$with_xmu" != yes; then
-    echo "    - Xmu library not available; substituting equivalent routines."
-  fi
-  if test "$with_wmcommand" != no; then
-    echo "    - Handling WM_COMMAND properly."
-  fi
-fi
-if test "$need_athena" = "yes"; then
-  echo "  Compiling in support for the Athena widget set:"
-  echo "    - Athena headers location:                    $athena_h_path"
-  echo "    - Athena library to link:                     $athena_lib"
-fi
-case "$with_menubars" in
-  lucid ) echo "  Using Lucid menubars." ;;
-  motif ) echo "  Using Motif menubars."
-	  echo "  *WARNING*  The Motif menubar implementation is currently buggy."
-	  echo "             We recommend using the Lucid menubar instead."
-	  echo "             Re-run configure with --with-menubars='lucid'." ;;
-  * )      echo "  No support for menubars."   ;;
-esac
-case "$with_scrollbars" in
-  lucid  ) echo "  Using Lucid scrollbars."      ;;
-  motif  ) echo "  Using Motif scrollbars."      ;;
-  athena ) echo "  Using Athena scrollbars."     ;;
-  * )      echo "  No support for scrollbars."   ;;
-esac
-case "$with_dialogs" in
-  motif  ) echo "  Using Motif dialog boxes."
-	   if test "$unexec" = "unexaix.o"; then if test "`uname -v`" = 4 -a "`uname -r`" -ge 3; then
-	     echo "  *WARNING*  The Motif dialog boxes cause problems on AIX 4.3 and higher."
-	     echo "             We recommend using the Athena dialog boxes instead."
-	     echo "             Install libXaw and re-run configure with --with-dialogs='athena'."
-	     echo "             Read the PROBLEMS file for more information."
-	   fi; fi ;;
-  athena ) echo "  Using Athena dialog boxes."     ;;
-  * )      echo "  No support for dialog boxes." ;;
-esac
-case "$with_widgets" in
-  motif  ) echo "  Using Motif native widgets."      ;;
-  athena ) echo "  Using Athena native widgets."     ;;
-  * )      echo "  No support for native widgets."   ;;
-esac
-case "$with_toolbars" in
-  yes )       echo "  Support for toolbars."         ;;
-  no )        echo "  No support for toolbars."      ;;
-  * ) ;;
-esac
-
-echo "
 TTY:"
 test "$with_ncurses" = yes     && echo "  Compiling in support for ncurses."
 test "$with_curses" = yes      && echo "  Compiling in support for curses."
@@ -251,28 +191,6 @@ OG_MULTIARG_SUMMARY([image], [Image Formats], [  ])
 OG_MULTIARG_SUMMARY([sound], [Audio Outputs], [  ])
 OG_MULTIARG_SUMMARY([media], [Media Stream Handlers], [  ])
 
-dnl old stuff ... originally these were elifs
-dnl if test "$with_x11" = yes; then
-dnl   echo "    WARNING: -----------------------------------------------------------"
-dnl   echo "    WARNING: Compiling without XPM image support."
-dnl   if test "$xpm_problem" != ""; then
-dnl     echo "    Reason: $xpm_problem"
-dnl   fi
-dnl   echo "    WARNING: You should strongly consider installing XPM."
-dnl   echo "    WARNING: Otherwise toolbars and other graphics will look suboptimal."
-dnl   echo "    WARNING: -----------------------------------------------------------"
-dnl fi
-dnl if test "$window_system" != "none"; then
-dnl   echo "    WARNING: -----------------------------------------------------------"
-dnl   echo "    WARNING: Compiling without PNG image support."
-dnl   if test "$png_problem" != ""; then
-dnl     echo "    Reason: $png_problem"
-dnl   fi
-dnl   echo "    WARNING: You should strongly consider installing the PNG libraries."
-dnl   echo "    WARNING: Otherwise certain images and glyphs may not display."
-dnl   echo "    WARNING: -----------------------------------------------------------"
-dnl fi
-
 echo "
 Cryptography:"
 if test "$have_openssl $with_openssl" = "yes yes"; then
@@ -290,10 +208,6 @@ echo "
 Internationalization:"
 test "$with_mule" = yes && echo "  Compiling in support for Mule (multi-lingual Emacs)."
 test "$with_file_coding" = yes && echo "  Compiling in support for file coding."
-test "$with_xim" != no && echo "  Compiling in support for XIM (X11R5+ I18N input method)."
-test "$with_xim" = motif && echo "    - Using Motif to provide XIM support."
-test "$with_xim" = xlib && echo "    - Using raw Xlib to provide XIM support."
-test "$with_xfs" = yes && echo "    - Using XFontSet to provide bilingual menubar."
 test "$with_canna" = yes && echo "  Compiling in support for Canna on Mule."
 if test "$with_wnn" = yes; then
   echo "  Compiling in support for the WNN input method on Mule."

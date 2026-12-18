@@ -126,11 +126,8 @@ __SXE_MAKE_ADDER([MULE], [libmule])
 dnl creates SXE_ADD_SXEUI_{OBJ,OBJS}
 __SXE_MAKE_ADDER([SXEUI], [libsxeui])
 
-dnl creates SXE_ADD_SXEUI_{OBJ,OBJS}
+dnl creates SXE_ADD_SXEUITTY_{OBJ,OBJS}
 __SXE_MAKE_ADDER([SXEUITTY], [libsxeuiTTY])
-
-dnl creates SXE_ADD_SXEUI_{OBJ,OBJS}
-__SXE_MAKE_ADDER([SXEUIX11], [libsxeuiX11])
 
 dnl SXE_ADD_STATMOD_A(foo.o ...)
 AC_DEFUN([SXE_ADD_STATMOD_A], [
@@ -624,7 +621,6 @@ AC_DEFUN([_SXE_CHECK_PURE_OPT], [dnl
 	--enable-dependency-tracking | --disable-dependency-tracking | \
 	--enable-option-checking | --disable-option-checking | \
 	--enable-silent-rules | --disable-silent-rules | \
-	--with-x | --x-includes | --x-libraries | \
 	--build | --host | \
 	--program-prefix | --program-suffix | --program-transform-name | \
 	--prefix | --exec-prefix | --bindir | --sbindir | \

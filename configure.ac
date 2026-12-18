@@ -402,8 +402,7 @@ OG_ARG_WITH([event-driver],
 		incorporated into SXEmacs.  Sources hereby are user inputs,
 		such as key strokes, mouse moves, pedalling, slapping the
 		monitor, etc.; but there are manifold further sources, such as
-		process signals, data on a socket, focussing an X window,
-		lapsing a timeout, and so forth.])
+		process signals, data on a socket, and timeouts.])
 AS_HELP_STRING([], [
 		An event driver can cope with all (or most) of these in a
 		uniform and abstract way.  SXEmacs can either be driven
@@ -455,76 +454,6 @@ OG_ARG_WITH([quantify],
 		[Add support for performance debugging using Quantify.]),
 	[no], [NO])
 
-
-dnl Window System Features
-dnl ======================
-OG_OPTION_GROUP(Window System Features)
-
-OG_ARG_WITH([toolbars],
-	AS_HELP_STRING([--with-toolbars],
-		[Compile in toolbar support.]),
-	[yes], [YES])
-
-OG_ARG_WITH([external-widget],
-	AS_HELP_STRING([--with-external-widget],
-		[Enable the "external widget" interface,
-		which allows a SXEmacs frame to appear as a widget in
-		another application.
-		To date, we haven't heard of anyone who has actually done this.
-		Consider this EXPERIMENTAL.]),
-	[no], [NO])
-
-OG_ARG_WITH([menubars],
-	AS_HELP_STRING([--with-menubars=TYPE],
-		[Type of menubars to use.  The Lucid menubars emulate
-		Motif (mostly) but are faster.]),
-	[lucid], [Lucid], [lucid no])
-
-OG_ARG_WITH([scrollbars],
-	AS_HELP_STRING([--with-scrollbars=TYPE],
-		[Type of scrollbars to use.
-		*WARNING*  The Motif scrollbars are currently broken.]),
-	[lucid], [Lucid], [lucid motif athena no])
-
-OG_ARG_WITH([dialogs],
-	AS_HELP_STRING([--with-dialogs=TYPE],
-		[Type of dialog boxes to use.  Athena dialogs will
-		 be used if Athena can be found.]),
-	[athena], [], [athena motif no])
-
-OG_ARG_WITH([widgets],
-	AS_HELP_STRING([--with-widgets=TYPE],
-		[Type of native widgets to use.  Athena widgets will
-		be used if Athena can be found.]),
-	[athena], [], [athena motif no])
-
-OG_ARG_WITH([athena],
-	AS_HELP_STRING([--with-athena=TYPE],
-		[Type of Athena widgets to use.]),
-	[auto], [Autodetect], [auto xaw 3d next 95 xpm no])
-
-OG_ARG_WITH([xim],
-	AS_HELP_STRING([--with-xim],
-		[Type of Mule input method to use.]),
-	[auto], [Autodetect], [yes no xlib motif])
-
-OG_ARG_WITH([wmcommand],
-	AS_HELP_STRING([--with-wmcommand],
-		[Compile with realized leader window which will
-		keep the WM_COMMAND property.]),
-	[yes], [YES])
-
-OG_ARG_WITH([xmu],
-	AS_HELP_STRING([--with-xmu],
-		[For those unfortunates whose vendors don't ship Xmu.]),
-	[auto], [Autodetect])
-
-OG_ARG_WITH([xfs],
-	AS_HELP_STRING([--with-xfs],
-		[Compile with XFontSet support for internationalized
-		menubar.  Incompatible with `--with-xim=motif'.
-		`--with-menubars=lucid' (the default) is desirable.]),
-	[no], [NO])
 
 dnl TTY Options
 dnl ================
@@ -612,7 +541,6 @@ OG_MULTIARG_WITH([image], [dnl
 		[Compile with image support.])],
 	[auto], [Autodetect all image support], [dnl
 	OG_MULTIARG_ITEM([gif], [GIF], [GIF image format])
-	OG_MULTIARG_ITEM([xpm], [XPM], [X PixMap image format])
 	OG_MULTIARG_ITEM([png], [PNG], [Portable Network Graphic format])
 	OG_MULTIARG_ITEM([jpeg], [JPEG], [jpeg image format])
 	OG_MULTIARG_ITEM([tiff], [TIFF], [TIFF image format])
@@ -1044,10 +972,6 @@ case "$opsys" in
 aix* )
 	NON_GNU_CC=xlc
 	;;      dnl Use xlc by default on AIX
-darwin )
-	RANLIB="ranlib -c"
-	;;  dnl Avoid link error in lwlib-config.c
-	## this needs rework I think because RANLIB is provided by LT_INIT anyway
 esac
 
 stack_trace_eye_catcher=\
@@ -1202,9 +1126,6 @@ dnl AIX needs various hacks to make static linking work.
   test "$GCC" = "yes" && start_flags="-B/bin/ ${start_flags}"
   for f in "/lib/syscalls.exp" "/lib/threads.exp"; do
     if test -r "$f"; then start_flags="${start_flags},-bI:${f}"; fi
-  done
-  for f in "/usr/lpp/X11/bin/smt.exp" "/usr/bin/X11/smt.exp"; do
-    if test -r "$f"; then start_flags="${start_flags},-bI:${f}"; break; fi
   done
   AC_CHECK_LIB([c], [terminateAndUnload], [SXE_APPEND(-lC, libs_system)])
   fi
@@ -2223,487 +2144,8 @@ if test "$with_socks" = "yes"; then
 fi
 
 
-## Window System Features
-## ======================
-echo
-echo "Window System Features"
-echo "======================"
-
-dnl ----------------------
-dnl Choose a window system
-dnl ----------------------
-
-AS_MESSAGE([checking for specified window system])
-
-if test "$with_x" != "no"; then
-	if test "$with_x11" != "no"; then
-		dnl User-specified --x-includes or --x-libraries implies --with-x11.
-		test "$x_includes $x_libraries" != "NONE NONE" && \
-			window_system=x11
-			with_x11=yes
-	fi
-
-	dnl Autodetection of X11 libraries and includes
-	dnl -------------------------------------------
-	dnl AC_PATH_XTRA thinks it can find our X headers and includes, but
-	dnl it often gets it wrong, so we only use it as a last resort.
-
-	dnl $OPENWINHOME implies --x-includes and --x-libraries
-	dnl Not (yet) handled by autoconf2
-	if test "$x_includes $x_libraries" = "NONE NONE" \
-		-a -n "$OPENWINHOME" \
-		-a "$OPENWINHOME" != "/usr/openwin" \
-		-a -d "$OPENWINHOME"; then
-		test -d "$OPENWINHOME/lib"           && \
-			x_libraries="$OPENWINHOME/lib"
-		test -d "$OPENWINHOME/include"       && \
-			x_includes="$OPENWINHOME/include"
-		test -d "$OPENWINHOME/share/include" && \
-			x_includes="$OPENWINHOME/share/include"
-	fi
-
-	if test -z "$x_includes" -o \
-	   "$x_includes" = "NONE" -o \
-	   ! -d "$x_includes"; then
-		dnl AC_PATH_XTRA often guesses /usr/include, when some other
-		dnl include directory is a MUCH better guess (Linux, HP-UX 10.20).
-		dnl This is a workaround for idiot (esp. HP) system vendors, who
-		dnl provide a /usr/include/X11, but DON'T FULLY POPULATE IT.
-		for dir in "/usr/X11" "/usr/X11R7" "/usr/X11R6" \
-			"/usr/local" "/usr"; do
-			if test -d "$dir/include/X11"; then
-				x_includes="$dir/include"
-				break
-			fi
-		done
-	fi
-
-	if test -z "$x_libraries" -o \
-	   "$x_libraries" = "NONE" -o \
-	   ! -d "$x_libraries"; then
-		for dir in \
-			"/usr/X11/lib" \
-			"/usr/X11R7/lib" "/usr/lib/X11R7" \
-			"/usr/X11R6/lib" "/usr/lib/X11R6" \
-			"/usr/local/lib" "/usr/local/lib/X11" \
-			"/usr/lib" "/usr/lib/X11"; do
-			if test -r "$dir/libX11.a"; then
-				x_libraries="$dir"
-				break
-			fi
-		done
-	fi
-
-	AC_PATH_XTRA
-	if test "$with_x11" != "no"; then
-		if test "$no_x" = "yes"; then
-			with_x11=no
-			window_system=none
-			HAVE_X_WINDOWS=no
-		else
-			with_x11=yes
-			window_system=x11
-			HAVE_X_WINDOWS=yes
-		fi
-	fi
-fi
-
-dnl #### wmperry:: !x11 != NONE
-dnl case "$with_x11" in
-dnl  yes ) window_system=x11  HAVE_X_WINDOWS=yes ;;
-dnl  no  ) window_system=none HAVE_X_WINDOWS=no  ;;
-dnl esac
-
-AM_CONDITIONAL([DESCEND_LWLIB], [test "$with_x11" = "yes"])
-if test "$with_x11" = "yes"; then
-	AC_DEFINE([HAVE_X_WINDOWS], [1], [Description here!])
-	AC_DEFINE([NeedFunctionPrototypes], [1], [Description here!])
-	AC_DEFINE([FUNCPROTO], [15], [Whatever this is.])
-	AC_DEFINE([HAVE_UNIXOID_EVENT_LOOP], [1], [Description here!])
-	SXE_APPEND([lwlib], [MAKE_SUBDIR])
-	SXE_APPEND([lwlib], [SRC_SUBDIR_DEPS])
-
-	SXE_ADD_SXEUIX11_OBJS([console-x.o device-x.o event-Xt.o frame-x.o])
-	SXE_ADD_SXEUIX11_OBJS([glyphs-x.o objects-x.o redisplay-x.o select-x.o])
-	SXE_ADD_SXEUIX11_OBJS([xgccache.o])
-
-	SXE_DUMP_LIBS
-	## some debian systems are trying to fool us ... now fool them back!
-	if test -d "$x_includes"; then
-		CPPFLAGS="$CPPFLAGS -I$x_includes"
-	fi
-	if test -d "$x_libraries"; then
-		LDFLAGS="$LDFLAGS -L$x_libraries"
-	fi
-
-	dnl Look for Motif, but only if not found in $x_includes and $x_libraries
-	AC_CHECK_HEADERS([Xm/Xm.h])
-	if test "$ac_cv_header_Xm_Xm_h" = "yes"; then
-		AC_CHECK_LIB([Xm], [XmStringFree], [got_motif=yes])
-	fi
-
-	if test "$got_motif" != "yes"; then
-		dnl Try to find Motif dirs
-		dnl These take precedence over other X libs/includes, so PRE-pend
-		for lib_dir in \
-			"/usr/dt/lib" "/usr/lib/Motif2.1" \
-			"/usr/lib/Motif1.2" "/usr/lib/Motif1.1"; do
-			inc_dir=`echo $lib_dir | sed -e 's/lib/include/'`
-			if test -d "$lib_dir" -a -d "$inc_dir"; then
-				case "$x_libraries" in
-				*"$lib_dir"* )
-					;;
-				*)
-					x_libraries="$lib_dir $x_libraries"
-					SXE_PREPEND(["-L${lib_dir}"], [X_LIBS])
-					;;
-				esac
-				case "$x_includes" in
-				"$inc_dir"* )
-					;;
-				*)
-					x_includes="$inc_dir $x_includes"
-					SXE_PREPEND_UNDUP(["-I${inc_dir}"], [X_CFLAGS])
-					;;
-				esac
-				break; dnl only need ONE Motif implementation!
-			fi
-		done
-	fi
-
-	dnl Contrib X libs/includes do NOT take precedence, so AP-pend
-	for rel in "X11R7" "X11R6" "X11R5" "X11R4"; do
-		lib_dir="/usr/contrib/$rel/lib" inc_dir="/usr/contrib/$rel/include"
-		if test -d "$lib_dir" -a -d "$inc_dir"; then
-			case "$x_libraries" in
-			*"$lib_dir"* )
-				;;
-			*)
-				x_libraries="$x_libraries $lib_dir"
-				SXE_APPEND(["-L${lib_dir}"], [X_LIBS])
-				;;
-			esac
-			case "$x_includes" in
-			"$inc_dir"* )
-				;;
-			*)
-				x_includes="$x_includes $inc_dir"
-				SXE_APPEND_UNDUP(["-I${inc_dir}"], [X_CFLAGS])
-				;;
-			esac
-			break; dnl Only need ONE X11 implementation !
-		fi
-	done
-
-	dnl Avoid version mismatch for shared library libXm.so on osf4
-	case "$opsys" in
-	decosf*)
-		AS_IF([test "$GCC" = yes -a -d "/usr/shlib"],
-			SXE_APPEND([-L/usr/shlib], [X_LIBS]))
-		;;
-	esac
-
-	LDFLAGS="$LDFLAGS $X_LIBS"
-
-	if test "$extra_verbose" = "yes"; then
-		echo
-		echo "X11 compilation variables:"
-		SXE_PRINT_VAR(x_libraries x_includes
-			X_CFLAGS X_LIBS X_PRE_LIBS X_EXTRA_LIBS)
-		echo
-	fi
-
-	dnl Set up bitmaps search path.
-	dnl The original suggestion was to unconditionally to append X11/bitmaps
-	dnl to each element of $x_includes, I'm pretty sure this is the wrong
-	dnl thing to do.  We test for bitmaps and X11/bitmaps directories on each
-	dnl element and add them to BITMAPDIR if they exist.
-	bitmapdirs=
-	if test "$x_includes" != NONE; then
-		for i in $x_includes; do
-			if test -d "$i/bitmaps"; then
-				bitmapdirs="$i/bitmaps:$bitmapdirs"
-			fi
-			if test -d "$i/X11/bitmaps"; then
-				bitmapdirs="$i/X11/bitmaps:$bitmapdirs"
-			fi
-		done
-		bitmapdirs=`echo "$bitmapdirs" | sed s/.$//`
-	fi
-	if test ! -z "$bitmapdirs"; then
-		AC_DEFINE_UNQUOTED([BITMAPDIR], ["$bitmapdirs"], [Description here!])
-	fi
-
-dnl   dnl Autodetect defines extracted from X config by xmkmf, e.g. NARROWPROTO
-dnl   AS_MESSAGE(checking for X defines extracted by xmkmf)
-dnl   rm -fr conftestdir
-dnl   if mkdir conftestdir; then
-dnl     cd conftestdir
-dnl     cat > Imakefile <<'EOF'
-dnl xetest:
-dnl	@echo ${PROTO_DEFINES} ${STD_DEFINES}
-dnl EOF
-dnl     if (xmkmf) >/dev/null 2>/dev/null && test -f Makefile; then
-dnl       # GNU make sometimes prints "make[1]: Entering...", which would confuse us.
-dnl       xmkmf_defines=`${MAKE-make} xetest 2>/dev/null | grep -v make`
-dnl     fi
-dnl     cd ..
-dnl     rm -fr conftestdir
-dnl     for word in $xmkmf_defines; do
-dnl       case "$word" in
-dnl       -D__STDC__*) ;;
-dnl       -D* )
-dnl	sym=`echo '' $word | sed -e 's:^ *-D::' -e 's:=.*::'`
-dnl	case "$word" in
-dnl	  -D*=* ) val=`echo '' $word | sed -e 's:^.*=::'` ;;
-dnl	  *     ) val=1 ;;
-dnl	esac
-dnl dnl Avoid re-AC_DEFINE-ing xmkmf symbols we've already defined above.
-dnl	if grep "^#define $sym " confdefs.h >/dev/null; then :; else
-dnl	  if test "$val" = "1"
-dnl	    then AC_DEFINE_UNQUOTED([$sym], [], [Description here!])
-dnl	    else AC_DEFINE_UNQUOTED([$sym], [$val], [Description here!])
-dnl	  fi
-dnl	fi  ;;
-dnl       esac
-dnl     done
-dnl   fi
-
-	dnl make sure we can find Intrinsic.h
-	AC_CHECK_HEADER([X11/Intrinsic.h], [],
-		[AC_MSG_ERROR([Unable to find X11 and/or Xt header files. Try using --x-includes=<path> if you know the path, or --with-x=no to disable X11 support.])])
-
-	dnl Check some more headers
-	AC_CHECK_HEADERS([X11/Intrinsic.h X11/StringDefs.h X11/Shell.h X11/ShellP.h],
-		[],[],
-		[[#if HAVE_X11_INTRINSIC_H
-		  # include <X11/Intrinsic.h>
-		  # include <X11/IntrinsicP.h>
-		  # include <X11/CoreP.h>
-		  #endif]])
-
-	dnl -lXt and -lX11 are required
-	dnl Some broken systems require the magic "-b i486-linuxaout" flag
-
-	dnl Other broken systems will not pass these tests unless the pre and
-	dnl extra libs are passed on...
-	LIBS="$LIBS $X_PRE_LIBS $X_EXTRA_LIBS"
-	AC_CHECK_LIB(X11, XOpenDisplay, have_lib_x11=yes)
-	if test "$have_lib_x11" != "yes"; then
-		AC_CHECK_LIB([X11], [XGetFontProperty],
-			[],
-			[AC_MSG_ERROR([Unable to find X11 libraries. Try using --x-libraries=<path> if you know the path, or --with-x=no to disable X11 support.])])
-	fi
-	SXE_PREPEND([-lX11], [libs_x])
-	LIBS="$LIBS -lX11"
-	if test "$extra_verbose" = "yes"; then
-		echo "    Setting libs_x to \"-lX11\""
-	fi
-	dnl Autodetect -lXext
-	AC_CHECK_LIB([Xext], [XShapeSelectInput], [SXE_PREPEND([-lXext], [libs_x])])
-
-	dnl Require -lXt
-	AC_CHECK_LIB([Xt], [XtOpenDisplay], [SXE_PREPEND([-lXt], [libs_x])], [
-		AC_MSG_ERROR([Unable to find X11 libraries. Try using --x-libraries=<path> if you know the path, or --with-x=no to disable X11 support.])])
-
-	AC_MSG_CHECKING([the version of X11 being used])
-	AC_RUN_IFELSE([AC_LANG_SOURCE([[
-#include <X11/Intrinsic.h>
-int main(int c, char *v[]) { return c>1 ? XlibSpecificationRelease : 0; }]])],
-		[./conftest foobar; x11_release=$?],[x11_release=4],[x11_release=4])
-	AC_MSG_RESULT(R${x11_release})
-	AC_DEFINE_UNQUOTED([X11_RELEASE], [${x11_release}], [Description here!])
-
-	AC_CHECK_FUNCS([XConvertCase])
-	AC_CHECK_LIB([Xt], [XtRegisterDrawable])
-	if test "$ac_cv_lib_Xt_XtRegisterDrawable" = "yes"; then
-		AC_DEFINE([HAVE_XTREGISTERDRAWABLE], [1], [Description])
-	fi
-
-	AC_CHECK_HEADERS(X11/Xlocale.h)
-
-	dnl XFree86 has a non-standard prototype for this X11R6 function
-	AC_CHECK_FUNCS(XRegisterIMInstantiateCallback)
-	AC_MSG_CHECKING(for standard XRegisterIMInstantiateCallback prototype)
-	AC_COMPILE_IFELSE([AC_LANG_SOURCE([[
-#ifndef NeedFunctionPrototypes
-#define NeedFunctionPrototypes 1
-#endif
-#include <X11/Xlib.h>
-extern Bool XRegisterIMInstantiateCallback(
-	Display*, struct _XrmHashBucketRec*, char*, char*, XIMProc, XPointer*);
-]])],
-	[AC_MSG_RESULT(yes)],
-	[AC_MSG_RESULT(no)
-		AC_DEFINE([XREGISTERIMINSTANTIATECALLBACK_NONSTANDARD_PROTOTYPE],
-			[], [Description here!])])
-
-	dnl autodetect -lXmu
-	AC_CHECK_LIB([Xmu], [XmuReadBitmapDataFromFile],
-		[with_xmu=yes], [with_xmu=no])
-	if test "$with_xmu" = "no"; then
-		SXE_ADD_SXEUIX11_OBJS([xmu.o])
-	else
-		SXE_PREPEND([-lXmu], [libs_x])
-		AC_DEFINE([HAVE_XMU], [1], [Description here!])
-	fi
-
-	dnl Autodetect -lXbsd
-	dnl #### Someone, please add a better function than main
-	AC_CHECK_LIB([Xbsd], [main], SXE_PREPEND([-lXbsd], [libs_x]))
-
-	dnl restore old values
-	SXE_RESTORE_LIBS
-fi dnl $with_x11 = yes
-
-AC_SUBST([install_pp])
-
-dnl test "$with_dragndrop" != "no" && with_dragndrop="$with_dragndrop_default"
-dnl test -z "$window_system" && window_system="none"
-with_dragndrop="no"
-
-dnl Test for features that require a window system - ANY window system
-if test "$window_system" = "none"; then
-  for feature in menubars scrollbars toolbars dialogs dragndrop xface
-  do
-    if eval "test -n \"\$with_${feature}\" -a \"\$with_${feature}\" != no" ; then
-       AC_MSG_WARN([--with-$feature ignored:  Not valid without window system support])
-    fi
-    eval "with_${feature}=no"
-  done
-else
-  test -z "with_toolbars" && with_toolbars=yes
-fi
-
-dnl Test for features that require X11 support
-if test "$with_x11" != "yes"; then
-  for feature in offix wmcommand xim xmu nas_sound
-  do
-    if eval "test -n \"\$with_${feature}\" -a \"\$with_${feature}\" != no" ; then
-       AC_MSG_WARN([--with-$feature ignored:  Not valid without X support])
-    fi
-    eval "with_${feature}=no"
-  done
-fi
-
-dnl Balloon Help requires the Shape extension, not available everywhere,
-dnl for example not on AIX 4.3.
-if test "$with_x11" = "yes"; then
-  AC_CHECK_HEADER(X11/extensions/shape.h, [
-   AC_DEFINE([HAVE_BALLOON_HELP], [1], [Description here!])
-   SXE_ADD_SXEUIX11_OBJS(balloon_help.o balloon-x.o)
-   ])
-fi
-
-dnl FSF 19.29 has some bitmapdir stuff here.
-bitmapdir=
-
-case "$window_system" in
-  x11  ) HAVE_X_WINDOWS=yes; echo "  Using X11." ;;
-  none ) HAVE_X_WINDOWS=no ; echo "  Using no window system." ;;
-esac
-
-if test -n "$window_system" -a "$window_system" != "none"; then
-	AC_DEFINE_UNQUOTED([HAVE_WINDOW_SYSTEM], [1], [Description here!])
-fi
-
-case "$x_libraries" in *X11R4* )
-  test "$opsys" = "hpux9"     && opsysfile="s/hpux9-x11r4.h"
-  test "$opsys" = "hpux9-shr" && opsysfile="s/hpux9shxr4.h"
-esac
-
-dnl Enable or disable proper handling of WM_COMMAND
-AS_MESSAGE(checking for WM_COMMAND option);
-dnl if test "$with_wmcommand" = "yes"; then
-if test "$with_wmcommand" != "no"; then
-  AC_DEFINE([HAVE_WMCOMMAND], [1], [Description here!])
-fi
-
-dnl Autodetect Xauth
-dnl -lXau is only used by gnuclient, so use a special variable for Xauth X libs
-test "$with_xauth" != "no" && test "$window_system" = "none" && with_xauth=no
-SXE_DUMP_LIBS
-CPPFLAGS="$CPPFLAGS $X_CFLAGS"
-LDFLAGS="$LDFLAGS $X_LIBS"
-AC_CHECK_HEADER([X11/Xauth.h], [:], [with_xauth=no])
-AC_CHECK_LIB([Xau], [XauGetAuthByAddr], [:], [with_xauth=no])
-if test "$with_xauth" = "yes"; then
-  AC_DEFINE([HAVE_XAUTH], [1], [Description here!])
-  SXE_CONSECUTIVE_UNDUP([libs_xauth], [$X_EXTRA_LIBS -lXau $libs_x $X_PRE_LIBS])
-fi
-SXE_RESTORE_LIBS
-AC_SUBST(libs_xauth)
-
-dnl ----------------------
-dnl X-Specific Graphics libraries
-dnl ----------------------
-
-## Oki, now that we really need a more exhaustive way to autodetect
-## athena and other widgets we construct a chain.  The elements of
-## that chain are simple atomic tests (provided by AC_DEFUNs).
-## The chain is defined to be:
-##
-## neXtaw -> Xaw3d -> XawXpm -> Xaw95  ->  Xaw  ->  Motif  ->  Nirvana
-## ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^      ^^^      ^^^^^
-##         3d sets                       non-3d   non-athena
-##
-## Now if the user passes a --with-athena=foo option, we jump
-## directly to the according test-suite and in case this fails we jump
-## off the cliff.
-##
-## Attention:
-## We shall perform every test-suite twice, once the correct way, and
-## once with #include'ing the Xfuncproto header.
-## Thanks to the many, many distributions which treat their users
-## like braindead zombies!
-## Especially, I would like to thank Fedora/RedHat for bringing
-## this up. Go on guys, you rock!
-
-## and now the test chain
-if test "$with_x11" = "yes" -a "$with_x" != "no"; then
-	SXE_CHECK_XTOOLKITS
-	SXE_CHECK_XT_DEPENDENCIES
-	AC_MSG_CHECKING([for Xft text rendering])
-	if test -n "$PKG_CONFIG" && "$PKG_CONFIG" --exists xft; then
-		AC_MSG_RESULT([yes])
-		AC_DEFINE([HAVE_XFT], [1], [Use Xft for native X11 editor text])
-		X_CFLAGS="$X_CFLAGS `$PKG_CONFIG --cflags xft`"
-		libs_x="`$PKG_CONFIG --libs xft` $libs_x"
-	else
-		AC_MSG_RESULT([no])
-	fi
-else
-	with_menubars=no
-	with_scrollbars=no
-	with_dialogs=no
-	with_toolbars=no
-	with_widgets=no
-fi
-
-dnl Always compile OffiX unless --without-offix is given, no
-dnl X11 support is compiled in, no standard Xmu is available,
-dnl or dragndrop support is disabled
-dnl Because OffiX support currently loses when more than one display
-dnl is in use, we now disable it by default -slb 07/10/1998.
-test "$window_system" != "x11" && with_offix=no
-if test "$with_xmu" != yes -a "$with_x11" = yes; then
-  if test "$with_offix" = "yes" ; then
-    AC_MSG_WARN([--with-offix forced to `no'; no real Xmu support])
-  fi
-  with_offix=no
-fi
-if test "$with_dragndrop" = "no" ; then
-  if test "$with_offix" = "yes" ; then
-    AC_MSG_WARN([--with-offix forced to `no'; no generic Drag'n'Drop support])
-  fi
-  with_offix=no
-fi
-if test "$with_offix" = "yes"; then
-  AC_DEFINE([HAVE_OFFIX_DND], [1], [Description here!])
-  SXE_APPEND(offix.o, dnd_objs)
-  SXE_APPEND(OffiX, dragndrop_proto)
-fi
-
+dnl The built-in display is the terminal.  No graphical toolkit is required.
+window_system=none
 
 ## TTY Options
 ## ===========
@@ -3072,15 +2514,10 @@ AS_IF([test "$with_tty" != "no" -a "$have_tty" != no], [
   ])
 ])
 
-SXE_CHECK_UI_SUFFICIENCY
-
-AS_IF([test -z "$window_system" -o "$window_system" = "none" ], [
-    dnl It ought to be reasonable to have no output device at all, and only use
-    dnl SXEmacs in --batch mode.
-    AS_IF([test "$have_tty" = "no"],
-       AC_MSG_ERROR([No window system nor TTY support. SXEmacs cannot be compiled.
-Check INSTALL and PROBLEMS files for hints on how to solve.]))
-])
+SXE_SUBST_SXEUI_OBJS
+SXE_SUBST_SXEUITTY_OBJS
+AS_IF([test "$with_tty" = "no" || test "$have_tty" != "yes"],
+      [AC_MSG_ERROR([The editor needs a working terminal library. Check ncurses and terminfo.])])
 
 ## Uncertain options
 ## =================
@@ -3106,10 +2543,6 @@ if test "$with_experimental_features_bdwgc" = "yes"; then
 fi
 
 
-dnl This one is for the static initializeds variables in
-dnl offix.c, so that the thing is dumped after lastfile.o
-AC_SUBST(dnd_objs)
-
 dnl Autodetect dll support
 
 LIBSTDCPP=
@@ -3126,19 +2559,6 @@ dnl ----------------------
 dnl Graphics libraries
 dnl ----------------------
 
-if test "$with_image_xpm" = "yes"; then
-	SXE_MM_CHECK_XPM([have_image_xpm=yes], [have_image_xpm=no])
-
-	AC_MSG_CHECKING([for sufficient xpm support])
-	if test "$have_image_xpm" = "yes"; then
-		AC_MSG_RESULT([yes])
-		AC_DEFINE([HAVE_XPM], [1], [Description here!])
-		SXE_PREPEND([-lXpm], [MM_LIBS])
-	else
-		AC_MSG_RESULT([no])
-		have_image_xpm=no
-	fi
-fi
 AM_CONDITIONAL([WITH_BDWGC],
 	[test "$with_experimental_features_bdwgc" = "yes" -a \
 	      "$have_bdwgc" = "yes"])
@@ -3506,7 +2926,7 @@ if test "$with_mule" = "yes" ; then
 	SXE_CHECK_MULE
 
 else dnl "$with_mule" = "no"
-	for feature in xim canna wnn; do
+	for feature in canna wnn; do
 		if eval "test -n \"\$with_${feature}\" -a \
 			\"\$with_${feature}\" != no" ; then
 			AC_MSG_WARN([--with-${feature} ignored:  Not valid without Mule support])
@@ -3517,16 +2937,6 @@ fi dnl with_mule
 SXE_SUBST_MULE_OBJS
 AM_CONDITIONAL([WITH_MULE], [test "$with_mule" = "yes"])
 
-
-dnl At this point, we know whether we need the motif lib or not.
-if test "$need_motif" = "yes" ; then
-	SXE_PREPEND([-lXm], [libs_x])
-	dnl AIX needs the following library for use with Motif
-	AC_CHECK_LIB([i18n], [layout_object_getvalue])
-	if test "$ac_cv_lib_i18n_layout_object_getvalue" = "yes"; then
-		SXE_PREPEND([-li18n], [libs_x])
-	fi
-fi
 
 dnl getaddrinfo() is borked under hpux11
 if test "$ac_cv_func_getaddrinfo" != "no" ; then
@@ -3694,7 +3104,6 @@ dnl --------------------------------
 dnl Compute SUBST-itutable variables
 dnl --------------------------------
 
-dnl We ignore (C|LD)_SWITCH_X_(MACHINE|SYSTEM)
 dnl Use SXE_CONSECUTIVE_UNDUP instead of plain assignment statements to remove extraneous blanks
 if test "$with_module_support" = "yes"; then
 	ld_libs_module=
@@ -3704,16 +3113,13 @@ fi
 
 SXE_UNDUP(CFLAGS, $CFLAGS)
 SXE_UNDUP(c_switch_general, -DHAVE_CONFIG_H $c_switch_site $c_switch_machine $c_switch_system $CFLAGS $CPPFLAGS)
-SXE_UNDUP(c_switch_window_system, $c_switch_x_site $X_CFLAGS)
-SXE_UNDUP(c_switch_all, $c_switch_general $c_switch_window_system)
+c_switch_all="$c_switch_general"
 SXE_UNDUP(ld_switch_general, $ld_switch_site $ld_switch_machine $ld_switch_system $ld_switch_run)
-SXE_UNDUP(ld_switch_window_system, $ld_switch_x_site)
-SXE_UNDUP(ld_switch_all, $ld_switch_general $ld_switch_window_system)
+ld_switch_all="$ld_switch_general"
 dnl Since some systems need libs to be restated later, we can't just dedup, we can only safely dedup
 dnl consecutive occurrences
 SXE_CONSECUTIVE_UNDUP(ld_libs_general, $LIBS $libs_machine $libs_system $libs_standard)
-SXE_CONSECUTIVE_UNDUP(ld_libs_window_system, $X_EXTRA_LIBS $libs_x $X_PRE_LIBS)
-SXE_CONSECUTIVE_UNDUP(ld_libs_all, $OPENSSL_LIBS $DB_LIBS $ENT_LIBS $MM_LIBS $ld_libs_window_system $ld_libs_general $ld_libs_module)
+SXE_CONSECUTIVE_UNDUP(ld_libs_all, $OPENSSL_LIBS $DB_LIBS $ENT_LIBS $MM_LIBS $ld_libs_general $ld_libs_module)
 
 dnl For no-module builds, make the src dir last
 if test "$with_module_support" = "no"; then
@@ -3982,13 +3388,10 @@ dnl - the s&m header files (required for ellcc)
 AC_SUBST(machfile)
 AC_SUBST(opsysfile)
 AC_SUBST(c_switch_general)
-AC_SUBST(c_switch_window_system)
 AC_SUBST(c_switch_all)
 AC_SUBST(ld_switch_general)
-AC_SUBST(ld_switch_window_system)
 AC_SUBST(ld_switch_all)
 AC_SUBST(ld_libs_general)
-AC_SUBST(ld_libs_window_system)
 AC_SUBST(ld_libs_all)
 AC_SUBST(CFLAGS)
 AC_SUBST(CPPFLAGS)
@@ -4046,9 +3449,6 @@ AC_SUBST([srcdir_equals_blddir_p])
 
 dnl Following are deprecated
 null_string=""
-AC_DEFINE_UNQUOTED([LD_SWITCH_X_SITE], [$null_string], [Description here!])
-AC_DEFINE_UNQUOTED([LD_SWITCH_X_SITE_AUX], [$null_string], [Description here!])
-AC_DEFINE_UNQUOTED([C_SWITCH_X_SITE], [$null_string], [Description here!])
 AC_DEFINE_UNQUOTED([LD_SWITCH_SITE], [$null_string], [Description here!])
 AC_DEFINE_UNQUOTED([C_SWITCH_SITE], [$null_string], [Description here!])
 
@@ -4067,17 +3467,13 @@ if test "$with_debug_malloc"  = "yes"; then
 fi
 test "$GCC" = "yes" && \
 	AC_DEFINE([USE_GCC], [1], [Description here!])
-test "$with_external_widget" = "yes" && \
-	AC_DEFINE([EXTERNAL_WIDGET], [1], [Description here!])
 test "$with_quick_build" = "yes" && \
 	AC_DEFINE([QUICK_BUILD], [1], [Description here!])
 if test "$with_purify" = "yes"; then
 	AC_DEFINE([PURIFY], [1], [Description here!])
-	AC_DEFINE([XLIB_ILLEGAL_ACCESS], [1], [Description here!])
 fi
 if test "$with_quantify" = "yes"; then
 	AC_DEFINE([QUANTIFY], [1], [Description here!])
-	AC_DEFINE([XLIB_ILLEGAL_ACCESS], [1], [Description here!])
 fi
 test "$with_pop" = "yes" && \
 	AC_DEFINE([MAIL_USE_POP], [1], [Description here!])
@@ -4289,8 +3685,6 @@ AC_CONFIG_FILES([lib-src/Makefile])
 AC_CONFIG_FILES([src/Makefile])
 AC_CONFIG_FILES([src/ui/Makefile])
 AC_CONFIG_FILES([src/ui/TTY/Makefile])
-AC_CONFIG_FILES([src/ui/lwlib/Makefile])
-AC_CONFIG_FILES([src/ui/X11/Makefile])
 AC_CONFIG_FILES([src/events/Makefile])
 AC_CONFIG_FILES([src/ent/Makefile])
 AC_CONFIG_FILES([src/media/Makefile])

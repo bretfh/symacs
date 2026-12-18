@@ -52,16 +52,6 @@ extern Lisp_Object Qmenu_escape;
 /* #### kluuuuuuuuuuuuuuuuuuuuuuuuuuuudge!
    The author of the accelerator code didn't know what the hell he was doing.
    Someone needs to abstract this properly. */
-#if defined(HAVE_X_WINDOWS) && defined(LWLIB_MENUBARS_LUCID)
-extern int x_kludge_lw_menu_active(void);
-struct command_builder;
-Lisp_Object command_builder_find_menu_accelerator(struct command_builder
-						  *builder);
-Lisp_Object command_builder_operate_menu_accelerator(struct command_builder
-						     *builder);
-
-extern int in_menu_callback;
-#endif
 
 #endif				/* HAVE_MENUBARS */
 

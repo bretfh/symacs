@@ -2,33 +2,20 @@
 # A separate source snapshot keeps autoreconf and generated Lisp out of Git.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-target=tty
 case ${1:-} in
     --wayland)
-        shift
-        cl-port/build --tty "$@"
-        exec env SXCL_VIEW=wayland cl-port/harbor/build --if-needed ;;
-    --x11) target=x11; shift ;;
+        [[ $# == 1 ]] || { echo 'usage: cl-port/build [--tty|--wayland]' >&2; exit 2; }
+        cl-port/build --tty
+        exec cl-port/harbor/build --if-needed ;;
     --tty) shift ;;
 esac
-deps=()
-options=(--without-x --with-image=none)
-prefix=
-if [[ $target == x11 ]]; then
-    deps=(libx11 libxt libxmu libxext libxaw libxpm libxft fontconfig libxrender
-          xorgproto libice libsm libxinerama libxrandr libxfixes libxau freetype
-          libxkbfile xbitmaps bzip2)
-    options=(--with-x --with-toolbars --with-menubars=lucid --with-scrollbars=lucid
-             --with-athena=xaw --with-dialogs=athena --with-widgets=athena --with-image=xpm)
-    prefix=x11-
-fi
 if [ "${1:-}" != --inside ]; then
-    [[ $# == 0 ]] || { echo 'usage: cl-port/build [--tty|--wayland|--x11]' >&2; exit 2; }
+    [[ $# == 0 ]] || { echo 'usage: cl-port/build [--tty|--wayland]' >&2; exit 2; }
     exec guix shell gcc-toolchain make libtool autoconf automake pkg-config rsync \
-        texinfo@6.8 ncurses bison flex gmp "${deps[@]}" -- bash cl-port/build "--$target" --inside
+        texinfo@6.8 ncurses bison flex gmp -- bash cl-port/build --inside
 fi
 out=${SXCL_BUILD_ROOT:-$PWD/cl-port/.build}
-mkdir -p "$out/source" "$out/$target"
+mkdir -p "$out/source" "$out/tty"
 out=$(cd "$out" && pwd)
 exec 9<"$out/source"
 flock 9
@@ -36,7 +23,7 @@ unset PHAMMER HAMMER EMACSLOADPATH EMACSNATIVELOADPATH
 stage() {
     local log="$out/$1.log"
     shift
-    echo "Building $target ($log)" >&2
+    echo "Building SXCL ($log)" >&2
     "$@" >"$log" 2>&1 || { tail -n 25 "$log" >&2; exit 1; }
 }
 # Use working files, including unstaged edits. Leave generated files and
@@ -51,22 +38,22 @@ if [[ ! -x configure || ! -f .bootstrap-key || $(<.bootstrap-key) != "$bootstrap
     stage bootstrap env GIT=false bash autogen.sh
     echo "$bootstrap" > .bootstrap-key
 fi
-cd "$out/$target"
-options+=(--with-tty --without-ffi --with-modules=none --without-openssl
+cd "$out/tty"
+options=(--with-image=none --with-tty --without-ffi --with-modules=none --without-openssl
           --without-postgresql --without-ldap --with-sound=none --with-media=none)
 config=$(printf '%s\0' "$bootstrap" "$GUIX_ENVIRONMENT" "${options[@]}" \
     "${CC:-}" "${CFLAGS:-}" "${CPPFLAGS:-}" "${LDFLAGS:-}" | sha256sum)
 if [[ ! -f Makefile || ! -f config.status || ! -f src/config.h || ! -f .configure-key ||
       $(<.configure-key) != "$config" || ${SXCL_RECONFIGURE:-} == 1 ]]; then
-    stage "${prefix}configure" bash ../source/configure "${options[@]}"
+    stage "configure" bash ../source/configure "${options[@]}"
     echo "$config" > .configure-key
 fi
-stage "${prefix}make" make -j"${JOBS:-6}"
+stage "make" make -j"${JOBS:-6}"
 # An incremental dump can regenerate even the empty module autoload file
 # after the normal compilation pass. Keep batch output free of stale-file
 # diagnostics and ensure the editor reads the current generated source.
 if [[ modules/auto-autoloads.el -nt modules/auto-autoloads.elc ]]; then
     src/sxemacs -vanilla -batch -f batch-byte-compile \
-        "$PWD/modules/auto-autoloads.el" >> "$out/${prefix}make.log" 2>&1 </dev/null
+        "$PWD/modules/auto-autoloads.el" >> "$out/make.log" 2>&1 </dev/null
 fi
-echo "$out/$target/src/sxemacs"
+echo "$out/tty/src/sxemacs"

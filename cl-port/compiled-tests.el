@@ -1,9 +1,9 @@
 ;;; Fresh-process compiler tests. SPDX-License-Identifier: GPL-3.0-or-later
 (defconst sxcl-test-library (expand-file-name "compiled-tests.sxcl" sxcl-directory))
-(defconst sxcl-test-output (expand-file-name ".build/compiled-tests.sxclc" sxcl-directory))
+(defconst sxcl-test-output (expand-file-name "compiled-tests.sxclc" (getenv "SXCL_BUILD_ROOT")))
 
 (defconst sxcl-test-phases (expand-file-name "phase-tests.sxcl" sxcl-directory))
-(defconst sxcl-test-phase-output (expand-file-name ".build/phase-tests.sxclc" sxcl-directory))
+(defconst sxcl-test-phase-output (expand-file-name "phase-tests.sxclc" (getenv "SXCL_BUILD_ROOT")))
 
 (defun sxcl-file-check (ok name)
   (unless ok (error "SXCL file check failed: %s" name)))
@@ -21,7 +21,7 @@
   (sxcl-file-check (and (eq *package* sxcl--user)
                         (not (boundp (sxcl--read-symbol 'trail::*loads*)))
                         (not (fboundp 'trail:jump))) 'compile-effects)
-  (let* ((plain (expand-file-name ".build/short.sxcl" sxcl-directory))
+  (let* ((plain (expand-file-name "short.sxcl" (getenv "SXCL_BUILD_ROOT")))
          (custom (concat plain ".bin")))
     (with-temp-buffer
       (insert "(values 1 2)")
@@ -114,7 +114,7 @@
                             (equal (sxcl (multiple-value-list (trail:stamp item)))
                                    (list pos 53 2))) 'reload)))
   (let ((old (sxcl--read-symbol 'headings:next)))
-    (sxcl-load-file (expand-file-name ".build/headings.sxclc" sxcl-directory))
+    (sxcl-load-file (expand-file-name "headings.sxclc" (getenv "SXCL_BUILD_ROOT")))
     (with-temp-buffer
       (insert "* A\nbody\n** B\n* C\n")
       (goto-char 1)

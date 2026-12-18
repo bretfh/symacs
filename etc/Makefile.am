@@ -48,15 +48,15 @@ eosdir = ${etcdir}/eos
 ## missing dirs: sparcworks tests idd
 
 dist_etc_DATA = BETA CHARSETS CODING-STANDARDS CODINGS			\
-	COPYING.LIB DEBUG DISTRIB ETAGS.EBNF ETAGS.README Emacs.ad      \
+	COPYING.LIB DEBUG DISTRIB ETAGS.EBNF ETAGS.README      \
 	GNU HELLO InstallGuide LPF MACHINES MAILINGLISTS MORE.STUFF     \
 	MOTIVATION NEWS NEWS.XEmacs ONEWS.XEmacs OONEWS.XEmacs PACKAGES \
 	README README.HYPERBOLE README.OO-BROWSER SERVICE TERMS		\
 	TUTORIAL TUTORIAL.de TUTORIAL.fr TUTORIAL.hr TUTORIAL.ja	\
 	TUTORIAL.ko TUTORIAL.no TUTORIAL.pl TUTORIAL.ro TUTORIAL.ru	\
 	TUTORIAL.se TUTORIAL.th						\
-	XKeysymDB codenames emacskeys.sco emacsstrs.sco gnuserv.README	\
-	package-index refcard.tex rgb.txt sample.Xdefaults              \
+	codenames emacskeys.sco emacsstrs.sco gnuserv.README	\
+	package-index refcard.tex rgb.txt              \
 	sample.init.el
 
 dist_desktop_DATA = sxemacs.desktop

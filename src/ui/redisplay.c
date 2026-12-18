@@ -9003,25 +9003,7 @@ void init_redisplay(void)
 	if (!initialized || noninteractive)
 		return;
 
-	/* If the user wants to use a window system, we shouldn't bother
-	   initializing the terminal.  This is especially important when the
-	   terminal is so dumb that emacs gives up before and doesn't bother
-	   using the window system.
-
-	   If the DISPLAY environment variable is set, try to use X, and die
-	   with an error message if that doesn't work.  */
-
-#ifdef HAVE_X_WINDOWS
-	if (!strcmp(display_use, "x")) {
-		/* Some stuff checks this way early. */
-		Vwindow_system = Qx;
-		Vinitial_window_system = Qx;
-		return;
-	}
-#endif				/* HAVE_X_WINDOWS */
-
 #ifdef HAVE_TTY
-	/* If no window system has been specified, try to use the terminal.  */
 	if (!isatty(0)) {
 		stderr_out("SXEmacs: standard input is not a tty\n");
 		exit(1);

@@ -3271,9 +3271,6 @@ void vars_of_frame(void)
 	Fprovide(intern("cde"));
 #endif
 
-#ifdef HAVE_OFFIX_DND
-	Fprovide(intern("offix"));
-#endif
 
 #if 0				/* FSFmacs stupidity */
 	xxDEFVAR_LISP("emacs-iconified", &Vemacs_iconified	/*

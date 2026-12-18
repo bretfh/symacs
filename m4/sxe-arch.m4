@@ -347,10 +347,7 @@ cat > $tempcname < confdefs.h
 cat >> $tempcname <<EOF
 #define NOT_C_CODE
 #define C_SWITCH_SITE
-#define C_SWITCH_X_SITE
 #define LD_SWITCH_SITE
-#define LD_SWITCH_X_SITE
-#define LD_SWITCH_X_SITE_AUX
 #define OS_RELEASE $os_release
 
 #ifdef config_opsysfile

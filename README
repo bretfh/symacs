@@ -7,13 +7,15 @@ For the Harbor view on Wayland, run these from the checkout in a terminal.
     cl-port/run --wayland
 
 This uses the sibling ~/git/cl/harbor checkout (or set SXCL_HARBOR).
-The Wayland view currently follows one buffer in the terminal editor.
-Run cl-port/build --x11 and cl-port/run --x11 for a full native frame.
-Change n in *SXCL* from 6 to 8. In *SXCL Values* (C-x o), press g.
-The first two values are now 56 and 2. Press RET on the third to
-inspect the buffer you edited. In source, C-c C-e sends the preceding
-form's values to this window. C-u C-c C-e compiles it first.
-Use cl-port/check --x11 for the equivalent private X server test.
+In *SXCL*, press C-c C-e at the end of the last form. The other window
+shows 42, 3/2 and the buffer on the left. Change n from 6 to 8, switch
+to *SXCL Values* with C-x o and press g. The first two values are now
+56 and 2. Press RET on the third to inspect the buffer you edited.
+Click in the source to put point there. C-u C-c C-e compiles first.
+
+Wayland draws the terminal frame's windows. Keep the terminal open.
+Closing the view leaves that editor running. M-x sxcl-harbor-open
+reopens it. The graphical tests run under a private headless Sway.
 For a terminal, run cl-port/build, cl-port/check and cl-port/run.
 For the first GNU Elisp cl-lib subset, rebuild the editor and run
 cl-port/check --cl-lib. See "Where GNU cl-lib belongs" in SXCL.org.
@@ -25,8 +27,7 @@ cl-port/check --properties runs GNU text-property-search.el and edits
 a match from SXCL. See cl-port/property-edits.el.
 See cl-port/shared-counter.el for an Elisp and SXCL closure sharing a variable.
 For compiled startup, run cl-port/run -batch -f sxcl-compile-library,
-then cl-port/run --compiled. Add --x11 immediately after cl-port/run
-in both commands to build and load the X11 library.
+then cl-port/run --compiled or cl-port/run --wayland --compiled.
 Recompile after editing the library. See SXCL.org for .sxclc files.
 Run the mixed Elisp and SXCL editing example with
 cl-port/run -batch -l "$PWD/cl-port/interop.el" -eval '(prin1 (sxcl-interop-demo))'
@@ -39,6 +40,8 @@ C-c C-d installs a definition for debugging. Try (break "pause") inside
 it, use e to evaluate in the suspended call, s to step, o to step over,
 u to step out, . to visit the current expression, and c to continue.
 Open the project notebook with cl-port/run SXCL.org and try M-x headings:jump.
+
+Historical SXEmacs notes (use the SXCL build instructions above)
 
 This directory tree holds version 22.1 of SXEmacs, the extensible,
 customizable, self-documenting real-time display editor.

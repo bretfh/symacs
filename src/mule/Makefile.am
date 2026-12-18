@@ -34,7 +34,7 @@ abs_builddir = @abs_builddir@
 abs_top_builddir = @abs_top_builddir@
 abs_top_srcdir = @abs_top_srcdir@
 
-AM_CFLAGS = -Demacs $(OPENSSL_CFLAGS) -DUSE_SXEMACS_CONFIG_H -DXTSTRINGDEFINES
+AM_CFLAGS = -Demacs $(OPENSSL_CFLAGS) -DUSE_SXEMACS_CONFIG_H
 AM_CPPFLAGS = -I$(srcdir) -I$(builddir) -I$(top_srcdir)/src -I$(top_builddir)/src -I$(top_builddir) $(c_switch_general) $(LTDLINCL)
 
 headerdir = $(includedir)/$(instvarsepdir)
@@ -52,9 +52,8 @@ libmule_a_sources =
 libmule_a_SOURCES = $(libmule_a_headers) $(libmule_a_sources)
 EXTRA_libmule_a_SOURCES =						\
 	file-coding.c mule.c mule-canna.c mule-ccl.c mule-charset.c	\
-	mule-wnnfns.c							\
-	input-method-xlib.c input-method-motif.c
-libmule_a_CPPFLAGS = $(AM_CPPFLAGS) $(X_CFLAGS)
+	mule-wnnfns.c
+libmule_a_CPPFLAGS = $(AM_CPPFLAGS)
 libmule_a_LIBADD = $(libmule_objs)
 libmule_a_DEPENDENCIES = $(libmule_a_LIBADD)
 all_sources += $(libmule_a_sources) $(libmule_objs:.o=.c)

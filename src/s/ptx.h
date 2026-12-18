@@ -42,12 +42,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
 #define NO_SUBPROCESSES
 #endif
 
-#ifdef HAVE_X_WINDOWS
-
-/* This is also defined so that lib-src/profile can link.  */
-#define LIBS_SYSTEM "-lseq"
-
-#else				/* ! HAVE_X_WINDOWS */
 
 #ifdef HAVE_SOCKETS
 #define LIBS_SYSTEM "-lsocket -linet -lnsl -lseq"
@@ -55,7 +49,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
 #define LIBS_SYSTEM "-lseq"
 #endif
 
-#endif				/* ! HAVE_X_WINDOWS */
 
 /* No <sioctl.h> */
 #define NO_SIOCTL_H

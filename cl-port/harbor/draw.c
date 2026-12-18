@@ -1,4 +1,4 @@
-/* Shared drawing operations for the Harbor backends. GPL-3.0-or-later */
+/* Drawing operations for the Wayland surface. GPL-3.0-or-later */
 #include <cairo.h>
 #include "view.h"
 
@@ -6,6 +6,16 @@ static void ink(int color)
 {
 	cairo_set_source_rgb(view_context(), ((color >> 16) & 255) / 255.0,
 			     ((color >> 8) & 255) / 255.0, (color & 255) / 255.0);
+}
+
+void view_clip(int x, int y, int width, int height)
+{
+	cairo_t *cr = view_context();
+	if (!cr) return;
+	cairo_reset_clip(cr);
+	if (width > 0 && height > 0)
+		cairo_rectangle(cr, x, y, width, height);
+	cairo_clip(cr);
 }
 
 void view_fill(int x, int y, int width, int height, int color)

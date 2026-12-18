@@ -37,8 +37,6 @@ LC_ALL=C
 
 sxesrcdir = $(top_srcdir)/src
 bldsrcdir = $(top_builddir)/src
-sxelwlibdir = $(top_srcdir)/src/ui/lwlib
-bldlwlibdir = $(top_builddir)/src/ui/lwlib
 
 misc_tests = frame.el glyph-test.el gutter-test.el			\
 	redisplay-tests.el reproduce-bugs.el
@@ -73,7 +71,7 @@ EXTRA_DIST = $(misc_tests) $(mule_tests)		\
 CLEANFILES = stage1 stage2
 
 
-SXE_DYLD_PATH = $(bldsrcdir):$(bldsrcdir)/$(LT_OBJDIR):$(bldlwlibdir):$(bldlwlibdir)/$(LT_OBJDIR):$(DESTDIR)$(libdir)
+SXE_DYLD_PATH = $(bldsrcdir):$(bldsrcdir)/$(LT_OBJDIR):$(DESTDIR)$(libdir)
 BATCHENV = DYLD_LIBRARY_PATH=$(SXE_DYLD_PATH):$$DYLD_LIBRARY_PATH:$(DYLD_LIBRARY_PATH) \
 	LD_LIBRARY_PATH=$(SXE_DYLD_PATH):$$LD_LIBRARY_PATH:$(LD_LIBRARY_PATH) \
 	SHLIB_PATH=$(SXE_DYLD_PATH):$$SHLIB_PATH:$(SHLIB_PATH) \

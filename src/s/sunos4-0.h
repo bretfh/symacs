@@ -92,10 +92,6 @@ extern int getpagesize(void);
 #define memcmp(a,b,c) memcmp((char*) (a), (char*) (b), c)
 #define memchr(a,b,c) memchr((char*) (a), b, c)
 void *__builtin_alloca(int);
-#ifdef HAVE_X_WINDOWS
-#include <X11/Xlib.h>
-#define XFree(p) XFree((char*)(p))
-#endif				/* X Windows */
 #endif				/* __SUNPRO_C */
 
 #endif				/* __STDC__ */

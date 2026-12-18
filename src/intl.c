@@ -27,145 +27,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
 #include "bytecode.h"
 #include "ui/device.h"
 
-#if defined (HAVE_X_WINDOWS) && defined (HAVE_X11_XLOCALE_H)
-#include <X11/Xlocale.h>
-#else
 #ifdef HAVE_LOCALE_H
 #include <locale.h>
 #endif
-#endif
 
-#ifdef I18N4
-#include <X11/Xlib.h>
-
-unsigned long input_method_event_mask;
-Atom wc_atom;
-
-/* init_input -- Set things up for i18n level 4 input.
-*/
-void init_input(const char *res_name, const char *res_class, Display * display)
-{
-	XIMStyles *styles;
-	unsigned short i;
-
-	input_method = 0;
-	input_method_style = 0;
-	initial_input_context = 0;
-	input_method_event_mask = 0;
-
-	input_method = XOpenIM(display, NULL,
-			       (char *)res_name, (char *)res_class);
-
-	if (!input_method) {
-		stderr_out("WARNING: XOpenIM() failed...no input server\n");
-		return;
-	}
-
-	/* Query input method for supported input styles and pick one.
-	   Right now, we choose a style which supports root-window preediting. */
-	XGetIMValues(input_method, XNQueryInputStyle, &styles, NULL);
-	for (i = 0; i < styles->count_styles; i++) {
-		if (styles->supported_styles[i] ==
-		    (XIMPreeditNothing | XIMStatusNothing)) {
-			input_method_style = styles->supported_styles[i];
-			break;
-		}
-	}
-
-	if (!input_method_style) {
-		stderr_out("WARNING: Could not find suitable input style.\n");
-		return;
-	}
-
-	initial_input_context = XCreateIC(input_method,
-					  XNInputStyle, input_method_style,
-					  NULL);
-	if (!initial_input_context) {
-		stderr_out("WARNING: Could not create input context.\n");
-		char *envvar = getenv("LANG");
-		if (envvar) {
-		  stderr_out("LANG=");
-		  stderr_out(envvar);
-		}
-		envvar = getenv("XMODIFIERS");
-		if (envvar) {
-		  stderr_out("XMODIFIERS=");
-		  stderr_out(envvar);
-		}
-		return;
-	}
-
-	XGetICValues(initial_input_context,
-		     XNFilterEvents, &input_method_event_mask, NULL);
-
-	/* Get a new atom for wide character client messages. */
-	wc_atom = XInternAtom(display, "Wide Character Event", False);
-}
-
-/*static widechar_string composed_input_buf = EMPTY_WIDECHAR_STRING;*/
-
-#define XIM_Composed_Text_BUFSIZE 64
-typedef struct XIM_Composed_Text {
-	int size;
-	wchar_t data[XIM_Composed_Text_BUFSIZE];
-} XIM_Composed_Text;
-static XIM_Composed_Text composed_input_buf =
-    { XIM_Composed_Text_BUFSIZE, {0} };
-/*static wcidechar composed_input_buf [64] = {0};*/
-Window main_window;		/* Convenient way to refer to main Era window. */
-
-/* x_get_composed_input -- Process results of input method composition.
-
-   This function copies the results of the input method composition to
-   composed_input_buf.  Then for each character, a custom event of type
-   wc_atom is sent with the character as its data.
-
-   It is probably more efficient to copy the composition results to some
-   allocated memory and send a single event pointing to that memory.
-   That would cut down on the event processing as well as allow quick
-   insertion into the buffer of the whole string.  It might require some
-   care, though, to avoid fragmenting memory through the allocation and
-   freeing of many small chunks.  Maybe the existing system for
-   (single-byte) string allocation can be used, multiplying the length by
-   sizeof (wchar_t) to get the right size.
-*/
-void
-x_get_composed_input(XKeyPressedEvent * x_key_event, XIC context,
-		     Display * display)
-{
-	KeySym keysym;
-	Status status;
-	int len;
-	int i;
-	XClientMessageEvent new_event;
-
-      retry:
-	len = XwcLookupString(context, x_key_event, composed_input_buf.data,
-			      composed_input_buf.size, &keysym, &status);
-	switch (status) {
-	case XBufferOverflow:
-		/* GROW_WC_STRING (&composed_input_buf, 32); mrb */
-		goto retry;
-	case XLookupChars:
-		break;
-	default:
-		abort();
-	}
-
-	new_event.type = ClientMessage;
-	new_event.display = x_key_event->display;
-	new_event.window = x_key_event->window;
-	new_event.message_type = wc_atom;
-	new_event.format = 32;	/* 32-bit wide data */
-	new_event.data.l[2] = new_event.data.l[3] = new_event.data.l[4] = 0L;
-	new_event.data.l[0] = x_key_event->time;
-	for (i = 0; i < len; i++) {
-		new_event.data.l[1] = ((wchar_t *) composed_input_buf.data)[i];
-		XSendEvent(display, main_window, False, 0L,
-			   (XEvent *) & new_event);
-	}
-}
-#endif				/* I18N4 */
 
 Lisp_Object Qdefer_gettext;
 
@@ -289,7 +154,7 @@ Bug: it has no effect on source (.el) files, only compiled (.elc) files.
 
 void init_intl_very_early(void)
 {
-#if defined (I18N2) || defined (I18N3) || defined (I18N4)
+#if defined (I18N2) || defined (I18N3)
 	setlocale(LC_ALL, "");
 	setlocale(LC_NUMERIC, "C");
 #endif

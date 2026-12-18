@@ -443,16 +443,10 @@ struct eaten_myself_s {
 };
 #endif
 
-#if defined (HAVE_X_WINDOWS) && defined(emacs) && defined(HAVE_X11_XLIB_H)
-# include <X11/Xlib.h>
-#endif
 
 union magic_data {
 #ifdef HAVE_TTY
 	char underlying_tty_event;
-#endif
-#ifdef HAVE_X_WINDOWS
-	XEvent underlying_x_event;
 #endif
 };
 
@@ -683,11 +677,6 @@ USID event_stream_unixoid_delete_stream_pair(Lisp_Object instream,
 #endif				/* HAVE_UNIXOID_EVENT_LOOP */
 /* Beware: this evil macro evaluates its arg many times */
 #define FD_TO_USID(fd) ((fd)==0 ? (USID)999999 : ((fd)<0 ? USID_DONTHASH : (USID)(fd)))
-
-
-/* Define this if you want the tty event stream to be used when the
-   first console is tty, even if HAVE_X_WINDOWS is defined */
-/* #define DEBUG_TTY_EVENT_STREAM */
 
 #endif				/* emacs */
 

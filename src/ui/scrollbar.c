@@ -951,19 +951,7 @@ This is a specifier; use `set-specifier' to change it.
 									 */ );
 	Vscrollbar_on_left_p = Fmake_specifier(Qboolean);
 
-	{
-		/* Kludge. Under X, we want athena scrollbars on the left,
-		   while all other scrollbars go on the right by default. */
-		Lisp_Object fallback = list1(Fcons(Qnil, Qnil));
-#if defined (HAVE_X_WINDOWS)			\
-    && !defined (LWLIB_SCROLLBARS_MOTIF)	\
-    && !defined (LWLIB_SCROLLBARS_LUCID)	\
-    && !defined (LWLIB_SCROLLBARS_ATHENA3D)
-
-		fallback = Fcons(Fcons(list1(Qx), Qt), fallback);
-#endif
-		set_specifier_fallback(Vscrollbar_on_left_p, fallback);
-	}
+	set_specifier_fallback(Vscrollbar_on_left_p, list1(Fcons(Qnil, Qnil)));
 
 	set_specifier_caching(Vscrollbar_on_left_p,
 			      offsetof(struct window, scrollbar_on_left_p),

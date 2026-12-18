@@ -1,33 +1,37 @@
 #!/usr/bin/env python3
-"""Exercise the view under a private headless Sway, without desktop access."""
-import os, socket as sockets, pty, subprocess, sys, threading, time, signal, tempfile
+"""Exercise the Wayland view under a private Sway without desktop access."""
+# SPDX-License-Identifier: GPL-3.0-or-later
+import json, os, socket as sockets, pty, subprocess, sys, threading, time, signal, tempfile, termios
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
 os.chdir(root)
-backend = os.environ.setdefault('SXCL_VIEW', 'sdl3' if '--sdl3' in sys.argv else 'wayland')
+if set(sys.argv[1:]) - {'--inside', '--compiled', '--wtype'}:
+    sys.exit('usage: cl-port/harbor/test [--compiled] [--wtype]')
+compiled = '--compiled' in sys.argv
+use_wtype = '--wtype' in sys.argv
 if '--inside' not in sys.argv:
-    subprocess.run(['cl-port/harbor/build'], check=True)
-    if '--compiled' in sys.argv:
+    subprocess.run(['cl-port/harbor/build', '--if-needed'], check=True)
+    if compiled:
         subprocess.run(['cl-port/run', '-batch', '-f', 'sxcl-compile-library'], check=True)
     os.environ['VK_XML'] = str(Path(subprocess.check_output(
         ['guix', 'build', '--source', 'wtype'], text=True).strip())
         / 'protocol/virtual-keyboard-unstable-v1.xml')
-    os.environ['TEST_INPUT'] = 'wtype' if '--wtype' in sys.argv else 'us'
     os.execvp('guix', ['guix', 'shell', 'sway', 'grim', 'wtype', 'gcc-toolchain',
-                       'wayland', 'libxkbcommon', 'pkg-config', '--', sys.executable,
+                       'wayland', 'libxkbcommon', 'pkg-config', 'wlr-protocols', '--', sys.executable,
                        __file__, '--inside', *sys.argv[1:]])
 
-compiled = '--compiled' in sys.argv
-profile = os.environ['TEST_INPUT'] + ('-compiled' if compiled else '')
+profile = ('wtype' if use_wtype else 'us') + ('-compiled' if compiled else '')
 build = Path(os.environ.get('SXCL_BUILD_ROOT') or root / 'cl-port/.build')
-out = build / 'harbor/test' / backend / profile
+out = build / 'harbor/test/wayland' / profile
 out.mkdir(parents=True, exist_ok=True)
-for mode, suffix in [('client-header','h'), ('private-code','c')]:
-    subprocess.run(['wayland-scanner', mode, os.environ['VK_XML'], out / ('keyboard.' + suffix)], check=True)
+pointer_xml = Path(os.environ['GUIX_ENVIRONMENT']) / 'share/wlr-protocols/unstable/wlr-virtual-pointer-unstable-v1.xml'
+for name, xml in [('pointer', pointer_xml), ('keyboard', os.environ['VK_XML'])]:
+    for mode, suffix in [('client-header','h'), ('private-code','c')]:
+        subprocess.run(['wayland-scanner', mode, xml, out / (name + '.' + suffix)], check=True)
 flags = subprocess.check_output(['pkg-config','--cflags','--libs','wayland-client','xkbcommon'], text=True).split()
 subprocess.run(['gcc','-Wall','-Wextra','-I',out,'cl-port/harbor/test-keys.c',
-                out/'keyboard.c','-o',out/'test-keys',*flags],check=True)
+                out/'keyboard.c',out/'pointer.c','-o',out/'test-keys',*flags],check=True)
 runtime = Path(tempfile.mkdtemp(prefix='seat-', dir=out.parent.parent))
 os.environ.update(XDG_RUNTIME_DIR=str(runtime), WLR_BACKENDS='headless',
                   WLR_HEADLESS_OUTPUTS='1', WLR_LIBINPUT_NO_DEVICES='1',
@@ -53,31 +57,64 @@ def type_keys(*args):
     run('wtype', '-s', '350', *args, '-s', '150')
     time.sleep(0.35)
 
-def chord(name, *fallback):
-    if os.environ['TEST_INPUT'] == 'wtype':
-        return type_keys(*fallback)
+def input_device(name):
     with sockets.socket(sockets.AF_UNIX) as client:
         client.connect(str(socket))
         fd = client.fileno()
-        subprocess.run([out/'test-keys', str(fd), name], pass_fds=(fd,), check=True, timeout=5)
+        return subprocess.Popen([out/'test-keys', str(fd), name], pass_fds=(fd,), stdin=subprocess.PIPE)
+
+def chord(name, *fallback):
+    if use_wtype:
+        return type_keys(*fallback)
+    with input_device(name) as keys:
+        if keys.wait(5):
+            raise RuntimeError('Could not send ' + name)
     time.sleep(0.25)
 
 def shot(name):
     run('grim',str(out/(name+'.png')))
 
+def expect(action, *events):
+    # C-x o and C-x 1 are repeated. Only accept observations recorded
+    # after this keystroke, regardless of probe/timer ordering.
+    start = len(probe.read_text())
+    action()
+    wait_for(lambda: set(events).issubset(probe.read_text()[start:].splitlines()),
+             ', '.join(events))
+
+def window_key(key, *events):
+    expect(lambda: chord('C-x ' + key, '-M', 'ctrl', '-k', 'x', '-m', 'ctrl', '-k', key),
+           *events)
+
+def click_source():
+    # The first source line in the 1120x720 workspace, two columns in.
+    # SWAYSOCK refers only to this test's headless compositor.
+    for action in ('set 26 42', 'press button1', 'release button1'):
+        run('swaymsg', 'seat seat0 cursor ' + action)
+
 pid = None
+pointer = None
 try:
     socket = wait_for(lambda: next((f for f in runtime.glob('wayland-*') if f.is_socket()),None),'compositor')
     os.environ['WAYLAND_DISPLAY'] = socket.name
-    os.environ['SDL_VIDEO_DRIVER'] = 'wayland'
     os.environ['SWAYSOCK'] = str(wait_for(lambda: next(runtime.glob('sway-ipc.*.sock'),None),'IPC'))
+    # A headless seat has no pointer capability until a pointer exists.
+    # Keep one attached across the test so the editor can bind wl_pointer.
+    pointer = input_device('pointer')
+    wait_for(lambda: any(s['capabilities'] & 1 for s in json.loads(run('swaymsg','-rt','get_seats'))),
+             'pointer capability')
     os.environ['HOME'] = str(build / 'home')
     (build / 'home').mkdir(exist_ok=True)
-    os.environ['SXCL_VIEW_PROBE'] = str(runtime / 'probe')
+    probe = out / 'events'
+    probe.write_text('')
+    os.environ['SXCL_VIEW_PROBE'] = str(probe)
     pid, master = pty.fork()
     if not pid:
+        # SXEmacs uses the PTY dimensions for its actual window layout.
+        # Start wide enough for the result buffer to open beside source.
+        termios.tcsetwinsize(0, (32, 112))
         flags = ['--compiled', '-eval', '(unless sxcl-compiled-library (error "Expected bytecode"))'] if compiled else []
-        os.execv('cl-port/run', ['cl-port/run', '--' + backend, *flags, '-f', 'sxcl-scratch',
+        os.execv('cl-port/run', ['cl-port/run', '--wayland', *flags, '-f', 'sxcl-scratch',
                                  '-l', str(root/'cl-port/harbor/probe.el')])
     def drain():
         with (out/'terminal.log').open('wb',buffering=0) as log:
@@ -86,19 +123,33 @@ try:
             except OSError: pass
     thread = threading.Thread(target=drain,daemon=True)
     thread.start()
-    probe = runtime/'probe'
     def seen(text):
-        return probe.exists() and text in probe.read_text()
+        return text in probe.read_text()
     wait_for(lambda: seen('size 1120 720'), 'map')
     time.sleep(.35)
     shot('workspace')
     chord('C-x C-e','-M','ctrl','-k','x','-k','e','-m','ctrl')
     wait_for(lambda: seen('sxcl-eval-last-sexp'),'C-x C-e')
+    expect(lambda: chord('C-c C-e', '-M','ctrl','-k','c','-k','e','-m','ctrl'),
+           'sxcl-eval-other-window', 'windows (*SXCL* *SXCL Values*)',
+           'layout horizontal', 'values 42 3/2 t', 'display rows 2')
+    shot('values')
+    window_key('o', 'other-window', 'selected *SXCL Values*')
+    expect(lambda: type_keys('g'), 'sxcl-values-repeat')
+    expect(click_source, 'selected *SXCL*', 'source-point 3')
+    shot('click')
+    expect(lambda: chord('C-End', '-M','ctrl','-k','End','-m','ctrl'), 'end-of-buffer')
+    window_key('1', 'delete-other-windows', 'layout single', 'windows (*SXCL*)')
+    for key, command, layout in [('2', 'split-window-vertically', 'vertical'),
+                                 ('3', 'split-window-horizontally', 'horizontal')]:
+        window_key(key, command, 'layout ' + layout, 'windows (*SXCL* *SXCL*)', 'display rows 2')
+        shot('split-' + layout)
+        window_key('1', 'delete-other-windows', 'layout single', 'windows (*SXCL*)')
     chord('M-:','-M','alt','-k','colon','-m','alt')
     wait_for(lambda: seen('minibuffer') or seen('literal-colon'), 'M-:')
     if seen('literal-colon'):
         shot('meta-failure')
-        raise SystemExit(f"{backend}: M-: inserted ':' instead of opening the minibuffer")
+        raise SystemExit("M-: inserted ':' instead of opening the minibuffer")
     type_keys('(setq sxcl-proof 42)')
     shot('eval')
     type_keys('-k','Return')
@@ -106,7 +157,7 @@ try:
     type_keys('-k','Return','(defun harbor-test () 73)')
     chord('C-M-x','-M','ctrl','-M','alt','-k','x','-m','alt','-m','ctrl')
     wait_for(lambda: seen('evaluated-form 73'), 'C-M-x')
-    if os.environ['TEST_INPUT'] == 'us':
+    if not use_wtype:
         chord('Caps-x Caps-e')
         wait_for(lambda: probe.read_text().count('sxcl-eval-last-sexp') >= 2, 'remapped Control')
     type_keys('-k', 'Return', '(when t (insert "hello"))')
@@ -132,7 +183,7 @@ try:
     shot('inspector')
     type_keys('q')
     wait_for(lambda: seen('sxcl-inspector-close'), 'inspector close')
-    if os.environ['TEST_INPUT'] == 'us':
+    if not use_wtype:
         chord('hold-left')
         wait_for(lambda: probe.read_text().count('backward-char') >= 3, 'key repeat')
         count = probe.read_text().count('backward-char')
@@ -143,7 +194,8 @@ try:
     shot('resized')
     run('swaymsg','[app_id="sxemacs-cl"] kill')
     wait_for(lambda: seen('closed'),'xdg close')
-    print(backend, profile, 'Harbor map, keys, macro expansion, stepping, inspector, resize and close passed')
+    print('Wayland', profile, 'passed map, keys, values, click, splits, macro expansion, stepping, inspector, resize and close')
+    print('Event log and screenshots in', out)
 finally:
     if pid:
         try: os.write(master,b'\x18\x03')
@@ -151,5 +203,8 @@ finally:
         thread.join(1)
         if thread.is_alive(): os.kill(pid,signal.SIGTERM)
         os.waitpid(pid,0)
+    if pointer:
+        pointer.stdin.close()
+        pointer.wait(timeout=5)
     wm.terminate()
     wm.wait(timeout=5)

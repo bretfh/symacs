@@ -64,7 +64,12 @@
     ["Return to Source" sxcl-pop-definition :active sxcl-definition-history]
     ["Open Scratch" sxcl-scratch]))
 
+(defvar sxcl-modeline-format
+  '(" %* %b  %l:%c  %[(" mode-name "%n)%]  %p")
+  "Compact modeline for source and live values in adjacent SXCL windows.")
+
 (defun sxcl-native-setup ()
+  (setq modeline-format sxcl-modeline-format)
   (when (and (featurep 'menubar) current-menubar)
     (set-buffer-menubar current-menubar)
     (add-submenu nil sxcl-native-menu))
@@ -90,6 +95,7 @@
   (kill-all-local-variables)
   (use-local-map sxcl-values-map)
   (setq major-mode 'sxcl-values-mode mode-name "SXCL Values"
+        modeline-format sxcl-modeline-format
         buffer-read-only t)
   (buffer-disable-undo)
   (dolist (name '(sxcl-values-source sxcl-values-objects sxcl-values-compiled *package*))
@@ -140,8 +146,8 @@
                (when (and (one-window-p)
                           (>= (window-width) (max 100 (+ 4 (* 2 window-min-width)))))
                  (let* ((width (window-width))
-                        (right (max window-min-width (/ (* 2 width) 5)))
-                        (other (split-window-horizontally (- width right))))
+                        (left (min (- width window-min-width) (/ (* 3 width) 5)))
+                        (other (split-window-horizontally left)))
                    (set-window-buffer other buffer)
                    other))
                (display-buffer buffer))))

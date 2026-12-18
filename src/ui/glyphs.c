@@ -2515,11 +2515,7 @@ static void xbm_validate(Lisp_Object instantiator)
    -- maybe return an error, or return Qnil.
  */
 
-#ifdef HAVE_X_WINDOWS
-#include <X11/Xlib.h>
-#else
 #define XFree(data) free(data)
-#endif
 
 Lisp_Object
 bitmap_to_lisp_data(Lisp_Object name, int *xhot, int *yhot,
@@ -4586,28 +4582,6 @@ subwindow_instantiate(Lisp_Object image_instance, Lisp_Object instantiator,
 	}
 }
 
-#ifdef HAVE_X_WINDOWS
-extern void x_subwindow_query_geometry(Lisp_Object image_instance,
-				       int *width, int *height);
-
-static void
-subwindow_query_geometry(Lisp_Object image_instance, int *width,
-			 int *height, enum image_instance_geometry disp,
-			 Lisp_Object domain)
-{
-	if (IMAGE_INSTANCE_INITIALIZED(XIMAGE_INSTANCE(image_instance)))
-	{
-		/* Query real size of subwindow */
-		x_subwindow_query_geometry(image_instance, width, height);
-	} else {
-		/* Set them in case of initial layout instantiation */
-		if (width)
-			*width = 20;
-		if (height)
-			*height = 20;
-	}
-}
-#else
 /* This is just a backup in case no-one has assigned a suitable geometry.
    #### It should really query the enclose window for geometry. */
 static void
@@ -4620,7 +4594,6 @@ subwindow_query_geometry(Lisp_Object image_instance, int *width,
 	if (height)
 		*height = 20;
 }
-#endif  /* HAVE_X_WINDOWS */
 
 DEFUN("subwindowp", Fsubwindowp, 1, 1, 0,	/*
 Return non-nil if OBJECT is a subwindow.

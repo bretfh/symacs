@@ -1863,10 +1863,6 @@ void complex_vars_of_faces(void)
 	{
 		Lisp_Object fg_fb = Qnil, bg_fb = Qnil;
 
-#ifdef HAVE_X_WINDOWS
-		fg_fb = acons(list1(Qx), build_string("black"), fg_fb);
-		bg_fb = acons(list1(Qx), build_string("white"), bg_fb);
-#endif
 #ifdef HAVE_TTY
 		fg_fb = acons(list1(Qtty), Fvector(0, 0), fg_fb);
 		bg_fb = acons(list1(Qtty), Fvector(0, 0), bg_fb);
@@ -1882,43 +1878,6 @@ void complex_vars_of_faces(void)
 	{
 		Lisp_Object inst_list = Qnil;
 
-#ifdef HAVE_X_WINDOWS
-		/* This is kind of ugly because stephen wanted this to be CPP
-		 ** identical to the old version, at least for the initial
-		 ** checkin
-		 **
-		 ** WMP March 9, 2001
-		 */
-
-		/* The same gory list from x-faces.el.
-		   (#### Perhaps we should remove the stuff from x-faces.el
-		   and only depend on this stuff here?  That should work.)
-		 */
-		const char *fonts[] = {
-			"-*-courier-medium-r-*-*-*-120-*-*-*-*-iso8859-*",
-			"-*-courier-medium-r-*-*-*-120-*-*-*-*-iso8859-*",
-			"-*-courier-*-r-*-*-*-120-*-*-*-*-iso8859-*",
-			"-*-*-medium-r-*-*-*-120-*-*-m-*-iso8859-*",
-			"-*-*-medium-r-*-*-*-120-*-*-c-*-iso8859-*",
-			"-*-*-*-r-*-*-*-120-*-*-m-*-iso8859-*",
-			"-*-*-*-r-*-*-*-120-*-*-c-*-iso8859-*",
-			"-*-*-*-r-*-*-*-120-*-*-*-*-iso8859-*",
-			"-*-*-medium-r-*-*-*-120-*-*-m-*-*-*",
-			"-*-*-medium-r-*-*-*-120-*-*-c-*-*-*",
-			"-*-*-*-r-*-*-*-120-*-*-m-*-*-*",
-			"-*-*-*-r-*-*-*-120-*-*-c-*-*-*",
-			"-*-*-*-r-*-*-*-120-*-*-*-*-*-*",
-			"-*-*-*-*-*-*-*-120-*-*-*-*-*-*",
-			"*"
-		};
-		const char **fontptr;
-
-		for (fontptr = fonts + countof(fonts) - 1; fontptr >= fonts;
-		     fontptr--)
-			inst_list =
-			    Fcons(Fcons(list1(Qx), build_string(*fontptr)),
-				  inst_list);
-#endif				/* HAVE_X_WINDOWS */
 
 #ifdef HAVE_TTY
 		inst_list = Fcons(Fcons(list1(Qtty), build_string("normal")),
@@ -1951,10 +1910,6 @@ void complex_vars_of_faces(void)
 	{
 		Lisp_Object fg_fb = Qnil, bg_fb = Qnil;
 
-#ifdef HAVE_X_WINDOWS
-		fg_fb = acons(list1(Qx), build_string("black"), fg_fb);
-		bg_fb = acons(list1(Qx), build_string("Gray80"), bg_fb);
-#endif
 #ifdef HAVE_TTY
 		fg_fb = acons(list1(Qtty), Fvector(0, 0), fg_fb);
 		bg_fb = acons(list1(Qtty), Fvector(0, 0), bg_fb);
