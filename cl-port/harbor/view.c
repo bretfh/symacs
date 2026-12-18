@@ -14,6 +14,7 @@
 #include "xdg.h"
 #include "decoration.h"
 #include "view.h"
+#include "clipboard.h"
 
 struct image {
 	struct wl_buffer *buffer;
@@ -92,10 +93,11 @@ static void keymap(void *p UNUSED, struct wl_keyboard *kb UNUSED,
 	close(fd);
 }
 
-static void enter(void *p UNUSED, struct wl_keyboard *k UNUSED, uint32_t s UNUSED,
-		  struct wl_surface *surf UNUSED, struct wl_array *keys UNUSED) {}
+static void enter(void *p UNUSED, struct wl_keyboard *k UNUSED, uint32_t s,
+		  struct wl_surface *surf UNUSED, struct wl_array *keys UNUSED)
+{ clipboard_serial(s); }
 static void leave(void *p UNUSED, struct wl_keyboard *k UNUSED, uint32_t s UNUSED,
-		  struct wl_surface *surf UNUSED) { v.due = 0; }
+		  struct wl_surface *surf UNUSED) { v.due = 0; clipboard_serial(0); }
 
 static void repeat_info(void *p UNUSED, struct wl_keyboard *kb UNUSED,
 			int32_t rate, int32_t delay)
@@ -143,15 +145,17 @@ static void send_key(uint32_t code)
 	case XKB_KEY_Page_Up: c = -12; break;
 	case XKB_KEY_Page_Down: c = -13; break;
 	case XKB_KEY_F10: c = -14; break;
+	case XKB_KEY_Insert: c = -15; break;
 	default:
 		c = xkb_keysym_to_utf32(sym);
 		if (c < 32) return;
 	}
-	if (c < 0 && active(XKB_MOD_NAME_SHIFT)) mods |= 8;
+	if ((c < 0 || (mods == 1 && (c == 'v' || c == 'V'))) &&
+	    active(XKB_MOD_NAME_SHIFT)) mods |= 8;
 	emit("key", c, mods);
 }
 
-static void key(void *p UNUSED, struct wl_keyboard *kb UNUSED, uint32_t serial UNUSED,
+static void key(void *p UNUSED, struct wl_keyboard *kb UNUSED, uint32_t serial,
 		uint32_t time UNUSED, uint32_t code, uint32_t state)
 {
 	if (!v.state) return;
@@ -159,6 +163,7 @@ static void key(void *p UNUSED, struct wl_keyboard *kb UNUSED, uint32_t serial U
 		if (code == v.repeating) v.due = 0;
 		return;
 	}
+	clipboard_serial(serial);
 	send_key(code);
 	if (v.rate > 0 && xkb_keymap_key_repeats(xkb_state_get_keymap(v.state), code + 8)) {
 		v.repeating = code;
@@ -212,9 +217,10 @@ static void pointer_leave(void *p UNUSED, struct wl_pointer *ptr UNUSED,
 }
 
 static void pointer_button(void *p UNUSED, struct wl_pointer *ptr UNUSED,
-			   uint32_t serial UNUSED, uint32_t time UNUSED,
+			   uint32_t serial, uint32_t time UNUSED,
 			   uint32_t button, uint32_t state)
 {
+	if (v.inside && state == WL_POINTER_BUTTON_STATE_PRESSED) clipboard_serial(serial);
 	if (v.inside && button == BTN_LEFT)
 		emit(state == WL_POINTER_BUTTON_STATE_PRESSED ? "press" : "release",
 		     v.pointer_x, v.pointer_y);
@@ -267,6 +273,7 @@ static const struct xdg_wm_base_listener wm_listener = { .ping = ping };
 static void global(void *p UNUSED, struct wl_registry *r, uint32_t id,
 		   const char *interface, uint32_t version)
 {
+	if (!strcmp(interface, "wl_data_device_manager")) clipboard_bind(r, id);
 	if (!strcmp(interface, "wl_compositor") && !v.compositor)
 		v.compositor = wl_registry_bind(r, id, &wl_compositor_interface, 1);
 	if (!strcmp(interface, "wl_shm") && !v.shm)
@@ -335,6 +342,7 @@ int view_open(void)
 		view_close();
 		return 0;
 	}
+	clipboard_open(v.seat);
 	v.surface = wl_compositor_create_surface(v.compositor);
 	v.xdg = xdg_wm_base_get_xdg_surface(v.wm, v.surface);
 	xdg_surface_add_listener(v.xdg, &surface_listener, NULL);
@@ -358,6 +366,11 @@ int view_open(void)
 	return 1;
 }
 
+int view_paste(unsigned char **text, size_t *len)
+{
+	return clipboard_read(v.display, text, len);
+}
+
 struct view_event view_poll(void)
 {
 	if (!v.display) return (struct view_event){0};
@@ -368,6 +381,7 @@ struct view_event view_poll(void)
 		    (poll(&fd, 1, 0) > 0 && wl_display_dispatch(v.display) < 0))
 			v.closed = 1;
 	}
+	clipboard_pump();
 	/* Process queued releases before synthesizing an additional press.
 	   Don't replay a backlog after Lisp has been busy. */
 	if (v.due && !v.events.size && now_ms() >= v.due) {
@@ -460,6 +474,7 @@ void view_close(void)
 	if (v.cursor_surface) wl_surface_destroy(v.cursor_surface);
 	if (v.cursors) wl_cursor_theme_destroy(v.cursors);
 	if (v.keyboard) wl_keyboard_destroy(v.keyboard);
+	clipboard_close();
 	if (v.seat) wl_seat_destroy(v.seat);
 	xkb_state_unref(v.state);
 	xkb_context_unref(v.context);

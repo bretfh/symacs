@@ -4,7 +4,16 @@
     (insert s "\n")
     (write-region (point-min) (point-max) (getenv "SXCL_VIEW_PROBE") t 'silent)))
 
+(defvar sxcl-probe-saved nil)
 (defun sxcl-probe-command ()
+  (when (equal (buffer-name) "*clip*")
+    (when (and (eq this-command 'yank) (not sxcl-probe-saved))
+      (write-region (point-min) (point-max)
+                    (concat (getenv "SXCL_VIEW_PROBE") ".txt") nil 'silent)
+      (setq sxcl-probe-saved t))
+    (when (region-exists-p)
+      (sxcl-probe-log (format "region %d %d" (region-beginning) (region-end))))
+    (sxcl-probe-log (format "clip %d ring %d" (buffer-size) (length kill-ring))))
   (when sxcl-view-drag
     (sxcl-probe-log (if (sxcl-bar-horizontal (sxcl-drag-bar sxcl-view-drag))
                         "drag horizontal" "drag vertical")))

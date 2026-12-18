@@ -1482,8 +1482,38 @@ both scrollbars. Its edges stay outside the hit rectangles. See the
 
 Keep checking the experience end to end. Can I open a file, browse
 definitions, select text, evaluate it, inspect a value and return to
-its source with the pointer? Drag selection and better access to
-inspector actions still need work.
+its source with the pointer? Better access to inspector actions and
+scrolling a selection beyond the window edge still need work.
+
+** Clipboard and text
+
+Drag in the text to set the region. =M-w= copies it, =C-w= cuts it
+and =C-y= yanks. =M-y= replaces the yank with an earlier kill.
+Shift-Insert and Ctrl-Shift-V follow the local binding of =C-y=.
+The menu and toolbar run the same editor commands. A plain drag
+leaves the clipboard alone.
+
+[[file:cl-port/harbor/clipboard.c][The Wayland data device]] keeps the offer until a yank asks for its
+text. The [[file:cl-port/harbor/view.el][view]] installs the standard interprogram hooks for the
+life of the view, preserving explicit overrides. The first yank of
+a new offer adds it to the kill ring. Reading a local kill does not
+import it again. Transfers are limited to 16 MiB of UTF-8. A paste
+waits up to two seconds for the sender. Incoming CRLF becomes LF.
+Outgoing transfers run on the view timer. There is no primary
+selection protocol or clipboard manager in SXCL.
+
+[[file:cl-port/unicode.el][The editor]] opts into a shared UCS mapping for the keyboard, clipboard
+and UTF-8 file decoder. Eight private 96 by 96 Mule character sets
+leave 8,192 slots for distinct supplementary characters after the
+basic multilingual plane. The mapping lives for the editor session.
+New buffers default to UTF-8 on Unix. An existing file can use a
+different coding system. The font can still lack a glyph for a
+character that copies and saves correctly.
+
+Run =cl-port/harbor/test --clipboard= for the focused regression.
+It uses =wl-copy= and =wl-paste= on its own Sway seat and reopens
+the pasted file in a fresh editor. The normal Wayland tests include
+the same checks. The running editor talks to Wayland directly.
 
 ** Building one editor
 
@@ -1570,7 +1600,7 @@ function's calling convention.
    data and inactive marks deserve explicit coverage before assuming
    GNU package compatibility.
 5. Give Wayland its own frame geometry and wake the editor on input
-   readiness. Exercise selection, clipboard, resizing and input methods.
+   readiness. Exercise primary selection, resizing and input methods.
    Check cursor position against mouse hit testing across fonts.
 
 ** Harbor display experiment
@@ -1640,7 +1670,8 @@ modeline produced by its own redisplay.
 
 The single surface still depends on the terminal frame for wrapping
 and the number of visible rows. A standalone graphical device needs
-its own metrics, glyphs and redisplay output. Drag selection, clipboard, Compose, AltGr, input methods, HiDPI and full
+its own metrics, glyphs and redisplay output. Primary selection, font
+fallback, Compose, AltGr, input methods, HiDPI and full
 text shaping still need work or testing. File prompts use the editor
 minibuffer. There is no graphical file dialog or general adapter for
 arbitrary package menus yet.

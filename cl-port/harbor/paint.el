@@ -7,6 +7,7 @@
 (defstruct sxcl-bar horizontal extent thumb travel range)
 (defstruct sxcl-drag leaf bar grab origin)
 (defvar sxcl-view-drag nil "Scrollbar grab until release or a change of window geometry.")
+(defvar sxcl-view-selection nil "Text hit and anchor position during a left-button drag.")
 (defvar sxcl-view-hits nil "Text rectangles of the last painted frame.")
 (defvar sxcl-view-echo nil)
 (defvar sxcl-view-prompt nil)
@@ -207,6 +208,35 @@
                            (point))))
               (set-window-start window start))))))))
 
+(defun sxcl-view-text-position (hit x y)
+  (let* ((dx (max 0 (- x (sxcl-hit-left hit) 5)))
+         (dy (max 0 (- y (sxcl-hit-top hit))))
+         (body (- (sxcl-hit-height hit)
+                  (if (sxcl-hit-horizontal hit) sxcl-view-scroll-width 0)))
+         (pitch (sxcl-hit-pitch hit))
+         (last-line (max 0 (1- (/ body pitch))))
+         (row (nth (min last-line (/ dy pitch)) (sxcl-hit-rows hit)))
+         (col (+ (sxcl-hit-skip hit) (/ dx (sxcl-hit-cell hit)))))
+    ;; A drag below a full window stops at its last visible line.
+    (if row (sxcl-view-row-point row col)
+      (min (point-max) (sxcl-leaf-end (sxcl-hit-leaf hit))))))
+
+(defun sxcl-view-select-to (x y)
+  ;; Keep using the pressed window's display rows. A split or edit
+  ;; during the gesture invalidates the mapping to buffer positions.
+  (let* ((hit (car sxcl-view-selection)) (anchor (cdr sxcl-view-selection))
+         (leaf (sxcl-hit-leaf hit)))
+    (if (or (> (minibuffer-depth) 0)
+            (not (eq (selected-window) (sxcl-leaf-window leaf)))
+            (not (sxcl-view-hit-live-p leaf)))
+        (setq sxcl-view-selection nil)
+      (goto-char (sxcl-view-text-position hit x y))
+      (cond ((= (point) anchor) (zmacs-deactivate-region))
+            ((not (eq (mark) anchor))
+             (push-mark anchor t)
+             (zmacs-activate-region))
+            (t (setq zmacs-region-stays t))))))
+
 (defun sxcl-view-click (x y)
   "Place point in editor text or operate the scrollbar under X,Y."
   (let ((hit (sxcl-view-hit-at x y)))
@@ -219,11 +249,10 @@
               ((and h (>= dy (- (sxcl-hit-height hit) sxcl-view-scroll-width)))
                (sxcl-view-bar-press hit h dx (sxcl-hit-left hit)))
               (t
-               (let* ((row (nth (/ dy (sxcl-hit-pitch hit)) (sxcl-hit-rows hit)))
-                      (col (+ (sxcl-hit-skip hit) (/ (max 0 (- dx 5)) (sxcl-hit-cell hit))))
-                      (pos (and row (sxcl-view-row-point row col))))
-                 (select-window (sxcl-leaf-window (sxcl-hit-leaf hit)))
-                 (goto-char (or pos (point-max))))))))))
+               (select-window (sxcl-leaf-window (sxcl-hit-leaf hit)))
+               (zmacs-deactivate-region)
+               (goto-char (sxcl-view-text-position hit x y))
+               (setq sxcl-view-selection (cons hit (point)))))))))
 
 (defun sxcl-view-relief (x y width height face light dark)
   (sxcl-view-box x y width height face)

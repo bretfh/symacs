@@ -6,8 +6,9 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
 os.chdir(root)
-if set(sys.argv[1:]) - {'--inside', '--compiled', '--wtype'}:
-    sys.exit('usage: cl-port/harbor/test [--compiled] [--wtype]')
+if set(sys.argv[1:]) - {'--inside', '--compiled', '--wtype', '--clipboard'}:
+    sys.exit('usage: cl-port/harbor/test [--compiled] [--wtype] [--clipboard]')
+clipboard_only = '--clipboard' in sys.argv
 compiled = '--compiled' in sys.argv
 use_wtype = '--wtype' in sys.argv
 if '--inside' not in sys.argv:
@@ -17,11 +18,13 @@ if '--inside' not in sys.argv:
     os.environ['VK_XML'] = str(Path(subprocess.check_output(
         ['guix', 'build', '--source', 'wtype'], text=True).strip())
         / 'protocol/virtual-keyboard-unstable-v1.xml')
-    os.execvp('guix', ['guix', 'shell', 'sway', 'grim', 'wtype', 'gcc-toolchain',
+    os.execvp('guix', ['guix', 'shell', 'sway', 'grim', 'wtype', 'wl-clipboard', 'gcc-toolchain',
                        'wayland', 'libxkbcommon', 'pkg-config', 'wlr-protocols', '--', sys.executable,
                        __file__, '--inside', *sys.argv[1:]])
 
 profile = ('wtype' if use_wtype else 'us') + ('-compiled' if compiled else '')
+if clipboard_only:
+    profile += '-clipboard'
 build = Path(os.environ.get('SXCL_BUILD_ROOT') or root / 'cl-port/.build')
 out = build / 'harbor/test/wayland' / profile
 out.mkdir(parents=True, exist_ok=True)
@@ -98,6 +101,50 @@ def drag(x, y, to_x, to_y):
 def click(x, y):
     point_device(f'm {x} {y} + -')
 
+def clipboard_test():
+    # Exercise the public shortcuts with a separate clipboard owner.
+    # No keystroke synthesis for pasted newlines, quotes or tabs.
+    sample = 'café λ — 中 🙂\n\t(message "hello")\n'
+    expect(lambda: type_keys('-M','ctrl','-k','x','-m','ctrl','b*clip*','-k','Return'),
+           'selected *clip*')
+    run('wl-copy', '--type', 'text/plain;charset=utf-8', sample.replace('\n','\r\n'))
+    # Paste must be enabled even before we have killed anything.
+    expect(lambda: click(56, 14), 'menu Edit')
+    expect(lambda: type_keys('p'), 'yank', f'clip {len(sample)} ring 1')
+    assert (out/'events.txt').read_bytes() == sample.encode('utf-8')
+    # A second editor has no previous clipboard character mappings.
+    reopened = run('cl-port/run', '-batch', '-l', str(root/'cl-port/native.el'), '-eval',
+                   '(progn (find-file (concat (getenv "SXCL_VIEW_PROBE") ".txt")) '
+                   '(princ (mapcar (quote char-ucs) (buffer-string))))')
+    assert reopened.strip() == '(' + ' '.join(map(str, map(ord, sample))) + ')', reopened
+    expect(lambda: type_keys('-M','shift','-k','Insert','-m','shift'),
+           'yank', f'clip {2*len(sample)} ring 1')
+    type_keys('-M','ctrl','-k','x','-m','ctrl','h')
+    expect(lambda: type_keys('-M','alt','-k','w','-m','alt'), 'kill-ring-save')
+    assert run('wl-paste', '--no-newline') == sample * 2
+    run('wl-copy', '--type', 'text/plain', 'outside')
+    expect(lambda: type_keys('-M','ctrl','-M','shift','-k','v','-m','shift','-m','ctrl'),
+           'yank', f'clip {2*len(sample)+7} ring 3')
+    expect(lambda: type_keys('-M','alt','-k','y','-m','alt'), f'clip {4*len(sample)} ring 3')
+    # Drag across the first four characters, then copy through the toolbar.
+    grid = [line.split() for line in probe.read_text().splitlines()
+            if line.startswith('grid 70 ')][-1]
+    right = 9 + 4 * int(grid[-1])
+    expect(lambda: point_device(f'm 9 78 + m {right} 78 -'), 'region 1 5')
+    time.sleep(.25)
+    shot('region')
+    expect(lambda: click(144, 48), 'copy-region-as-kill')
+    assert run('wl-paste', '--no-newline') == 'café'
+    # A selection larger than a pipe has to be drained in chunks.
+    large = 'x' * 80000
+    run('wl-copy','--type','text/plain',large)
+    expect(lambda: type_keys('-M','ctrl','-k','y','-m','ctrl'),
+           'yank', f'clip {4*len(sample)+len(large)} ring 5')
+    type_keys('-M','ctrl','-k','x','-m','ctrl','h')
+    expect(lambda: type_keys('-M','ctrl','-k','w','-m','ctrl'), 'kill-region')
+    assert run('wl-paste','--no-newline') == 'café' + large + (sample * 4)[4:]
+    run('wl-copy','--clear')
+
 pid = None
 pointer = None
 try:
@@ -135,6 +182,10 @@ try:
     wait_for(lambda: seen('decoration server'), 'server-side decorations')
     time.sleep(.35)
     wait_for(lambda: seen('interior 3 70 1114 617'), 'single window border')
+    if clipboard_only:
+        clipboard_test()
+        print('Wayland clipboard passed')
+        sys.exit(0)
     shot('workspace')
     expect(lambda: click(20, 48), 'find-file prompt')
     shot('toolbar')
@@ -246,12 +297,13 @@ try:
         count = probe.read_text().count('backward-char')
         time.sleep(0.25)
         assert count == probe.read_text().count('backward-char'), 'repeat after key release'
+    clipboard_test()
     run('swaymsg','output HEADLESS-1 mode 900x600')
     wait_for(lambda: seen('size 900 600'),'resize')
     shot('resized')
     run('swaymsg','[app_id="sxemacs-cl"] kill')
     wait_for(lambda: seen('closed'),'xdg close')
-    print('Wayland', profile, 'passed map, toolbar, menu, keys, values, click, borders, both scrollbars, splits, macro expansion, stepping, inspector, resize and close')
+    print('Wayland', profile, 'passed map, toolbar, menu, keys, values, click, borders, both scrollbars, splits, macro expansion, stepping, inspector, resize, clipboard and close')
     print('Event log and screenshots in', out)
 finally:
     if pid:

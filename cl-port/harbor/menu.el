@@ -7,7 +7,8 @@
      ["Save Some Buffers" save-some-buffers] "---" ["%_Kill Buffer..." kill-buffer]
      ["Close Wayland View" sxcl-harbor-close])
     ("Edit" 41 ["%_Undo" undo] "---" ["Cu%_t" kill-region :active (region-exists-p)]
-     ["%_Copy" copy-region-as-kill :active (region-exists-p)] ["%_Paste" yank :active kill-ring]
+     ["%_Copy" copy-region-as-kill :active (region-exists-p)]
+     ["%_Paste" yank :active (or kill-ring (sxview-clipboard-p))]
      ["Select %_All" mark-whole-buffer] "---" ["%_Search..." isearch-forward]
      ["%_Replace..." query-replace])
     ("View" 47 ["%_Other Window" other-window] ["Split %_Vertically" split-window-vertically]
@@ -52,7 +53,8 @@
 
 (defun sxcl-control-reset ()
   (sxcl-menu-close)
-  (setq sxcl-view-drag nil sxcl-control-down nil sxcl-control-hover nil sxcl-menu-bar nil sxcl-tool-bar nil))
+  (setq sxcl-view-drag nil sxcl-view-selection nil sxcl-control-down nil
+        sxcl-control-hover nil sxcl-menu-bar nil sxcl-tool-bar nil))
 
 (defun sxcl-menu-shortcut (key)
   (let ((text (key-description key)))
@@ -132,9 +134,14 @@
          (hit (sxcl-control-hit x y)))
     (cond
      ((eq type 'motion)
-      (when sxcl-view-drag (sxcl-view-drag-to x y)))
+      (cond (sxcl-view-selection (sxcl-view-select-to x y))
+            (sxcl-view-drag (sxcl-view-drag-to x y))))
      ((eq type 'release)
+      (when sxcl-view-selection
+        (sxcl-view-select-to x y)
+        (setq sxcl-view-selection nil))
       (setq sxcl-view-drag nil)
+      (when sxcl-menu-open (setq zmacs-region-stays t))
       (let ((down sxcl-control-down))
         (setq sxcl-control-down nil)
         (cond ((and down (integerp hit)) (sxcl-menu-invoke hit))
@@ -143,6 +150,7 @@
      ((> (minibuffer-depth) 0) nil)
      ((eq type 'press)
       (setq sxcl-control-down hit)
+      (when hit (setq zmacs-region-stays t))
       (cond ((and (stringp hit) (assoc hit sxcl-menu-bar))
              (sxcl-harbor-activate (nth 3 (assoc hit sxcl-menu-bar))))
             (hit nil)

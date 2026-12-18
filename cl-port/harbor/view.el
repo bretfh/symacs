@@ -12,14 +12,32 @@
 (defvar sxcl-view-running nil)
 (defvar sxcl-view-main nil)
 (defconst sxcl-view-keys
-  [nil return backspace tab escape left right up down home end delete prior next f10])
+  [nil return backspace tab escape left right up down home end delete prior next f10 insert])
+
+(defun sxcl-view-cut (string new)
+  (unless (sxview-copy string)
+    (message "Text retained in the kill ring only")))
+
+(defun sxcl-view-paste ()
+  (let ((text (sxview-paste)))
+    (and text (not (equal text (car kill-ring))) text)))
+
+(defun sxcl-view-clipboard (enable)
+  ;; Leave user-supplied functions and explicitly disabled hooks alone.
+  (when (eq interprogram-cut-function (if enable 'own-clipboard 'sxcl-view-cut))
+    (setq interprogram-cut-function (if enable 'sxcl-view-cut 'own-clipboard)))
+  (when (eq interprogram-paste-function (if enable 'get-clipboard-foreign 'sxcl-view-paste))
+    (setq interprogram-paste-function (if enable 'sxcl-view-paste 'get-clipboard-foreign))))
 
 (defun sxcl-view-event (n mods)
   ;; The backend supplies an event-time keysym, with Shift already applied
   ;; to printable characters. Leave prefix state entirely to SXEmacs.
+  ;; Shift-Insert and C-S-v follow the same local bindings as C-y.
+  (when (or (and (= n -15) (= mods 8))
+            (and (= mods 9) (memq n (list (char-int ?v) (char-int ?V)))))
+    (setq n (char-int ?y) mods 1))
   (let ((key (cond ((< n 0) (aref sxcl-view-keys (- n)))
                    ((and (= n 32) (zerop mods)) 'space)
-                   ((< n 256) (int-to-char n))
                    (t (ucs-char n))))
         flags)
     (when (/= 0 (logand mods 1)) (push 'control flags))
@@ -35,6 +53,7 @@
   (setq sxcl-view-timer nil sxcl-view-size nil sxcl-view-decoration nil sxcl-view-main nil
         sxcl-view-stamp nil sxcl-view-hits nil sxcl-harbor-pane nil)
   (sxcl-control-reset)
+  (sxcl-view-clipboard nil)
   (when (fboundp 'sxview-close) (sxview-close)))
 
 (defun sxcl-view-draw ()
@@ -85,7 +104,8 @@
                      (unless (equal (cdr event) sxcl-view-size)
                        (setq sxcl-view-size (cdr event))
                        (apply 'sxcl-harbor-resize sxcl-harbor-pane sxcl-view-size)))
-                    ((and (eq (car event) 'motion) (not sxcl-view-drag))
+                    ((and (eq (car event) 'motion) (not sxcl-view-drag)
+                          (not sxcl-view-selection))
                      (apply 'sxcl-control-move (cdr event)))
                     ((or (memq (car event) '(press release motion wheel-down wheel-up
                                               wheel-left wheel-right))
@@ -120,5 +140,6 @@
         (progn
           (setq sxcl-harbor-pane (sxcl-harbor-new (current-buffer))
                 sxcl-view-timer (add-timeout 0.02 'sxcl-view-pump nil 0.02))
+          (sxcl-view-clipboard t)
           (add-hook 'kill-emacs-hook 'sxcl-harbor-close))
       (error (sxcl-harbor-close) (signal (car problem) (cdr problem))))))

@@ -24,6 +24,11 @@ Click in the source to put point there. C-u C-c C-e compiles first.
 Each window has two scrollbars. Drag a thumb or use the wheel over a
 window without moving keyboard focus. Shift-wheel pans horizontally.
 
+Drag over text to select it. M-w copies to Wayland, C-w cuts and C-y
+pastes. M-y cycles earlier kills. Shift-Insert and Ctrl-Shift-V also
+paste. Regular C-v still scrolls. The Edit menu and toolbar use the
+same commands. Test the clipboard alone with cl-port/harbor/test --clipboard.
+
 Wayland draws the terminal frame's windows. Keep the terminal open.
 Closing the view leaves that editor running. M-x sxcl-harbor-open
 reopens it. The graphical tests run under a private headless Sway.

@@ -5,7 +5,10 @@
 #include "ui/frame.h"
 #include "ui/window.h"
 #include "view.h"
+#include "clipboard.h"
+#include <unistr.h>
 EXFUN(Fchar_ucs, 1);
+EXFUN(Fucs_char, 1);
 
 #define EMODNAME sxview
 PROVIDE(sxview);
@@ -44,6 +47,75 @@ Read a pending view event without blocking the editor.
 	struct view_event e = view_poll();
 	if (!e.type) return Qnil;
 	return list3(intern(e.type), make_int(e.a), make_int(e.b));
+}
+
+DEFUN("sxview-clipboard-p", Fsxview_clipboard_p, 0, 0, 0, /*
+Return t when another client offers clipboard text. Do not fetch it.
+*/
+      ())
+{
+	return clipboard_available() ? Qt : Qnil;
+}
+
+DEFUN("sxview-paste", Fsxview_paste, 0, 0, 0, /*
+Fetch a new foreign clipboard as text, or nil for the local kill ring.
+*/
+      ())
+{
+	unsigned char *raw = NULL;
+	size_t size = 0, used = 0;
+	int status = view_paste(&raw, &size);
+	if (!status) return Qnil;
+	if (status < 0) error("Cannot read Wayland clipboard (timeout or size limit)");
+	int depth = specpdl_depth();
+	record_unwind_protect(free_malloced_ptr, make_opaque_ptr(raw));
+	Bufbyte *text;
+	XMALLOC_ATOMIC_OR_ALLOCA(text, (size + 1) * MAX_EMCHAR_LEN, Bufbyte);
+	for (size_t i = 0; i < size;) {
+		ucs4_t code;
+		int n = u8_mbtoucr(&code, raw + i, size - i);
+		if (n < 0) error("Invalid UTF-8 on Wayland clipboard");
+		i += n;
+		if (code == '\r' && i < size && raw[i] == '\n') continue;
+		Emchar c = code;
+		if (code >= 256) {
+			Lisp_Object ch = Fucs_char(make_int(code));
+			CHECK_CHAR(ch);
+			c = XCHAR(ch);
+		}
+		used += set_charptr_emchar(text + used, c);
+	}
+	return unbind_to(depth, make_string(text, used));
+}
+
+DEFUN("sxview-copy", Fsxview_copy, 1, 1, 0, /*
+Offer STRING to other Wayland clients, keeping a private UTF-8 copy.
+*/
+      (string))
+{
+	CHECK_STRING(string);
+	size_t size = XSTRING_LENGTH(string);
+	if (size > CLIPBOARD_LIMIT * MAX_EMCHAR_LEN) return Qnil;
+	int depth = specpdl_depth();
+	unsigned char *text;
+	size_t used = 0, cap = size > CLIPBOARD_LIMIT / 4 ? CLIPBOARD_LIMIT : size * 4;
+	XMALLOC_ATOMIC_OR_ALLOCA(text, cap + 1, unsigned char);
+	for (size_t i = 0; i < size;) {
+		const Bufbyte *p = XSTRING_DATA(string) + i;
+		Emchar c = charptr_emchar(p);
+		INC_CHARPTR(p);
+		i = p - XSTRING_DATA(string);
+		ucs4_t code = c;
+		if (c >= 256) {
+			Lisp_Object u = Fchar_ucs(make_char(c));
+			if (!INTP(u)) return unbind_to(depth, Qnil);
+			code = XINT(u);
+		}
+		int n = u8_uctomb(text + used, code, cap - used);
+		if (n < 0) return unbind_to(depth, Qnil);
+		used += n;
+	}
+	return unbind_to(depth, clipboard_copy(text, used) ? Qt : Qnil);
 }
 
 DEFUN("sxview-begin", Fsxview_begin, 0, 0, 0, /*
@@ -212,6 +284,9 @@ Commit the frame to the compositor.
 void EMOD_PUBINIT(void)
 {
 	DEFSUBR(Fsxview_open);
+	DEFSUBR(Fsxview_clipboard_p);
+	DEFSUBR(Fsxview_paste);
+	DEFSUBR(Fsxview_copy);
 	DEFSUBR(Fsxview_close);
 	DEFSUBR(Fsxview_event);
 	DEFSUBR(Fsxview_prompt);
