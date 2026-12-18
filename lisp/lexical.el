@@ -160,7 +160,7 @@ for the shared final pass, including pending reads and writes."
               code)))
     (cons 'progn (nreverse code))))
 
-(defun lexical--lambda (args body scope &optional kind name)
+(defun lexical--lambda (args body scope &optional kind name properties)
   ;; A closed function stays an ordinary lambda. Only a function which
   ;; needs its enclosing activation gets a vector and the two hidden args.
   (let* ((boundary (list nil (make-symbol "env")))
@@ -189,7 +189,7 @@ for the shared final pass, including pending reads and writes."
           (push (list var (list 'cons var nil)) cells))))
     (when cells (setq body (list (cons 'let (cons cells body)))))
     (setq body (append (and doc (list doc)) (and spec (list spec)) body))
-    (if (not (cddr boundary))
+    (if (not (or properties (cddr boundary)))
         (if kind (cons kind (cons name (cons params body)))
           (list 'function (cons 'lambda (cons params body))))
       (let* ((hidden (cons (cadr boundary) (cons (make-symbol "slot") params)))
@@ -202,7 +202,7 @@ for the shared final pass, including pending reads and writes."
                                (if (eq kind 'defmacro)
                                    (list 'cons ''macro closure) closure))
                   (list 'quote name))
-          closure)))))
+          (if properties (append closure (list properties)) closure))))))
 
 (defun lexical--condition-case (form scope)
   (let* ((var (cadr form)) (temp (and var (make-symbol "condition")))

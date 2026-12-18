@@ -89,7 +89,7 @@ corelispels =								\
 	list-mode.el loaddefs.el loadhist.el map-ynp.el			\
 	menubar-items.el menubar.el minibuf.el misc.el mode-motion.el	\
 	modeline.el mouse.el movemail.el multicast.el mwheel.el		\
-	number.el objects.el obsolete.el package-admin.el		\
+	number.el objects.el obsolete.el oclosure.el package-admin.el	\
 	package-get.el package-info.el package-ui.el packages.el	\
 	page.el paragraphs.el paths.el pcase.el picture.el printer.el	\
 	process.el rect.el regexp-opt.el register.el replace.el         \

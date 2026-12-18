@@ -942,7 +942,7 @@ Return the argument, without evaluating it.  `(quote x)' yields `x'.
    caller's result destination.  Neither is visible in its public arity. */
 struct sxcl_closure {
 	struct lcrecord_header header;
-	Lisp_Object code, env, min_args, max_args;
+	Lisp_Object code, env, min_args, max_args, properties;
 };
 
 DECLARE_LRECORD(sxcl_closure, struct sxcl_closure);
@@ -978,6 +978,7 @@ static Lisp_Object mark_sxcl_closure(Lisp_Object object)
 	mark_object(c->code);
 	mark_object(c->min_args);
 	mark_object(c->max_args);
+	mark_object(c->properties);
 	return c->env;
 }
 
@@ -986,6 +987,7 @@ static const struct lrecord_description sxcl_closure_description[] = {
 	{XD_LISP_OBJECT, offsetof(struct sxcl_closure, env)},
 	{XD_LISP_OBJECT, offsetof(struct sxcl_closure, min_args)},
 	{XD_LISP_OBJECT, offsetof(struct sxcl_closure, max_args)},
+	{XD_LISP_OBJECT, offsetof(struct sxcl_closure, properties)},
 	{XD_END}
 };
 
@@ -993,12 +995,22 @@ DEFINE_LRECORD_IMPLEMENTATION("sxcl-closure", sxcl_closure,
 			      mark_sxcl_closure, 0, 0, 0, 0,
 			      sxcl_closure_description, struct sxcl_closure);
 
-DEFUN("sxcl--make-closure", Fsxcl_make_closure, 3, 3, 0, /*
+DEFUN("sxcl--closure-properties", Fsxcl_closure_properties, 1, 1, 0, /*
+Return FUNCTION's attached data, or nil for an ordinary function.
+The lexical environment itself remains private.
+*/
+      (function))
+{
+	return SXCL_CLOSUREP(function) ? XSXCL_CLOSURE(function)->properties : Qnil;
+}
+
+DEFUN("sxcl--make-closure", Fsxcl_make_closure, 3, 4, 0, /*
 Make a callable closure with CODE, a vector ENV and public ARITY.
 ARITY is a fixed count or (MIN . MAX), with nil MAX for unbounded calls.
 CODE receives ENV and the result slot before the ordinary arguments.
+Optional PROPERTIES is data attached to this particular closure.
 */
-      (code, env, arity))
+      (code, env, arity, properties))
 {
 	struct sxcl_closure *c;
 	Lisp_Object result, min_args = arity, max_args = arity;
@@ -1020,6 +1032,7 @@ CODE receives ENV and the result slot before the ordinary arguments.
 	c->env = env;
 	c->min_args = min_args;
 	c->max_args = max_args;
+	c->properties = properties;
 	XSETRECORD(result, c, sxcl_closure);
 	return result;
 }
@@ -5301,6 +5314,7 @@ void syms_of_eval(void)
 	DEFSUBR(Fsetq);
 	DEFSUBR(Fquote);
 	DEFSUBR(Fsxcl_make_closure);
+	DEFSUBR(Fsxcl_closure_properties);
 	DEFSUBR(Fsxcl_invoke);
 	DEFSUBR(Fsxcl_values);
 	DEFSUBR(Fsxcl_capture);
