@@ -20,7 +20,8 @@ if '--inside' not in sys.argv:
 
 compiled = '--compiled' in sys.argv
 profile = os.environ['TEST_INPUT'] + ('-compiled' if compiled else '')
-out = root / 'cl-port/.build/harbor/test' / backend / profile
+build = Path(os.environ.get('SXCL_BUILD_ROOT') or root / 'cl-port/.build')
+out = build / 'harbor/test' / backend / profile
 out.mkdir(parents=True, exist_ok=True)
 for mode, suffix in [('client-header','h'), ('private-code','c')]:
     subprocess.run(['wayland-scanner', mode, os.environ['VK_XML'], out / ('keyboard.' + suffix)], check=True)
@@ -70,13 +71,14 @@ try:
     os.environ['WAYLAND_DISPLAY'] = socket.name
     os.environ['SDL_VIDEO_DRIVER'] = 'wayland'
     os.environ['SWAYSOCK'] = str(wait_for(lambda: next(runtime.glob('sway-ipc.*.sock'),None),'IPC'))
-    os.environ['HOME'] = str(root / 'cl-port/.build/home')
+    os.environ['HOME'] = str(build / 'home')
+    (build / 'home').mkdir(exist_ok=True)
     os.environ['SXCL_VIEW_PROBE'] = str(runtime / 'probe')
     pid, master = pty.fork()
     if not pid:
         flags = ['--compiled', '-eval', '(unless sxcl-compiled-library (error "Expected bytecode"))'] if compiled else []
-        os.execv('cl-port/harbor/run', ['cl-port/harbor/run', *flags, '-f', 'sxcl-scratch',
-                                        '-l', str(root/'cl-port/harbor/probe.el')])
+        os.execv('cl-port/run', ['cl-port/run', '--' + backend, *flags, '-f', 'sxcl-scratch',
+                                 '-l', str(root/'cl-port/harbor/probe.el')])
     def drain():
         with (out/'terminal.log').open('wb',buffering=0) as log:
             try:

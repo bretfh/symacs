@@ -1,11 +1,19 @@
 SXCL development branch (based on SXEmacs)
 Read SXCL.org for the single-heap design and the Guix build.
-Run cl-port/build --x11 and cl-port/run --x11 for a native SXEmacs frame.
+For the Harbor view on Wayland, run these from the checkout in a terminal.
+
+    cl-port/build --wayland
+    cl-port/check --wayland
+    cl-port/run --wayland
+
+This uses the sibling ~/git/cl/harbor checkout (or set SXCL_HARBOR).
+The Wayland view currently follows one buffer in the terminal editor.
+Run cl-port/build --x11 and cl-port/run --x11 for a full native frame.
 Change n in *SXCL* from 6 to 8. In *SXCL Values* (C-x o), press g.
 The first two values are now 56 and 2. Press RET on the third to
 inspect the buffer you edited. In source, C-c C-e sends the preceding
 form's values to this window. C-u C-c C-e compiles it first.
-Use cl-port/check-x11 for a private X server and a real editing test.
+Use cl-port/check --x11 for the equivalent private X server test.
 For a terminal, run cl-port/build, cl-port/check and cl-port/run.
 For the first GNU Elisp cl-lib subset, rebuild the editor and run
 cl-port/check --cl-lib. See "Where GNU cl-lib belongs" in SXCL.org.
@@ -30,7 +38,6 @@ Edit the class, evaluate it with C-M-x and press M-, to see the updated instance
 C-c C-d installs a definition for debugging. Try (break "pause") inside
 it, use e to evaluate in the suspended call, s to step, o to step over,
 u to step out, . to visit the current expression, and c to continue.
-The earlier Harbor display experiment lives in cl-port/harbor.
 Open the project notebook with cl-port/run SXCL.org and try M-x headings:jump.
 
 This directory tree holds version 22.1 of SXEmacs, the extensible,

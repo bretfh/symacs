@@ -6,6 +6,8 @@ port=$PWD/cl-port
 out=$port/.build
 unset EMACSLOADPATH EMACSNATIVELOADPATH
 case ${1:-} in
+    --wayland) shift; exec env SXCL_VIEW=wayland "$port/harbor/test" "$@" ;;
+    --x11) shift; exec "$port/check-x11" "$@" ;;
     --editing|--cl-lib|--lexical|--lexical-cl-lib|--libraries|--properties)
         if [[ -n ${GNU_EMACS:-} ]]; then
             gnu=("$GNU_EMACS")
@@ -112,7 +114,7 @@ case ${1:-} in
         echo "SXCL and SBCL agree on the reader, destructuring and EVAL-WHEN at compile time, compiled load and source load."
         exit ;;
     ""|--all) ;;
-    *) echo "usage: cl-port/check [--all|--reference|--editing|--cl-lib|--lexical|--lexical-cl-lib|--libraries|--properties]" >&2; exit 2 ;;
+    *) echo "usage: cl-port/check [--wayland|--x11|--all|--reference|--editing|--cl-lib|--lexical|--lexical-cl-lib|--libraries|--properties]" >&2; exit 2 ;;
 esac
 mkdir -p "$out/home"
 export HOME="$out/home"

@@ -84,8 +84,10 @@
   (interactive)
   (unless sxcl-view-timer
     (unless (featurep 'sxview)
-      (load-module-file (expand-file-name (format ".build/harbor/%s/sxview.so"
-                                             (or (getenv "SXCL_VIEW") "wayland")) sxcl-directory)))
+      (load-module-file
+       (expand-file-name (format "harbor/%s/sxview.so" (or (getenv "SXCL_VIEW") "wayland"))
+                         (or (getenv "SXCL_BUILD_ROOT")
+                             (expand-file-name ".build" sxcl-directory)))))
     (unless (sxview-open) (error "Cannot open the graphical view"))
     (condition-case problem
         (progn

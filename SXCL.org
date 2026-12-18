@@ -48,7 +48,25 @@ available for reference, especially the device and redisplay interfaces.
 
 * Try it on Guix
 
-From this checkout, build and open the graphical editor on X11 or Xwayland.
+From a terminal in the checkout, build and test the Harbor view on Wayland.
+The [[*Harbor display experiment][current implementation]] shares the terminal editor's heap and follows
+the selected buffer. Set =SXCL_HARBOR= to a trusted Harbor checkout if
+it is outside =~/git/cl/harbor= in this layout.
+
+#+begin_src sh
+cl-port/build --wayland
+cl-port/check --wayland
+cl-port/run --wayland
+#+end_src
+
+The Wayland check uses a private headless Sway. Pass =--compiled= to
+the check to build and test the compiled library. The terminal and
+Harbor view use the same library. =cl-port/run --wayland --compiled=
+then opens that version. Source changes in =cl-port/= load directly
+on the next source launch.
+
+The X11 build is the reference for full frames, splits and input.
+It also runs under Xwayland.
 
 #+begin_src sh
 cl-port/build --x11
@@ -70,8 +88,8 @@ records which version ran. To open a file directly, try
 #+begin_src sh
 cl-port/run --x11 -batch -f sxcl-compile-library
 cl-port/run --x11 --compiled
-cl-port/check-x11
-cl-port/check-x11 --compiled
+cl-port/check --x11
+cl-port/check --x11 --compiled
 #+end_src
 
 The [[file:cl-port/check-x11][X11 tests]] start a private Xvfb server, send keys and a mouse click,
@@ -379,9 +397,18 @@ The launcher uses =-vanilla= and clears inherited GNU Emacs load paths.
 [[file:cl-port/build][The build script]] copies tracked working files, including unstaged
 edits, to =cl-port/.build/source= and builds in the sibling =tty= or =x11=
 directory. Set =SXCL_BUILD_ROOT= to an absolute path for a separate build
-and use that same environment for the launcher and X11 tests.
+and use that same environment for the launcher and graphical tests.
 Include new C sources in that snapshot before relying on them. The
 language files under =cl-port/= load directly from the checkout.
+
+Rerun the same build after editing C. The two targets share one locked
+source snapshot. We compare file contents and let make decide which
+objects to rebuild. Bootstrap watches Autotools inputs and tools.
+Each target records its own configure flags and Guix profile. Use
+~SXCL_RECONFIGURE=1 cl-port/build --wayland~ to force both stages.
+For a clean tree after removing or renaming files use a new build root.
+The snapshot deliberately retains old files. Stage logs live under the
+build root and a failed stage prints the tail of its log.
 
 * Why one heap works
 
@@ -1396,12 +1423,38 @@ font metrics to layout. [[file:src/ui/redisplay-output.c::now actually output th
 The command loop still owns input, keymaps and the minibuffer. Keep
 these responsibilities together across the two Lisp dialects.
 
-The [[file:cl-port/harbor/view.el][Harbor experiment]] polls a selected buffer. It established that we can
-run some Harbor classes and layout methods inside the editor. The
-[[file:../../cl/harbor/harbor.asd][full Harbor systems]] also need a MOP, foreign calls and display libraries.
-GTK is a separate host option. This checkout retains a [[file:src/ChangeLog.GTK.XEmacs][GTK change log]].
+** Harbor on Wayland
 
-A useful test before committing to another toolkit follows.
+Use the existing [[file:../../cl/harbor/harbor.asd][Harbor systems]] for new graphical work. Keep X11
+as a working reference. Reproduce the Lucid look and behavior with
+Harbor styles and widgets. For example, [[file:../../cl/harbor/src/menu/menu.lisp::(defun menu-rows][menu-rows]] already builds
+buttons, separators and disabled rows. An editor command supplies the
+action. Check that keyboard and pointer invocation find the same
+command and that a redefinition takes effect without restarting.
+
+Harbor's existing CL environment can exercise the UI independently.
+I ran this in SBCL with Harbor's Guix manifest and =harbor/menu=
+loaded. The children were =harbor/ui:action=, =harbor/ui:rule= and
+=harbor/ui:row=. Calling the action returned index zero to the closure.
+
+#+begin_src lisp
+(let* ((picked nil)
+       (menu (harbor/menu:menu-rows
+               (list (cons "Evaluate into Values" t)
+                     :separator (list "Evaluate Region"))
+               :index 0 :choose (lambda (n) (setf picked n))))
+       (children (harbor/ui:parts menu)))
+  (funcall (harbor/ui:on-click (first children)))
+  (assert (eql 0 picked)))
+#+end_src
+
+The [[file:cl-port/harbor/view.el][current view]] runs selected classes and layout methods inside SXCL
+and polls a single buffer. It still uses C for the surface and input.
+Loading the full Harbor stack here means supporting the Lisp facilities
+it uses, including the MOP and foreign calls. Track those dependencies
+against actual Harbor source as we develop the language.
+
+The first test for a Wayland frame should exercise the editor itself.
 Take a source window and a live inspector on the same frame. Change
 an extent from SXCL, collect, resize and click the changed text. Check
 the face, buffer position and object identity, then invoke the same
@@ -1438,8 +1491,9 @@ command loop and draw the runs the editor already laid out.
    overlays, text properties and undo across multiple commands. Match
    data and inactive marks deserve explicit coverage before assuming
    GNU package compatibility.
-5. Exercise selection, clipboard, resizing and input methods in native
-   frames. Check cursor position against mouse hit testing across fonts.
+5. Bring up a Wayland frame using editor redisplay and Harbor. Exercise
+   selection, clipboard, resizing and input methods. Check cursor
+   position against mouse hit testing across fonts.
 
 ** Harbor display experiment
 

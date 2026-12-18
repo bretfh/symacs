@@ -4,16 +4,22 @@ set -eu
 port=$(cd "$(dirname "$0")" && pwd)
 unset EMACSLOADPATH EMACSNATIVELOADPATH
 target=tty
+view=
 unset SXCL_COMPILED_LIBRARY
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --x11) target=x11 ;;
+        --x11) target=x11; view= ;;
+        --wayland|--sdl3) target=tty; view=${1#--} ;;
         --compiled) export SXCL_COMPILED_LIBRARY=1 ;;
         *) break ;;
     esac
     shift
 done
 export SXCL_BUILD_ROOT="${SXCL_BUILD_ROOT:-$port/.build}"
+if [ -n "$view" ]; then
+    export SXCL_VIEW="$view"
+    "$port/harbor/build" --if-needed
+fi
 exe="$SXCL_BUILD_ROOT/$target/src/sxemacs"
 if [ ! -x "$exe" ]; then
     echo "First run cl-port/build --$target to build SXEmacs." >&2
@@ -31,7 +37,9 @@ case ${1:-} in
     "") if [ "$target" = x11 ]; then set -- -f sxcl-native-workspace
         else set -- -f sxcl-scratch; fi ;;
 esac
-if [ "$target" = x11 ]; then
+if [ -n "$view" ]; then
+    set -- -l "$port/harbor/view.el" "$@" -f sxcl-harbor-open
+elif [ "$target" = x11 ]; then
     : "${DISPLAY:?Native X11 requires an X server or Xwayland}"
     export SXCL_XFT_FONT="${SXCL_XFT_FONT-monospace:pixelsize=17}"
     export SXCL_XFT_MENU_FONT="${SXCL_XFT_MENU_FONT-sans:bold:pixelsize=14}"

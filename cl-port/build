@@ -4,6 +4,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 target=tty
 case ${1:-} in
+    --wayland)
+        shift
+        cl-port/build --tty "$@"
+        exec env SXCL_VIEW=wayland cl-port/harbor/build --if-needed ;;
     --x11) target=x11; shift ;;
     --tty) shift ;;
 esac
@@ -19,23 +23,45 @@ if [[ $target == x11 ]]; then
     prefix=x11-
 fi
 if [ "${1:-}" != --inside ]; then
-    [[ $# == 0 ]] || { echo 'usage: cl-port/build [--tty|--x11]' >&2; exit 2; }
-    exec guix shell gcc-toolchain make libtool autoconf automake pkg-config \
+    [[ $# == 0 ]] || { echo 'usage: cl-port/build [--tty|--wayland|--x11]' >&2; exit 2; }
+    exec guix shell gcc-toolchain make libtool autoconf automake pkg-config rsync \
         texinfo@6.8 ncurses bison flex gmp "${deps[@]}" -- bash cl-port/build "--$target" --inside
 fi
 out=${SXCL_BUILD_ROOT:-$PWD/cl-port/.build}
 mkdir -p "$out/source" "$out/$target"
 out=$(cd "$out" && pwd)
-# Use the tracked working files, including local edits, without .git metadata.
-git ls-files -z -- . ':!cl-port' | tar -cf - --null -T - | tar -xf - -C "$out/source"
-cd "$out/source"
+exec 9<"$out/source"
+flock 9
 unset PHAMMER HAMMER EMACSLOADPATH EMACSNATIVELOADPATH
-GIT=false bash autogen.sh > "$out/bootstrap.log" 2>&1
+stage() {
+    local log="$out/$1.log"
+    shift
+    echo "Building $target ($log)" >&2
+    "$@" >"$log" 2>&1 || { tail -n 25 "$log" >&2; exit 1; }
+}
+# Use working files, including unstaged edits. Leave generated files and
+# unchanged timestamps alone so make can do its own dependency tracking.
+git ls-files -z -- . ':!cl-port' | rsync -clp --from0 --files-from=- ./ "$out/source/"
+bootstrap=$({
+    git ls-files -z -- autogen.sh configure.ac '*.am' 'm4/*' configgmp.* | xargs -0 sha256sum
+    readlink -f "$(command -v autoreconf)" "$(command -v automake)" "$(command -v libtoolize)"
+} | sha256sum)
+cd "$out/source"
+if [[ ! -x configure || ! -f .bootstrap-key || $(<.bootstrap-key) != "$bootstrap" || ${SXCL_RECONFIGURE:-} == 1 ]]; then
+    stage bootstrap env GIT=false bash autogen.sh
+    echo "$bootstrap" > .bootstrap-key
+fi
 cd "$out/$target"
-bash ../source/configure "${options[@]}" --with-tty --without-ffi \
-    --with-modules=none --without-openssl --without-postgresql --without-ldap \
-    --with-sound=none --with-media=none > "$out/${prefix}configure.log" 2>&1
-make -j"${JOBS:-6}" > "$out/${prefix}make.log" 2>&1
+options+=(--with-tty --without-ffi --with-modules=none --without-openssl
+          --without-postgresql --without-ldap --with-sound=none --with-media=none)
+config=$(printf '%s\0' "$bootstrap" "$GUIX_ENVIRONMENT" "${options[@]}" \
+    "${CC:-}" "${CFLAGS:-}" "${CPPFLAGS:-}" "${LDFLAGS:-}" | sha256sum)
+if [[ ! -f Makefile || ! -f config.status || ! -f src/config.h || ! -f .configure-key ||
+      $(<.configure-key) != "$config" || ${SXCL_RECONFIGURE:-} == 1 ]]; then
+    stage "${prefix}configure" bash ../source/configure "${options[@]}"
+    echo "$config" > .configure-key
+fi
+stage "${prefix}make" make -j"${JOBS:-6}"
 # An incremental dump can regenerate even the empty module autoload file
 # after the normal compilation pass. Keep batch output free of stale-file
 # diagnostics and ensure the editor reads the current generated source.
