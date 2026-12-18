@@ -560,6 +560,14 @@ string is passed through `substitute-command-keys'.
 	Lisp_Object fun;
 	Lisp_Object doc;
 
+	/* Documentation belongs to the requested name, even if its
+	   alias target has not been defined yet. */
+	if (SYMBOLP(function)) {
+		doc = Fdocumentation_property(function, Qfunction_documentation,
+					      raw);
+		if (!NILP(doc))
+			return doc;
+	}
 	fun = sxcl_function_code(Findirect_function(function));
 
 	if (SUBRP(fun)) {

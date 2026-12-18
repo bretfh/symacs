@@ -59,6 +59,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
 #include "elhash.h"
 
 Lisp_Object Qad_advice_info, Qad_activate;
+Lisp_Object Qfunction_documentation;
 
 Lisp_Object Qget_value, Qset_value, Qbound_predicate, Qmake_unbound;
 Lisp_Object Qlocal_predicate, Qmake_local;
@@ -951,14 +952,18 @@ Set SYMBOL's function definition to NEWDEF, and return NEWDEF.
 }
 
 /* FSFmacs */
-DEFUN("define-function", Fdefine_function, 2, 2, 0,	/*
+DEFUN("define-function", Fdefine_function, 2, 3, 0,	/*
 Set SYMBOL's function definition to NEWDEF, and return NEWDEF.
 Associates the function with the current load file, if any.
+If DOCSTRING is non-nil, use it as SYMBOL's documentation without
+changing the documentation of NEWDEF.
 */
-      (symbol, newdef))
+      (symbol, newdef, docstring))
 {
 	/* This function can GC */
 	Ffset(symbol, newdef);
+	if (!NILP(docstring))
+		Fput(symbol, Qfunction_documentation, docstring);
 	LOADHIST_ATTACH (Fcons (Qdefun, symbol));
 	return newdef;
 }
@@ -3939,6 +3944,7 @@ deferror_massage_name_and_message(Lisp_Object * symbol, char *name,
 
 void syms_of_symbols(void)
 {
+	DEFSYMBOL(Qfunction_documentation);
 	DEFSYMBOL(Qvariable_documentation);
 	DEFSYMBOL(Qvariable_domain);	/* I18N3 */
 	DEFSYMBOL(Qad_advice_info);

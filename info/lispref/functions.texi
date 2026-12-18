@@ -555,11 +555,13 @@ defined is often done deliberately, and there is no way to distinguish
 deliberate redefinition from unintentional redefinition.
 @end defspec
 
-@defun define-function name definition
-@defunx defalias name definition
-These equivalent special forms define the symbol @var{name} as a
+@defun define-function name definition &optional docstring
+@defunx defalias name definition &optional docstring
+These equivalent functions define the symbol @var{name} as a
 function, with definition @var{definition} (which can be any valid Lisp
-function).
+function).  A non-@code{nil} @var{docstring} sets the
+@code{function-documentation} property of @var{name}.  This lets an
+alias have its own documentation without modifying its target.
 
 The proper place to use @code{define-function} or @code{defalias} is
 where a specific function name is being defined---especially where that
