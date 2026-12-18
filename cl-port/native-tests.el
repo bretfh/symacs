@@ -7,6 +7,15 @@
 (defun sxcl-native-check (ok test)
   (unless ok (error "Native SXCL check failed %S" test)))
 
+;; All three input paths use the same UCS table, including after GC.
+(let* ((codes '(0 10 65 233 955 8212 20013 65535 128512 1114111))
+       (text (apply 'string (mapcar 'ucs-char codes)))
+       (bytes (encode-coding-string text 'utf-8-unix)))
+  (garbage-collect)
+  (sxcl-native-check (equal codes (mapcar 'char-ucs text)) 'ucs-mapping)
+  (sxcl-native-check (equal text (decode-coding-string bytes 'utf-8-unix)) 'utf8-roundtrip)
+  (sxcl-native-check (not (or (ucs-char #xd800) (ucs-char #x110000))) 'unicode-range))
+
 (sxcl-native-workspace)
 (let ((source (current-buffer)) (results sxcl-values-buffer))
   (sxcl-native-check (and (eq major-mode 'sxcl-mode)

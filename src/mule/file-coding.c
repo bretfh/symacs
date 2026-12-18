@@ -78,6 +78,7 @@ static const struct struct_description fcd_description = {
 };
 
 Lisp_Object mule_to_ucs_table;
+static Lisp_Object ucs_pages, ucs_supplementary;
 
 Lisp_Object Qcoding_systemp;
 
@@ -3566,11 +3567,54 @@ Return T on success, NIL on failure.
 		return Qnil;
 }
 
+DEFUN("install-ucs-fallback", Finstall_ucs_fallback, 1, 1, 0, /*
+Use eight reserved 96x96 Mule charsets in PAGES for unmapped Unicode.
+Existing UCS mappings take precedence. Install once per editor session.
+*/
+      (pages))
+{
+	CHECK_VECTOR(pages);
+	if (XVECTOR_LENGTH(pages) != 8 || !NILP(ucs_pages))
+		error("Expected eight unused Unicode pages");
+	for (int i = 0; i < 8; i++) {
+		Lisp_Object cs = XVECTOR_DATA(pages)[i];
+		if (!CHARSETP(cs) || !XCHARSET_PRIVATE_P(cs) ||
+		    XCHARSET_DIMENSION(cs) != 2 || XCHARSET_CHARS(cs) != 96)
+			error("Expected a private 96x96 charset");
+		for (int j = 0; j < i; j++)
+			if (EQ(cs, XVECTOR_DATA(pages)[j])) error("Duplicate Unicode page");
+	}
+	ucs_supplementary = make_lisp_hash_table(64, HASH_TABLE_NON_WEAK, HASH_TABLE_EQ);
+	ucs_pages = Fcopy_sequence(pages);
+	return Qt;
+}
+
 static Lisp_Object ucs_to_char(unsigned long code)
 {
-	if (code < countof(fcd->ucs_to_mule_table)) {
+	if (code < countof(fcd->ucs_to_mule_table) &&
+	    !NILP(fcd->ucs_to_mule_table[code]))
 		return fcd->ucs_to_mule_table[code];
-	} else if ((0xe00000 <= code) && (code <= 0xe00000 + 94 * 94 * 14)) {
+	if (!NILP(ucs_pages) && code <= 0x10ffff &&
+	    !(code >= 0xd800 && code <= 0xdfff)) {
+		/* The BMP has a fixed slot per scalar. The remaining slots
+		   hold supplementary characters encountered in this session.
+		   Never call back into Lisp from the file decoder. */
+		unsigned long slot = code;
+		if (code >= 0x10000) {
+			Lisp_Object ch = Fgethash(make_int(code), ucs_supplementary, Qnil);
+			if (!NILP(ch)) return ch;
+			slot = 0x10000 + XINT(Fhash_table_count(ucs_supplementary));
+			if (slot >= 8 * 96 * 96)
+				error("No free supplementary Unicode slots");
+		}
+		Lisp_Object cs = XVECTOR_DATA(ucs_pages)[slot / (96 * 96)];
+		Lisp_Object ch = make_char(MAKE_CHAR(cs, 32 + slot / 96 % 96, 32 + slot % 96));
+		Fput_char_table(ch, make_int(code), mule_to_ucs_table);
+		if (code >= 0x10000) Fputhash(make_int(code), ch, ucs_supplementary);
+		else fcd->ucs_to_mule_table[code] = ch;
+		return ch;
+	}
+	if ((0xe00000 <= code) && (code <= 0xe00000 + 94 * 94 * 14)) {
 		unsigned int c;
 
 		code -= 0xe00000;
@@ -5705,6 +5749,7 @@ void syms_of_file_coding(void)
 	DEFSUBR(Fdecode_big5_char);
 	DEFSUBR(Fencode_big5_char);
 	DEFSUBR(Fset_ucs_char);
+	DEFSUBR(Finstall_ucs_fallback);
 	DEFSUBR(Fucs_char);
 	DEFSUBR(Fset_char_ucs);
 	DEFSUBR(Fchar_ucs);
@@ -5931,5 +5976,8 @@ void complex_vars_of_file_coding(void)
 	}
 	staticpro(&mule_to_ucs_table);
 	mule_to_ucs_table = Fmake_char_table(Qgeneric);
+	staticpro(&ucs_pages);
+	staticpro(&ucs_supplementary);
+	ucs_pages = ucs_supplementary = Qnil;
 #endif				/* MULE */
 }
