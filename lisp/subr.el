@@ -142,6 +142,27 @@ Used for compatibility among different emacs variants."
      (define-function ,@args)))
 
 
+(defun alist-get--cell (key alist testfn)
+  ;; SXEmacs assoc takes two arguments. A custom test is called with
+  ;; the stored key first, as in GNU Emacs assoc.
+  (cond ((or (null testfn) (eq testfn 'eq)) (assq key alist))
+        ((eq testfn 'equal) (assoc key alist))
+        (t (let (pair)
+             (while (and alist (not pair))
+               (when (and (consp (car alist))
+                          (funcall testfn (caar alist) key))
+                 (setq pair (car alist)))
+               (setq alist (cdr alist)))
+             pair))))
+
+(defun alist-get (key alist &optional default remove testfn)
+  "Return the first value for KEY in ALIST, or DEFAULT when absent.
+Compare keys with TESTFN, which defaults to `eq'.  As a `setf' place,
+update the first matching pair or prepend a new one.  A non-nil REMOVE
+in a place removes the pair when the new value is `eql' to DEFAULT."
+  (let ((pair (alist-get--cell key alist testfn)))
+    (if pair (cdr pair) default)))
+
 (defun assoc-default (key alist &optional test default)
   "Find object KEY in a pseudo-alist ALIST.
 ALIST is a list of conses or objects.  Each element (or the element's car,
@@ -1636,6 +1657,10 @@ properties to add to the result."
 				   (setq abbrev-table-name-list
 					 (cons (cons name defs)
 					       abbrev-table-name-list)))))))
+
+(defun booleanp (object)
+  "Return t if OBJECT is nil or t."
+  (or (null object) (eq object t)))
 
 ;;; `functionp' has been moved into C.
 

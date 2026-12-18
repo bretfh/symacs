@@ -2173,6 +2173,35 @@ Example: (defsetf nth (n x) (v) (list 'setcar (list 'nthcdr n x) v))."
 		(nth 3 method) store-temp)
 	  (list 'getf (nth 4 method) tag-temp def-temp))))
 
+(define-setf-method alist-get (key place &optional default remove testfn)
+  ;; Share one lookup between the reader and writer, including for
+  ;; read-modify-write operations such as push and incf.  A change to
+  ;; the list head must go through the containing place's own writer.
+  (let* ((method (get-setf-method place cl-macro-environment))
+         (k (gensym "--key--"))
+         (pair (gensym "--pair--"))
+         (value (gensym "--value--"))
+         (alist (nth 4 method))
+         (update (list 'if pair (list 'setcdr pair value)
+                       (list 'let (list (list (car (nth 2 method))
+                                             (list 'cons (list 'cons k value) alist)))
+                             (nth 3 method)))))
+    (list (append (list k) (car method) (list pair))
+          (append (list key) (nth 1 method)
+                  (list (list 'alist-get--cell k alist testfn)))
+          (list value)
+          (list 'progn
+                (if remove
+                    (list 'if (list 'eql default value)
+                          (list 'when pair
+                                (list 'let (list (list (car (nth 2 method))
+                                                      (list 'delq pair alist)))
+                                      (nth 3 method)))
+                          update)
+                  update)
+                value)
+          (list 'if pair (list 'cdr pair) default))))
+
 (define-setf-method substring (place from &optional to)
   (let ((method (get-setf-method place cl-macro-environment))
 	(from-temp (gensym "--substring-from--"))
@@ -2248,9 +2277,13 @@ a macro like `setf' or `incf'."
 						    (nth 3 method)))))
 	 (simple (and optimize (consp place) (cl-simple-exprs-p (cdr place)))))
     (while values
-      (if (or simple (cl-const-expr-p (car values)))
+      ;; A method can compute a lookup from earlier temporaries. Keep
+      ;; non-simple computations in the let* and substitute any earlier
+      ;; inlined arguments in their initializers as well as the store.
+      (if (or (and simple (cl-simple-expr-p (car values)))
+              (cl-const-expr-p (car values)))
 	  (cl-push (cons (cl-pop temps) (cl-pop values)) subs)
-	(cl-push (list (cl-pop temps) (cl-pop values)) lets)))
+	(cl-push (list (cl-pop temps) (sublis subs (cl-pop values))) lets)))
     (list (nreverse lets)
 	  (cons (car (nth 2 method)) (sublis subs (nth 3 method)))
 	  (sublis subs (nth 4 method)))))
@@ -2282,11 +2315,15 @@ The return value is the last VAL in the list."
       (let ((sets nil))
 	(while args (cl-push (list 'setf (cl-pop args) (cl-pop args)) sets))
 	(cons 'progn (nreverse sets)))
-    (if (symbolp (car args))
-	(and args (cons 'setq args))
+    (cond
+     ((symbolp (car args)) (and args (cons 'setq args)))
+     ((and (consp (car args)) (symbolp (caar args))
+	   (get (caar args) 'gv-expander))
+      (gv--setf (car args) (nth 1 args)))
+     (t
       (let* ((method (cl-setf-do-modify (car args) (nth 1 args)))
 	     (store (cl-setf-do-store (nth 1 method) (nth 1 args))))
-	(if (car method) (list 'let* (car method) store) store)))))
+	(if (car method) (list 'let* (car method) store) store))))))
 
 ;;;###autoload
 (defmacro psetf (&rest args)

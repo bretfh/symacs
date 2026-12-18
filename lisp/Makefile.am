@@ -82,7 +82,7 @@ corelispels =								\
 	faces.el ffi.el files-nomule.el files.el fill.el float-sup.el	\
 	font-lock.el font-menu.el font.el fontl-hooks.el format.el	\
 	frame.el glyphs.el gnuserv.el gpm.el gui.el gutter-items.el	\
-	gutter.el help-macro.el help-nomule.el help.el hyper-apropos.el \
+	gutter.el gv.el help-macro.el help-nomule.el help.el hyper-apropos.el \
 	indent.el info.el isearch-mode.el iso8859-1.el issue-tracker.el	\
 	itimer-autosave.el itimer.el keydefs.el keymap.el ldap.el	\
 	lexical.el lib-complete.el lisp-initd.el lisp-mnt.el lisp-mode.el lisp.el	\
