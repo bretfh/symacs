@@ -17,6 +17,10 @@
 (defun cl-lib--result (sequence result)
   (if (stringp sequence) (concat (mapcar 'int-char result)) result))
 
+(defun cl-reduce (function sequence &rest keys)
+  "Combine elements of SEQUENCE with FUNCTION and the supplied KEYS."
+  (apply 'reduce function (cl-lib--input sequence) keys))
+
 (defun cl-position (cl-item cl-seq &rest cl-keys)
   "Return the index of ITEM in SEQ, or nil.  Accept :start, :end, :from-end, :key, :test and :test-not."
   (apply 'position (cl-lib--item cl-item cl-seq) (cl-lib--input cl-seq) cl-keys))
@@ -144,6 +148,28 @@
   "Bind PATTERN to the result of FORM and evaluate BODY."
   (cons 'destructuring-bind (cons pattern (cons form body))))
 
+(defmacro cl-assert (form &optional show-args message &rest arguments)
+  "Check FORM, evaluating message arguments only on failure."
+  (cons 'assert (cons form (cons show-args (cons message arguments)))))
+
+(defmacro cl-deftype (name args &rest body)
+  "Define a type specifier NAME with parameters ARGS."
+  (cons 'deftype (cons name (cons args body))))
+
+(defun cl-typep (object type)
+  "Return non-nil when OBJECT satisfies TYPE."
+  (typep object type))
+
+(defmacro cl-callf2 (function first place &rest arguments)
+  "Store (FUNCTION FIRST PLACE ARGUMENTS...) in PLACE."
+  (cons 'callf2 (cons function (cons first (cons place arguments)))))
+
+(defmacro cl-symbol-macrolet (bindings &rest body)
+  "Expand references to the names in BINDINGS within BODY."
+  (cons 'symbol-macrolet (cons bindings body)))
+
+(lexical-register-emitter 'cl-symbol-macrolet 'lexical--symbol-macrolet)
+(put 'cl-symbol-macrolet 'lisp-indent-function 1)
 (put 'cl-multiple-value-bind 'lisp-indent-function 2)
 (put 'cl-destructuring-bind 'lisp-indent-function 2)
 (put 'cl-block 'lisp-indent-function 1)

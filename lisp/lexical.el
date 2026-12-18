@@ -31,6 +31,7 @@
 ;; walked. A later SETQ can change how an earlier lambda must read a value.
 ;; The tag is private so a call with the same printed name is harmless.
 (defconst lexical--access (make-symbol "lexical-access"))
+(defconst lexical--emitted (make-symbol "lexical-emitted"))
 
 (defun lexical--finish (form)
   (cond
@@ -55,6 +56,21 @@
 (defvar lexical--specials nil)
 (defvar lexical--macros nil)
 (defvar lexical--operators nil)
+(defvar lexical--symbol-macros nil)
+
+(defun lexical--symbol-macrolet (form scope)
+  ;; A symbol macro is attached to one binding, not every occurrence of
+  ;; its name. A closer let or parameter hides it, even inside a lambda.
+  (let ((lexical--symbol-macros lexical--symbol-macros))
+    (dolist (binding (cadr form))
+      (let ((entry (list (car binding))))
+        (push entry scope)
+        (push (cons entry (cadr binding)) lexical--symbol-macros)))
+    (cons 'progn (lexical--body (cddr form) scope))))
+
+(defun lexical--symbol-macro (name scope)
+  (and lexical--symbol-macros
+       (assq (assq name scope) lexical--symbol-macros)))
 
 (defun lexical-register-emitter (name function)
   "Let FUNCTION lower calls to NAME in the surrounding lexical scope.
@@ -123,18 +139,25 @@ for the shared final pass, including pending reads and writes."
               bindings)))
     (cons (car form) (cons (nreverse bindings) (lexical--body (cddr form) scope)))))
 
+(defun lexical--write (name value scope)
+  "Store the lowered VALUE in the nearest binding of NAME."
+  (let ((place (lexical--symbol-macro name scope)))
+    (if place
+        (lexical--emit (list 'setf (cdr place) (list lexical--emitted value)) scope)
+      (let ((loc (lexical--lookup name scope)))
+        (when (and loc (not (cdar loc))) (setcdr (car loc) t))
+        (if loc (list lexical--access loc value) (list 'setq name value))))))
+
 (defun lexical--assign (form scope)
   (let ((pairs (cdr form)) code)
     (while pairs
       (unless (cdr pairs) (error "Missing assignment in %S" form))
       (let* ((name (pop pairs))
-             (loc (and (eq (car form) 'setq) (lexical--lookup name scope)))
              (value (lexical--emit (pop pairs) scope)))
-        (if loc
-            (progn
-              (unless (cdar loc) (setcdr (car loc) t))
-              (push (list lexical--access loc value) code))
-          (push (list (car form) name value) code))))
+        (push (if (eq (car form) 'setq)
+                  (lexical--write name value scope)
+                (list (car form) name value))
+              code)))
     (cons 'progn (nreverse code))))
 
 (defun lexical--lambda (args body scope &optional kind name)
@@ -197,9 +220,15 @@ for the shared final pass, including pending reads and writes."
   (let ((op (car-safe form)))
     (cond
      ((symbolp form)
-      (let ((loc (and form (lexical--lookup form scope))))
-        (if loc (list lexical--access loc) form)))
+      (let ((expansion (lexical--symbol-macro form scope)))
+        (if expansion
+            (lexical--emit (cdr expansion) scope)
+          (let ((loc (and form (lexical--lookup form scope))))
+            (if loc (list lexical--access loc) form)))))
      ((atom form) form)
+     ;; An embedded language can supply an already lowered expression
+     ;; as the value in an Elisp SETF. Keep its evaluation position.
+     ((eq op lexical--emitted) (cadr form))
      ((eq op 'quote) form)
      ((eq op 'function)
       (let ((fn (cadr form)))

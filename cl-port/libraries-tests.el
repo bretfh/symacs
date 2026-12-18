@@ -1,0 +1,87 @@
+;;; libraries-tests.el --- Exercise the installed GNU sources  -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+(require 'cl-lib)
+(require 'thunk)
+(require 'ring)
+
+(defun sxcl-test-lazy-pair (n)
+  (list (thunk-delay (setq n (1+ n)))
+        (lambda () n)))
+
+(defun sxcl-test-libraries ()
+  (let* ((pair (sxcl-test-lazy-pair 41))
+         (delay (car pair))
+         (read-count (cadr pair))
+         (attempts 0)
+         (retry (thunk-delay (cl-incf attempts)
+                             (if (= attempts 1) (error "retry") nil)))
+         (ring (make-ring 3)))
+    (garbage-collect)
+    (dolist
+        (answer
+         (list
+          (list 'force (thunk-evaluated-p delay) (funcall read-count)
+                (thunk-force delay) (thunk-evaluated-p delay)
+                (thunk-force delay) (funcall read-count))
+          (list 'retry (condition-case nil (thunk-force retry) (error 'failed))
+                (thunk-evaluated-p retry) (thunk-force retry)
+                (thunk-evaluated-p retry) (thunk-force retry) attempts)
+          (let ((n 10))
+            (thunk-let ((a (cl-incf n)) (_unused (error "eager")))
+              (list 'lazy n a a n)))
+          (thunk-let ((x 3))
+            (list 'shadow x (let ((x 42)) x) (funcall (lambda (x) x) 13)))
+          (let* ((xs (list 7))
+                 (read-it (cl-symbol-macrolet ((a (car xs))) (lambda () a))))
+            (cl-symbol-macrolet ((a (car xs)))
+              (setq a 42)
+              (list 'place (funcall read-it) a xs)))
+          (let ((n 10))
+            (thunk-let* ((a (cl-incf n)) (b (+ a a)))
+              (list 'dependent n b a n)))
+          (let ((x 17))
+            (list 'scopes
+                  (thunk-let ((x 3) (y x)) (list x y))
+                  (thunk-let* ((x 3) (y x)) (list x y))))
+          (list 'invalid
+                (condition-case nil
+                    (macroexpand '(thunk-let ((1 2)) 3))
+                  (error 'rejected)))
+          (list 'type (cl-typep ring 'ring) (cl-typep 2 'ring) (ring-empty-p ring))
+          (progn
+            (dolist (i '(1 2 3 4 5)) (ring-insert ring i))
+            (list 'wrapped (ring-length ring) (ring-elements ring)
+                  (ring-ref ring -1) (ring-member ring 4)))
+          (let ((copy (ring-copy ring)))
+            (list 'copy (ring-remove copy 1) (ring-elements copy)
+                  (ring-elements ring)))
+          (progn
+            (ring-resize ring 2)
+            (ring-extend ring 2)
+            (ring-insert-at-beginning ring 8)
+            (list 'resize (ring-size ring) (ring-elements ring)))
+          (let ((count 0))
+            (list 'cases
+                  (pcase (progn (cl-incf count) '(a 2))
+                    (`(,(pred integerp) ,_) 'bad)
+                    (`(,x ,y) (list x y))
+                    (_ 'bad))
+                  (pcase '(1 2 3) (`(,a ,b) (+ a b)) (_ 'fallback))
+                  count))
+          (list 'guard
+                (pcase '(a . 7)
+                  ((and `(a . ,v) (guard (> v 3))) (funcall (lambda () v)))
+                  (_ 'bad))
+                (pcase "word" ((app length (and n (pred integerp))) n)))
+          (list 'destructure
+                (funcall (pcase-lambda (`(,a ,b)) (list a b)) '(1))
+                (pcase-let* ((`(,x ,y) '(1 2)) (z (+ x y))) z))
+          (let ((n 0))
+            (list 'assert (cl-assert t nil "%s" (cl-incf n)) n
+                  (condition-case nil
+                      (cl-assert (= n 1) nil "%s" (cl-incf n))
+                    (error 'failed)) n))
+          (list 'reduce (cl-reduce #'- '(1 2 3) :from-end t)
+                (cl-reduce #'+ "ABC" :initial-value 1))))
+      (prin1 answer)
+      (terpri))))

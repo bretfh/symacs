@@ -373,11 +373,13 @@ See [[https://www.gnu.org/software/guile/manual/guile.pdf#page=496][Guile's Elis
 reference. The editor runs SXEmacs code.
 
 #+begin_example
-      Existing Elisp                CL forms in sxcl (experimental)
-             |                                  |
-             |                        lexical scope, return contexts
-             |                                  |
-             +----------- SXEmacs forms --------+
+   Dynamic Elisp       Lexical Elisp              SXCL
+         |             Elisp macros       CL packages, macros, values
+         |                   |                     |
+         |                   +-- shared bindings --+
+         |                       and closure layout
+         |                              |
+         +---------------- SXEmacs forms +
                                |
                  interpreter or byte compiler
                                |
@@ -484,6 +486,48 @@ The [[file:cl-port/lexical-tests.el][portable tests]] exercise the evaluator and
 [[file:cl-port/lexical-editor-tests.el][Editor tests]] cover loading the same file twice, region evaluation,
 macro autoloads during collection and crossing the language boundary.
 
+** A marker in a GNU ring
+
+Run =cl-port/check --libraries=. It takes =thunk.el= and =ring.el= from
+the installed GNU Emacs (30.2 here), copies their source into each test
+directory and compiles it with each editor. The [[file:cl-port/libraries-tests.el][17 comparisons]] run
+without SXCL. They include retrying a failed computation, remembering a
+nil result, shadowing a lazy variable and wrapping a full ring.
+
+Then [[file:cl-port/lazy-marker.el][lazy-marker.el]] runs in the fork with SXCL loaded.
+
+#+begin_src emacs-lisp
+(defun sxcl-lazy-marker (marker)
+  (thunk-let ((first-position (marker-position marker)))
+    (sxcl (lambda ()
+            (values first-position (elisp:marker-position marker))))))
+#+end_src
+
+The marker starts at 4, after =abc=. Save the function in the ring,
+collect and insert X at the front. The first call returns 5 twice.
+Insert Y at the front and collect again. Now the function returns 5
+and 6. The GNU thunk remembers what it saw the first time. The editor
+has moved the same marker again.
+
+#+begin_src sh
+d=$PWD/cl-port/.build/libraries/sxemacs
+cl-port/run -batch -l "$d/thunk.elc" -l "$d/ring.elc" \
+  -l "$d/lazy-marker.elc" -eval '(prin1 (sxcl-lazy-marker-demo))'
+# ((5 5) (5 6) "XYabc")
+#+end_src
+
+=thunk-let= uses =cl-symbol-macrolet=. A reference to =first-position=
+expands to an Elisp call that forces the thunk. A nearer binding with
+that name hides the expansion. A symbol macro naming a writable place
+uses the Elisp setter even if an SXCL expression supplies the value.
+The test for this stores the rational =5/2= in the car of an Elisp list.
+
+[[file:lisp/pcase.el][pcase.el]] handles the patterns these libraries need, including
+backquoted lists, dotted pairs, predicates, guards and destructuring
+lambdas. Pattern extensions, vector destructuring and splicing remain
+open. The comparison uses local copies under =cl-port/.build/= and
+never puts the GNU Emacs library tree on the editor's load path.
+
 ** Where GNU cl-lib belongs
 
 The file that says =(require 'cl-lib)= is Elisp. A package can use
@@ -546,8 +590,8 @@ argument, error cases, and what gets changed in the buffer.
 
 1. Check remaining name collisions against their callers. Keep exercising
    the dumped editor's entry points alongside GNU ones in one process.
-2. Exercise [[*A binding shared by two languages][lexical Elisp]] against unmodified package sources and keep
-   running the same cl-lib examples under both scoping rules.
+2. Extend the [[*A marker in a GNU ring][GNU library comparisons]] to packages that edit buffers.
+   Keep running the cl-lib examples under both scoping rules.
 3. Follow real packages into macro expansion, generalized variables
    (=gv=), structures and generic dispatch. Check argument evaluation
    order, setters and method selection before sharing implementations.
@@ -975,6 +1019,7 @@ cl-port/check --editing          # compare editor effects with GNU Emacs
 cl-port/check --cl-lib           # same .el file in both editors, then their own .elc
 cl-port/check --lexical          # closures, declarations, commands and eval
 cl-port/check --lexical-cl-lib   # repeat the cl-lib examples with lexical scope
+cl-port/check --libraries        # GNU thunk.el, ring.el and the mixed marker example
 cl-port/check-generated 160000 100   # first case number and number of trials
 #+end_src
 
@@ -1020,6 +1065,26 @@ compiles the resulting body with its lexical environment and the
 caller's destination for secondary values.
 
 ** Results on the Guix terminal build
+
+*** 2026-12-18 shared lexical bindings
+
+GNU Emacs 30.2 and the fork agreed on 21 lexical examples, 143 cl-lib
+examples under each binding rule and 17 library examples. Each editor
+also loaded its own compiled files in a fresh process. The warning about
+the parameter shadowing =sxcl-lex-special= is intentional.
+
+The mixed marker example returned =((5 5) (5 6) "XYabc")= from source,
+from compiled files and with the compiled SXCL library. Both Wayland
+runs passed. The editor suite passed 86,656 assertions. Eleven files
+ran no tests. The editing comparison covered 2,048 intermediate states.
+
+After sharing the assignment code, another 250 generated cases agreed
+with SBCL from source and both kinds of bytecode under frequent GC.
+These are separate from the overnight totals below.
+
+#+begin_src sh
+SXCL_STRESS_GC=1 cl-port/check-generated 1200000 250
+#+end_src
 
 *** 2026-12-18 overnight checks
 

@@ -6,7 +6,7 @@ port=$PWD/cl-port
 out=$port/.build
 unset EMACSLOADPATH EMACSNATIVELOADPATH
 case ${1:-} in
-    --editing|--cl-lib|--lexical|--lexical-cl-lib)
+    --editing|--cl-lib|--lexical|--lexical-cl-lib|--libraries)
         if [[ -n ${GNU_EMACS:-} ]]; then
             gnu=("$GNU_EMACS")
         else
@@ -15,22 +15,46 @@ case ${1:-} in
         if [[ $1 != --editing ]]; then
             suite=${1#--}
             fixture=${suite#lexical-}
+            if [[ $suite == libraries ]]; then
+                # Use the sources shipped with this GNU Emacs. Never put its
+                # Lisp directory on SXEmacs's load path.
+                gnu_dir=$("${gnu[@]}" -Q --batch --eval \
+                    '(princ (file-name-directory (locate-library "thunk")))')
+            fi
             # Compile the same Elisp file with each editor. Load each .elc
             # in its own fresh process without loading the SXCL library.
             compare_elisp() {
                 local dir="$out/$suite/$1"
+                local library
+                local -a source=() compiled=() files=()
                 shift
                 mkdir -p "$dir"
+                if [[ $suite == libraries ]]; then
+                    for library in thunk ring; do
+                        if [[ -f "$gnu_dir/$library.el.gz" ]]; then
+                            gzip -cd "$gnu_dir/$library.el.gz" > "$dir/$library.el"
+                        else
+                            cp "$gnu_dir/$library.el" "$dir/$library.el"
+                        fi
+                        source+=(-l "$dir/$library.el")
+                        compiled+=(-l "$dir/$library.elc")
+                        files+=("$dir/$library.el")
+                    done
+                fi
                 if [[ $suite == lexical-cl-lib ]]; then
                     sed '1s/lexical-binding: nil/lexical-binding: t/' \
                         "$port/$fixture-tests.el" > "$dir/examples.el"
                 else
                     cp "$port/$fixture-tests.el" "$dir/examples.el"
                 fi
-                "$@" -l "$dir/examples.el" -f "sxcl-test-$fixture" > "$dir/source.txt"
-                "$@" -f batch-byte-compile "$dir/examples.el" </dev/null
+                "$@" "${source[@]}" -l "$dir/examples.el" -f "sxcl-test-$fixture" > "$dir/source.txt"
+                if (( ${#files[@]} )); then
+                    "$@" -f batch-byte-compile "${files[@]}" </dev/null
+                    for library in "${files[@]}"; do test "${library}c" -nt "$library"; done
+                fi
+                "$@" "${compiled[@]}" -f batch-byte-compile "$dir/examples.el" </dev/null
                 test "$dir/examples.elc" -nt "$dir/examples.el"
-                "$@" -l "$dir/examples.elc" -f "sxcl-test-$fixture" > "$dir/compiled.txt"
+                "$@" "${compiled[@]}" -l "$dir/examples.elc" -f "sxcl-test-$fixture" > "$dir/compiled.txt"
                 test -s "$dir/source.txt"
                 diff -u "$dir/source.txt" "$dir/compiled.txt"
             }
@@ -38,6 +62,18 @@ case ${1:-} in
             compare_elisp sxemacs "$out/tty/src/sxemacs" -vanilla -batch
             diff -u "$out/$suite/gnu/source.txt" "$out/$suite/sxemacs/source.txt"
             echo "$(wc -l < "$out/$suite/gnu/source.txt") $suite examples agree in both editors, from source and bytecode."
+            if [[ $suite == libraries ]]; then
+                # Now enable SXCL. Keep a callback alive solely through a
+                # GNU ring, then force the delayed observation inside it.
+                dir=$out/libraries/sxemacs
+                cp "$port/lazy-marker.el" "$dir/lazy-marker.el"
+                marker=("$port/run" -batch -l "$dir/thunk.elc" -l "$dir/ring.elc")
+                "$port/run" -batch -l "$dir/thunk.el" -l "$dir/ring.el" \
+                    -l "$dir/lazy-marker.el" -f sxcl-test-lazy-marker
+                "${marker[@]}" -f batch-byte-compile "$dir/lazy-marker.el" </dev/null
+                test "$dir/lazy-marker.elc" -nt "$dir/lazy-marker.el"
+                "${marker[@]}" -l "$dir/lazy-marker.elc" -f sxcl-test-lazy-marker
+            fi
             exit
         fi
         SXCL_EDIT_OUTPUT="$out/edits-gnu.txt" "${gnu[@]}" -Q --batch -l "$port/editing-tests.el"
@@ -68,7 +104,7 @@ case ${1:-} in
         echo "SXCL and SBCL agree on the reader, destructuring and EVAL-WHEN at compile time, compiled load and source load."
         exit ;;
     ""|--all) ;;
-    *) echo "usage: cl-port/check [--all|--reference|--editing|--cl-lib|--lexical|--lexical-cl-lib]" >&2; exit 2 ;;
+    *) echo "usage: cl-port/check [--all|--reference|--editing|--cl-lib|--lexical|--lexical-cl-lib|--libraries]" >&2; exit 2 ;;
 esac
 mkdir -p "$out/home"
 export HOME="$out/home"

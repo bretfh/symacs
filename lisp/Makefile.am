@@ -93,7 +93,7 @@ corelispels =								\
 	modeline.el mouse.el movemail.el multicast.el mwheel.el		\
 	number.el objects.el obsolete.el package-admin.el		\
 	package-get.el package-info.el package-ui.el packages.el	\
-	page.el paragraphs.el paths.el picture.el printer.el		\
+	page.el paragraphs.el paths.el pcase.el picture.el printer.el	\
 	process.el rect.el regexp-opt.el register.el replace.el         \
 	resize-minibuffer.el scrollbar.el select.el shadow.el simple.el \
 	sound.el specifier.el subr.el symbol-syntax.el symbols.el       \

@@ -1290,6 +1290,9 @@ otherwise pop it")
 	       ;; `ignore' then inline expansion could emit an
 	       ;; ignore declaration.)
 	       (= 0 (logand byte-compile-arglist-bit (cdr cell)))
+	       ;; Lexical Elisp uses a leading underscore for ignored names.
+	       (not (and lexical-binding
+			 (string-match "^_" (symbol-name (car cell)))))
 	       ;; Don't warn about defvars because this is a
 	       ;; legitimate special binding.
 	       (not (byte-compile-defvar-p (car cell))))
@@ -1642,6 +1645,12 @@ With argument, insert value in current buffer after the form."
 (defvar lexical--specials)
 (defvar lexical--macros)
 
+(defun byte-compile-lexical-form (form)
+  ;; A top-level progn can both define a macro and use it.  Make the
+  ;; compiler's updated environment visible before walking its next form.
+  (byte-compile-file-form form)
+  (setq lexical--macros byte-compile-macro-environment))
+
 (defun byte-compile-from-buffer (byte-compile-inbuffer filename &optional eval)
   ;; buffer --> output-buffer, or buffer --> eval form, return nil
   (let (byte-compile-outbuffer
@@ -1700,7 +1709,7 @@ With argument, insert value in current buffer after the form."
 	  (let ((source (read byte-compile-inbuffer)))
             (if lexical-binding
                 (let ((lexical--macros byte-compile-macro-environment))
-                  (lexical--top source 'byte-compile-file-form))
+                  (lexical--top source 'byte-compile-lexical-form))
               (byte-compile-file-form source))))
 
 	;; Compile pending forms at end of file.

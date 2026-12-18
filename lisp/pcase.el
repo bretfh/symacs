@@ -1,0 +1,122 @@
+;;; pcase.el --- Compile Elisp patterns into ordinary bindings and tests
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;; Each pending match pairs a pattern with a variable holding its input.
+;; Bind a component only after checking its parent.  This keeps a guard
+;; inside the scope of preceding bindings and evaluates each app once.
+
+;;;###autoload
+(defun macroexp-progn (forms)
+  "Return one expression evaluating FORMS in order."
+  (if (cdr forms) (cons 'progn forms) (car forms)))
+
+(defun pcase--template (template)
+  (cond ((eq (car-safe template) '\,) (cadr template))
+        ((eq (car-safe template) '\,@) (error "Unsupported splice in pcase pattern"))
+        ((consp template)
+         (list 'pcase--cons (pcase--template (car template))
+               (pcase--template (cdr template))))
+        (t (list 'quote template))))
+
+(defun pcase--call (function input)
+  (cond ((symbolp function) (list function input))
+        ((memq (car-safe function) '(lambda function))
+         (list 'funcall function input))
+        (t (append function (list input)))))
+
+(defun pcase--compile (pending names success check)
+  (if (null pending) success
+    (let* ((pattern (caar pending))
+           (input (cdar pending))
+           (op (car-safe pattern))
+           (rest (cdr pending))
+           bindings test)
+      (cond
+       ((memq pattern '(_ t)))
+       ((or (null pattern) (keywordp pattern) (stringp pattern) (numberp pattern)
+            (eq op 'quote))
+        (setq test (list 'equal input (if (eq op 'quote) pattern (list 'quote pattern)))))
+       ((symbolp pattern)
+        (if (memq pattern names)
+            (setq test (list 'equal pattern input))
+          (push pattern names)
+          (push (list pattern input) bindings)))
+       ((eq op 'backquote)
+        (push (cons (pcase--template (cadr pattern)) input) rest))
+       ((eq op 'pcase--cons)
+        (let ((head (make-symbol "head")) (tail (make-symbol "tail")))
+          (setq test (list 'consp input))
+          (unless (or (memq (nth 2 pattern) '(_ t))
+                      (and (not check) (eq (car-safe (nth 2 pattern)) 'quote)))
+            (push (list tail (list (if check 'cdr 'cdr-safe) input)) bindings)
+            (push (cons (nth 2 pattern) tail) rest))
+          (unless (or (memq (cadr pattern) '(_ t))
+                      (and (not check) (eq (car-safe (cadr pattern)) 'quote)))
+            (push (list head (list (if check 'car 'car-safe) input)) bindings)
+            (push (cons (cadr pattern) head) rest))))
+       ((eq op 'and)
+        (dolist (part (reverse (cdr pattern)))
+          (push (cons part input) rest)))
+       ((eq op 'guard) (setq test (cadr pattern)))
+       ((eq op 'pred) (setq test (pcase--call (cadr pattern) input)))
+       ((eq op 'app)
+        (let ((result (make-symbol "result")))
+          (push (list result (pcase--call (cadr pattern) input)) bindings)
+          (push (cons (nth 2 pattern) result) rest)))
+       (t (error "Unsupported pcase pattern %S" pattern)))
+      (let ((next (pcase--compile rest names success check)))
+        (when bindings (setq next (list 'let bindings next)))
+        (if (and check test) (list 'if test next) next)))))
+
+;;;###autoload
+(defmacro pcase (expression &rest cases)
+  "Evaluate EXPRESSION once and run the first matching clause in CASES.
+Supports literals, bindings, backquoted conses, and, guard, pred and app."
+  (let ((input (make-symbol "input")) (done (make-symbol "matched")) clauses)
+    (dolist (clause cases)
+      (push (pcase--compile (list (cons (car clause) input)) nil
+                            (list 'throw (list 'quote done)
+                                  (macroexp-progn (cdr clause))) t)
+            clauses))
+    (list 'let (list (list input expression))
+          (cons 'catch (cons (list 'quote done) (nreverse clauses))))))
+
+;;;###autoload
+(defmacro pcase-let (bindings &rest body)
+  "Bind patterns in parallel, assuming their inputs match, then run BODY."
+  (let (inputs pending)
+    (dolist (binding bindings)
+      (let ((input (make-symbol "input")))
+        (push (list input (cadr binding)) inputs)
+        (push (cons (car binding) input) pending)))
+    (list 'let (nreverse inputs)
+          (pcase--compile (nreverse pending) nil (macroexp-progn body) nil))))
+
+;;;###autoload
+(defmacro pcase-let* (bindings &rest body)
+  "Bind patterns sequentially, assuming their inputs match, then run BODY."
+  (let ((code (macroexp-progn body)))
+    (dolist (binding (reverse bindings))
+      (setq code (list 'pcase-let (list binding) code)))
+    code))
+
+;;;###autoload
+(defmacro pcase-lambda (arguments &rest body)
+  "Make a function whose ARGUMENTS may include destructuring patterns."
+  (let (params bindings)
+    (dolist (arg arguments)
+      (if (symbolp arg)
+          (push arg params)
+        (let ((input (make-symbol "arg")))
+          (push input params)
+          (push (list arg input) bindings))))
+    (list 'function
+          (list 'lambda (nreverse params)
+                (cons 'pcase-let* (cons (nreverse bindings) body))))))
+
+(put 'pcase 'lisp-indent-function 1)
+(put 'pcase-let 'lisp-indent-function 1)
+(put 'pcase-let* 'lisp-indent-function 1)
+(put 'pcase-lambda 'lisp-indent-function 'defun)
+(provide 'pcase)
+;;; pcase.el ends here

@@ -18,6 +18,10 @@
 (defmacro sxcl-lex-delay (&rest forms)
   (list 'function (cons 'lambda (cons nil forms))))
 
+(progn
+  (defmacro sxcl-lex-in-progn (form) (list 'lambda nil form))
+  (defun sxcl-lex-in-progn-reader (x) (sxcl-lex-in-progn x)))
+
 (defun sxcl-lex-counter (n)
   "A reader and writer over the same parameter."
   (list (sxcl-lex-delay n)
@@ -64,6 +68,7 @@
         (answer
          (list
           (list 'file sxcl-lex-mode-ok (special-variable-p 'sxcl-lex-special))
+          (list 'progn (funcall (sxcl-lex-in-progn-reader 23)))
           (list 'counter (funcall (car pair)) (funcall (cadr pair))
                 (funcall (cadr pair) 5 'x 'y) (funcall (car pair))
                 (funcall (car other)) n)

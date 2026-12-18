@@ -16,6 +16,17 @@
                       (list (funcall read-it) (sxcl (let ((x 22)) x)))) t)
              '(10 22)) 'late-elisp-write)
 
+(require 'cl-lib)
+(sxcl-check
+ (equal (eval '(let ((xs (list 0)) (count 0))
+                 (cl-symbol-macrolet ((item (car (progn (cl-incf count) xs))))
+                   (let ((read-it (sxcl (lambda () item))))
+                     (sxcl (setq item (/ (+ 4 count) 2)))
+                     (list (car xs) (funcall read-it) count
+                           (sxcl (let ((item 7)) item)))))) t)
+        '(5/2 5/2 2 7))
+ 'elisp-place-sxcl-value)
+
 (let* ((file (expand-file-name "lexical-tests.el" sxcl-directory))
        (lexical-binding nil) saved)
   (load file nil t)

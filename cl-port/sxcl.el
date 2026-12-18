@@ -112,10 +112,9 @@
       (let ((name (sxcl--variable (pop pairs))) (form (pop pairs)))
         (if (sxcl--symbol-macro name scope)
             (push (sxcl--emit (list 'setf name form) nil scope) steps)
-          (let ((loc (lexical--lookup name scope))
-                (value (sxcl--emit form nil scope)))
-            (when (and loc (not (cdar loc))) (setcdr (car loc) t))
-            (push (if loc (list lexical--access loc value) (list 'setq name value)) steps)))))
+          ;; Elisp owns any surrounding symbol macro and its SETF method.
+          ;; The value is SXCL code, including its arithmetic and packages.
+          (push (lexical--write name (sxcl--emit form nil scope) scope) steps))))
     (cons 'progn (nreverse steps))))
 
 (defun sxcl--collect (form scope)
@@ -391,9 +390,7 @@ Top-level and ordinary evaluation must see the same symbol macros."
 (defun sxcl--emit-form (form slot scope)
   (setq form (sxcl--expand form scope))
   (cond
-   ((symbolp form)
-    (let ((loc (and form (lexical--lookup form scope))))
-      (if loc (list lexical--access loc) form)))
+   ((symbolp form) (lexical--emit form scope))
    ((atom form) form)
    ((eq (car form) 'quote) form)
    ((memq (car form) '(backquote bq-list*))
