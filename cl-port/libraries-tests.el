@@ -73,6 +73,16 @@
                 (pcase (aref "0" 0) (48 'zero) (_ 'bad))
                 (pcase ?- (?0 'zero) (?- 'dash) (_ 'bad))
                 (pcase "0" (?0 'bad) (_ 'string)))
+          (let ((count 0) (mandatory nil))
+            (list 'let-patterns
+                  (pcase 'x ((let 'nil mandatory) 'optional) (_ 'bad))
+                  (pcase 4
+                    ((and x (let `(,a . ,b) (progn (cl-incf count) (cons x (1+ x))))
+                          (guard (< a b))) (list a b))
+                    (_ 'bad))
+                  (pcase 2 ((and 1 (let 'ignored (cl-incf count))) 'bad)
+                    ((let (or 'rest 'key) mandatory) 'bad) (_ 'fallback))
+                  count))
           (list 'guard
                 (pcase '(a . 7)
                   ((and `(a . ,v) (guard (> v 3))) (funcall (lambda () v)))

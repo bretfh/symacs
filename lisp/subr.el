@@ -1565,6 +1565,19 @@ This function accepts any number of arguments, but ignores them."
   "Return the value of symbol VAR if it is bound, else nil."
   `(and (boundp (quote ,var)) ,var))
 
+(defvar definition-prefixes (make-hash-table :test 'equal)
+  "Map a definition name prefix to the libraries advertising that prefix.")
+
+(defun register-definition-prefixes (file prefixes)
+  "Add FILE to the lookup list for each name prefix in PREFIXES."
+  (dolist (name prefixes)
+    (let ((libraries (gethash name definition-prefixes)))
+      (puthash name (cons file libraries) definition-prefixes))))
+
+(defun function-put (function property value)
+  "Record PROPERTY with VALUE on the symbol naming FUNCTION."
+  (put function property value))
+
 (defmacro declare-function (name file &rest arguments)
   "Tell the compiler that NAME is defined in FILE.
 The optional argument list specifies the call signature.  Omit it or

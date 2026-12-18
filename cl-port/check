@@ -127,6 +127,8 @@ check_sxcl_library() {
 }
 check_sxcl_library
 if [ "${1:-}" = --all ]; then
+    "$port/check-parser"
+    "$port/check-declarations"
     # Load a compiled package in a different process without its compiler.
     "$port/run" -batch -f sxcl-compile-library -l "$port/compiled-tests.el" -f sxcl-test-build-library </dev/null
     "$port/run" --compiled -batch -l "$port/compiled-tests.el" -f sxcl-test-load-library </dev/null

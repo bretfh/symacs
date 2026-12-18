@@ -79,6 +79,13 @@
                                            (nreverse branches)))
                 rest nil)))
        ((eq op 'guard) (setq test (cadr pattern)))
+       ((eq op 'let)
+        ;; Unlike app, the expression is independent of the input. Earlier
+        ;; pattern bindings are in scope and it must run only once.
+        (unless (= (length pattern) 3) (error "Invalid pcase let: %S" pattern))
+        (let ((value (make-symbol "value")))
+          (push (list value (nth 2 pattern)) bindings)
+          (push (cons (cadr pattern) value) rest)))
        ((eq op 'pred) (setq test (pcase--call (cadr pattern) input)))
        ((eq op 'app)
         (let ((result (make-symbol "result")))
@@ -92,7 +99,7 @@
 ;;;###autoload
 (defmacro pcase (expression &rest cases)
   "Evaluate EXPRESSION once and run the first matching clause in CASES.
-Supports literals, bindings, backquoted conses, and, or, guard, pred and app."
+Supports literals, bindings, backquoted conses, and, or, guard, let, pred and app."
   (let ((input (make-symbol "input")) (done (make-symbol "matched")) clauses)
     (dolist (clause cases)
       (push (pcase--compile (list (cons (car clause) input)) nil

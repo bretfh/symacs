@@ -4,8 +4,10 @@
 set -euo pipefail
 port=$(cd "$(dirname "$0")" && pwd)
 out=${SXCL_BUILD_ROOT:-$port/.build}/package-probe
+loaddefs=no
+if [[ ${1:-} == --loaddefs ]]; then loaddefs=yes; shift; fi
 if (( $# == 0 )); then
-    echo 'usage: cl-port/probe-packages ENTRY.el ... [-- DEPENDENCY-DIR ...]' >&2
+    echo 'usage: cl-port/probe-packages [--loaddefs] ENTRY.el ... [-- DEPENDENCY-DIR ...]' >&2
     exit 2
 fi
 entries=()
@@ -26,7 +28,7 @@ SXCL_EXTRA+="$out"
 # Avoid exposing the host editor's entire load path or its bytecode.
 gnu=(guix shell emacs-minimal -- emacs)
 if [[ -n ${GNU_EMACS:-} ]]; then gnu=("$GNU_EMACS"); fi
-for lib in format-spec subr-x; do
+for lib in format-spec subr-x map seq cl-generic; do
     dir=$("${gnu[@]}" -Q --batch --eval "(princ (file-name-directory (locate-library \"$lib\")))")
     if [[ -f $dir/$lib.el.gz ]]; then
         gzip -cd "$dir/$lib.el.gz" > "$out/$lib.el"
@@ -37,12 +39,17 @@ done
 status=0
 for entry in "${entries[@]}"; do
     printf '%s\n' "$entry"
-    SXCL_ENTRY="$entry" timeout 20 "$port/run" -batch -l "$port/native.el" -eval '
+    SXCL_LOADDEFS=$loaddefs SXCL_ENTRY="$entry" timeout 20 "$port/run" -batch -l "$port/native.el" -eval '
       (let* ((file (getenv "SXCL_ENTRY")) (load-ignore-elc-files t)
+             (defs (concat (file-name-sans-extension file) "-loaddefs.el"))
              (load-path (cons (file-name-directory file)
                               (append (split-string (getenv "SXCL_EXTRA") ":") load-path))))
         (condition-case problem
-            (progn (load file nil t t)
+            (progn
+                   (when (and (equal "yes" (getenv "SXCL_LOADDEFS")) (file-exists-p defs))
+                     (princ (format "Loading %s\n" (file-name-nondirectory defs)))
+                     (load defs nil t t))
+                   (load file nil t t)
                    (unless (featurep (intern (file-name-sans-extension (file-name-nondirectory file))))
                      (error "Source did not provide its feature"))
                    (princ "Loaded\n"))

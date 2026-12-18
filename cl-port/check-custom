@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compare customization metadata after loading the working SXCL source.
+# Compare the built editor's autoload and customization metadata.
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -7,6 +7,19 @@ gnu=(guix shell emacs-minimal -- emacs)
 if [[ -n ${GNU_EMACS:-} ]]; then gnu=("$GNU_EMACS"); fi
 check=$(cat <<'ELISP'
 (progn
+  (let ((definition-prefixes (make-hash-table :test 'equal)))
+    (register-definition-prefixes "org" '("org-" "org-list-"))
+    (register-definition-prefixes "org-list" '("org-list-"))
+    (function-put 'sxcl-test-block 'lisp-indent-function 1)
+    (custom-autoload 'sxcl-test-first "org")
+    (custom-autoload 'sxcl-test-second "org-list" t)
+    (prin1 (list (gethash (concat "org" "-") definition-prefixes)
+                 (gethash "org-list-" definition-prefixes)
+                 (get 'sxcl-test-block 'lisp-indent-function)
+                 (get 'sxcl-test-first 'custom-autoload)
+                 (get 'sxcl-test-second 'custom-autoload)
+                 (get 'sxcl-test-second 'custom-loads)))
+    (terpri))
   (defgroup sxcl-test-group nil "Test group."
     :package-version '(Org . "9.7") :version "30.1")
   (defcustom sxcl-test-option 17 "Test option."
@@ -29,6 +42,6 @@ check=$(cat <<'ELISP'
 ELISP
 )
 expected=$("${gnu[@]}" -Q --batch --eval "$check")
-actual=$(cl-port/run -batch -l "$PWD/lisp/custom.el" -eval "$check")
+actual=$(cl-port/run -batch -eval "$check")
 diff -u <(printf '%s\n' "$expected") <(printf '%s\n' "$actual")
 echo "Custom group and option metadata agree with GNU Emacs."
