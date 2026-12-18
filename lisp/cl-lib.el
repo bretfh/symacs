@@ -17,6 +17,13 @@
 (defun cl-lib--result (sequence result)
   (if (stringp sequence) (concat (mapcar 'int-char result)) result))
 
+(defun cl-lib--filtered (sequence result)
+  ;; GNU cl-remove returns the same string on a miss, including all
+  ;; text properties. Duplicate removal always constructs a new string.
+  (if (and (stringp sequence) (= (length sequence) (length result)))
+      sequence
+    (cl-lib--result sequence result)))
+
 (defun cl-reduce (function sequence &rest keys)
   "Combine elements of SEQUENCE with FUNCTION and the supplied KEYS."
   (apply 'reduce function (cl-lib--input sequence) keys))
@@ -59,16 +66,16 @@
 
 (defun cl-remove (cl-item cl-seq &rest cl-keys)
   "Return SEQ without occurrences of ITEM, preserving the input."
-  (cl-lib--result cl-seq
+  (cl-lib--filtered cl-seq
     (apply 'remove* (cl-lib--item cl-item cl-seq) (cl-lib--input cl-seq) cl-keys)))
 
 (defun cl-remove-if (cl-pred cl-seq &rest cl-keys)
   "Return SEQ without elements satisfying PRED, preserving the input."
-  (cl-lib--result cl-seq (apply 'remove-if cl-pred (cl-lib--input cl-seq) cl-keys)))
+  (cl-lib--filtered cl-seq (apply 'remove-if cl-pred (cl-lib--input cl-seq) cl-keys)))
 
 (defun cl-remove-if-not (cl-pred cl-seq &rest cl-keys)
   "Return elements of SEQ satisfying PRED, preserving the input."
-  (cl-lib--result cl-seq (apply 'remove-if-not cl-pred (cl-lib--input cl-seq) cl-keys)))
+  (cl-lib--filtered cl-seq (apply 'remove-if-not cl-pred (cl-lib--input cl-seq) cl-keys)))
 
 (defun cl-remove-duplicates (cl-seq &rest cl-keys)
   "Return SEQ without duplicates, preserving the input."
@@ -128,6 +135,11 @@
   "Define NAME with an extended argument list and an implicit named block."
   (cons 'defun* (cons name (cons args body))))
 
+(defmacro cl-defsubst (name args &rest body)
+  "Define an inline Elisp function NAME with extended arguments."
+  (require 'cl-macs)
+  (cons 'defsubst* (cons name (cons args body))))
+
 (defmacro cl-defmacro (name args &rest body)
   "Define an Elisp macro with a destructuring argument list."
   (cons 'defmacro* (cons name (cons args body))))
@@ -156,6 +168,13 @@
   "Define a type specifier NAME with parameters ARGS."
   (cons 'deftype (cons name (cons args body))))
 
+(defmacro cl-defstruct (name &rest slots)
+  "Define NAME and its SLOTS using the editor's structure machinery.
+Use the generated constructor, predicate, copier and accessors to
+work with structures.  The underlying representation is SXEmacs's."
+  (require 'cl-macs)
+  (cl--expand-struct name slots t))
+
 (defun cl-typep (object type)
   "Return non-nil when OBJECT satisfies TYPE."
   (typep object type))
@@ -170,10 +189,12 @@
 
 (lexical-register-emitter 'cl-symbol-macrolet 'lexical--symbol-macrolet)
 (put 'cl-symbol-macrolet 'lisp-indent-function 1)
+(put 'cl-defstruct 'lisp-indent-function 1)
 (put 'cl-multiple-value-bind 'lisp-indent-function 2)
 (put 'cl-destructuring-bind 'lisp-indent-function 2)
 (put 'cl-block 'lisp-indent-function 1)
 (put 'cl-defun 'lisp-indent-function 'defun)
+(put 'cl-defsubst 'lisp-indent-function 'defun)
 (put 'cl-defmacro 'lisp-indent-function 'defun)
 (provide 'cl-lib)
 ;;; cl-lib.el ends here

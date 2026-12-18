@@ -7,6 +7,8 @@ Elisp files can request lexical scope with -*- lexical-binding: t; -*-.
 Try cl-port/check --lexical and cl-port/check --lexical-cl-lib.
 cl-port/check --libraries exercises GNU Emacs's thunk.el and ring.el,
 then uses both in an SXCL callback. See cl-port/lazy-marker.el.
+cl-port/check --properties runs GNU text-property-search.el and edits
+a match from SXCL. See cl-port/property-edits.el.
 See cl-port/shared-counter.el for an Elisp and SXCL closure sharing a variable.
 For compiled startup, run cl-port/run -batch -f sxcl-compile-library,
 then cl-port/run --compiled or cl-port/harbor/run --compiled.

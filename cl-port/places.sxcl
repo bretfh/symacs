@@ -47,6 +47,13 @@
       (sxcl--apply-expander (get (car place) 'sxcl-expander) place env))
      ((sxcl--macro-function (car place) env)
       (get-setf-expansion (sxcl--expand place env) env))
+     ;; Structure accessors already know the layout, tag checks and
+     ;; read-only slots. Their Elisp method returns the five parts in
+     ;; one list. Keep the original address forms in the caller's scope.
+     ((and (get (car place) 'cl-struct-accessor)
+           (not (get (car place) 'sxcl-updater))
+           (not (get (car place) 'sxcl-setter)))
+      (values-list (elisp:get-setf-method place)))
      (t
       (let* ((op (car place))
              (args (cdr place))

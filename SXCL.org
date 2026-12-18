@@ -528,6 +528,56 @@ lambdas. Pattern extensions, vector destructuring and splicing remain
 open. The comparison uses local copies under =cl-port/.build/= and
 never puts the GNU Emacs library tree on the editor's load path.
 
+** Editing a GNU search result
+
+In [[file:cl-port/property-edits.el][property-edits.el]], mark =one= with a score of 1 and =two= with 3.
+Hand GNU Emacs's =text-property-search-forward= an SXCL closure that
+accepts scores of at least 2. It finds =two= and returns a =prop-match=.
+Give the match to this SXCL function.
+
+#+begin_src emacs-lisp
+(sxcl-defun sxcl-replace-match (match replacement)
+  (let ((start (elisp:prop-match-beginning match))
+        (old-end (elisp:prop-match-end match)))
+    (goto-char start)
+    (delete-region start old-end)
+    (insert replacement)
+    (setf (elisp:prop-match-end match) (point))
+    (values match old-end)))
+#+end_src
+
+The match holds integer offsets. A marker moves with the edit, but
+the match needs the explicit =setf=. Elisp gets back the same object
+with its end changed from 8 to 11. Undo restores the text and its
+score. Search again to get a fresh match ending at 8. The demo uses
+a temporary buffer and leaves the caller's text alone.
+
+#+begin_src sh
+cl-port/check --properties
+d=$PWD/cl-port/.build/properties/sxemacs
+cl-port/run -batch -l "$d/text-property-search.elc" -l "$d/property-edits.elc" \
+  -eval '(prin1 (sxcl-property-edit-demo))'
+# ((t 8 11 17 "one second three") 8 "one two three")
+#+end_src
+
+GNU's =cl-defstruct= and the editor's =defstruct= share the expander
+in [[file:lisp/cl-macs.el][cl-macs.el]]. The GNU entry point requests full tag checks and
+=wrong-type-argument= on invalid reads and writes. A renamed or
+suppressed predicate still leaves a type test for =cl-typep=.
+The default layout here is a tagged SXEmacs vector. Code using
+GNU record internals or printed record syntax still needs work.
+
+For a structure accessor the editor already computes the five parts
+of an assignment. [[file:cl-port/places.sxcl][get-setf-expansion]] returns them as multiple values.
+This preserves the read-only check, evaluates the address once and
+lets the SXCL compiler handle the new value. The bridge is limited to
+structure accessors with the editor's known expansion.
+
+[[file:cl-port/properties-tests.el][The comparison]] runs the installed GNU library in both editors.
+It checks the match and point at every accessible position before
+and after an edit, under narrowing and after undo. Other cases cover
+the structure interface and property retention on strings.
+
 ** Where GNU cl-lib belongs
 
 The file that says =(require 'cl-lib)= is Elisp. A package can use
@@ -574,14 +624,15 @@ the fork to pass a lexical predicate to the Elisp search.
 The [[file:cl-port/interop-tests.el][mixed tests]] collect garbage before the call, then use the same
 predicate from SXCL to recover both values. [[file:cl-port/cl-lib-tests.el][The portable examples]]
 also run without loading SXCL at all. GNU Emacs 30.2 and the fork agree
-on 17 examples and 126 slices of lists, vectors and strings. Each editor
+on 18 examples and 126 slices of lists, vectors and strings. Each editor
 compiles the same source and loads its own bytecode in a fresh process.
 
-The feature =cl-lib= currently supplies a subset. In particular a
-successful require says nothing about =gv=,
-=cl-defstruct= or =cl-defgeneric=. For strings the sequence functions
-materialize character codes for GNU predicates. Preserving text
-properties through these conversions is still open.
+The feature =cl-lib= supplies a subset, including the structure interface
+used in [[*Editing a GNU search result][text-property-search.el]]. General =gv= support and =cl-defgeneric=
+remain open. String predicates receive character codes. When =cl-remove=
+or its predicate variants remove nothing they return the original
+string with its properties. GNU Emacs 30.2 creates a plain string on
+removal and also for =cl-remove-duplicates= on an already unique string.
 
 The compatibility target is unmodified .el source. Compile it here.
 GNU .elc and .eln files are outside that target. Compare interpreted
@@ -590,8 +641,9 @@ argument, error cases, and what gets changed in the buffer.
 
 1. Check remaining name collisions against their callers. Keep exercising
    the dumped editor's entry points alongside GNU ones in one process.
-2. Extend the [[*A marker in a GNU ring][GNU library comparisons]] to packages that edit buffers.
-   Keep running the cl-lib examples under both scoping rules.
+2. Extend the [[*Editing a GNU search result][buffer comparisons]] to packages that use overlays or
+   maintain annotations across multiple commands. Keep running the
+   cl-lib examples under both scoping rules.
 3. Follow real packages into macro expansion, generalized variables
    (=gv=), structures and generic dispatch. Check argument evaluation
    order, setters and method selection before sharing implementations.
@@ -1020,6 +1072,7 @@ cl-port/check --cl-lib           # same .el file in both editors, then their own
 cl-port/check --lexical          # closures, declarations, commands and eval
 cl-port/check --lexical-cl-lib   # repeat the cl-lib examples with lexical scope
 cl-port/check --libraries        # GNU thunk.el, ring.el and the mixed marker example
+cl-port/check --properties       # GNU text-property-search.el, structure updates and undo
 cl-port/check-generated 160000 100   # first case number and number of trials
 #+end_src
 
@@ -1065,6 +1118,19 @@ compiles the resulting body with its lexical environment and the
 caller's destination for secondary values.
 
 ** Results on the Guix terminal build
+
+*** 2026-12-18 text properties and structures
+
+The [[*Editing a GNU search result][text property comparison]] matched GNU Emacs 30.2 on 169 rows from
+source and both editors' bytecode. Of these, 156 record six searches
+each. The mixed edit also passed with the compiled SXCL library.
+
+The structure accessors exposed an inliner bug. Given an argument
+=outer= worth 4, inlining a function that incremented its own parameter
+also changed =outer= to 5. The [[file:cl-port/cl-lib-tests.el][cl-defsubst test]] now gets 5 back and
+still reads 4 from =outer=. Both binding rules passed 144 comparisons.
+Cases 1,200,250 through 1,200,499 matched SBCL with frequent collection
+after adding the structure accessor path to =get-setf-expansion=.
 
 *** 2026-12-18 shared lexical bindings
 

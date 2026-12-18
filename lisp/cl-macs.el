@@ -2510,6 +2510,10 @@ from ARGLIST using FUNC: (define-modify-macro incf (&optional (n 1)) +)"
 This macro defines a new Lisp data type called NAME, which contains data
 stored in SLOTs.  This defines a `make-NAME' constructor, a `copy-NAME'
 copier, a `NAME-p' predicate, and setf-able `NAME-SLOT' accessors."
+  (cl--expand-struct struct descs nil))
+
+(defun cl--expand-struct (struct descs gnu)
+  "Expand a structure definition, using GNU access checks when GNU is non-nil."
   (let* ((name (if (consp struct) (car struct) struct))
 	 (opts (cdr-safe struct))
 	 (slots nil)
@@ -2520,7 +2524,7 @@ copier, a `NAME-p' predicate, and setf-able `NAME-SLOT' accessors."
 	 (copier (intern (format "copy-%s" name)))
 	 (predicate (intern (format "%s-p" name)))
 	 (print-func nil) (print-auto nil)
-	 (safety (if (cl-compiling-file) cl-optimize-safety 3))
+	 (safety (if (and (not gnu) (cl-compiling-file)) cl-optimize-safety 3))
 	 (include nil)
 	 (tag (intern (format "cl-struct-%s" name)))
 	 (tag-symbol (intern (format "cl-struct-%s-tags" name)))
@@ -2579,7 +2583,9 @@ copier, a `NAME-p' predicate, and setf-able `NAME-SLOT' accessors."
 					    'cl-s))))))
     (if include
 	(let ((inc-type (get include 'cl-struct-type))
-	      (old-descs (get include 'cl-struct-slots)))
+	      ;; Replacing an inherited default must leave the parent's
+	      ;; descriptors alone for later siblings and redefinitions.
+	      (old-descs (copy-sequence (get include 'cl-struct-slots))))
 	  (or inc-type (error "%s is not a struct name" include))
 	  (and type (not (eq (car inc-type) type))
 	       (error ":type disagrees with :include for %s" name))
@@ -2644,14 +2650,22 @@ copier, a `NAME-p' predicate, and setf-able `NAME-SLOT' accessors."
 			(append
 			 (and pred-check
 			      (list (list 'or pred-check
-					  (list 'error
-						(format "%s accessing a non-%s"
-							accessor name)
-						'cl-x))))
+					  (if gnu
+					      (cl--struct-type-error name 'cl-x)
+					    (list 'error
+						  (format "%s accessing a non-%s"
+							  accessor name)
+						  'cl-x)))))
 			 (list (if (eq type 'vector) (list 'aref 'cl-x pos)
 				 (if (= pos 0) '(car cl-x)
 				   (list 'nth pos 'cl-x)))))) forms)
 	      (cl-push (cons accessor t) side-eff)
+	      ;; Only structure accessors use the restricted five-part
+	      ;; expansion that the SXCL place compiler can also consume.
+	      (cl-push (list 'eval-when '(compile load eval)
+			     (list 'put (list 'quote accessor)
+				   '(quote cl-struct-accessor) (list 'quote name)))
+		       forms)
 	      (cl-push (list 'define-setf-method accessor '(cl-x)
 			     (if (cadr (memq ':read-only (cddr desc)))
 				 (list 'error (format "%s is a read-only slot"
@@ -2659,7 +2673,7 @@ copier, a `NAME-p' predicate, and setf-able `NAME-SLOT' accessors."
 			       (list 'cl-struct-setf-expander 'cl-x
 				     (list 'quote name) (list 'quote accessor)
 				     (and pred-check (list 'quote pred-check))
-				     pos)))
+				     pos gnu)))
 		       forms)
 	      (if print-auto
 		  (nconc print-func
@@ -2709,6 +2723,10 @@ copier, a `NAME-p' predicate, and setf-able `NAME-SLOT' accessors."
 			  (list 'quote include))
 		    (list 'put (list 'quote name) '(quote cl-struct-print)
 			  print-auto)
+		    ;; TYPEP must work even when :predicate renamed or
+		    ;; suppressed the public predicate.
+		    (list 'put (list 'quote name) '(quote cl-struct-test)
+			  (list 'quote (and gnu pred-form)))
 		    (mapcar #'(lambda (x)
 				(list 'put (list 'quote (car x))
 				      '(quote side-effect-free)
@@ -2717,17 +2735,22 @@ copier, a `NAME-p' predicate, and setf-able `NAME-SLOT' accessors."
 	     forms)
     (cons 'progn (nreverse (cons (list 'quote name) forms)))))
 
+(defun cl--struct-type-error (name value)
+  (list 'signal '(quote wrong-type-argument)
+	(list 'list (list 'quote name) value)))
+
 ;;;###autoload
-(defun cl-struct-setf-expander (x name accessor pred-form pos)
+(defun cl-struct-setf-expander (x name accessor pred-form pos &optional gnu)
   (let* ((temp (gensym "--x--")) (store (gensym "--store--")))
     (list (list temp) (list x) (list store)
 	  (append '(progn)
 		  (and pred-form
 		       (list (list 'or (subst temp 'cl-x pred-form)
-				   (list 'error
-					 (format
-					  "%s storing a non-%s" accessor name)
-					 temp))))
+				   (if gnu
+				       (cl--struct-type-error name temp)
+				     (list 'error
+					   (format "%s storing a non-%s" accessor name)
+					   temp)))))
 		  (list (if (eq (car (get name 'cl-struct-type)) 'vector)
 			    (list 'aset temp pos store)
 			  (list 'setcar
@@ -2755,6 +2778,9 @@ The type name can then be used in `typecase', `check-type', etc."
   (if (symbolp type)
       (cond ((get type 'cl-deftype-handler)
 	     (cl-make-type-test val (funcall (get type 'cl-deftype-handler))))
+	    ((get type 'cl-struct-test)
+	     (list (list 'lambda '(cl-x) (list 'and (get type 'cl-struct-test) t))
+		   val))
 	    ((memq type '(nil t)) type)
 	    ((eq type 'string-char) (list 'characterp val))
 	    ((eq type 'null) (list 'null val))
@@ -3001,9 +3027,11 @@ surrounded by (block NAME ...)."
     (if (cl-simple-exprs-p argvs) (setq simple t))
     (let ((lets (delq nil
 		      (mapcar* #'(lambda (argn argv)
-				   (if (or simple (cl-const-expr-p argv))
-				       (progn (setq body (subst argv argn body))
-					      (and unsafe (list argn argv)))
+				   ;; An assignment in BODY must still name
+				   ;; the parameter, even for a simple actual.
+				   (if (and (not unsafe)
+					    (or simple (cl-const-expr-p argv)))
+				       (progn (setq body (subst argv argn body)) nil)
 				     (list argn argv)))
 			       argns argvs))))
       (if lets (list 'let lets body) body))))

@@ -3,6 +3,10 @@
 
 (require 'cl-lib)
 
+(cl-defsubst sxcl-test-cl-local (x)
+  (setq x (1+ x))
+  x)
+
 (cl-defun sxcl-test-cl-offset (x &key (delta 3 supplied))
   (when supplied (cl-return-from sxcl-test-cl-offset (list 'given (+ x delta))))
   (list 'default (+ x delta)))
@@ -15,6 +19,8 @@
   (dolist
       (result
        (list
+        (let ((outer 4))
+          (list 'inline (sxcl-test-cl-local outer) outer (sxcl-test-cl-local 6)))
         (list 'position (cl-position 2 [1 2 3 2] :from-end t)
               (cl-position 2 '(1 2 2 2) :start 2 :end 3)
               (cl-position 1 '(1 2 3)) (cl-position 9 '(1 2 3))
