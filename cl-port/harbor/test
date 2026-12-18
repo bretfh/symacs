@@ -222,11 +222,17 @@ try:
     thread.start()
     def seen(text):
         return text in probe.read_text()
+    def snapshot(name):
+        if os.environ.get('SXCL_MEASURE_MEMORY') == '1':
+            data = run(sys.executable, 'cl-port/footprint', '--pid', str(pid))
+            (out / (name + '-memory.json')).write_text(data)
+            print(name, 'KiB', json.loads(data))
     wait_for(lambda: seen('size 1120 720'), 'map')
     wait_for(lambda: seen('watch open'), 'Wayland input descriptor')
     wait_for(lambda: seen('decoration server'), 'server-side decorations')
     time.sleep(.35)
     wait_for(lambda: seen('interior 3 70 1114 617'), 'single window border')
+    snapshot('scratch')
     if clipboard_only:
         clipboard_test()
         print('Wayland clipboard passed')
@@ -237,6 +243,7 @@ try:
         type_keys('(load (expand-file-name "tower.el" sxcl-directory))','-k','Return')
         wait_for(lambda: seen('windows (*SXCL Tower* *SXCL Values*)'), 'live method')
         shot('tower')
+        snapshot('tower')
         chord('C-End','-M','ctrl','-k','End','-m','ctrl')
         type_keys('-k','Up','-M','ctrl','-k','c','-k','s','-m','ctrl')
         wait_for(lambda: seen('windows (*SXCL Tower* native.el)'), 'source beside tower')
