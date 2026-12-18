@@ -94,7 +94,7 @@ cl-port/check
 cl-port/run
 #+end_src
 
-To start with the 13 SXCL library modules compiled to disk, use the
+To start with the 14 SXCL library modules compiled to disk, use the
 following commands. The default launcher still loads source.
 
 #+begin_src sh
@@ -507,7 +507,7 @@ Start at the first line of [[file:cl-port/sxcl.el][sxcl.el]]. Elisp loads the pa
 ordinary lambda lists, debugging support, emitter and file compiler.
 The =sxcl-defun= macro already uses that emitter to define
 =sxcl--apply-expander=. This is a little piece of SXCL in the
-bootstrap file. The library loop loads thirteen modules, beginning
+bootstrap file. The library loop loads fourteen modules, beginning
 with [[file:cl-port/core.sxcl][core.sxcl]]. With =--compiled=, the same Elisp bootstrap loads
 the corresponding =.sxclc= units through =sxcl--link-unit=.
 
@@ -531,12 +531,24 @@ second result is the buffer being edited. The Elisp caller sees
 its name. Replacing a method changes the behavior of the existing
 generic without rebuilding the editor.
 
-The compiler cannot yet rebuild itself. First move [[file:cl-port/sxcl-lambda.el::(defun sxcl--parameters][sxcl--parameters]]
-behind the same interface, with the Elisp parser as the seed. Compare
-both parsers on supplied-p variables, leftmost duplicate keywords,
-destructuring and malformed forms. Compile the new parser with itself
-and run the second build in a fresh editor. Repeat for =sxcl--expand=
-and =sxcl--emit-form=. The bytecode back end would still be inherited.
+The first compiler component that can rebuild itself is the lambda
+list parser. Follow [[file:cl-port/sxcl-lambda.el::(defun sxcl--parameters][sxcl--parameters]] into
+[[file:cl-port/lambda.sxcl::(defun sxcl--parse-parameters][sxcl--parse-parameters]]. The initial Elisp load reads the same
+function that SXCL later compiles. After =places= the library installs
+an SXCL closure in that function cell. There is one source to maintain.
+
+#+begin_src sh
+cl-port/check-parser
+cl-port/run --compiled -batch -eval "(prin1 (symbol-function 'sxcl--parse-parameters))"
+#+end_src
+
+[[file:cl-port/parser-tests.el][The test]] compares the seed and installed parsers on 13 valid and
+invalid lambda lists and checks supplied-p and duplicate keyword
+behavior. Two more editor processes each load the previous result,
+check that the compiler calls the installed parser and rebuild it.
+With a fixed gensym counter the two files match byte for byte.
+The helper functions, expander, emitter and byte compiler still
+depend on Elisp. The VM and collector are C.
 
 ** Follow the fourth example in the tour
 
@@ -784,9 +796,9 @@ argument, error cases, and what gets changed in the buffer.
 3. Follow real packages into macro expansion, generalized variables
    (=gv=), structures and generic dispatch. Check argument evaluation
    order, setters and method selection before sharing implementations.
-4. Move the SXCL lambda list parser, macroexpander and emitter into SXCL
-   one at a time. Bootstrap with the Elisp implementation, rebuild the
-   compiler with itself and load the result in a fresh editor.
+4. Repeat the lambda list experiment for =sxcl--expand= and then
+   =sxcl--emit-form=. Compare the forms and diagnostics as well as
+   rebuilding each stage in a fresh editor.
 5. Keep SXEmacs forms as the common target until we can name a case
    they handle badly. A lower intermediate representation would need
    to carry lexical cells, dynamic bindings, exits, value destinations
@@ -796,11 +808,14 @@ argument, error cases, and what gets changed in the buffer.
 
 Use [[file:cl-port/probe-packages][probe-packages]] with trusted package entry files followed by =--= and
 their dependency directories. It runs each load in a fresh editor,
-ignores GNU bytecode, stages the matching GNU =format-spec.el= and
-=subr-x.el= sources, and exits nonzero on any loading failure.
+ignores GNU bytecode, stages GNU =format-spec=, =subr-x=, =map=,
+=seq= and =cl-generic= sources and exits nonzero on any loading
+failure. With =--loaddefs= it first loads the entry's own sibling
+=NAME-loaddefs.el= when present. Without it, a bare load of Org
+stops at =org-release=, an autoload in =org-loaddefs.el=.
 
 #+begin_src sh
-cl-port/probe-packages "$org/org.el" "$transient/transient.el" "$magit/magit.el" -- \
+cl-port/probe-packages --loaddefs "$org/org.el" "$transient/transient.el" "$magit/magit.el" -- \
   "$compat" "$cond_let" "$dash" "$llama" "$with_editor" "$transient"
 #+end_src
 
@@ -810,11 +825,40 @@ The first run hit =?0= in the =pcase= inside =format-spec--parse-flags=.
 Character literals and integer codes now match in [[file:lisp/pcase.el][pcase]]. The same
 cases run interpreted and byte compiled in both editors.
 
+The compiler now checks =declare-function= signatures within the
+file, including forward calls. =defvar-local= and =setq-local= use
+real buffer bindings. Common =kbd= descriptions produce SXEmacs
+events. The full keyboard macro notation is still open. The reader
+understands =?\s= as a space in a character literal, and =pcase=
+now handles =or= and =let=. Org's autoloads register definition
+prefixes, function properties and custom dependencies. The package
+version and editor version of an option remain separate.
+
+#+begin_src sh
+cl-port/check-declarations
+cl-port/check-custom
+cl-port/check-versions
+cl-port/check --libraries
+#+end_src
+
 | Unmodified entry | First remaining failure | Useful end-to-end check |
 |------------------+-------------------------+-------------------------|
-| Org 9.8.3 | declare-function | Visit this document, fold a subtree, change a TODO, save and reopen a copy |
-| Transient 0.13.1 | version< | Open a prefix, change an infix, invoke a suffix, cancel and restore the old maps |
-| Magit 4.5.0 | version< | Show status in a disposable repository, stage one hunk, refresh and unstage |
+| Org 9.8.3 | oclosure-define | Visit this document, fold a subtree, change a TODO, save and reopen a copy |
+| Transient 0.13.1 | compat-25 | Open a prefix, change an infix, invoke a suffix, cancel and restore the old maps |
+| Magit 4.5.0 | compat-25 | Show status in a disposable repository, stage one hunk, refresh and unstage |
+
+Org reaches =cl-generic.el= through =map= and =seq=. At line 815
+GNU Emacs 30.2 defines a callable type for the case where there is
+no next method. Test closure identity, metadata and calling behavior
+before trying to share any machinery with SXCL's method dispatch.
+
+[[file:cl-port/elisp-version.el][The version parser]] agrees with GNU Emacs 30.2 on 207 comparisons
+and examples. For the running SXEmacs banner it reads the release
+tag, 22.1.17. Compat 31 requests =compat-25= for a pre-25.1 editor
+and ships only layers 26 through 31. Compat 30.1.0.1 gets further
+and exposes another difference in =plist-get= on lists with an odd
+tail. Its third argument is a default in SXEmacs and a predicate
+in GNU Emacs.
 
 These are the first failures in this load path. Each package must
 eventually pass from its source and from bytecode compiled here.
@@ -1443,6 +1487,108 @@ as the reference check. Set =MISER= to use another executable. Each
 program runs separately. The raw files under =cl-port/.build/bench/=
 contain the implementation version, iteration counts and elapsed
 microseconds. Running the benchmark again replaces the latest samples.
+
+** Memory, startup and disk, 2026-12-18
+
+Measured at =e30f1ee=. Start in the checkout. The Linux sampler uses
+Python 3 and =/proc=, the Guix packages from =cl-port/bench= and the
+existing build. The GUI check uses a private Sway compositor.
+
+#+begin_src sh
+cl-port/build --wayland
+cl-port/run -batch -f sxcl-compile-library
+cl-port/footprint
+cl-port/footprint --lines
+SXCL_MEASURE_MEMORY=1 cl-port/harbor/test --minibuffer --compiled
+#+end_src
+
+Seven fresh processes per row, rotating order, warm filesystem.
+Each process blocks at a prompt while the sampler reads the whole
+process tree. The fork row runs the current editor without SXCL.
+The next two include the launcher, library, =native.el= and scratch
+buffer. GNU Emacs minimal runs with =-Q --batch=. Miser and SBCL
+run a script that signals readiness and waits. Startup includes
+the respective launchers and excludes compilation of the library.
+All memory and disk columns are in MiB.
+
+| Batch runtime      | Ready ms |   RSS |   PSS | Private | GC PSS | +1 MiB | Exe + image |
+|--------------------+----------+-------+-------+---------+--------+--------+-------------|
+| Fork, Elisp        |     14.6 | 17.29 | 11.07 |   10.35 |  11.07 |   1.99 |       12.86 |
+| SXCL source        |    280.2 | 20.04 | 13.71 |   12.98 |  13.71 |   1.90 |       12.86 |
+| SXCL compiled      |     60.6 | 19.35 | 12.99 |   12.26 |  12.99 |   1.89 |       12.86 |
+| GNU Emacs 30.2     |     11.6 | 17.33 | 14.46 |   14.39 |  15.23 |   1.00 |       18.88 |
+| Miser 0.1.0        |      4.6 |  4.39 |  2.35 |    2.34 |      — |      — |          3.10 |
+| SBCL 2.6.4         |      4.5 | 29.88 | 13.15 |   12.66 |      — |      — |         33.05 |
+
+RSS counts resident pages in each process, including pages shared
+by the editor and its waiting parent. PSS splits shared pages among
+their users. Private sums clean and dirty private pages. The three
+figures vary with other running processes. The most useful comparison
+here is the extra 1.91 MiB private for compiled SXCL over the same
+fork. Loading compiled modules cut about 220 ms off source startup.
+
+The last memory column is the median paired change in PSS after
+collection, inserting 1,048,576 ASCII characters into a fresh buffer,
+checking its size and collecting again with the buffer live. It
+includes pages the allocator may retain after the temporary string
+dies. A series of sizes and repeated edits would separate those
+effects from buffer growth. Raw snapshots and file sizes are in
+=cl-port/.build/footprint/memory.json=.
+
+For the GUI the compiled editor at 1120 by 720 took 22.26 MiB PSS
+in scratch and 22.47 MiB in Tower after the minibuffer checks.
+These are single snapshots including the test hooks and excluding
+Sway. The same run measured 20–21 ms for =C-g= after a failed =M-x=
+command. Check an existing session with =cl-port/footprint --pid PID=
+using its outer SXEmacs pid. The raw counters are in KiB.
+
+The disk column counts the executable and its saved image, where
+applicable. It excludes shared libraries, external Lisp files and
+package dependencies. The 14 =.sxclc= files add 126,937 bytes and
+=sxview.so= adds 147,128 bytes. The current terminal build directory
+alone takes 134 MiB. Old builds and test runs make the development
+checkout much larger.
+
+** How much source are we carrying?
+
+The line counter reads Git archives and the GNU Emacs 30.2 release
+archive. It counts physical lines including comments and blanks in
+=.c=, =.h=, =.el=, =.lisp= and =.sxcl= files. Count =src/= and
+=lisp/= for editors, plus =cl-port/= for this fork, and =src/= for
+the two CL implementations. Tests inside those paths count. The
+large GNU Elisp distribution includes applications. These totals
+measure maintenance scope, not the amount loaded at startup.
+
+| Source               | C and headers | Lisp family |   Total |
+|----------------------+---------------+-------------+---------|
+| SXEmacs b4fd747      |        325523 |      127343 |  452866 |
+| SXCL e30f1ee         |        279300 |      133538 |  412838 |
+| GNU Emacs 30.2       |        559277 |     1897865 | 2457142 |
+| Miser bd780c8        |         18367 |       47469 |   65836 |
+| SBCL sbcl-2.6.4      |         56815 |      499657 |  556472 |
+
+Of the 10,033 lines in =cl-port/=, the 14 library modules take
+1,917, the six =sxcl*.el= files 1,560, =native.el=, =unicode.el=
+and =elisp-version.el= another 351, and the Wayland implementation
+2,208 excluding =probe.el= and =test-keys.c=. Those 6,036 lines
+exclude the work in the inherited =src/= and =lisp/= trees.
+The remaining 3,997 include tests, examples and benchmarks.
+See =cl-port/.build/footprint/lines.json= for the per-file counts.
+Set =SBCL_SOURCE= and =MISER_SOURCE= to local repositories if they
+are outside =../../cl/=, or =GNU_SOURCE= to a release tar.zst.
+
+** Timing check at e30f1ee
+
+Seven samples again, in ns per iteration. The tour took 299.9 µs
+to interpret a command and 390.0 µs to compile and run it afresh.
+
+| Runtime             | Named | Counter |  Pair |  Edit |
+|---------------------+-------+---------+-------+-------|
+| Fork Elisp          |  53.8 |   129.6 | 190.8 | 582.5 |
+| SXCL                |  90.3 |    85.8 | 424.0 | 646.1 |
+| GNU Emacs 30.2      |  11.8 |    14.1 |  83.1 | 276.9 |
+| Miser 0.1.0         |  13.4 |    16.7 |  18.7 |     — |
+| SBCL 2.6.4          |   4.1 |     4.1 |   5.0 |     — |
 
 ** Tour and callback timings, 2026-12-18
 
