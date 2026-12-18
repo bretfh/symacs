@@ -313,7 +313,7 @@ Recognized properties are the same as those in `make-dialog-box':
 	 ;; re-create the frame each time so that we eject the piece
 	 ;; of paper at the end even if we're printing more than one
 	 ;; page per sheet of paper.
-	 (let ((copies (plist-get props 'copies 1))
+	 (let ((copies (plist-get-default props 'copies 1))
 	       ;; This is not relevant to printing and can mess up
 	       ;; msprinter frame sizing
 	       default-frame-plist)
@@ -346,7 +346,7 @@ Recognized properties are the same as those in `make-dialog-box':
 			      (vertdpi
 			       (cdr (device-system-metric d 'device-dpi)))
 			      (pixel-vertical-clip-threshold (/ vertdpi 2))
-			      (from-page (plist-get props 'from-page 1))
+				      (from-page (plist-get-default props 'from-page 1))
 			      (to-page (plist-get props 'to-page))
 			      (context (make-Print-context
 					:start-time (current-time)

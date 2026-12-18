@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Exercise GNU plist lookup and SXEmacs defaults in fresh editors.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+cd "$(dirname "$0")/.."
+gnu=(guix shell emacs-minimal -- emacs)
+if [[ -n ${GNU_EMACS:-} ]]; then gnu=("$GNU_EMACS"); fi
+check=(-l "$PWD/cl-port/plist-tests.el" -f sxcl-test-plist-get)
+expected=$(timeout 30 "${gnu[@]}" -Q --batch "${check[@]}")
+actual=$(timeout 30 cl-port/run -batch "${check[@]}" -f sxcl-test-plist-default)
+diff -u <(printf '%s\n' "$expected") <(printf '%s\n' "$actual")
+echo "GNU plist-get and SXEmacs default-value tests passed."

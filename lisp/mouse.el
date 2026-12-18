@@ -559,7 +559,7 @@ Return true if the function was activated."
   ;; the hook might not want to change the buffer.
   ;; #### What we need here is a Lisp interface to
   ;; run_hook_with_args_in_buffer.  Here is a poor man's version.
-  (let ((overridden (plist-get override hook Mouse-track-gensym)))
+  (let ((overridden (plist-get-default override hook Mouse-track-gensym)))
     (if (not (eq overridden Mouse-track-gensym))
 	(if (and (listp overridden) (not (eq (car overridden) 'lambda)))
 	    (some #'(lambda (val) (apply val event args)) overridden)
@@ -715,7 +715,7 @@ at the initial click position."
       (and (buffer-live-p buffer)
 	   (save-excursion
 	     (set-buffer buffer)
-	     (let ((override (plist-get overriding-hooks
+	     (let ((override (plist-get-default overriding-hooks
 					'mouse-track-cleanup-hook
 					Mouse-track-gensym)))
 	       (if (not (eq override Mouse-track-gensym))

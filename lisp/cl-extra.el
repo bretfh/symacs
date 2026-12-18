@@ -654,7 +654,7 @@ argument VECP, this copies vectors as well as conses."
 
 ;; XEmacs: our `get' groks DEFAULT.
 (defalias 'get* 'get)
-(defalias 'getf 'plist-get)
+(defalias 'getf 'plist-get-default)
 
 (defun cl-set-getf (plist tag val)
   (let ((p plist))

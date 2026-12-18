@@ -2338,7 +2338,9 @@ external_remprop(Lisp_Object * plist, Lisp_Object property,
 	return 0;
 }
 
-DEFUN("plist-get", Fplist_get, 2, 3, 0,	/*
+/* Keep the C interface and the getf default argument unambiguous.
+   A default value can itself be a function. */
+DEFUN("plist-get-default", Fplist_get, 2, 3, 0,	/*
 Extract a value from a property list.
 PLIST is a property list, which is a list of the form
 \(PROPERTY1 VALUE1 PROPERTY2 VALUE2...).
@@ -2350,6 +2352,42 @@ or DEFAULT if PROPERTY is not one of the properties on the list.
 {
 	Lisp_Object value = external_plist_get(&plist, property, 0, ERROR_ME);
 	return UNBOUNDP(value) ? default_ : value;
+}
+
+DEFUN("plist-get", Fgnu_plist_get, 2, 3, 0,	/*
+Return the first value of PROPERTY in PLIST, or nil if absent.
+PREDICATE compares each key with PROPERTY, defaulting to `eq'.
+Ignore incomplete pairs and improper tails.  For strict checking and
+a default value instead of a predicate, see `plist-get-default'.
+*/
+      (plist, property, predicate))
+{
+	struct gcpro gcpro1, gcpro2, gcpro3, gcpro4, gcpro5;
+	Lisp_Object slow = plist, cell = Qnil;
+	int advance_slow = 0;
+
+	/* A predicate can collect garbage or detach the current value cell.
+	   Hold the cells directly, never a pointer into a cons. */
+	GCPRO5(plist, property, predicate, slow, cell);
+	while (CONSP(plist) && CONSP(XCDR(plist))) {
+		cell = XCDR(plist);
+		if (NILP(predicate) ? EQ(XCAR(plist), property)
+		    : !NILP(call2(predicate, XCAR(plist), property)))
+			RETURN_UNGCPRO(XCAR(cell));
+		plist = XCDR(cell);
+		/* Move both cursors by whole pairs.  An odd-length cycle
+		   can put a value in the key position on the next lap. */
+		if (advance_slow) {
+			if (!CONSP(slow) || !CONSP(XCDR(slow)))
+				break;
+			slow = XCDR(XCDR(slow));
+		}
+		advance_slow = !advance_slow;
+		if (EQ(plist, slow))
+			break;
+		QUIT;
+	}
+	RETURN_UNGCPRO(Qnil);
 }
 
 DEFUN("plist-put", Fplist_put, 3, 3, 0,	/*
@@ -3814,6 +3852,7 @@ void syms_of_fns(void)
 	DEFSUBR(Flax_plists_eq);
 	DEFSUBR(Flax_plists_equal);
 	DEFSUBR(Fplist_get);
+	DEFSUBR(Fgnu_plist_get);
 	DEFSUBR(Fplist_put);
 	DEFSUBR(Fplist_remprop);
 	DEFSUBR(Fplist_member);

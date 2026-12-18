@@ -1616,10 +1616,18 @@ with it.  This means that it's a malformed or circular plist.
 @node Working With Normal Plists, Working With Lax Plists, Property Lists, Property Lists
 @subsection Working With Normal Plists
 
-@defun plist-get plist property &optional default
-This function extracts a value from a property list.  The function
-returns the value corresponding to the given @var{property}, or
-@var{default} if @var{property} is not one of the properties on the list.
+@defun plist-get plist property &optional predicate
+Return the value of the first matching key in @var{plist}, or @code{nil}
+if there is no match.  Call @var{predicate} with each key and
+@var{property}, in that order.  The default comparison is @code{eq}.
+An incomplete pair or an improper tail ends the search.
+@end defun
+
+@defun plist-get-default plist property &optional default
+Return the value for @var{property} using @code{eq}, or @var{default}
+if the key is absent.  A present key with value @code{nil} still returns
+@code{nil}.  This is the strict lookup used by @code{getf}.  Use it
+for older SXEmacs calls that supply a default value to @code{plist-get}.
 @end defun
 
 @defun plist-put plist property value

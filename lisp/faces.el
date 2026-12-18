@@ -1372,7 +1372,7 @@ have the entries from the new plist and return the new spec."
        (unless (eq entries t)
 	 (mapc (lambda (arg)
 		 (setq match (and match (eq (cadr arg)
-					    (plist-get
+					    (plist-get-default
 					      dplist (car arg)
 					      (cadr arg))))))
 	       entries))

@@ -304,7 +304,7 @@ only valid symbol is 'finished\).  See `set-media-thread-sentinel'."
 		      (and (stringp s)
 			   (make-media-stream :data s)))))
 	    (vol
-	     (plist-get data :volume
+	     (plist-get-default data :volume
 			(or volume default-media-stream-volume bell-volume))))
 	(when ms
 	  (play-media-stream ms device sentinel vol))))))
