@@ -12,6 +12,8 @@
 (defvar sxcl-view-decoration nil
   "Negotiated Wayland decoration mode, or nil when unsupported.")
 (defvar sxcl-view-running nil)
+(defvar sxcl-view-exit-query nil
+  "Minibuffer depth before a standalone close request, or nil when idle.")
 (defvar sxcl-view-main nil)
 (defconst sxcl-view-keys
   [nil return backspace tab escape left right up down home end delete prior next f10 insert])
@@ -36,7 +38,8 @@
   ;; to printable characters. Leave prefix state entirely to SXEmacs.
   ;; A physical Escape in the graphical minibuffer cancels like C-g.
   ;; Keep the terminal ESC prefix and modified Escape events intact.
-  (when (and (= n -4) (zerop mods) (> (minibuffer-depth) 0))
+  (when (and (= n -4) (zerop mods)
+             (or sxcl-view-exit-query (> (minibuffer-depth) 0)))
     (setq n (char-int ?g) mods 1))
   ;; Shift-Insert and C-S-v follow the same local bindings as C-y.
   (when (or (and (= n -15) (= mods 8))
@@ -66,16 +69,32 @@
   (sxcl-view-clipboard nil)
   (when (fboundp 'sxview-close) (sxview-close)))
 
+(defun sxcl-harbor-request-close ()
+  "Request editor exit in standalone mode, otherwise detach only this view."
+  (interactive)
+  (if (not (equal (getenv "SXCL_EXIT_ON_CLOSE") "1"))
+      (sxcl-harbor-close)
+    (unless sxcl-view-exit-query
+      (sxcl-control-reset)
+      (let ((sxcl-view-exit-query (minibuffer-depth))
+            (enable-recursive-minibuffers t))
+        ;; Run as a command, never inside the Wayland input filter.
+        ;; The active view must still dispatch keys and paint prompts.
+        (save-buffers-kill-emacs)))))
+
 (defun sxcl-view-draw ()
   (let* ((active (selected-window))
          (mini (eq active (minibuffer-window)))
          (sxcl-view-prompt
-          (when mini
+          ;; Hide a preexisting prompt while asking to save in the echo
+          ;; area. A new minibuffer, e.g. exit confirmation, takes priority.
+          (when (and mini (not (eq sxcl-view-exit-query (minibuffer-depth))))
             (with-current-buffer (window-buffer active)
               (concat (sxview-prompt)
                       (buffer-substring (point-min) (point)) "|"
                       (buffer-substring (point) (point-max))))))
-         (sxcl-view-echo (or (and sxcl-menu-open "RET  Choose     Arrows  Navigate     ESC  Cancel")
+         (sxcl-view-echo (or (and sxcl-view-exit-query (current-message))
+                             (and sxcl-menu-open "RET  Choose     Arrows  Navigate     ESC  Cancel")
                              (nth 3 (assoc sxcl-control-hover sxcl-tool-specs))
                              (let ((msg (current-message)))
                                (unless (and msg (string-match "^Loading " msg)) msg))))
@@ -102,9 +121,9 @@
       (save-match-data (sxcl-view-draw)))))
 
 (defun sxcl-view-control-event (event)
-  (if (eq (car event) 'key)
-      (apply 'sxcl-menu-key (cdr event))
-    (sxcl-control-pointer event)))
+  (cond ((eq (car event) 'request-close) (sxcl-harbor-request-close))
+        ((eq (car event) 'key) (apply 'sxcl-menu-key (cdr event)))
+        (t (sxcl-control-pointer event))))
 
 (defun sxcl-view-readable (process unused)
   ;; FILTER-DOES-READ. Return zero to stop after this dispatch.
@@ -123,6 +142,8 @@
               (setq sxcl-view-pending nil)
               (setq budget (1- budget))
               (cond ((eq (car event) 'close) (sxcl-harbor-close))
+                    ((and sxcl-view-exit-query (not (memq (car event) '(key size decoration))))
+                     nil)
                     ((eq (car event) 'decoration)
                      (setq sxcl-view-decoration (if (= (cadr event) 1) 'server 'client)))
                     ((eq (car event) 'size)
@@ -134,9 +155,10 @@
                     ((and (eq (car event) 'motion) (not sxcl-view-drag)
                           (not sxcl-view-selection))
                      (apply 'sxcl-control-move (cdr event)))
-                    ((or (memq (car event) '(press release motion wheel-down wheel-up
+                    ((or (memq (car event) '(request-close press release motion wheel-down wheel-up
                                               wheel-left wheel-right))
-                         (and (eq (car event) 'key) (zerop (minibuffer-depth))
+                         (and (eq (car event) 'key) (not sxcl-view-exit-query)
+                              (zerop (minibuffer-depth))
                               (or sxcl-menu-open (= (cadr event) -14))))
                      ;; The next key may belong to a newly opened menu or
                      ;; minibuffer. Let this event run before translating it.

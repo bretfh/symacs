@@ -5,7 +5,12 @@
     (write-region (point-min) (point-max) (getenv "SXCL_VIEW_PROBE") t 'silent)))
 
 (defvar sxcl-probe-saved nil)
+(defvar sxcl-probe-editing (getenv "SXCL_EDITING"))
 (defun sxcl-probe-command ()
+  (when (and sxcl-probe-editing (equal buffer-file-name sxcl-probe-editing))
+    (sxcl-probe-log (format "edit %s %d %d"
+                            (if (buffer-modified-p) "dirty" "clean")
+                            (buffer-size) (point))))
   (when (equal (buffer-name) "*clip*")
     (when (and (eq this-command 'yank) (not sxcl-probe-saved))
       (write-region (point-min) (point-max)
@@ -31,6 +36,7 @@
 (defvar sxcl-probe-last-state nil)
 (defvar sxcl-probe-last-menu nil)
 (defvar sxcl-probe-last-prompt nil)
+(defvar sxcl-probe-save-prompt nil)
 (defun sxcl-probe-windows ()
   (let* ((leaves (sxcl-view-windows (sxcl-harbor-view sxcl-harbor-pane)))
          (names (mapcar (lambda (leaf) (buffer-name (sxcl-leaf-buffer leaf))) leaves))
@@ -69,6 +75,15 @@
                                   (cadr sxcl-values-objects)
                                   (eq (nth 2 sxcl-values-objects) (get-buffer "*SXCL*")))))))))
 (defun sxcl-probe-state (unused)
+  (when sxcl-probe-editing
+    (let ((saving (and sxcl-view-exit-query
+                       (cond ((string-match "^Modified buffers exist" (or (nth 3 sxcl-view-stamp) ""))
+                              "exit confirmation")
+                             ((string-match "^Save file " (or (nth 4 sxcl-view-stamp) ""))
+                              "save prompt")))))
+      (unless (equal saving sxcl-probe-save-prompt)
+        (setq sxcl-probe-save-prompt saving)
+        (sxcl-probe-log (or saving "save prompt dismissed")))))
   (when sxcl-harbor-pane (sxcl-probe-windows))
   (unless (equal sxcl-probe-size sxcl-view-size)
     (setq sxcl-probe-size sxcl-view-size)

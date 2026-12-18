@@ -51,6 +51,9 @@ static int shortcut(const char *name)
 {
 	static const struct { const char *name; int prefix, key; } commands[] = {
 		{"C-x C-e", KEY_X, KEY_E}, {"Caps-x Caps-e", KEY_X, KEY_E},
+		{"C-x C-f", KEY_X, KEY_F}, {"C-x C-s", KEY_X, KEY_S},
+		{"C-x u", KEY_X, KEY_U}, {"C-x k", KEY_X, KEY_K},
+		{"C-s", 0, KEY_S},
 		{"C-c C-m", KEY_C, KEY_M}, {"C-c C-d", KEY_C, KEY_D},
 		{"C-c C-e", KEY_C, KEY_E}, {"C-x o", KEY_X, KEY_O},
 		{"C-x 1", KEY_X, KEY_1}, {"C-x 2", KEY_X, KEY_2},
@@ -60,9 +63,9 @@ static int shortcut(const char *name)
 		if (strcmp(commands[i].name, name)) continue;
 		int swap = !strcmp(name, "Caps-x Caps-e");
 		int control = swap ? KEY_CAPSLOCK : KEY_LEFTCTRL;
-		int held = swap || strstr(name, " C-") != NULL;
+		int held = !commands[i].prefix || swap || strstr(name, " C-") != NULL;
 		send_key(control, 1);
-		tap(commands[i].prefix);
+		if (commands[i].prefix) tap(commands[i].prefix);
 		if (!held) send_key(control, 0);
 		tap(commands[i].key);
 		if (held) send_key(control, 0);

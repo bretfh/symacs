@@ -325,7 +325,13 @@ static void resize(void *p UNUSED, struct xdg_toplevel *top UNUSED,
 	if (w > 0) v.width = w;
 	if (h > 0) v.height = h;
 }
-static void closed(void *p UNUSED, struct xdg_toplevel *top UNUSED) { v.closed = 1; }
+static void closed(void *p UNUSED, struct xdg_toplevel *top UNUSED)
+{
+	/* Keep the connection usable for the editor's save/cancel prompts.
+	   Only an actual disconnect forces the view to shut down. */
+	v.due = 0;
+	emit("request-close", 0, 0);
+}
 static const struct xdg_toplevel_listener top_listener = {.configure = resize, .close = closed};
 
 int view_open(void)

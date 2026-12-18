@@ -5,7 +5,7 @@
   '(("File" 40 ["%_Open File..." find-file] ["List %_Directory..." list-directory]
      "---" ["%_Save" save-buffer] ["Save %_As..." write-file]
      ["Save Some Buffers" save-some-buffers] "---" ["%_Kill Buffer..." kill-buffer]
-     ["Close Wayland View" sxcl-harbor-close])
+     ["Close Window" sxcl-harbor-request-close])
     ("Edit" 41 ["%_Undo" undo] "---" ["Cu%_t" kill-region :active (region-exists-p)]
      ["%_Copy" copy-region-as-kill :active (region-exists-p)]
      ["%_Paste" yank :active (or kill-ring (sxview-clipboard-p))]
