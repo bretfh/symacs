@@ -7,7 +7,8 @@ For the Harbor view on Wayland, run these from the checkout in a terminal.
     cl-port/run --wayland
 
 This uses the sibling ~/git/cl/harbor checkout (or set SXCL_HARBOR).
-In *SXCL*, press C-c C-e at the end of the last form. The other window
+In *SXCL*, try SXCL > Evaluate into Values Window at the end of the
+last form. F10 s v and C-c C-e run the same command. The other window
 shows 42, 3/2 and the buffer on the left. Change n from 6 to 8, switch
 to *SXCL Values* with C-x o and press g. The first two values are now
 56 and 2. Press RET on the third to inspect the buffer you edited.

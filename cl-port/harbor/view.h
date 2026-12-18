@@ -6,6 +6,7 @@ struct view_event view_poll(void);
 int view_begin(void);
 void view_clip(int x, int y, int width, int height);
 void view_fill(int x, int y, int width, int height, int color);
-int view_text(int x, int y, const unsigned int *chars, int n, int color, int size);
+int view_icon(int x, int y, const char *name, int len);
+int view_text(int x, int y, const unsigned int *chars, int n, int color, int size, int label);
 void view_end(void);
 struct _cairo *view_context(void);

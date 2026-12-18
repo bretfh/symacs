@@ -31,8 +31,12 @@ A method selector includes its first specializer and optional qualifier."
 (sxcl-harbor-import :harbor/wayland "src/wayland/pane.lisp"
                     '((defclass pane) (defun %sized)))
 (sxcl-harbor-import :harbor/ui "src/ui/widget.lisp"
-                    '((defclass widget) (defclass label) (defclass row) (defclass column)
-                      (defgeneric width) (defgeneric height)))
+                    '((defclass widget) (defclass label) (defclass action) (defclass rule)
+                      (defclass row) (defclass column)
+                      (defgeneric width) (defgeneric height)
+                      (defun %split) (defun %one) (defun %without)
+                      (defun %shown) (defun %click) (defun button)
+                      (defun row) (defun column) (defun label)))
 (sxcl-harbor-import :harbor/ui "src/ui/layout.lisp"
                     '((defvar *styles*) (defvar *sizes*) (defclass medium)
                       (defmacro with-pass) (defun style-of) (defun %pad-x) (defun %pad-y)
@@ -43,3 +47,6 @@ A method selector includes its first specializer and optional qualifier."
                       (defun %inner) (defgeneric paint) (defun %stacked)
                       (defmethod measure column nil) (defmethod measure row nil)
                       (defun %lay) (defmethod lay column nil) (defmethod lay row nil)))
+(sxcl-load-file (expand-file-name "controls.sxcl" sxcl-harbor-dir))
+(sxcl-harbor-import :harbor/menu "src/menu/menu.lisp"
+                    '((defun enabledp) (defun menu-rows)))

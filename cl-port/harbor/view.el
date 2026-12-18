@@ -1,6 +1,7 @@
 ;;; Live Harbor view of the selected SXEmacs frame. GPL-3.0-or-later
 (load (expand-file-name "harbor/import.el" sxcl-directory) nil t)
 (load (expand-file-name "paint.el" sxcl-harbor-dir) nil t)
+(load (expand-file-name "menu.el" sxcl-harbor-dir) nil t)
 (sxcl-load-file (expand-file-name "pane.sxcl" sxcl-harbor-dir))
 
 (defvar sxcl-view-timer nil)
@@ -9,7 +10,7 @@
 (defvar sxcl-view-running nil)
 (defvar sxcl-view-main nil)
 (defconst sxcl-view-keys
-  [nil return backspace tab escape left right up down home end delete prior next])
+  [nil return backspace tab escape left right up down home end delete prior next f10])
 
 (defun sxcl-view-event (n mods)
   ;; The backend supplies an event-time keysym, with Shift already applied
@@ -31,6 +32,7 @@
   (when sxcl-view-timer (disable-timeout sxcl-view-timer))
   (setq sxcl-view-timer nil sxcl-view-size nil sxcl-view-main nil
         sxcl-view-stamp nil sxcl-view-hits nil sxcl-harbor-pane nil)
+  (sxcl-control-reset)
   (when (fboundp 'sxview-close) (sxview-close)))
 
 (defun sxcl-view-draw ()
@@ -40,23 +42,28 @@
           (when mini
             (with-current-buffer (window-buffer active)
               (concat (sxview-prompt) (buffer-string) "|"))))
-         (sxcl-view-echo (let ((msg (current-message)))
-                           (unless (and msg (string-match "^Loading " msg)) msg)))
+         (sxcl-view-echo (or (and sxcl-menu-open "RET  Choose     Arrows  Navigate     ESC  Cancel")
+                             (nth 3 (assoc sxcl-control-hover sxcl-tool-specs))
+                             (let ((msg (current-message)))
+                               (unless (and msg (string-match "^Loading " msg)) msg))))
          (windows (sxcl-view-snapshots))
          (buffer (if (and mini (buffer-live-p sxcl-view-main))
                      sxcl-view-main (window-buffer active))))
     (setq sxcl-view-main buffer)
     (with-current-buffer buffer
       (let ((stamp (list sxcl-view-size active windows
-                         sxcl-view-prompt sxcl-view-echo)))
+                         sxcl-view-prompt sxcl-view-echo sxcl-menu-open
+                         sxcl-menu-index sxcl-control-down sxcl-control-hover)))
         (when (and (not (equal sxcl-view-stamp stamp)) (sxview-begin))
           (unwind-protect
               (progn (sxcl-harbor-paint sxcl-harbor-pane buffer windows)
                      (setq sxcl-view-stamp stamp))
             (sxview-end)))))))
 
-(defun sxcl-view-handle-click (coords)
-  (apply 'sxcl-view-click coords))
+(defun sxcl-view-control-event (event)
+  (if (eq (car event) 'key)
+      (apply 'sxcl-menu-key (cdr event))
+    (sxcl-control-pointer event)))
 
 (defun sxcl-view-pump (unused)
   ;; Timer callbacks run on the command loop. Never enter a second event
@@ -69,15 +76,22 @@
               (setq budget (1- budget))
               (cond ((eq (car event) 'close) (sxcl-harbor-close))
                     ((eq (car event) 'size)
+                     (sxcl-control-reset)
                      (setq sxcl-view-stamp nil sxcl-view-hits nil)
                      (unless (equal (cdr event) sxcl-view-size)
                        (setq sxcl-view-size (cdr event))
                        (apply 'sxcl-harbor-resize sxcl-harbor-pane sxcl-view-size)))
-                    ((eq (car event) 'click)
-                     ;; Keep clicks and keystrokes in command-loop order.
+                    ((eq (car event) 'motion)
+                     (apply 'sxcl-control-move (cdr event)))
+                    ((or (memq (car event) '(press release wheel-down wheel-up))
+                         (and (eq (car event) 'key) (zerop (minibuffer-depth))
+                              (or sxcl-menu-open (= (cadr event) -14))))
+                     ;; The next key may belong to a newly opened menu or
+                     ;; minibuffer. Let this event run before translating it.
+                     (setq budget 0)
                      (push (make-event 'misc-user
-                                       (list 'function 'sxcl-view-handle-click
-                                             'object (cdr event))) input))
+                                       (list 'function 'sxcl-view-control-event
+                                             'object event)) input))
                     ((eq (car event) 'key)
                      (let ((key (apply 'sxcl-view-event (cdr event))))
                        (when key (push key input))))))

@@ -65,7 +65,7 @@
     ["Open Scratch" sxcl-scratch]))
 
 (defvar sxcl-modeline-format
-  '(" %* %b  %l:%c  %[(" mode-name "%n)%]  %p")
+  '("%*%+  %b  L%l C%c  %p  %[(" mode-name minor-mode-alist "%n)%] %-")
   "Compact modeline for source and live values in adjacent SXCL windows.")
 
 (defun sxcl-native-setup ()

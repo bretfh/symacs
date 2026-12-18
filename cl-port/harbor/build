@@ -8,7 +8,8 @@ src=$PWD/cl-port/harbor
 test -x "$inc/tty/src/sxemacs" || cl-port/build --tty
 module_current() {
   [[ -f $out/sxview.so ]] || return 1
-  for file in "$src"/{build,draw.c,module.c,view.h,view.c} "$inc"/tty/src/{config.h,sxemacs}; do
+  for file in "$src"/{build,draw.c,icons.awk,module.c,view.h,view.c} \
+              etc/toolbar/*-up.xpm "$inc"/tty/src/{config.h,sxemacs}; do
     [[ $out/sxview.so -nt $file ]] || return 1
   done
 }
@@ -19,6 +20,7 @@ fi
 mkdir -p "$out"
 exec 9<"$out"
 flock 9
+LC_ALL=C awk -f "$src/icons.awk" etc/toolbar/*-up.xpm > "$out/icons.h"
 xdg=$(pkg-config --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml
 wayland-scanner client-header "$xdg" "$out/xdg.h"
 wayland-scanner private-code "$xdg" "$out/xdg.c"

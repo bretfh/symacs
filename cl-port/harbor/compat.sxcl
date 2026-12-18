@@ -4,5 +4,8 @@
   (:export :pane :%sized :configuredp :tree :width :height :dirty))
 (defpackage :harbor/ui
   (:use :cl)
-  (:export :widget :medium :column :row :label :parts :text
+  (:nicknames :ui)
+  (:export :action :rule :button :on-click :hint :min-height :widget :medium :column :row :label :parts :text
            :width :height :top :bottom :left :right :measure :lay :paint :with-pass))
+(defpackage :harbor/menu
+  (:use :cl) (:export :menu-rows :enabledp))

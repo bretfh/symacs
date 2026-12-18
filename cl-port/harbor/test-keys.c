@@ -89,7 +89,12 @@ int main(int argc, char **argv)
 		if (wl_display_roundtrip(display) < 0) return 1;
 		/* Sway drives this pointer. EOF from the harness removes it. */
 		char c;
-		if (read(STDIN_FILENO, &c, 1) < 0) return 1;
+		while (read(STDIN_FILENO, &c, 1) == 1) {
+			zwlr_virtual_pointer_v1_axis(pointer, 1, WL_POINTER_AXIS_VERTICAL_SCROLL,
+				wl_fixed_from_int(c == 'd' ? 10 : -10));
+			zwlr_virtual_pointer_v1_frame(pointer);
+			if (wl_display_roundtrip(display) < 0) return 1;
+		}
 		zwlr_virtual_pointer_v1_destroy(pointer);
 		zwlr_virtual_pointer_manager_v1_destroy(pointers);
 		wl_display_flush(display);
@@ -120,8 +125,10 @@ int main(int argc, char **argv)
 	} else if (!strcmp(argv[2], "C-M-x")) {
 		send_key(KEY_LEFTCTRL, 1); send_key(KEY_LEFTALT, 1); tap(KEY_X);
 		send_key(KEY_LEFTALT, 0); send_key(KEY_LEFTCTRL, 0);
-	} else if (!strcmp(argv[2], "C-End")) {
-		send_key(KEY_LEFTCTRL, 1); tap(KEY_END); send_key(KEY_LEFTCTRL, 0);
+	} else if (!strcmp(argv[2], "C-End") || !strcmp(argv[2], "C-g")) {
+		send_key(KEY_LEFTCTRL, 1);
+		tap(!strcmp(argv[2], "C-g") ? KEY_G : KEY_END);
+		send_key(KEY_LEFTCTRL, 0);
 	} else if (!strcmp(argv[2], "hold-left")) {
 		send_key(KEY_LEFT, 1);
 		wl_display_roundtrip(display);

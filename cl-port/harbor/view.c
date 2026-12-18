@@ -127,6 +127,7 @@ static void send_key(uint32_t code)
 	case XKB_KEY_Delete: c = -11; break;
 	case XKB_KEY_Page_Up: c = -12; break;
 	case XKB_KEY_Page_Down: c = -13; break;
+	case XKB_KEY_F10: c = -14; break;
 	default:
 		c = xkb_keysym_to_utf32(sym);
 		if (c < 32) return;
@@ -162,6 +163,7 @@ static void pointer_motion(void *p UNUSED, struct wl_pointer *ptr UNUSED,
 {
 	v.pointer_x = wl_fixed_to_int(x);
 	v.pointer_y = wl_fixed_to_int(y);
+	if (v.inside) emit("motion", v.pointer_x, v.pointer_y);
 }
 
 static void pointer_enter(void *p, struct wl_pointer *ptr, uint32_t serial,
@@ -172,7 +174,7 @@ static void pointer_enter(void *p, struct wl_pointer *ptr, uint32_t serial,
 	pointer_motion(p, ptr, 0, x, y);
 	if (!v.cursors) v.cursors = wl_cursor_theme_load(NULL, 24, v.shm);
 	if (!v.cursors) return;
-	struct wl_cursor *cursor = wl_cursor_theme_get_cursor(v.cursors, "text");
+	struct wl_cursor *cursor = wl_cursor_theme_get_cursor(v.cursors, "left_ptr");
 	if (!cursor) cursor = wl_cursor_theme_get_cursor(v.cursors, "xterm");
 	if (!cursor || !cursor->image_count) return;
 	struct wl_cursor_image *image = cursor->images[0];
@@ -191,18 +193,24 @@ static void pointer_leave(void *p UNUSED, struct wl_pointer *ptr UNUSED,
 			  uint32_t serial UNUSED, struct wl_surface *surface UNUSED)
 {
 	v.inside = 0;
+	emit("motion", -1, -1);
 }
 
 static void pointer_button(void *p UNUSED, struct wl_pointer *ptr UNUSED,
 			   uint32_t serial UNUSED, uint32_t time UNUSED,
 			   uint32_t button, uint32_t state)
 {
-	if (v.inside && button == BTN_LEFT && state == WL_POINTER_BUTTON_STATE_PRESSED)
-		emit("click", v.pointer_x, v.pointer_y);
+	if (v.inside && button == BTN_LEFT)
+		emit(state == WL_POINTER_BUTTON_STATE_PRESSED ? "press" : "release",
+		     v.pointer_x, v.pointer_y);
 }
 
 static void pointer_axis(void *p UNUSED, struct wl_pointer *ptr UNUSED,
-			 uint32_t time UNUSED, uint32_t axis UNUSED, wl_fixed_t value UNUSED) {}
+			 uint32_t time UNUSED, uint32_t axis, wl_fixed_t value)
+{
+	if (v.inside && axis == WL_POINTER_AXIS_VERTICAL_SCROLL && value)
+		emit(value > 0 ? "wheel-down" : "wheel-up", v.pointer_x, v.pointer_y);
+}
 
 /* The seat is bound at version 4, before pointer frames were introduced. */
 static const struct wl_pointer_listener pointer_events = {

@@ -153,10 +153,18 @@ Fill the rectangle X Y WIDTH HEIGHT with COLOR.
 	return Qnil;
 }
 
-DEFUN("sxview-text", Fsxview_text, 5, 5, 0, /*
-Draw STRING at pixel X Y with COLOR and SIZE. Return its advance.
+DEFUN("sxview-icon", Fsxview_icon, 3, 3, 0, /*
+Draw toolbar icon NAME centered at pixel X Y. Return nil if unavailable.
 */
-      (x, y, string, color, size))
+      (x, y, name))
+{
+	CHECK_INT(x); CHECK_INT(y); CHECK_STRING(name);
+	return view_icon(XINT(x), XINT(y), (const char *)XSTRING_DATA(name),
+			 XSTRING_LENGTH(name)) ? Qt : Qnil;
+}
+
+static Lisp_Object draw_text(Lisp_Object x, Lisp_Object y, Lisp_Object string,
+			     Lisp_Object color, Lisp_Object size, int label)
 {
 	CHECK_INT(x); CHECK_INT(y); CHECK_STRING(string); CHECK_INT(color); CHECK_INT(size);
 	/* Convert MULE characters through the editor's own mapping. */
@@ -172,7 +180,24 @@ Draw STRING at pixel X Y with COLOR and SIZE. Return its advance.
 		}
 		chars[i] = n;
 	}
-	return make_int(view_text(XINT(x), XINT(y), chars, len, XINT(color), XINT(size)));
+	return make_int(view_text(XINT(x), XINT(y), chars, len, XINT(color), XINT(size), label));
+}
+
+DEFUN("sxview-text", Fsxview_text, 5, 5, 0, /*
+Draw STRING at pixel X Y with COLOR and SIZE. Return its advance.
+*/
+      (x, y, string, color, size))
+{
+	return draw_text(x, y, string, color, size, 0);
+}
+
+DEFUN("sxview-label", Fsxview_label, 5, 5, 0, /*
+Draw STRING in bold sans at X and baseline Y with COLOR and SIZE.
+Return the horizontal advance in pixels.
+*/
+      (x, y, string, color, size))
+{
+	return draw_text(x, y, string, color, size, 1);
 }
 
 DEFUN("sxview-end", Fsxview_end, 0, 0, 0, /*
@@ -195,7 +220,9 @@ void EMOD_PUBINIT(void)
 	DEFSUBR(Fsxview_display_lines);
 	DEFSUBR(Fsxview_display_modeline);
 	DEFSUBR(Fsxview_fill);
+	DEFSUBR(Fsxview_icon);
 	DEFSUBR(Fsxview_text);
+	DEFSUBR(Fsxview_label);
 	DEFSUBR(Fsxview_end);
 	Fprovide(intern("sxview"));
 }

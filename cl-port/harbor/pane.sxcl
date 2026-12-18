@@ -3,7 +3,42 @@
   ((buffer :accessor sxcl-view-buffer :initarg :buffer)
    (windows :accessor sxcl-view-windows :initform nil)))
 
-(defclass sxcl-caption (harbor/ui:label) ())
+(defclass sxcl-strip (harbor/ui:row)
+  ((kind :initarg :kind :reader sxcl-strip-kind)))
+
+(defun sxcl-harbor-strip (kind height specs)
+  (make-instance 'sxcl-strip :kind kind :spacing 0 :align :stretch
+    :min-height height
+    :parts (mapcar
+             (lambda (spec)
+               (if spec
+                   (make-instance 'harbor/ui:action :min-width (second spec)
+                     :hint (first spec)
+                     :on-click (lambda () (sxcl-control-activate kind spec)))
+                   (make-instance 'harbor/ui:widget :expand 1)))
+             specs)))
+
+;; Keep the editor's command symbols out of the drawing medium. The
+;; closures call back into the current command map at activation time.
+(defun sxcl-harbor-activate (button)
+  (funcall (harbor/ui:on-click button)))
+
+(defun sxcl-harbor-controls (strip)
+  (loop :for button :in (harbor/ui:parts strip)
+        :when (harbor/ui:hint button)
+        :collect (list (harbor/ui:hint button) (harbor/ui:left button)
+                       (harbor/ui:right button) button)))
+
+(defun sxcl-harbor-popup (items x y width line-height)
+  (let ((menu (harbor/menu:menu-rows items :choose #'sxcl-menu-choose)))
+    (loop :for part :in (harbor/ui:parts menu)
+          :for item :in items
+          :do (setf (harbor/ui:min-height part)
+                    (if (eq item :separator) 2 line-height)))
+    (harbor/ui:with-pass
+      (harbor/ui:lay menu sxcl-harbor-medium x y width 0))
+    (loop :for part :in (harbor/ui:parts menu)
+          :collect (list (harbor/ui:top part) (harbor/ui:bottom part) part))))
 (defclass sxcl-echo (harbor/ui:label) ())
 
 (defvar sxcl-harbor-pane nil)
@@ -11,15 +46,16 @@
 
 (defun sxcl-harbor-new (buffer)
   (let ((view (make-instance 'sxcl-viewport :buffer buffer :expand 1))
-        (title (make-instance 'sxcl-caption :text "SXCL" :min-height 32))
+        (menu (sxcl-harbor-strip :menu 31 sxcl-menu-specs))
+        (tools (sxcl-harbor-strip :tools 41 sxcl-tool-specs))
         (echo (make-instance 'sxcl-echo :text "C-c C-e  Values     C-c C-i  Inspect     C-c C-d  Debug"
                              :min-height 30)))
     (make-instance 'harbor/wayland:pane :name "SXCL" :shell nil
                    :tree (make-instance 'harbor/ui:column :align :stretch
-                                        :parts (list title view echo)))))
+                                        :parts (list menu tools view echo)))))
 
 (defun sxcl-harbor-view (pane)
-  (second (harbor/ui:parts (harbor/wayland:tree pane))))
+  (third (harbor/ui:parts (harbor/wayland:tree pane))))
 
 (defun sxcl-harbor-resize (pane width height)
   (harbor/wayland:%sized pane width height)
@@ -28,8 +64,9 @@
                    0 0 (harbor/wayland:width pane) (harbor/wayland:height pane)))
   (setf (harbor/wayland:dirty pane) t))
 
-(defmethod harbor/ui:paint ((w sxcl-caption) medium)
-  (sxcl-view-title (harbor/ui:width w) (harbor/ui:text w)))
+(defmethod harbor/ui:paint ((w sxcl-strip) medium)
+  (sxcl-paint-strip (sxcl-strip-kind w) (harbor/ui:width w)
+                    (sxcl-harbor-controls w)))
 
 (defmethod harbor/ui:paint ((w sxcl-viewport) medium)
   (sxcl-view-lines (sxcl-view-windows w) (harbor/ui:width w)
@@ -49,6 +86,7 @@
     (setf (sxcl-view-buffer view) buffer
           (sxcl-view-windows view) windows))
   (harbor/ui:paint (harbor/wayland:tree pane) sxcl-harbor-medium)
+  (sxcl-menu-paint)
   (setf (harbor/wayland:dirty pane) nil))
 
 (defun sxcl-harbor-inspect ()

@@ -86,10 +86,9 @@ def window_key(key, *events):
     expect(lambda: chord('C-x ' + key, '-M', 'ctrl', '-k', 'x', '-m', 'ctrl', '-k', key),
            *events)
 
-def click_source():
-    # The first source line in the 1120x720 workspace, two columns in.
+def click(x, y):
     # SWAYSOCK refers only to this test's headless compositor.
-    for action in ('set 26 42', 'press button1', 'release button1'):
+    for action in (f'set {x} {y}', 'press button1', 'release button1'):
         run('swaymsg', 'seat seat0 cursor ' + action)
 
 pid = None
@@ -128,26 +127,50 @@ try:
     wait_for(lambda: seen('size 1120 720'), 'map')
     time.sleep(.35)
     shot('workspace')
-    chord('C-x C-e','-M','ctrl','-k','x','-k','e','-m','ctrl')
-    wait_for(lambda: seen('sxcl-eval-last-sexp'),'C-x C-e')
-    expect(lambda: chord('C-c C-e', '-M','ctrl','-k','c','-k','e','-m','ctrl'),
-           'sxcl-eval-other-window', 'windows (*SXCL* *SXCL Values*)',
-           'layout horizontal', 'values 42 3/2 t', 'display rows 2')
+    expect(lambda: click(20, 48), 'find-file prompt')
+    shot('toolbar')
+    expect(lambda: chord('C-g', '-M','ctrl','-k','g','-m','ctrl'), 'prompt closed')
+    expect(lambda: click(389, 15), 'menu SXCL')
+    shot('menu')
+    values = ('windows (*SXCL* *SXCL Values*)', 'layout horizontal',
+              'values 42 3/2 t', 'display rows 2')
+    expect(lambda: click(480, 42), 'menu closed', *values)
     shot('values')
+    # Same command from the keyboard, over an already split frame.
+    expect(lambda: type_keys('-k', 'F10'), 'menu File')
+    expect(lambda: type_keys('s'), 'menu SXCL')
+    shot('menu-split')
+    expect(lambda: type_keys('v'), 'menu closed', 'sxcl-eval-other-window')
     window_key('o', 'other-window', 'selected *SXCL Values*')
     expect(lambda: type_keys('g'), 'sxcl-values-repeat')
-    expect(click_source, 'selected *SXCL*', 'source-point 3')
+    # The first source line in the 1120x720 workspace, two columns in.
+    expect(lambda: click(26, 82), 'selected *SXCL*', 'source-point 3')
     shot('click')
     expect(lambda: chord('C-End', '-M','ctrl','-k','End','-m','ctrl'), 'end-of-buffer')
+    window_key('1', 'delete-other-windows', 'layout single', 'windows (*SXCL*)')
+    expect(lambda: chord('C-x C-e', '-M','ctrl','-k','x','-k','e','-m','ctrl'),
+           'sxcl-eval-last-sexp')
+    expect(lambda: chord('C-c C-e', '-M','ctrl','-k','c','-k','e','-m','ctrl'),
+           'sxcl-eval-other-window', *values)
     window_key('1', 'delete-other-windows', 'layout single', 'windows (*SXCL*)')
     for key, command, layout in [('2', 'split-window-vertically', 'vertical'),
                                  ('3', 'split-window-horizontally', 'horizontal')]:
         window_key(key, command, 'layout ' + layout, 'windows (*SXCL* *SXCL*)', 'display rows 2')
         shot('split-' + layout)
+        if layout == 'vertical':
+            # The lower leaf starts at the beginning. Scroll it from the
+            # arrow, then wheel back, keeping focus in the upper one.
+            expect(lambda: click(1107, 654), 'lower-start 66')
+            def wheel_up():
+                pointer.stdin.write(b'u')
+                pointer.stdin.flush()
+            expect(wheel_up, 'lower-start 1')
         window_key('1', 'delete-other-windows', 'layout single', 'windows (*SXCL*)')
+    start = len(probe.read_text())
     chord('M-:','-M','alt','-k','colon','-m','alt')
-    wait_for(lambda: seen('minibuffer') or seen('literal-colon'), 'M-:')
-    if seen('literal-colon'):
+    meta = wait_for(lambda: {'minibuffer', 'literal-colon'}.intersection(
+        probe.read_text()[start:].splitlines()), 'M-:')
+    if 'literal-colon' in meta:
         shot('meta-failure')
         raise SystemExit("M-: inserted ':' instead of opening the minibuffer")
     type_keys('(setq sxcl-proof 42)')
@@ -194,7 +217,7 @@ try:
     shot('resized')
     run('swaymsg','[app_id="sxemacs-cl"] kill')
     wait_for(lambda: seen('closed'),'xdg close')
-    print('Wayland', profile, 'passed map, keys, values, click, splits, macro expansion, stepping, inspector, resize and close')
+    print('Wayland', profile, 'passed map, toolbar, menu, keys, values, click, splits, macro expansion, stepping, inspector, resize and close')
     print('Event log and screenshots in', out)
 finally:
     if pid:

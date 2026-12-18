@@ -1,5 +1,7 @@
 /* Drawing operations for the Wayland surface. GPL-3.0-or-later */
 #include <cairo.h>
+#include <stdint.h>
+#include <string.h>
 #include "view.h"
 
 static void ink(int color)
@@ -26,7 +28,37 @@ void view_fill(int x, int y, int width, int height, int color)
 	cairo_fill(view_context());
 }
 
-int view_text(int x, int y, const unsigned int *chars, int n, int color, int size)
+static const struct icon {
+	const char *name;
+	int width, height;
+	uint32_t *pixels;
+} icons[] = {
+#include "icons.h"
+};
+
+int view_icon(int x, int y, const char *name, int len)
+{
+	cairo_t *cr = view_context();
+	if (!cr) return 0;
+	for (size_t i = 0; i < sizeof icons / sizeof *icons; ++i) {
+		const struct icon *icon = &icons[i];
+		if (strlen(icon->name) != (size_t)len || memcmp(name, icon->name, len))
+			continue;
+		cairo_surface_t *surface = cairo_image_surface_create_for_data(
+			(unsigned char *)icon->pixels, CAIRO_FORMAT_ARGB32,
+			icon->width, icon->height, icon->width * 4);
+		cairo_save(cr);
+		cairo_set_source_surface(cr, surface, x - icon->width / 2.0,
+					 y - icon->height / 2.0);
+		cairo_paint(cr);
+		cairo_restore(cr);
+		cairo_surface_destroy(surface);
+		return cairo_status(cr) == CAIRO_STATUS_SUCCESS;
+	}
+	return 0;
+}
+
+int view_text(int x, int y, const unsigned int *chars, int n, int color, int size, int label)
 {
 	if (!view_context() || size < 1 || size > 256) return 0;
 	char buf[4 * 8192 + 1], *p = buf;
@@ -45,7 +77,9 @@ int view_text(int x, int y, const unsigned int *chars, int n, int color, int siz
 		}
 	}
 	*p = 0;
-	cairo_select_font_face(view_context(), "monospace", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+	cairo_select_font_face(view_context(), label ? "sans-serif" : "monospace",
+			       CAIRO_FONT_SLANT_NORMAL,
+			       label ? CAIRO_FONT_WEIGHT_BOLD : CAIRO_FONT_WEIGHT_NORMAL);
 	cairo_set_font_size(view_context(), size);
 	ink(color);
 	cairo_move_to(view_context(), x, y);
