@@ -78,7 +78,7 @@
     (dolist (name seen)
       (when (and (or (memq name private) (sxcl-symbol-package name))
                  (not (sxcl--symbol-macro name scope)))
-        (let ((loc (sxcl--lookup name scope)))
+        (let ((loc (lexical--lookup name scope)))
           (when loc
             (setcar (car loc) 'captured)
             (setcdr (car loc) t)
@@ -148,7 +148,7 @@
                     (cons (cons 'captured t) (list 'quote (cdr sxcl-binding)))) sxcl-scope))
       (dolist (sxcl-form (sxcl--read-forms sxcl-text))
         (setq sxcl-results
-              (eval (sxcl--finish
+              (eval (lexical--finish
                      (sxcl--collect (sxcl--resolve-form sxcl-form) sxcl-scope)))))
       sxcl-results)))
 

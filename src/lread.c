@@ -59,6 +59,8 @@ Lisp_Object Qvariable_domain;	/* I18N3 */
 Lisp_Object Vvalues, Vstandard_input, Vafter_load_alist;
 Lisp_Object Qcurrent_load_list;
 Lisp_Object Qload, Qload_file_name;
+static Lisp_Object Qlexical_binding, Qlexical_header, Qlexical_buffer_p;
+static Lisp_Object Qlexical_specials, Qlexical_eval_top;
 Lisp_Object Qfset;
 Lisp_Object Vload_suppress_alist;
 
@@ -342,7 +344,7 @@ static Lisp_Object read_list(Lisp_Object readcharfun,
 
 static void readevalloop(Lisp_Object readcharfun,
 			 Lisp_Object sourcefile,
-			 Lisp_Object(*evalfun) (Lisp_Object), int printflag);
+			 int compiled, int printflag);
 
 static Lisp_Object load_unwind(Lisp_Object stream)
 {				/* used as unwind-protect function in load */
@@ -781,7 +783,7 @@ encoding detection or end-of-line detection.
 			/* no Ebolification needed */
 			load_byte_code_version = 100;
 		}
-		readevalloop(lstrm, absfile, Feval, 0);
+		readevalloop(lstrm, absfile, reading_elc, 0);
 #ifdef FILE_CODING
 		if (!NILP(used_codesys)) {
 			Lisp_Object tmp =
@@ -1391,10 +1393,47 @@ Lisp_Object unreadpure(void)
 }
 #endif				/* 0 */
 
+/* Inspect the decoded comment without reopening the file or changing
+   the stream seen by a custom load-read-function. */
+static Lisp_Object lexical_file_p(Lisp_Object stream)
+{
+	lstream_t in = XLSTREAM(stream);
+	char line[4097];
+	int n = 0, ch;
+
+	/* An executable Lisp script declares its mode on line two. */
+	ch = Lstream_getc(in);
+	if (ch == '#') {
+		ch = Lstream_getc(in);
+		if (ch == '!') {
+			while ((ch = Lstream_getc(in)) >= 0 && ch != '\n')
+				QUIT;
+			ch = Lstream_getc(in);
+		} else {
+			line[n++] = '#';
+		}
+	}
+	while (ch >= 0) {
+		line[n++] = ch;
+		if (ch == '\n' || line[0] != ';' || n == (int)sizeof(line) - 1)
+			break;
+		ch = Lstream_getc(in);
+	}
+	Lstream_unread(in, line, n);
+	line[n] = 0;
+	if (!strstr(line, "lexical-binding"))
+		return Qnil;
+	/* Only ASCII is significant in a mode line. */
+	while (n--)
+		if ((unsigned char)line[n] >= 128)
+			line[n] = ' ';
+	return call1(Qlexical_header, build_string(line));
+}
+
 static void
 readevalloop(Lisp_Object readcharfun,
 	     Lisp_Object sourcename,
-	     Lisp_Object(*evalfun) (Lisp_Object), int printflag)
+	     int compiled, int printflag)
 {
 	/* This function can GC */
 	REGISTER Emchar c;
@@ -1402,6 +1441,7 @@ readevalloop(Lisp_Object readcharfun,
 	int speccount = specpdl_depth();
 	struct gcpro gcpro1, gcpro2;
 	struct buffer *b = 0;
+	int lexical = 0;
 
 	if (BUFFERP(readcharfun))
 		b = XBUFFER(readcharfun);
@@ -1418,6 +1458,23 @@ readevalloop(Lisp_Object readcharfun,
 	Vcurrent_compiled_function_annotation = Qnil;
 #endif
 	GCPRO2(val, sourcename);
+
+	/* Each load has its own dialect and file-local declarations, even
+	   when a lexical file requires an old, dynamically scoped library. */
+	if (!NILP(Ffboundp(Qlexical_header))) {
+		Lisp_Object mode = compiled ? Qnil :
+			(b ? call1(Qlexical_buffer_p, readcharfun)
+			   : lexical_file_p(readcharfun));
+		lexical = !NILP(mode);
+		specbind(Qlexical_binding, mode);
+		specbind(Qlexical_specials, Qnil);
+		if (b && BUF_PT(b) == BUF_BEG(b) && BUF_ZV(b) - BUF_PT(b) >= 2
+		    && BUF_FETCH_CHAR(b, BUF_PT(b)) == '#'
+		    && BUF_FETCH_CHAR(b, BUF_PT(b) + 1) == '!') {
+			while ((c = readchar(readcharfun)) != '\n' && c != -1)
+				QUIT;
+		}
+	}
 
 	LOADHIST_ATTACH(sourcename);
 
@@ -1459,7 +1516,7 @@ readevalloop(Lisp_Object readcharfun,
 				val = call1(Vload_read_function, readcharfun);
 		}
 #endif
-		val = (*evalfun) (val);
+		val = lexical ? call1(Qlexical_eval_top, val) : Feval(val);
 		if (printflag) {
 			Vvalues = Fcons(val, Vvalues);
 			if (EQ(Vstandard_output, Qt))
@@ -1508,7 +1565,7 @@ point remains at the end of the last character read from the buffer.
 	specbind(Qstandard_output, tem);
 	record_unwind_protect(save_excursion_restore, save_excursion_save());
 	BUF_SET_PT(XBUFFER(buf), BUF_BEGV(XBUFFER(buf)));
-	readevalloop(buf, XBUFFER(buf)->filename, Feval, !NILP(printflag));
+	readevalloop(buf, XBUFFER(buf)->filename, 0, !NILP(printflag));
 
 	return unbind_to(speccount, Qnil);
 }
@@ -1564,7 +1621,7 @@ see some text temporarily disappear because of this.
 	/* This both uses start and checks its type.  */
 	Fgoto_char(start, cbuf);
 	Fnarrow_to_region(make_int(BUF_BEGV(current_buffer)), end, cbuf);
-	readevalloop(cbuf, XBUFFER(cbuf)->filename, Feval, !NILP(stream));
+	readevalloop(cbuf, XBUFFER(cbuf)->filename, 0, !NILP(stream));
 
 	return unbind_to(speccount, Qnil);
 }
@@ -2540,6 +2597,13 @@ retry:
 		case '`': {
 			Lisp_Object tem;
 			int speccount = specpdl_depth();
+			/* In modern Elisp a list may start with a backquoted
+			   pattern and continue with more elements. */
+			Lisp_Object lexical = find_symbol_value(Qlexical_binding);
+			if (!UNBOUNDP(lexical) && !NILP(lexical)) {
+				unreadchar(readcharfun, ch);
+				break;
+			}
 			++old_backquote_flag;
 			record_unwind_protect(backquote_unwind,
 					      make_opaque_ptr
@@ -3607,6 +3671,11 @@ void syms_of_lread(void)
 	defsymbol(&Qcurrent_load_list, "current-load-list");
 	defsymbol(&Qload, "load");
 	defsymbol(&Qload_file_name, "load-file-name");
+	defsymbol(&Qlexical_binding, "lexical-binding");
+	defsymbol(&Qlexical_header, "lexical--header");
+	defsymbol(&Qlexical_buffer_p, "lexical--buffer-p");
+	defsymbol(&Qlexical_specials, "lexical--specials");
+	defsymbol(&Qlexical_eval_top, "lexical--eval-top");
 	defsymbol(&Qfset, "fset");
 
 #ifdef LISP_BACKQUOTES

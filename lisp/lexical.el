@@ -1,0 +1,263 @@
+;;; lexical.el --- Lexical bindings for the SXEmacs evaluator and compiler
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;; The two front ends share the layout of closures and the decision to
+;; put a captured binding in a mutable cell.  Each walks its own syntax.
+
+;; A lexical location is (FLAGS . PLACE). FLAGS is a shared pair recording
+;; its use (nil, local or captured) and assignment. PLACE is a private symbol
+;; or a reference into a closure's vector. Special variables have no location.
+;; Lambda boundaries have the shape (nil ENV-PARAM . CAPTURES).
+(defun lexical--lookup (name scope)
+  (let ((entry (car scope)))
+    (cond ((null entry) nil)
+          ((eq name (car entry))
+           (let ((flags (cadr entry)))
+             (when (and flags (not (car flags))) (setcar flags 'local)))
+           (cdr entry))
+          ((car entry) (lexical--lookup name (cdr scope)))
+          (t
+           ;; Pass a free binding through every intervening lambda.
+           (let ((outer (lexical--lookup name (cdr scope))))
+             (when outer
+               (setcar (car outer) 'captured)
+               (let ((rest (cddr entry)) (index 0))
+                 (while (and rest (not (eq name (caar rest))))
+                   (setq rest (cdr rest) index (1+ index)))
+                 (unless rest (nconc entry (list (cons name (cdr outer)))))
+                 (cons (car outer) (list 'aref (cadr entry) index)))))))))
+
+;; Delay reads, writes and initializers until the entire scope has been
+;; walked. A later SETQ can change how an earlier lambda must read a value.
+;; The tag is private so a call with the same printed name is harmless.
+(defconst lexical--access (make-symbol "lexical-access"))
+
+(defun lexical--finish (form)
+  (cond
+   ((or (atom form) (eq (car form) 'quote)) form)
+   ((eq (car form) lexical--access)
+    (let* ((location (cadr form))
+           (flags (car location))
+           (boxed (and (eq (car flags) 'captured) (cdr flags)))
+           (place (cdr location))
+           (value (lexical--finish (nth 2 form))))
+      (cond ((eq (cdr flags) 'external)
+             ;; An environment passed to eval owns the alist pair.
+             (if (cddr form) (list 'setcdr place value) (list 'cdr place)))
+            ((null place) (if boxed (list 'cons value nil) value))
+            ((cddr form) (list (if boxed 'setcar 'setq) place value))
+            (boxed (list 'car place))
+            (t place))))
+   (t (mapcar 'lexical--finish form))))
+
+(defvar lexical-binding nil
+  "Non-nil enables lexical binding for Elisp in this buffer or source file.")
+(defvar lexical--specials nil)
+(defvar lexical--macros nil)
+(defvar lexical--operators nil)
+
+(defun lexical-register-emitter (name function)
+  "Let FUNCTION lower calls to NAME in the surrounding lexical scope.
+FUNCTION receives a source form and the current scope. It returns code
+for the shared final pass, including pending reads and writes."
+  (put name 'lexical-emitter function)
+  ;; Stop macroexpand even when another macro expands into this call.
+  (add-to-list 'lexical--operators (list name)))
+
+(defun lexical--expand (form)
+  (macroexpand form (append lexical--operators lexical--macros)))
+
+(defun special-variable-p (name)
+  "Return t for a variable declared dynamically scoped."
+  (and (or (get name 'special-variable) (built-in-variable-type name)) t))
+
+(defun lexical--header (line &optional default)
+  "Read the lexical-binding cookie in LINE without evaluating local variables."
+  (save-match-data
+    (let ((case-fold-search nil))
+      (if (and (string-match "^;+.*-\\*-\\(.*\\)-\\*-" line)
+               (setq line (match-string 1 line))
+               (string-match "\\(^\\|;\\)[ \t]*lexical-binding[ \t]*:[ \t]*\\(t\\|nil\\)[ \t]*\\(;\\|$\\)" line))
+          (equal (match-string 2 line) "t")
+        default))))
+
+(defun lexical--buffer-p (buffer &optional file)
+  (with-current-buffer buffer
+    (save-excursion
+      (save-restriction
+        (widen)
+        (goto-char (point-min))
+        (save-match-data (when (looking-at "#!") (forward-line 1)))
+        (lexical--header (buffer-substring (point) (progn (end-of-line) (point)))
+                         (and (not file) lexical-binding))))))
+
+(defun lexical--entry (name &optional parameter)
+  (unless (and (symbolp name) name (not (eq name t)) (not (keywordp name)))
+    (error "Invalid variable name %S" name))
+  ;; A parameter can shadow a special variable. A let of that name
+  ;; binds the dynamic value.
+  (if (and (not parameter) (or (memq name lexical--specials) (special-variable-p name)))
+      (list name)
+    (cons name (cons (cons nil nil) (make-symbol (symbol-name name))))))
+
+(defun lexical--body (forms scope)
+  (let ((lexical--specials lexical--specials) code)
+    (dolist (form forms)
+      (push (lexical--emit form scope) code))
+    (nreverse code)))
+
+(defun lexical--let (form scope)
+  (let ((outer scope) bindings)
+    (dolist (binding (cadr form))
+      (when (symbolp binding) (setq binding (list binding)))
+      (unless (and (consp binding) (listp (cdr binding)) (null (cddr binding)))
+        (error "Invalid binding %S" binding))
+      (let* ((name (car binding))
+             (entry (lexical--entry name))
+             (value (lexical--emit (cadr binding)
+                                   (if (eq (car form) 'let*) scope outer))))
+        (push entry scope)
+        (push (if (cdr entry)
+                  (list (cddr entry) (list lexical--access (list (cadr entry)) value))
+                (list name value))
+              bindings)))
+    (cons (car form) (cons (nreverse bindings) (lexical--body (cddr form) scope)))))
+
+(defun lexical--assign (form scope)
+  (let ((pairs (cdr form)) code)
+    (while pairs
+      (unless (cdr pairs) (error "Missing assignment in %S" form))
+      (let* ((name (pop pairs))
+             (loc (and (eq (car form) 'setq) (lexical--lookup name scope)))
+             (value (lexical--emit (pop pairs) scope)))
+        (if loc
+            (progn
+              (unless (cdar loc) (setcdr (car loc) t))
+              (push (list lexical--access loc value) code))
+          (push (list (car form) name value) code))))
+    (cons 'progn (nreverse code))))
+
+(defun lexical--lambda (args body scope &optional kind name)
+  ;; A closed function stays an ordinary lambda. Only a function which
+  ;; needs its enclosing activation gets a vector and the two hidden args.
+  (let* ((boundary (list nil (make-symbol "env")))
+         (scope (cons boundary scope))
+         (doc (and (cdr body) (stringp (car body)) (pop body)))
+         (spec (and (eq (car-safe (car body)) 'interactive) (pop body)))
+         (minimum 0) (maximum 0) optional rest params entries cells)
+    (when (cdr spec)
+      (setq spec (list 'interactive (lexical--emit (cadr spec) scope))))
+    (dolist (arg args)
+      (cond ((eq arg '&optional) (setq optional t) (push arg params))
+            ((eq arg '&rest) (setq rest t maximum nil) (push arg params))
+            (t
+             (unless rest
+               (setq maximum (1+ maximum))
+               (unless optional (setq minimum (1+ minimum))))
+             (let ((entry (lexical--entry arg t)))
+               (push entry scope)
+               (push entry entries)
+               (push (or (cddr entry) arg) params)))))
+    (setq params (nreverse params)
+          body (lexical--body body scope))
+    (dolist (entry entries)
+      (when (and (eq (car-safe (cadr entry)) 'captured) (cdr (cadr entry)))
+        (let ((var (cddr entry)))
+          (push (list var (list 'cons var nil)) cells))))
+    (when cells (setq body (list (cons 'let (cons cells body)))))
+    (setq body (append (and doc (list doc)) (and spec (list spec)) body))
+    (if (not (cddr boundary))
+        (if kind (cons kind (cons name (cons params body)))
+          (list 'function (cons 'lambda (cons params body))))
+      (let* ((hidden (cons (cadr boundary) (cons (make-symbol "slot") params)))
+             (code (list 'function (cons 'lambda (cons hidden body))))
+             (closure (list 'sxcl--make-closure code
+                            (cons 'vector (mapcar 'cdr (cddr boundary)))
+                            (list 'quote (cons minimum maximum)))))
+        (if kind
+            (list 'progn (list 'defalias (list 'quote name)
+                               (if (eq kind 'defmacro)
+                                   (list 'cons ''macro closure) closure))
+                  (list 'quote name))
+          closure)))))
+
+(defun lexical--condition-case (form scope)
+  (let* ((var (cadr form)) (temp (and var (make-symbol "condition")))
+         (protected (lexical--emit (nth 2 form) scope)) handlers)
+    (dolist (handler (nthcdr 3 form))
+      (push (cons (car handler)
+                  (if var
+                      (list (lexical--let
+                             (cons 'let (cons (list (list var temp)) (cdr handler))) scope))
+                    (lexical--body (cdr handler) scope)))
+            handlers))
+    (cons 'condition-case (cons temp (cons protected (nreverse handlers))))))
+
+(defun lexical--emit (form scope)
+  (let ((op (car-safe form)))
+    (cond
+     ((symbolp form)
+      (let ((loc (and form (lexical--lookup form scope))))
+        (if loc (list lexical--access loc) form)))
+     ((atom form) form)
+     ((eq op 'quote) form)
+     ((eq op 'function)
+      (let ((fn (cadr form)))
+        (if (eq (car-safe fn) 'lambda)
+            (lexical--lambda (cadr fn) (cddr fn) scope)
+          form)))
+     ((eq op 'lambda) (lexical--lambda (cadr form) (cddr form) scope))
+     ((eq (car-safe op) 'lambda)
+      (cons 'funcall (cons (lexical--emit op scope) (lexical--body (cdr form) scope))))
+     ((memq op '(defun defmacro))
+      (lexical--lambda (nth 2 form) (nthcdr 3 form) scope op (cadr form)))
+     ((memq op '(let let*)) (lexical--let form scope))
+     ((memq op '(setq setq-default)) (lexical--assign form scope))
+     ((memq op '(defvar defconst defregexp))
+      (push (cadr form) lexical--specials)
+      (if (cddr form)
+          (cons op (cons (cadr form) (cons (lexical--emit (nth 2 form) scope)
+                                          (nthcdr 3 form))))
+        form))
+     ((eq op 'custom-declare-variable)
+      (when (eq (car-safe (cadr form)) 'quote)
+        (push (cadr (cadr form)) lexical--specials))
+      (cons op (lexical--body (cdr form) scope)))
+     ((eq op 'condition-case) (lexical--condition-case form scope))
+     ((eq op 'cond)
+      (cons 'cond (mapcar (lambda (clause) (lexical--body clause scope)) (cdr form))))
+     ((eq op 'interactive) form)
+     ((assq op lexical--operators)
+      (funcall (get op 'lexical-emitter) form scope))
+     (t (let ((expanded (lexical--expand form)))
+          (if (eq expanded form)
+              (cons op (lexical--body (cdr form) scope))
+            (lexical--emit expanded scope)))))))
+
+(defun lexical--prepare-eval (form environment)
+  (let ((lexical--specials nil) (lexical--macros nil) (lexical-binding t) scope)
+    (when (consp environment)
+      (dolist (item environment)
+        (cond ((symbolp item) (push item lexical--specials))
+              ((and (consp item) (symbolp (car item)))
+               (push (cons (car item) (cons (cons 'captured 'external)
+                                            (list 'quote item))) scope))
+              (t (error "Invalid lexical binding %S" item)))))
+    (lexical--finish (lexical--emit form (nreverse scope)))))
+
+(defun lexical--top (lexical--form lexical--consumer)
+  ;; Install a macro or require a library before expanding its next use.
+  (setq lexical--form (lexical--expand lexical--form))
+  (if (eq (car-safe lexical--form) 'progn)
+      (let (lexical--result)
+        (dolist (lexical--part (cdr lexical--form))
+          (setq lexical--result (lexical--top lexical--part lexical--consumer)))
+        lexical--result)
+    (funcall lexical--consumer (lexical--finish (lexical--emit lexical--form nil)))))
+
+(defun lexical--eval-top (lexical--form)
+  (let ((lexical--macros nil))
+    (lexical--top lexical--form 'eval)))
+
+(provide 'lexical)
+;;; lexical.el ends here

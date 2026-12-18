@@ -49,7 +49,7 @@ A generated accessor points at the DEFCLASS form that created it."
             (sxcl--top-level-body (cddr sxcl-form) sxcl-scope sxcl-next)
           '(nil))))
      (t
-      (let ((sxcl-code (sxcl--finish (sxcl--collect sxcl-form sxcl-scope))))
+      (let ((sxcl-code (lexical--finish (sxcl--collect sxcl-form sxcl-scope))))
         (cond ((eq sxcl-mode :eval) (eval sxcl-code))
               ((eq sxcl-mode :bytecode) (funcall (byte-compile (list 'lambda nil sxcl-code))))
               (t (sxcl--compile-unit sxcl-form sxcl-code sxcl-mode))))))))

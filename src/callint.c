@@ -325,7 +325,7 @@ when reading the arguments.
 
 		GCPRO3(function, specs, input);
 		/* Compute the arg values using the user's expression.  */
-		specs = Feval(specs);
+		specs = eval_interactive_spec(fun, specs);
 		if (EQ(record_flag, Qlambda)) {	/* XEmacs addition */
 			UNGCPRO;
 			return specs;

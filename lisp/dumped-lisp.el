@@ -21,6 +21,7 @@ in dumped-lisp.el and is not itself listed.")
 	"cl"
 	"cl-extra"
 	"cl-seq"
+	"lexical"
 	"widget"
 	"custom"		; Before the world so everything can be
 				; customized

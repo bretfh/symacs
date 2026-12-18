@@ -956,6 +956,22 @@ Lisp_Object sxcl_function_code(Lisp_Object fun)
 	return SXCL_CLOSUREP(fun) ? XSXCL_CLOSURE(fun)->code : fun;
 }
 
+/* Argument expressions run before the command's parameters are bound.
+   They can still refer to the lexical environment of the command. */
+Lisp_Object eval_interactive_spec(Lisp_Object fun, Lisp_Object specs)
+{
+	int depth = specpdl_depth();
+	if (SXCL_CLOSUREP(fun) && !NILP(specs)) {
+		struct sxcl_closure *closure = XSXCL_CLOSURE(fun);
+		Lisp_Object code = closure->code;
+		Lisp_Object args = COMPILED_FUNCTIONP(code)
+			? compiled_function_arglist(XCOMPILED_FUNCTION(code))
+			: Fcar(Fcdr(code));
+		specbind(Fcar(args), closure->env);
+	}
+	return unbind_to(depth, Feval(specs));
+}
+
 static Lisp_Object mark_sxcl_closure(Lisp_Object object)
 {
 	struct sxcl_closure *c = XSXCL_CLOSURE(object);
@@ -1105,6 +1121,8 @@ and the result should be a form to be evaluated instead of the original.
 			       Fcons(Qmacro, Fcons(Qlambda, XCDR(args))));
 }
 
+static Lisp_Object Qspecial_variable, Qlexical_prepare_eval;
+
 DEFUN("defvar", Fdefvar, 1, UNEVALLED, 0,	/*
 \(defvar SYMBOL INITVALUE DOCSTRING): define SYMBOL as a variable.
 You are not required to define a variable in order to use it,
@@ -1132,6 +1150,9 @@ In lisp-interaction-mode defvar is treated as defconst.
 	if (!NILP(args = XCDR(args))) {
 		Lisp_Object val = XCAR(args);
 
+		/* A bare (defvar NAME) declares NAME only in the current
+		   lexical scope.  An initializer makes it special globally. */
+		Fput(sym, Qspecial_variable, Qt);
 		if (NILP(Fdefault_boundp(sym))) {
 			struct gcpro gcpro1;
 			GCPRO1(val);
@@ -1182,6 +1203,7 @@ it would override the user's choice.
 
 	GCPRO1(val);
 
+	Fput(sym, Qspecial_variable, Qt);
 	Fset_default(sym, val);
 
 	UNGCPRO;
@@ -1237,7 +1259,11 @@ definitions to shadow the loaded ones for use in file byte-compilation.
 	/* This function can GC */
 	/* With cleanups from Hallvard Furuseth.  */
 	REGISTER Lisp_Object expander, sym, def, tem;
+	struct gcpro gcpro1;
 
+	/* A macro may return a fresh call to an autoloaded macro.  The
+	   caller only protects the original form while the loader can GC. */
+	GCPRO1(form);
 	while (1) {
 		/* Come back here each time we expand a macro call,
 		   in case it expands into another macro call.  */
@@ -1289,6 +1315,7 @@ definitions to shadow the loaded ones for use in file byte-compilation.
 		}
 		form = apply1(expander, XCDR(form));
 	}
+	UNGCPRO;
 	return form;
 }
 
@@ -3203,10 +3230,23 @@ static Lisp_Object in_warnings_restore(Lisp_Object minimus)
 	return Qnil;
 }
 
-DEFUN("eval", Feval, 1, 1, 0,	/*
-Evaluate FORM and return its value.
+DEFUN("eval", Feval_with_environment, 1, 2, 0, /*
+Evaluate FORM with optional lexical environment LEXICAL.
+Nil uses dynamic scope.  Non-nil enables lexical scope.  An alist can
+supply initial (VARIABLE . VALUE) bindings and symbols declared special.
 */
-      (form))
+      (form, lexical))
+{
+	struct gcpro gcpro1;
+	if (NILP(lexical))
+		return Feval(form);
+	form = call2(Qlexical_prepare_eval, form, lexical);
+	GCPRO1(form);
+	RETURN_UNGCPRO(Feval(form));
+}
+
+/* Recursive calls and C callers already have evaluator forms. */
+Lisp_Object Feval(Lisp_Object form)
 {
 	/* This function can GC */
 	Lisp_Object fun, val, original_fun, original_args;
@@ -5237,6 +5277,8 @@ void syms_of_eval(void)
 	defsymbol(&Qsetq, "setq");
 	defsymbol(&Qinteractive, "interactive");
 	defsymbol(&Qcommandp, "commandp");
+	defsymbol(&Qspecial_variable, "special-variable");
+	defsymbol(&Qlexical_prepare_eval, "lexical--prepare-eval");
 	defsymbol(&Qdefun, "defun");
 	defsymbol(&Qprogn, "progn");
 	defsymbol(&Qvalues, "values");
@@ -5284,7 +5326,7 @@ void syms_of_eval(void)
 	DEFSUBR(Fcommandp);
 	DEFSUBR(Fcommand_execute);
 	DEFSUBR(Fautoload);
-	DEFSUBR(Feval);
+	DEFSUBR(Feval_with_environment);
 	DEFSUBR(Fapply);
 	DEFSUBR(Ffuncall);
 	DEFSUBR(Ffunctionp);

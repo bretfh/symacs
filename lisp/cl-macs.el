@@ -1489,6 +1489,9 @@ Format is: (do* ((VAR INIT [STEP])...) (END-TEST [RESULT...]) BODY...)"
 Evaluate BODY with VAR bound to each `car' from LIST, in turn.
 Then evaluate RESULT to get return value, default nil."
   (let ((temp (gensym "--dolist-temp--")))
+    ;; Each trip through a lexical loop owns its iteration binding.
+    (when (and (boundp 'lexical-binding) lexical-binding)
+      (setq body (list (cons 'let (cons (list (list (car spec) (car spec))) body)))))
     (list 'block nil
 	  (list* 'let (list (list temp (nth 1 spec)) (car spec))
 		 (list* 'while temp (list 'setq (car spec) (list 'car temp))
@@ -1505,6 +1508,8 @@ Evaluate BODY with VAR bound to successive integers from 0, inclusive,
 to COUNT, exclusive.  Then evaluate RESULT to get return value, default
 nil."
   (let ((temp (gensym "--dotimes-temp--")))
+    (when (and (boundp 'lexical-binding) lexical-binding)
+      (setq body (list (cons 'let (cons (list (list (car spec) (car spec))) body)))))
     (list 'block nil
 	  (list* 'let (list (list temp (nth 1 spec)) (list (car spec) 0))
 		 (list* 'while (list '< (car spec) temp)

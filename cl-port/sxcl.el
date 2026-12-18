@@ -1,53 +1,11 @@
 ;;; sxcl.el --- Lexical functions and multiple values on the SXEmacs heap
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+(require 'lexical)
 (defconst sxcl-directory (file-name-directory load-file-name))
 (load (expand-file-name "sxcl-packages.el" sxcl-directory) nil t)
 (load (expand-file-name "sxcl-lambda.el" sxcl-directory) nil t)
 (load (expand-file-name "sxcl-debug.el" sxcl-directory) nil t)
-
-;; A lexical location is (FLAGS . PLACE). FLAGS is a shared pair recording
-;; its use (nil, local or captured) and assignment. PLACE is a private symbol
-;; or a reference into a closure's vector. Special variables have no location.
-;; Lambda boundaries have the shape (nil ENV-PARAM . CAPTURES).
-(defun sxcl--lookup (name scope)
-  (let ((entry (car scope)))
-    (cond ((null entry) nil)
-          ((eq name (car entry))
-           (let ((flags (cadr entry)))
-             (when (and flags (not (car flags))) (setcar flags 'local)))
-           (cdr entry))
-          ((car entry) (sxcl--lookup name (cdr scope)))
-          (t
-           ;; Pass a free binding through every intervening lambda.
-           (let ((outer (sxcl--lookup name (cdr scope))))
-             (when outer
-               (setcar (car outer) 'captured)
-               (let ((rest (cddr entry)) (index 0))
-                 (while (and rest (not (eq name (caar rest))))
-                   (setq rest (cdr rest) index (1+ index)))
-                 (unless rest (nconc entry (list (cons name (cdr outer)))))
-                 (cons (car outer) (list 'aref (cadr entry) index)))))))))
-
-;; Delay reads, writes and initializers until the entire scope has been
-;; walked. A later SETQ can change how an earlier lambda must read a value.
-;; The tag is private so a call with the same printed name is harmless.
-(defconst sxcl--access (make-symbol "sxcl-access"))
-
-(defun sxcl--finish (form)
-  (cond
-   ((or (atom form) (eq (car form) 'quote)) form)
-   ((eq (car form) sxcl--access)
-    (let* ((location (cadr form))
-           (flags (car location))
-           (boxed (and (eq (car flags) 'captured) (cdr flags)))
-           (place (cdr location))
-           (value (sxcl--finish (nth 2 form))))
-      (cond ((null place) (if boxed (list 'cons value nil) value))
-            ((cddr form) (list (if boxed 'setcar 'setq) place value))
-            (boxed (list 'car place))
-            (t place))))
-   (t (mapcar 'sxcl--finish form))))
 
 (defun sxcl--variable (name)
   (unless (and (symbolp name) (not (memq name '(nil t)))
@@ -115,7 +73,7 @@
                 ((and sequential (not (car flags)))
                  (when lowered (setq code (list 'let* lowered code) lowered nil))
                  (setq code (list 'progn init code)))
-                (t (push (list var (list sxcl--access (list flags) init)) lowered)))))
+                (t (push (list var (list lexical--access (list flags) init)) lowered)))))
       (if lowered (list (if sequential 'let* 'let) lowered code) code))))
 
 (defun sxcl--lambda (params body scope &optional name global context)
@@ -154,10 +112,10 @@
       (let ((name (sxcl--variable (pop pairs))) (form (pop pairs)))
         (if (sxcl--symbol-macro name scope)
             (push (sxcl--emit (list 'setf name form) nil scope) steps)
-          (let ((loc (sxcl--lookup name scope))
+          (let ((loc (lexical--lookup name scope))
                 (value (sxcl--emit form nil scope)))
-            (when loc (setcdr (car loc) t))
-            (push (if loc (list sxcl--access loc value) (list 'setq name value)) steps)))))
+            (when (and loc (not (cdar loc))) (setcdr (car loc) t))
+            (push (if loc (list lexical--access loc value) (list 'setq name value)) steps)))))
     (cons 'progn (nreverse steps))))
 
 (defun sxcl--collect (form scope)
@@ -277,7 +235,7 @@
                      (not (symbolp (cdr entry))))
             (push entry env)))
         (push (cons (cons 'function (car def))
-                    (eval (sxcl--finish (sxcl--macro-lambda def (nreverse env)))))
+                    (eval (lexical--finish (sxcl--macro-lambda def (nreverse env)))))
               scope)))
     scope))
 
@@ -434,8 +392,8 @@ Top-level and ordinary evaluation must see the same symbol macros."
   (setq form (sxcl--expand form scope))
   (cond
    ((symbolp form)
-    (let ((loc (and form (sxcl--lookup form scope))))
-      (if loc (list sxcl--access loc) form)))
+    (let ((loc (and form (lexical--lookup form scope))))
+      (if loc (list lexical--access loc) form)))
    ((atom form) form)
    ((eq (car form) 'quote) form)
    ((memq (car form) '(backquote bq-list*))
@@ -547,22 +505,34 @@ Top-level and ordinary evaluation must see the same symbol macros."
    ((eq (car form) 'progn) (sxcl--body (cdr form) slot scope))
    (t (sxcl--call form slot scope))))
 
+(defun sxcl--embedded (form scope)
+  ;; Share locations with the enclosing Elisp. Finishing here would
+  ;; decide on cells before a later SETQ in the caller has been seen.
+  (let ((*package* sxcl--user))
+    (if (eq (car form) 'sxcl)
+        (sxcl--body (sxcl--resolve-form (cdr form)) nil scope)
+      (sxcl--embedded-defun (sxcl--resolve-form (cons 'defun (cdr form))) scope))))
+
+(defun sxcl--embedded-defun (form scope)
+  ;; The file compiler sees a closure constructor, not an Elisp DEFUN.
+  ;; Declare exactly the symbol that the expansion will define.
+  (let* ((name (cadr form))
+         (code (sxcl--emit form nil scope)))
+    (if (and (cl-compiling-file) (symbolp name))
+        (list 'progn (list 'globally-declare-fboundp (list 'quote name)) code)
+      code)))
+
 (defmacro sxcl (&rest forms)
   "Run FORMS as CL-USER code with lexical bindings and CL-style values.
 Use elisp:NAME for a function with a different SXEmacs calling convention."
-  (let ((*package* sxcl--user))
-    (sxcl--finish (sxcl--body (sxcl--resolve-form forms) nil nil))))
+  (lexical--finish (sxcl--embedded (cons 'sxcl forms) nil)))
 
 (defmacro sxcl-defun (name args &rest body)
   "Define a lexical function callable from Elisp and sxcl."
-  ;; The file compiler sees a closure constructor, not an Elisp DEFUN.
-  ;; Declare exactly the symbol that the expansion will define.
-  (let* ((*package* sxcl--user)
-         (form (sxcl--resolve-form (cons 'defun (cons name (cons args body)))))
-         (code (sxcl--finish (sxcl--emit form nil nil))))
-    (if (and (cl-compiling-file) (symbolp (cadr form)))
-        (list 'progn (list 'globally-declare-fboundp (list 'quote (cadr form))) code)
-      code)))
+  (lexical--finish (sxcl--embedded (cons 'sxcl-defun (cons name (cons args body))) nil)))
+
+(lexical-register-emitter 'sxcl 'sxcl--embedded)
+(lexical-register-emitter 'sxcl-defun 'sxcl--embedded)
 
 (load (expand-file-name "sxcl-source.el" sxcl-directory) nil t)
 (load (expand-file-name "sxcl-compile.el" sxcl-directory) nil t)

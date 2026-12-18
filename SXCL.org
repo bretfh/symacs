@@ -400,9 +400,9 @@ syntax are another separate problem.
           |                                       |
    ordinary read                       read with sxcl--read-buffer
           |                                       |
-   Elisp macros                        resolve package symbols
-   (including cl.el)                   expand macros, bind names
-          |                            emit SXEmacs forms
+   expand Elisp macros                 resolve package symbols
+   lexical file? bind names            expand macros, bind names
+   otherwise keep dynamic names        emit SXEmacs forms
           |                                       |
           +---------- SXEmacs Lisp forms ---------+
                                 |
@@ -433,6 +433,56 @@ At a call, [[file:src/eval.c][funcall_sxcl_closure]] puts the captured environme
 caller's result slot ahead of the public arguments. An Elisp caller
 supplies nil for the slot. The same function can be a buffer hook and
 return several values to a caller in SXCL. Try [[file:cl-port/interop.el][the editing hook]].
+
+** A binding shared by two languages
+
+Put this in an .el file. Both functions outlive the call to =pair=.
+
+#+begin_src emacs-lisp
+;;; pair.el -*- lexical-binding: t; -*-
+(require 'sxcl)
+(defun pair (n)
+  (list (lambda () n)
+        (sxcl (lambda () (incf n)))))
+(let ((p (pair 41)))
+  (garbage-collect)
+  (list (funcall (cadr p)) (funcall (car p)))) ; (42 42)
+#+end_src
+
+The Elisp reader sees =n= first. Only when the SXCL function assigns
+to it do we know both closures need a cell. [[file:lisp/lexical.el][lexical--lookup]] passes
+the binding through intervening lambdas and =lexical--finish= chooses
+the storage once the enclosing form is complete. Expanding =sxcl= in
+isolation here would put one closure inside another closure's code slot.
+The SXCL emitter now takes the scope it was called in.
+
+[[file:cl-port/shared-counter.el][Run the longer example]] to write from Elisp too.
+
+#+begin_src sh
+cl-port/run -batch -l cl-port/shared-counter.el -eval '(prin1 (sxcl-shared-counter-demo))'
+# (40 40 (41 41/2) 100 101 101)
+#+end_src
+
+An ordinary .el file uses dynamic binding unless its first comment line
+at the start of the file requests lexical binding. A script may start
+with a shebang. The source loader looks at up to 4096 bytes of the mode
+line. The compiler and the buffer commands use the same cookie parser.
+Already compiled .elc files run as written. Rebuild the editor after
+changing the shared code in =lisp/= or =src/=.
+
+- =(eval form t)= opts into lexical scope. An alist in place of t can
+  supply bindings. Assigning to one updates the caller's pair.
+- =defvar= with an initializer declares a dynamic variable. A bare
+  declaration is local to its scope. A lexical parameter can shadow a
+  dynamic variable, while =let= honors its special declaration.
+- A command's =(interactive (list ...))= can use the same captured
+  bindings as the command. Its public arguments are bound afterwards.
+- A lexical =dolist= or =dotimes= gives each saved callback its own
+  iteration binding. The dynamic expansions still serve older files.
+
+The [[file:cl-port/lexical-tests.el][portable tests]] exercise the evaluator and both byte compilers.
+[[file:cl-port/lexical-editor-tests.el][Editor tests]] cover loading the same file twice, region evaluation,
+macro autoloads during collection and crossing the language boundary.
 
 ** Where GNU cl-lib belongs
 
@@ -484,7 +534,7 @@ on 17 examples and 126 slices of lists, vectors and strings. Each editor
 compiles the same source and loads its own bytecode in a fresh process.
 
 The feature =cl-lib= currently supplies a subset. In particular a
-successful require says nothing about =lexical-binding=, =gv=,
+successful require says nothing about =gv=,
 =cl-defstruct= or =cl-defgeneric=. For strings the sequence functions
 materialize character codes for GNU predicates. Preserving text
 properties through these conversions is still open.
@@ -496,9 +546,8 @@ argument, error cases, and what gets changed in the buffer.
 
 1. Check remaining name collisions against their callers. Keep exercising
    the dumped editor's entry points alongside GNU ones in one process.
-2. Bring up lexical binding for Elisp files that request it. Test a
-   closure returned by a file after load, collection and shadowing.
-   Preserve dynamic binding for old files and declared special variables.
+2. Exercise [[*A binding shared by two languages][lexical Elisp]] against unmodified package sources and keep
+   running the same cl-lib examples under both scoping rules.
 3. Follow real packages into macro expansion, generalized variables
    (=gv=), structures and generic dispatch. Check argument evaluation
    order, setters and method selection before sharing implementations.
@@ -924,6 +973,8 @@ cl-port/check --all              # also run SXEmacs's batch suite
 cl-port/check --reference        # optional standalone result comparison
 cl-port/check --editing          # compare editor effects with GNU Emacs
 cl-port/check --cl-lib           # same .el file in both editors, then their own .elc
+cl-port/check --lexical          # closures, declarations, commands and eval
+cl-port/check --lexical-cl-lib   # repeat the cl-lib examples with lexical scope
 cl-port/check-generated 160000 100   # first case number and number of trials
 #+end_src
 

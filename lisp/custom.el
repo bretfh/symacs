@@ -155,6 +155,7 @@ keyword in your own programs.  "
   ;; Remember the standard setting.  The value should be in the standard
   ;; theme, not in this property.  However, this would require changing
   ;; the C source of defvar and others as well...
+  (put symbol 'special-variable t)
   (put symbol 'standard-value (list default))
   ;; Maybe this option was rogue in an earlier version.  It no longer is.
   (when (eq (get symbol 'force-value) 'rogue)

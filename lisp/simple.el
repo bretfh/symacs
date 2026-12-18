@@ -833,7 +833,7 @@ With prefix argument, insert the result to the current buffer."
 			       nil read-expression-map t
 			       'read-expression-history)
 	 current-prefix-arg))
-  (setq values (cons (eval expression) values))
+  (setq values (cons (eval expression lexical-binding) values))
   (prin1 (car values)
 	 (if eval-expression-insert-value (current-buffer) t)))
 

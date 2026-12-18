@@ -1638,10 +1638,16 @@ With argument, insert value in current buffer after the form."
 
 (defvar byte-compile-inbuffer)
 (defvar byte-compile-outbuffer)
+(defvar lexical-binding)
+(defvar lexical--specials)
+(defvar lexical--macros)
 
 (defun byte-compile-from-buffer (byte-compile-inbuffer filename &optional eval)
   ;; buffer --> output-buffer, or buffer --> eval form, return nil
   (let (byte-compile-outbuffer
+        (lexical-binding (and (fboundp 'lexical--buffer-p)
+                              (lexical--buffer-p byte-compile-inbuffer (not eval))))
+        (lexical--specials nil)
 	;; Prevent truncation of flonums and lists as we read and print them
 	(float-output-format nil)
 	(case-fold-search nil)
@@ -1683,6 +1689,7 @@ With argument, insert value in current buffer after the form."
       (save-excursion
 	(set-buffer byte-compile-inbuffer)
 	(goto-char 1)
+        (when (looking-at "#!") (forward-line 1))
 
 	;; Compile the forms from the input buffer.
 	(while (progn
@@ -1690,7 +1697,11 @@ With argument, insert value in current buffer after the form."
 			       (looking-at ";"))
 		   (forward-line 1))
 		 (not (eobp)))
-	  (byte-compile-file-form (read byte-compile-inbuffer)))
+	  (let ((source (read byte-compile-inbuffer)))
+            (if lexical-binding
+                (let ((lexical--macros byte-compile-macro-environment))
+                  (lexical--top source 'byte-compile-file-form))
+              (byte-compile-file-form source))))
 
 	;; Compile pending forms at end of file.
 	(byte-compile-flush-pending)
@@ -2090,7 +2101,7 @@ list that represents a doc string reference.
 ;; and similar macros cleaner.
 (put 'eval 'byte-hunk-handler 'byte-compile-file-form-eval)
 (defun byte-compile-file-form-eval (form)
-  (if (eq (car-safe (nth 1 form)) 'quote)
+  (if (and (null (cddr form)) (eq (car-safe (nth 1 form)) 'quote))
       (nth 1 (nth 1 form))
     (byte-compile-keep-pending form)))
 
@@ -2372,6 +2383,11 @@ If FORM is a lambda or a macro, byte-compile it as a function."
       (if macro
 	  (setq fun (cdr fun)))
       (cond ((eq (car-safe fun) 'lambda)
+             ;; A supplied lambda is source. Named functions already
+             ;; carry the scoping decisions of their defining file.
+             (when (and (not (symbolp form)) (boundp 'lexical-binding)
+                        lexical-binding)
+               (setq fun (cadr (lexical--prepare-eval fun t))))
 	     (setq fun (if macro
 			   (cons 'macro (byte-compile-lambda fun))
 			 (byte-compile-lambda fun)))
@@ -3929,6 +3945,9 @@ If FORM is a lambda or a macro, byte-compile it as a function."
       (push (cons var byte-compile-global-bit) byte-compile-bound-variables))
     (byte-compile-body-do-effect
      (list
+      ;; These inline definitions bypass the evaluator's declaration.
+      (when (and (cddr form) (memq fun '(defvar defconst)))
+        (list 'put (list 'quote var) ''special-variable t))
       ;; Put the defined variable in this library's load-history entry
       ;; just as a real defvar would, but only in top-level forms with values.
       (when (and (> (length form) 2)

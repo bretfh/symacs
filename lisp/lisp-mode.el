@@ -319,6 +319,8 @@ if that value is non-nil."
 	(set-buffer-menubar current-menubar)
 	(add-submenu nil emacs-lisp-mode-menubar-menu)))
   (lisp-mode-variables nil)
+  (set (make-local-variable 'lexical-binding)
+       (lexical--buffer-p (current-buffer) t))
   (run-hooks 'emacs-lisp-mode-hook))
 
 (put 'emacs-lisp-mode 'font-lock-lisp-like t)
@@ -434,7 +436,7 @@ The printed messages are \"defvar treated as defconst\" and \"defcustom
 The evaluation of defcustom forms is forced."
   (cond ((and (eq (car-safe expr) 'defvar)
 	      (> (length expr) 2))
-	 (eval (cons 'defconst (cdr expr)))
+	 (eval (cons 'defconst (cdr expr)) lexical-binding)
 	 (when eval-interactive-verbose
 	   (message "defvar treated as defconst")
 	   (sit-for 1)
@@ -445,16 +447,16 @@ The evaluation of defcustom forms is forced."
 	      (default-boundp (nth 1 expr)))
 	 ;; Force variable to be bound
 	 ;; #### defcustom might specify a different :set method.
-	 (set-default (nth 1 expr) (eval (nth 2 expr)))
+	 (set-default (nth 1 expr) (eval (nth 2 expr) lexical-binding))
 	 ;; And evaluate the defcustom
-	 (eval expr)
+	 (eval expr lexical-binding)
 	 (when eval-interactive-verbose
 	   (message "defcustom evaluation forced")
 	   (sit-for 1)
 	   (message ""))
 	 (nth 1 expr))
 	(t
-	 (eval expr))))
+	 (eval expr lexical-binding))))
 
 ;; XEmacs change, based on Bob Weiner suggestion
 (defun eval-last-sexp (eval-last-sexp-arg-internal) ;dynamic scoping wonderment

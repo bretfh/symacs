@@ -87,7 +87,7 @@ corelispels =								\
 	gutter.el help-macro.el help-nomule.el help.el hyper-apropos.el \
 	indent.el info.el isearch-mode.el iso8859-1.el issue-tracker.el	\
 	itimer-autosave.el itimer.el keydefs.el keymap.el ldap.el	\
-	lib-complete.el lisp-initd.el lisp-mnt.el lisp-mode.el lisp.el	\
+	lexical.el lib-complete.el lisp-initd.el lisp-mnt.el lisp-mode.el lisp.el	\
 	list-mode.el loaddefs.el loadhist.el map-ynp.el			\
 	menubar-items.el menubar.el minibuf.el misc.el mode-motion.el	\
 	modeline.el mouse.el movemail.el multicast.el mwheel.el		\
