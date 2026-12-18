@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Compare customization metadata after loading the working SXCL source.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+cd "$(dirname "$0")/.."
+gnu=(guix shell emacs-minimal -- emacs)
+if [[ -n ${GNU_EMACS:-} ]]; then gnu=("$GNU_EMACS"); fi
+check=$(cat <<'ELISP'
+(progn
+  (defgroup sxcl-test-group nil "Test group."
+    :package-version '(Org . "9.7") :version "30.1")
+  (defcustom sxcl-test-option 17 "Test option."
+    :type 'integer :group 'sxcl-test-group
+    :version "30.2" :package-version '(Org . "9.8"))
+  (defcustom sxcl-test-other nil "Test package metadata on its own."
+    :type 'boolean :group 'sxcl-test-group
+    :package-version '(Org . "9.6") :package-version '(Org . "9.8.3"))
+  (dolist (symbol '(sxcl-test-group sxcl-test-option sxcl-test-other))
+    (prin1 (list symbol (get symbol 'custom-version)
+                 (get symbol 'custom-package-version)))
+    (terpri))
+  (prin1 (list sxcl-test-option
+               (get 'sxcl-test-option 'custom-type)
+               (assq 'sxcl-test-option (get 'sxcl-test-group 'custom-group))
+               (custom-add-package-version 'sxcl-test-option '(Org . "9.9"))
+               (get 'sxcl-test-option 'custom-package-version)
+               (get 'sxcl-test-option 'custom-version)))
+  (terpri))
+ELISP
+)
+expected=$("${gnu[@]}" -Q --batch --eval "$check")
+actual=$(cl-port/run -batch -l "$PWD/lisp/custom.el" -eval "$check")
+diff -u <(printf '%s\n' "$expected") <(printf '%s\n' "$actual")
+echo "Custom group and option metadata agree with GNU Emacs."

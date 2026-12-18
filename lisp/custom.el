@@ -274,6 +274,9 @@ The following keywords are meaningful:
 	VALUE should be a string specifying that the variable was
 	first introduced, or its default value was changed, in Emacs
 	version VERSION.
+:package-version
+	VALUE is a pair (PACKAGE . VERSION) identifying the package
+	release that introduced the option or changed its default.
 :tag LABEL
 	Use LABEL, a string, instead of the item's name, to label the item
 	in customization menus and buffers.
@@ -388,6 +391,9 @@ The following KEYWORDs are defined:
 
 :group  VALUE should be a customization group.
 	Add SYMBOL to that group.
+:package-version
+	VALUE is a pair (PACKAGE . VERSION) identifying the package
+	release that introduced the group.
 
 Read the section about customization in the Emacs Lisp manual for more
 information."
@@ -452,6 +458,8 @@ Fourth argument TYPE is the custom option type."
 	 (custom-add-to-group value symbol type))
 	((eq keyword :version)
 	 (custom-add-version symbol value))
+	((eq keyword :package-version)
+	 (custom-add-package-version symbol value))
 	((eq keyword :link)
 	 (custom-add-link symbol value))
 	((eq keyword :load)
@@ -500,6 +508,10 @@ For other types variables, the effect is undefined."
 (defun custom-add-version (symbol version)
   "To the custom option SYMBOL add the version VERSION."
   (put symbol 'custom-version version))
+
+(defun custom-add-package-version (symbol version)
+  "Record VERSION, a (PACKAGE . VERSION) pair, separately from SYMBOL's Emacs version."
+  (put symbol 'custom-package-version (purecopy version)))
 
 (defun custom-add-load (symbol load)
   "To the custom option SYMBOL add the dependency LOAD.
