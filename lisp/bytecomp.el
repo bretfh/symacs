@@ -478,6 +478,8 @@ on the specbind stack.  The cdr of each cell is an integer bitmask.")
 (defconst byte-compile-initial-macro-environment
   '((byte-compiler-options . (lambda (&rest forms)
 			       (apply 'byte-compiler-options-handler forms)))
+    (declare-function . (lambda (name file &rest arguments)
+                          (byte-compile-declare-function name arguments)))
     (eval-when-compile . (lambda (&rest body)
 			   (list 'quote (byte-compile-eval (cons 'progn body)))))
     (eval-and-compile . (lambda (&rest body)
@@ -507,6 +509,9 @@ Each element looks like (FUNCTIONNAME . CALL-TO-AUTOLOAD).")
 (defvar byte-compile-unresolved-functions nil
   "Alist of undefined functions to which calls have been compiled (used for
 warnings when the function is later defined with incorrect args).")
+
+(defvar byte-compile-declarations nil
+  "Function names and their declared (MIN . MAX) arity in the current file.")
 
 (defvar byte-compile-file-domain) ; domain of file being compiled
 
@@ -1133,6 +1138,21 @@ otherwise pop it")
 	(t (format "%d-%d" (car signature) (cdr signature)))))
 
 
+(defun byte-compile-declare-function (name arguments)
+  ;; Keep declarations separate from inline definitions.  A declaration
+  ;; can resolve earlier unknown calls, but it supplies no executable code.
+  (let ((calls (assq name byte-compile-unresolved-functions))
+        (known (and arguments (listp (car arguments)))))
+    (when calls
+      (when (and known (memq 'callargs byte-compile-warnings))
+        (byte-compile-arglist-warn (list 'defun name (car arguments)) nil))
+      (setq byte-compile-unresolved-functions
+            (delq calls byte-compile-unresolved-functions)))
+    (push (cons name (if known (byte-compile-arglist-signature (car arguments))
+                       '(0 . nil)))
+          byte-compile-declarations))
+  nil)
+
 ;; Warn if the form is calling a function with the wrong number of arguments.
 (defun byte-compile-callargs-warn (form)
   (let* ((def (or (byte-compile-fdefinition (car form) nil)
@@ -1148,6 +1168,8 @@ otherwise pop it")
 	     (fboundp 'subr-min-args)
 	     (setq def (byte-compile-fdefinition (car form) 'subr)))
 	(setq sig (cons (subr-min-args def) (subr-max-args def))))
+    (unless sig
+      (setq sig (cdr (assq (car form) byte-compile-declarations))))
     (if sig
 	(if (or (< ncall (car sig))
 		(and (cdr sig) (> ncall (cdr sig))))
@@ -1327,6 +1349,7 @@ otherwise pop it")
 	(byte-compile-function-environment nil)
 	(byte-compile-autoload-environment nil)
 	(byte-compile-unresolved-functions nil)
+	(byte-compile-declarations nil)
 	(byte-compile-bound-variables nil)
 	(byte-compile-free-references nil)
 	(byte-compile-free-assignments nil)

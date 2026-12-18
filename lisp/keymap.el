@@ -41,8 +41,43 @@
   (interactive)
   (ding))
 
-(eval-when-compile
-  (globally-declare-fboundp 'read-kbd-macro))
+(defun kbd-parse-word (word)
+  "Return the key descriptors for one word of a keyboard macro."
+  (let (mods mod key)
+    (while (and (> (length word) 2) (eq (aref word 1) ?-)
+                (setq mod (assq (aref word 0)
+                                '((?C . control) (?M . meta) (?S . shift)
+                                  (?H . hyper) (?s . super) (?A . alt)))))
+      (push (cdr mod) mods)
+      (setq word (substring word 2)))
+    (setq key
+          (cond ((= (length word) 1) (aref word 0))
+                ((and (> (length word) 2) (eq (aref word 0) ?<)
+                      (eq (aref word (1- (length word))) ?>))
+                 (intern (substring word 1 -1)))
+                ((cdr (assoc word '(("RET" . return) ("TAB" . tab)
+                                    ("SPC" . space) ("ESC" . escape)
+                                    ("LFD" . linefeed) ("DEL" . 127)
+                                    ("NUL" . 0)))))))
+    (cond ((and key mods) (list (nreverse (cons key mods))))
+          (key (list key))
+          (mods (error "Expected a single modified key, got %s" word))
+          (t (append word nil)))))
+
+(defun read-kbd-macro (keys &optional need-vector)
+  "Read a key description into a native key sequence.
+Separate keys with whitespace.  Use C-, M-, S-, s-, H- or A- for
+modifiers, <name> for function keys and RET, TAB, SPC, ESC, LFD,
+DEL or NUL for special characters.  A plain word inserts its letters.
+Return a vector even for character keys if NEED-VECTOR is non-nil."
+  (if (vectorp keys) keys
+    (save-match-data
+      (let (events)
+        (dolist (word (split-string keys "[ \t\n]+"))
+          (dolist (key (kbd-parse-word word))
+            (push (character-to-event key) events)))
+        (let ((result (events-to-keys (vconcat (nreverse events)))))
+          (if need-vector (vconcat result) result))))))
 
 (defmacro kbd (keys)
   "Convert KEYS to the internal Emacs key representation.

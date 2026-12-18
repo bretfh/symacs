@@ -63,6 +63,21 @@
        ((eq op 'and)
         (dolist (part (reverse (cdr pattern)))
           (push (cons part input) rest)))
+       ((eq op 'or)
+        ;; Try the remainder with each alternative's bindings.  A later
+        ;; guard can reject one binding and accept the next.  Use a
+        ;; private catch so a successful body may legitimately return nil,
+        ;; including in pcase-let where there is no enclosing clause tag.
+        (let* ((done (make-symbol "alternative"))
+               (matched (list 'throw (list 'quote done) success))
+               branches)
+          (dolist (part (cdr pattern))
+            (push (pcase--compile (cons (cons part input) rest)
+                                  names matched t)
+                  branches))
+          (setq success (cons 'catch (cons (list 'quote done)
+                                           (nreverse branches)))
+                rest nil)))
        ((eq op 'guard) (setq test (cadr pattern)))
        ((eq op 'pred) (setq test (pcase--call (cadr pattern) input)))
        ((eq op 'app)
@@ -77,7 +92,7 @@
 ;;;###autoload
 (defmacro pcase (expression &rest cases)
   "Evaluate EXPRESSION once and run the first matching clause in CASES.
-Supports literals, bindings, backquoted conses, and, guard, pred and app."
+Supports literals, bindings, backquoted conses, and, or, guard, pred and app."
   (let ((input (make-symbol "input")) (done (make-symbol "matched")) clauses)
     (dolist (clause cases)
       (push (pcase--compile (list (cons (car clause) input)) nil

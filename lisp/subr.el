@@ -1565,6 +1565,31 @@ This function accepts any number of arguments, but ignores them."
   "Return the value of symbol VAR if it is bound, else nil."
   `(and (boundp (quote ,var)) ,var))
 
+(defmacro declare-function (name file &rest arguments)
+  "Tell the compiler that NAME is defined in FILE.
+The optional argument list specifies the call signature.  Omit it or
+use t for unknown arity.  An explicit nil means no arguments.
+FILE and the optional file-only flag are for source checking.
+Interpreting the declaration does not load FILE or bind NAME."
+  ;; The compiler supplies a separate expander in its macro environment.
+  nil)
+
+(defmacro defvar-local (name value &optional doc)
+  "Define NAME with default VALUE and make assignments local to each buffer."
+  (list 'progn (list 'defvar name value doc)
+        (list 'make-variable-buffer-local (list 'quote name))))
+
+(defmacro setq-local (&rest pairs)
+  "Make each variable in PAIRS local here and assign its value in order."
+  (let (forms)
+    (while pairs
+      (unless (and (symbolp (car pairs)) (cdr pairs))
+        (error "Expected a variable and value in setq-local"))
+      (push (list 'set (list 'make-local-variable (list 'quote (car pairs)))
+                  (cadr pairs)) forms)
+      (setq pairs (cddr pairs)))
+    (cons 'progn (nreverse forms))))
+
 ;; `propertize' is a builtin in GNU Emacs 21.
 (defun propertize (string &rest properties)
   "Return a copy of STRING with text properties added.
