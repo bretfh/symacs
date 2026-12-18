@@ -344,7 +344,10 @@
          (content (max 0 (- width (if scroll sxcl-view-scroll-width 0))))
          (rows (or (sxcl-leaf-rows leaf)
                    (sxcl-view-fallback leaf (max 1 (/ body 14)))))
-         (pitch (max 14 (min 24 (/ body (max 1 (length rows))))))
+         ;; Display lines run out near point-max. Keep the grid tied to
+         ;; the window, reserving one terminal line for the modeline.
+         (lines (max 1 (1- (window-height window))))
+         (pitch (max 14 (min 24 (/ body lines))))
          (size (max 11 (min 16 (- pitch 4))))
          (cell (max 1 (sxcl-view-write -40 -40 "M" 'text size)))
          (columns (max 1 (window-width window)))

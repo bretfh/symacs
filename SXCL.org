@@ -59,6 +59,14 @@ cl-port/check --wayland
 cl-port/run --wayland
 #+end_src
 
+To open the [[file:cl-port/tour.sxcl][five examples]] in an editable buffer with the first
+expression already evaluated, run the following command. Each launch
+copies the source into a new buffer so the examples survive editing.
+
+#+begin_src sh
+cl-port/run --wayland -l "$PWD/cl-port/tour.el"
+#+end_src
+
 The Wayland check uses a private headless Sway. Pass =--compiled= to
 the check to build and test the compiled library. The terminal and
 Harbor view use the same library. =cl-port/run --wayland --compiled=
@@ -477,6 +485,41 @@ At a call, [[file:src/eval.c][funcall_sxcl_closure]] puts the captured environme
 caller's result slot ahead of the public arguments. An Elisp caller
 supplies nil for the slot. The same function can be a buffer hook and
 return several values to a caller in SXCL. Try [[file:cl-port/interop.el][the editing hook]].
+
+** Follow the fourth example in the tour
+
+Take =(values 42 3/2)=. [[file:cl-port/sxcl-source.el::(defun sxcl-eval-values][sxcl-eval-values]] resolves symbols and
+[[file:cl-port/sxcl.el::(defun sxcl--collect][sxcl--collect]] gives the form a caller-owned slot. The generated
+symbol below is printed without its identity labels for readability.
+
+#+begin_src emacs-lisp
+(sxcl--capture (function (lambda (sxcl-slot)
+                          (sxcl--values sxcl-slot 42 3/2))))
+#+end_src
+
+=C-c C-e= evaluates that form. With =C-u= the same command wraps it in
+a zero-argument lambda and hands it to =byte-compile=. Disassembling
+the result gives this outer function and its nested producer.
+
+#+begin_example
+0  constant  sxcl--capture
+1  constant  <compiled-function>
+       args (sxcl-slot)
+       0  constant  sxcl--values
+       1  varref    sxcl-slot
+       2  constant  42
+       3  constant  3/2
+       4  call      3
+       5  return
+2  call      1
+3  return
+#+end_example
+
+The inner call returns 42 normally. [[file:src/eval.c::DEFUN("sxcl--values"][sxcl--values]] writes the extra
+value into the slot, which now holds =(nil . [3/2])=. The outer
+capture returns =(42 3/2)= to the editor. An ordinary Elisp
+=(sxcl (values 42 3/2))= emits =(sxcl--values nil 42 3/2)=.
+No slot is needed when the caller takes only 42.
 
 ** A binding shared by two languages
 
@@ -1316,6 +1359,31 @@ program runs separately. The raw files under =cl-port/.build/bench/=
 contain the implementation version, iteration counts and elapsed
 microseconds. Running the benchmark again replaces the latest samples.
 
+** Tour and callback timings, 2026-12-18
+
+From the checkout at =787eba1= with the tour loaded, the first form
+took 307.3 microseconds to read, evaluate and put into the results
+buffer. Compiling it afresh and running it took 391.9 microseconds.
+Those are medians of seven 250-command batches after 12 warm-ups
+on each path. The check verifies the numbers and the identity of
+the returned buffer. Batch mode excludes keyboard input, window
+splitting, redisplay and Wayland presentation.
+
+#+begin_src sh
+cl-port/run -batch -l "$PWD/cl-port/bench-tour.el"
+#+end_src
+
+The separate =cl-port/bench= run used the workload definitions below.
+Median nanoseconds per iteration including the driver loop follow.
+
+| Implementation          | Named | Counter | Pair | Edit |
+|-------------------------+-------+---------+------+------|
+| SXEmacs Elisp, fork     |  53.5 |   133.7 | 193.2 | 592.5 |
+| SXCL                    |  91.5 |    87.4 | 425.5 | 651.7 |
+| GNU Emacs 30.2 bytecode |  12.2 |    14.5 |  83.9 | 300.7 |
+| Miser 0.1.0             |  14.4 |    17.1 |  19.3 |     — |
+| SBCL 2.6.4              |   4.1 |     4.1 |   5.0 |     — |
+
 ** Guix terminal build, 2026-12-17
 
 Median wall-clock nanoseconds per iteration, rounded to one decimal.
@@ -1375,6 +1443,13 @@ to that toolkit layer. A split, a buffer, its faces and its keymap
 belong to the editor. See the [[file:cl-port/native.el][values window]] for an example that works
 from either display.
 
+The dark palette in [[file:cl-port/harbor/paint.el][paint.el]] is our choice. We ran the preserved
+X build with =-vanilla= on a private Xvfb display, without the SXCL
+face setup. The default face and modeline both reported black on
+Gray80. The text cursor reported Gray80 on Red3. X resources and
+user customization could change that. See =x-init-global-faces= in
+=git show e7878a2:lisp/x-faces.el=.
+
 The X11 device, Xt widgets, X-specific Lisp and SDL experiment are in
 Git at =e7878a2=. We kept [[file:lisp/x-color.el][x-color.el]] because the terminal and minibuffer
 also use those color names. Keep the look of the old editor in Harbor
@@ -1386,6 +1461,17 @@ Keep SXCL comfortable to use with a mouse. For every new editor
 operation, consider how someone browsing the interface would discover
 and invoke it. Give the menu, button and key the same command and the
 same editor objects. Show the key in the menu when there is one.
+
+At the first commit of the Wayland surface, SXCL has already asked
+for server-side decorations through =xdg-decoration=. Harbor supplies
+the title bar and frame. Inspect =sxcl-view-decoration= for the
+negotiated mode, =server= or =client=. It stays nil if the compositor
+doesn't offer the protocol. We have no client-side title bar.
+
+The text grid follows each window's dimensions. Near the end of a
+buffer the display engine can return fewer lines. Leave the unused
+space empty so that scrolling preserves the baseline spacing, font
+size and mouse coordinates.
 
 A scroll gesture belongs to the window under the pointer. I can keep
 typing in one window while I read another, even when both show the

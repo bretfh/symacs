@@ -12,6 +12,7 @@
 #include <wayland-cursor.h>
 #include <xkbcommon/xkbcommon.h>
 #include "xdg.h"
+#include "decoration.h"
 #include "view.h"
 
 struct image {
@@ -38,6 +39,9 @@ static struct {
 	struct xdg_wm_base *wm;
 	struct xdg_surface *xdg;
 	struct xdg_toplevel *top;
+	struct zxdg_decoration_manager_v1 *decorations;
+	struct zxdg_toplevel_decoration_v1 *decoration;
+	uint32_t pending_mode, decoration_mode;
 	int width, height, closed, configured;
 	struct image images[2], *drawing;
 	cairo_t *cr;
@@ -271,6 +275,9 @@ static void global(void *p UNUSED, struct wl_registry *r, uint32_t id,
 		v.seat = wl_registry_bind(r, id, &wl_seat_interface, version < 4 ? version : 4);
 		wl_seat_add_listener(v.seat, &seat_listener, NULL);
 	}
+	if (!strcmp(interface, "zxdg_decoration_manager_v1") && !v.decorations)
+		v.decorations = wl_registry_bind(r, id,
+			&zxdg_decoration_manager_v1_interface, 1);
 	if (!strcmp(interface, "xdg_wm_base") && !v.wm) {
 		v.wm = wl_registry_bind(r, id, &xdg_wm_base_interface, 1);
 		xdg_wm_base_add_listener(v.wm, &wm_listener, NULL);
@@ -279,9 +286,25 @@ static void global(void *p UNUSED, struct wl_registry *r, uint32_t id,
 static void removed(void *p UNUSED, struct wl_registry *r UNUSED, uint32_t id UNUSED) {}
 static const struct wl_registry_listener registry_listener = {global, removed};
 
+static void decoration_configure(void *p UNUSED,
+				 struct zxdg_toplevel_decoration_v1 *it UNUSED,
+				 uint32_t mode)
+{
+	/* A decoration change belongs to the next xdg_surface.configure. */
+	v.pending_mode = mode;
+}
+static const struct zxdg_toplevel_decoration_v1_listener decoration_listener = {
+	.configure = decoration_configure
+};
+
 static void configure(void *p UNUSED, struct xdg_surface *xdg, uint32_t serial)
 {
 	xdg_surface_ack_configure(xdg, serial);
+	if (v.pending_mode != v.decoration_mode) {
+		v.decoration_mode = v.pending_mode;
+		emit("decoration", v.decoration_mode ==
+		     ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE, 0);
+	}
 	v.configured = 1;
 	emit("size", v.width, v.height);
 }
@@ -320,6 +343,16 @@ int view_open(void)
 	xdg_toplevel_set_title(v.top, "SXCL");
 	xdg_toplevel_set_app_id(v.top, "sxemacs-cl");
 	xdg_toplevel_set_min_size(v.top, 420, 230);
+	/* Match Harbor's %open-window. Without negotiation River treats
+	   this surface as a client that supplies its own title bar. */
+	if (v.decorations) {
+		v.decoration = zxdg_decoration_manager_v1_get_toplevel_decoration(
+			v.decorations, v.top);
+		zxdg_toplevel_decoration_v1_add_listener(v.decoration,
+			&decoration_listener, NULL);
+		zxdg_toplevel_decoration_v1_set_mode(v.decoration,
+			ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+	}
 	wl_surface_commit(v.surface);
 	wl_display_flush(v.display);
 	return 1;
@@ -430,6 +463,8 @@ void view_close(void)
 	if (v.seat) wl_seat_destroy(v.seat);
 	xkb_state_unref(v.state);
 	xkb_context_unref(v.context);
+	if (v.decoration) zxdg_toplevel_decoration_v1_destroy(v.decoration);
+	if (v.decorations) zxdg_decoration_manager_v1_destroy(v.decorations);
 	if (v.top) xdg_toplevel_destroy(v.top);
 	if (v.xdg) xdg_surface_destroy(v.xdg);
 	if (v.surface) wl_surface_destroy(v.surface);

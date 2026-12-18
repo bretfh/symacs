@@ -7,6 +7,8 @@
 (defvar sxcl-view-timer nil)
 (defvar sxcl-view-stamp nil)
 (defvar sxcl-view-size nil)
+(defvar sxcl-view-decoration nil
+  "Negotiated Wayland decoration mode, or nil when unsupported.")
 (defvar sxcl-view-running nil)
 (defvar sxcl-view-main nil)
 (defconst sxcl-view-keys
@@ -30,7 +32,7 @@
   "Close the optional view, leaving the editor and buffers running."
   (interactive)
   (when sxcl-view-timer (disable-timeout sxcl-view-timer))
-  (setq sxcl-view-timer nil sxcl-view-size nil sxcl-view-main nil
+  (setq sxcl-view-timer nil sxcl-view-size nil sxcl-view-decoration nil sxcl-view-main nil
         sxcl-view-stamp nil sxcl-view-hits nil sxcl-harbor-pane nil)
   (sxcl-control-reset)
   (when (fboundp 'sxview-close) (sxview-close)))
@@ -75,6 +77,8 @@
             (while (and sxcl-harbor-pane (> budget 0) (setq event (sxview-event)))
               (setq budget (1- budget))
               (cond ((eq (car event) 'close) (sxcl-harbor-close))
+                    ((eq (car event) 'decoration)
+                     (setq sxcl-view-decoration (if (= (cadr event) 1) 'server 'client)))
                     ((eq (car event) 'size)
                      (sxcl-control-reset)
                      (setq sxcl-view-stamp nil sxcl-view-hits nil)

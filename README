@@ -6,6 +6,13 @@ For the Harbor view on Wayland, run these from the checkout in a terminal.
     cl-port/check --wayland
     cl-port/run --wayland
 
+For a live walkthrough with the first example already evaluated, use
+
+    cl-port/run --wayland -l "$PWD/cl-port/tour.el"
+
+This opens an editable copy of cl-port/tour.sxcl alongside its results.
+Use C-c C-e after a form. C-u C-c C-e compiles that form before running it.
+
 This uses the sibling ~/git/cl/harbor checkout (or set SXCL_HARBOR).
 In *SXCL*, try SXCL > Evaluate into Values Window at the end of the
 last form. F10 s v and C-c C-e run the same command. The other window

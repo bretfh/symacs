@@ -37,7 +37,10 @@
       (dolist (hit sxcl-view-hits)
         (sxcl-probe-log
          (format "interior %d %d %d %d" (sxcl-hit-left hit) (sxcl-hit-top hit)
-                 (sxcl-hit-width hit) (+ (sxcl-hit-height hit) 28))))
+                 (sxcl-hit-width hit) (+ (sxcl-hit-height hit) 28)))
+        (sxcl-probe-log
+         (format "grid %d %d %d %d" (sxcl-hit-top hit) (length (sxcl-hit-rows hit))
+                 (sxcl-hit-pitch hit) (sxcl-hit-cell hit))))
       (sxcl-probe-log (format "display rows %d" rendered))
       (when (and (= (length leaves) 2) (eq (selected-window) (sxcl-leaf-window (car leaves))))
         (sxcl-probe-log (format "offsets %d %d" (sxcl-leaf-hscroll (car leaves))
@@ -60,6 +63,7 @@
   (when sxcl-harbor-pane (sxcl-probe-windows))
   (unless (equal sxcl-probe-size sxcl-view-size)
     (setq sxcl-probe-size sxcl-view-size)
+    (when sxcl-view-size (sxcl-probe-log (format "decoration %s" sxcl-view-decoration)))
     (sxcl-probe-log (if sxcl-view-size (apply 'format "size %d %d" sxcl-view-size) "closed")))
   (when (and (eq major-mode 'sxcl-debugger-mode) sxcl--debug-paused)
     (sxcl-probe-log (format "stopped %s" (car (aref (sxcl--selected-frame) 7)))))

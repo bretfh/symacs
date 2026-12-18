@@ -21,11 +21,15 @@ mkdir -p "$out"
 exec 9<"$out"
 flock 9
 LC_ALL=C awk -f "$src/icons.awk" etc/toolbar/*-up.xpm > "$out/icons.h"
-xdg=$(pkg-config --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml
+protocols=$(pkg-config --variable=pkgdatadir wayland-protocols)
+xdg=$protocols/stable/xdg-shell/xdg-shell.xml
+decoration=$protocols/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml
+wayland-scanner client-header "$decoration" "$out/decoration.h"
+wayland-scanner private-code "$decoration" "$out/decoration.c"
 wayland-scanner client-header "$xdg" "$out/xdg.h"
 wayland-scanner private-code "$xdg" "$out/xdg.c"
 gcc -std=gnu17 -O2 -Wall -fno-strict-aliasing -fPIC -I"$inc/tty/src" -I"$inc/tty" \
   -I"$inc/source/src" -I"$inc/source" -c "$src/module.c" -o "$out/module.o"
 gcc -std=gnu17 -O2 -Wall -Wextra -fPIC -shared -I"$out" -o "$out/sxview.so.tmp" \
-  "$out/module.o" "$src/draw.c" "$src/view.c" "$out/xdg.c" $(pkg-config --cflags --libs wayland-client wayland-cursor xkbcommon cairo)
+  "$out/module.o" "$src/draw.c" "$src/view.c" "$out/xdg.c" "$out/decoration.c" $(pkg-config --cflags --libs wayland-client wayland-cursor xkbcommon cairo)
 mv -f "$out/sxview.so.tmp" "$out/sxview.so"
