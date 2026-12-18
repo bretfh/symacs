@@ -215,6 +215,8 @@ enum lrecord_type {
 	lrecord_type_bigg,
 	lrecord_type_quatern,
 	lrecord_type_indef,	/* 78 */
+	lrecord_type_sxcl_closure,
+	lrecord_type_sxcl_instance,
 	lrecord_type_free,	/* only used for "free" lrecords */
 	lrecord_type_undefined,	/* only used for debugging */
 	lrecord_type_last_built_in_type	/* must be last */

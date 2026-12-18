@@ -1,0 +1,153 @@
+;;; sxcl-compile.el --- SXEmacs bytecode with package identity
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;; A file contains a header and one record per top-level form. SXEmacs
+;; already writes bytecode and labels gensyms with #n= and #n#. Its printer
+;; treats everything outside the global obarray as a gensym. Record which
+;; of those labels denote package symbols or SETF names, leaving real
+;; gensyms (including lexical cells) private to their original code.
+;; Version 2 expanders take the whole form and its lexical environment.
+(defconst sxcl--file-version 2)
+
+(defun sxcl--write-unit (pos class fn)
+  (let ((print-readably t) (print-gensym '(t)) (print-gensym-alist nil)
+        (print-escape-newlines t) (print-level nil) (print-length nil)
+        bindings)
+    (insert "(")
+    (prin1 (list pos class fn) (current-buffer))
+    (dolist (entry print-gensym-alist)
+      (let* ((label (car entry))
+             (accessor (get label 'sxcl-accessor))
+             (sym (or accessor label))
+             (home (get sym 'sxcl-home)))
+        (when (or home accessor)
+          (push (list label (and home (sxcl-package-name home))
+                      (symbol-name sym) (and accessor t)) bindings))))
+    (insert " ")
+    (prin1 bindings (current-buffer))
+    (insert ")\n")))
+
+;; A nested COMPILE-FILE has its own output and record count.
+(defvar sxcl--file-output nil)
+(defvar sxcl--unit-count 0)
+
+(defun sxcl--compile-unit (sxcl-form sxcl-code sxcl-mode)
+  (let ((sxcl-head (car-safe sxcl-form)))
+    ;; Tell the Elisp compiler about specials without assigning a value
+    ;; to the variable in the compiling editor.
+    (when (memq sxcl-head '(defvar defparameter))
+      (put (cadr sxcl-form) 'sxcl-special t)
+      (push (cadr sxcl-form) current-load-list))
+    (let ((sxcl-fn (byte-compile (list 'lambda nil sxcl-code))))
+      (with-current-buffer sxcl--file-output
+        (sxcl--write-unit (nth 2 sxcl--origin) sxcl--class-source sxcl-fn))
+      (setq sxcl--unit-count (1+ sxcl--unit-count))
+      (when (or (eq sxcl-mode :both) (memq sxcl-head '(defpackage in-package defmacro)))
+        (funcall sxcl-fn)))))
+
+(defun sxcl-compile-file (file &optional output)
+  "Compile trusted SXCL source FILE to OUTPUT, defaulting to a .sxclc file.
+Compilation runs package declarations, macro definitions and helpers
+selected by EVAL-WHEN. Ordinary effects run at load time."
+  (interactive "fCompile SXCL file: ")
+  (let* ((file (expand-file-name file))
+         (output (expand-file-name
+                  (or output (if (string-match "\\.sxcl\\'" file)
+                                 (concat file "c") (concat file ".sxclc")))))
+         (forms (sxcl--read-forms
+                 (with-temp-buffer (insert-file-contents file) (buffer-string)) t))
+         (*package* sxcl--user)
+         (sxcl--debug-build nil)
+         (current-load-list (list file))
+         (sxcl--unit-count 0)
+         (sxcl--file-output (generate-new-buffer " *sxcl-compile*")))
+    (unwind-protect
+        (progn
+          (when (or (equal (file-truename file) (file-truename output))
+                    (and (file-exists-p output)
+                         (equal (nthcdr 10 (file-attributes file))
+                                (nthcdr 10 (file-attributes output)))))
+            (error "Refusing to overwrite SXCL source %s" file))
+          (dolist (entry forms)
+            (let ((sxcl--origin (list nil file (car entry))) (sxcl--class-source nil))
+              (sxcl--top-level (sxcl--resolve-form (cdr entry)) nil :file)))
+          (with-current-buffer sxcl--file-output
+            (goto-char (point-min))
+            (prin1 (list 'sxcl-bytecode sxcl--file-version emacs-version file sxcl--unit-count)
+                   (current-buffer))
+            (insert "\n")
+            (let ((coding-system-for-write 'escape-quoted))
+              (write-region (point-min) (point-max) output nil 'silent)))
+          (when (interactive-p) (message "Compiled %s" output))
+          output)
+      (kill-buffer sxcl--file-output))))
+
+(defun sxcl--link-code (fn transform seen)
+  ;; Reconstruct nested functions before execution. Supplying an explicit
+  ;; nil interactive spec is different from omitting it altogether.
+  (let ((spec (compiled-function-interactive fn)))
+    (apply 'make-byte-code
+           (sxcl--map-symbols (compiled-function-arglist fn) transform seen 'sxcl--link-code)
+           (compiled-function-instructions fn)
+           (sxcl--map-symbols (compiled-function-constants fn) transform seen 'sxcl--link-code)
+           (compiled-function-stack-depth fn)
+           (compiled-function-doc-string fn)
+           (cdr spec))))
+
+(defun sxcl--link-unit (unit)
+  (if (null (cadr unit)) (car unit)
+    (let ((links (make-hash-table :test 'eq)))
+      (dolist (entry (cadr unit))
+        (let* ((home (cadr entry)) (name (nth 2 entry))
+               (sym (if home (car (sxcl--intern-entry name (sxcl--package home)))
+                      (intern name))))
+          (puthash (car entry)
+                   (if (nth 3 entry) (sxcl--function-name (list 'setf sym)) sym)
+                   links)))
+      (sxcl--map-symbols (car unit) (lambda (s) (gethash s links s))
+                         (make-hash-table :test 'eq) 'sxcl--link-code))))
+
+(defun sxcl--compiled-file-p (file)
+  ;; :OUTPUT-FILE may have any suffix. Check the ASCII header before
+  ;; choosing between source decoding and the bytecode coding system.
+  (or (string-match "\\.sxclc\\'" file)
+      (with-temp-buffer
+        (let ((magic "(sxcl-bytecode "))
+          (insert-file-contents-literally file nil 0 (length magic))
+          (equal (buffer-string) magic)))))
+
+(defun sxcl--read-compiled (file)
+  ;; Read every record before the first side effect. Linking must wait
+  ;; until preceding DEFPACKAGE forms have established their namespaces.
+  (with-temp-buffer
+    (let ((coding-system-for-read 'escape-quoted)) (insert-file-contents file))
+    (goto-char (point-min))
+    (let ((header (read (current-buffer))) units)
+      (unless (and (eq (car-safe header) 'sxcl-bytecode)
+                   (equal (cadr header) sxcl--file-version)
+                   (equal (nth 2 header) emacs-version)
+                   (stringp (nth 3 header)) (natnump (nth 4 header)))
+        (error "Invalid or incompatible SXCL bytecode in %s" file))
+      (dotimes (i (nth 4 header))
+        (let* ((unit (read (current-buffer))) (body (car-safe unit)))
+          (unless (and (consp body) (natnump (car body)) (symbolp (cadr body))
+                       (compiled-function-p (nth 2 body)) (listp (cadr unit)))
+            (error "Bad SXCL bytecode record %d in %s" (1+ i) file))
+          (push unit units)))
+      (skip-chars-forward " \t\r\n")
+      (unless (eobp) (error "Trailing data in %s" file))
+      (cons (nth 3 header) (nreverse units)))))
+
+(defun sxcl-load-compiled-file (file)
+  "Load trusted SXCL bytecode FILE. Return the last form's values."
+  (interactive "fLoad compiled SXCL file: ")
+  (let ((sxcl-file-data (sxcl--read-compiled file))
+        (*package* sxcl--user) sxcl-results)
+    (dolist (sxcl-unit (cdr sxcl-file-data))
+      (let* ((sxcl-linked (sxcl--link-unit sxcl-unit))
+             (sxcl--origin (list nil (car sxcl-file-data) (car sxcl-linked)))
+             (sxcl--class-source (cadr sxcl-linked)))
+        (setq sxcl-results (funcall (nth 2 sxcl-linked)))))
+    sxcl-results))
+
+(provide 'sxcl-compile)

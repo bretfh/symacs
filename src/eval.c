@@ -937,6 +937,128 @@ Return the argument, without evaluating it.  `(quote x)' yields `x'.
 	return XCAR(args);
 }
 
+/* A closure uses the editor's ordinary callable representation for CODE.
+   Its two private arguments are a vector of captured bindings and the
+   caller's result destination.  Neither is visible in its public arity. */
+struct sxcl_closure {
+	struct lcrecord_header header;
+	Lisp_Object code, env, min_args, max_args;
+};
+
+DECLARE_LRECORD(sxcl_closure, struct sxcl_closure);
+#define XSXCL_CLOSURE(x) XRECORD(x, sxcl_closure, struct sxcl_closure)
+#define SXCL_CLOSUREP(x) RECORDP(x, sxcl_closure)
+
+/* The ordinary lambda or compiled function carries the documentation
+   and interactive spec. Keep the closure itself for the actual call. */
+Lisp_Object sxcl_function_code(Lisp_Object fun)
+{
+	return SXCL_CLOSUREP(fun) ? XSXCL_CLOSURE(fun)->code : fun;
+}
+
+static Lisp_Object mark_sxcl_closure(Lisp_Object object)
+{
+	struct sxcl_closure *c = XSXCL_CLOSURE(object);
+	mark_object(c->code);
+	mark_object(c->min_args);
+	mark_object(c->max_args);
+	return c->env;
+}
+
+static const struct lrecord_description sxcl_closure_description[] = {
+	{XD_LISP_OBJECT, offsetof(struct sxcl_closure, code)},
+	{XD_LISP_OBJECT, offsetof(struct sxcl_closure, env)},
+	{XD_LISP_OBJECT, offsetof(struct sxcl_closure, min_args)},
+	{XD_LISP_OBJECT, offsetof(struct sxcl_closure, max_args)},
+	{XD_END}
+};
+
+DEFINE_LRECORD_IMPLEMENTATION("sxcl-closure", sxcl_closure,
+			      mark_sxcl_closure, 0, 0, 0, 0,
+			      sxcl_closure_description, struct sxcl_closure);
+
+DEFUN("sxcl--make-closure", Fsxcl_make_closure, 3, 3, 0, /*
+Make a callable closure with CODE, a vector ENV and public ARITY.
+ARITY is a fixed count or (MIN . MAX), with nil MAX for unbounded calls.
+CODE receives ENV and the result slot before the ordinary arguments.
+*/
+      (code, env, arity))
+{
+	struct sxcl_closure *c;
+	Lisp_Object result, min_args = arity, max_args = arity;
+	if (!COMPILED_FUNCTIONP(code) && !(CONSP(code) && EQ(XCAR(code), Qlambda)))
+		return signal_invalid_function_error(code);
+	CHECK_VECTOR(env);
+	if (CONSP(arity)) {
+		min_args = XCAR(arity);
+		max_args = XCDR(arity);
+	}
+	CHECK_NATNUM(min_args);
+	if (!NILP(max_args)) {
+		CHECK_NATNUM(max_args);
+		if (XINT(max_args) < XINT(min_args))
+			error("Invalid closure argument range");
+	}
+	c = alloc_lcrecord_type(struct sxcl_closure, &lrecord_sxcl_closure);
+	c->code = code;
+	c->env = env;
+	c->min_args = min_args;
+	c->max_args = max_args;
+	XSETRECORD(result, c, sxcl_closure);
+	return result;
+}
+
+/* A caller asking for multiple values supplies its own destination.
+   Adapted from Miser 0.1.0 src/vm/interp.c (VALUES and values_to_list).
+   Copyright (c) 2026 Robert Smith. See cl-port/MISER-LICENSE.
+   Here the primary travels as the usual Lisp_Object return. The destination
+   is a rooted cons, (no-values-p . secondary-vector), never a VM pointer.
+   A nested call, throw or signal cannot leave stale thread-global values. */
+
+DEFUN("sxcl--values", Fsxcl_values, 1, MANY, 0, /*
+Return the first of VALUES, or nil if there are none.
+If SLOT is non-nil, record secondary values for `sxcl--capture'.
+Usage: (sxcl--values SLOT &rest VALUES)
+*/
+      (int nargs, Lisp_Object *args))
+{
+	Lisp_Object slot = args[0];
+	int count = nargs - 1;
+
+	if (!NILP(slot)) {
+		CHECK_CONS(slot);
+		Fsetcar(slot, count ? Qnil : Qt);
+		Fsetcdr(slot, count > 1 ? Fvector(count - 1, args + 2) : Qnil);
+	}
+	return count ? args[1] : Qnil;
+}
+
+DEFUN("sxcl--capture", Fsxcl_capture, 1, 1, 0, /*
+Call PRODUCER with a fresh return slot and collect its values in a list.
+An ordinary Elisp return, including nil or a list, counts as one value.
+*/
+      (producer))
+{
+	struct gcpro gcpro1, gcpro2, gcpro3, gcpro4;
+	Lisp_Object slot = Fcons(Qnil, Qnil);
+	Lisp_Object primary = Qnil, extra = Qnil, result = Qnil;
+
+	GCPRO4(slot, primary, extra, result);
+	primary = call1(producer, slot);
+	extra = XCDR(slot);
+	if (NILP(XCAR(slot))) {
+		if (!NILP(extra)) {
+			size_t i;
+			CHECK_VECTOR(extra);
+			for (i = XVECTOR_LENGTH(extra); i > 0; --i)
+				result = Fcons(XVECTOR_DATA(extra)[i - 1], result);
+		}
+		result = Fcons(primary, result);
+	}
+	UNGCPRO;
+	return result;
+}
+
 DEFUN("function", Ffunction, 1, UNEVALLED, 0,	/*
 Like `quote', but preferred for objects which are functions.
 In byte compilation, `function' causes its argument to be compiled.
@@ -1193,10 +1315,9 @@ If a throw happens, it specifies the value to return from `catch'.
    FUNC should return a Lisp_Object.
    This is how catches are done from within C code. */
 
-Lisp_Object
-internal_catch(Lisp_Object tag,
-	       Lisp_Object(*func) (Lisp_Object arg),
-	       Lisp_Object arg, int *volatile threw)
+static Lisp_Object
+catch_with_slot(Lisp_Object tag, Lisp_Object (*func)(Lisp_Object),
+		Lisp_Object arg, int *volatile threw, Lisp_Object slot)
 {
 	/* This structure is made part of the chain `catchlist'.  */
 	struct catchtag c;
@@ -1204,6 +1325,7 @@ internal_catch(Lisp_Object tag,
 	/* Fill in the components of c, and put it on the list.  */
 	c.next = catchlist;
 	c.tag = tag;
+	c.sxcl_slot = slot;
 	c.val = Qnil;
 	c.backlist = backtrace_list;
 #if 0				/* FSFmacs */
@@ -1233,6 +1355,23 @@ internal_catch(Lisp_Object tag,
 	check_error_state_sanity();
 #endif
 	return c.val;
+}
+
+Lisp_Object
+internal_catch(Lisp_Object tag, Lisp_Object (*func)(Lisp_Object),
+	       Lisp_Object arg, int *volatile threw)
+{
+	return catch_with_slot(tag, func, arg, threw, Qnil);
+}
+
+DEFUN("sxcl--catch", Fsxcl_catch, 3, 3, 0, /*
+Call THUNK inside a catch for TAG with multiple-value destination SLOT.
+*/
+      (tag, slot, thunk))
+{
+	if (!NILP(slot))
+		CHECK_CONS(slot);
+	return catch_with_slot(tag, call0, thunk, NULL, slot);
 }
 
 /* Unwind the specbind, catch, and handler stacks back to CATCH, and
@@ -1310,7 +1449,8 @@ static void unwind_to_catch(struct catchtag *c, Lisp_Object val)
 }
 
 static DOESNT_RETURN
-throw_or_bomb_out(Lisp_Object tag, Lisp_Object val, int bomb_out_p,
+throw_or_bomb_out(Lisp_Object tag, Lisp_Object val, Lisp_Object slot,
+		  int bomb_out_p,
 		  Lisp_Object sig, Lisp_Object data)
 {
 #ifdef DEFEND_AGAINST_THROW_RECURSION
@@ -1343,8 +1483,16 @@ throw_or_bomb_out(Lisp_Object tag, Lisp_Object val, int bomb_out_p,
 		if (!NILP(tag))	/* #### */
 #endif
 			for (c = catchlist; c; c = c->next) {
-				if (EQ(c->tag, tag))
+				if (EQ(c->tag, tag)) {
+					/* Only the actual target receives extras. A
+					   cleanup can replace an earlier throw, even
+					   with a single ordinary Elisp value. */
+					if (!NILP(c->sxcl_slot)) {
+						Fsetcar(c->sxcl_slot, NILP(slot) ? Qnil : XCAR(slot));
+						Fsetcdr(c->sxcl_slot, NILP(slot) ? Qnil : XCDR(slot));
+					}
 					unwind_to_catch(c, val);
+				}
 			}
 		if (!bomb_out_p)
 			tag = Fsignal(Qno_catch, list2(tag, val));
@@ -1383,7 +1531,18 @@ Both TAG and VALUE are evalled.
 */
       (tag, value))
 {
-	throw_or_bomb_out(tag, value, 0, Qnil, Qnil);	/* Doesn't return */
+	throw_or_bomb_out(tag, value, Qnil, 0, Qnil, Qnil);	/* Doesn't return */
+	return Qnil;
+}
+
+DEFUN("sxcl--throw", Fsxcl_throw, 3, 3, 0, /*
+Throw VALUE and the secondary values in SLOT to the nearest catch for TAG.
+An Elisp catch receives the primary value alone.
+*/
+      (tag, value, slot))
+{
+	CHECK_CONS(slot);
+	throw_or_bomb_out(tag, value, slot, 0, Qnil, Qnil);
 	return Qnil;
 }
 
@@ -1516,6 +1675,7 @@ condition_case_1(Lisp_Object handlers,
 	c.tag = noseeum_cons(noseeum_cons(Qunbound, handlers),
 			     Vcondition_handlers);
 #endif
+	c.sxcl_slot = Qnil;
 	c.val = Qnil;
 	c.backlist = backtrace_list;
 #if 0				/* FSFmacs */
@@ -1744,6 +1904,15 @@ extern int in_display;
 /* #### This function has not been synched with FSF.  It diverges
    significantly. */
 
+/* A handler runs with itself and younger handlers masked. It may throw
+   to a catch still inside the protected computation. Restore the mask on
+   the unwind stack, before popping any actual handler registrations. */
+static Lisp_Object restore_condition_handlers(Lisp_Object handlers)
+{
+	Vcondition_handlers = handlers;
+	return Qnil;
+}
+
 static Lisp_Object signal_1(Lisp_Object sig, Lisp_Object data)
 {
 	/* This function can GC */
@@ -1784,9 +1953,9 @@ static Lisp_Object signal_1(Lisp_Object sig, Lisp_Object data)
 		if (!UNBOUNDP(handler_fun)) {
 			/* call-with-condition-handler */
 			Lisp_Object tem;
-			Lisp_Object all_handlers = Vcondition_handlers;
-			struct gcpro ngcpro1;
-			NGCPRO1(all_handlers);
+			int depth = specpdl_depth();
+			record_unwind_protect(restore_condition_handlers,
+					      Vcondition_handlers);
 			Vcondition_handlers = outer_handlers;
 
 			tem = signal_call_debugger(conditions, sig, data,
@@ -1794,28 +1963,23 @@ static Lisp_Object signal_1(Lisp_Object sig, Lisp_Object data)
 						   &stack_trace_displayed,
 						   &debugger_entered);
 			if (!UNBOUNDP(tem))
-				RETURN_NUNGCPRO(return_from_signal(tem));
+				RETURN_UNGCPRO(unbind_to(depth, return_from_signal(tem)));
 
 			tem = Fcons(sig, data);
 			if (NILP(handler_data))
 				tem = call1(handler_fun, tem);
 			else {
 				/* (This code won't be used (for now?).) */
-				struct gcpro nngcpro1;
+				struct gcpro ngcpro1;
 				Lisp_Object args[3] = {
 					handler_fun, tem, handler_data};
 
-				NNGCPROn(args, 3);
+				NGCPROn(args, 3);
 				tem = Fapply(3, args);
-				NNUNGCPRO;
+				NUNGCPRO;
 			}
-			NUNGCPRO;
-#if 0
-			if (!EQ(tem, Qsignal))
-				return return_from_signal(tem);
-#endif
-			/* If handler didn't throw, try another handler */
-			Vcondition_handlers = all_handlers;
+			/* If the handler returned, try the next one. */
+			unbind_to(depth, Qnil);
 		}
 
 		/* It's a condition-case handler */
@@ -1886,7 +2050,7 @@ static Lisp_Object signal_1(Lisp_Object sig, Lisp_Object data)
 	signal_call_debugger(conditions, sig, data, Qnil, 0,
 			     &stack_trace_displayed, &debugger_entered);
 	UNGCPRO;
-	throw_or_bomb_out(Qtop_level, Qt, 1, sig, data);	/* Doesn't return */
+	throw_or_bomb_out(Qtop_level, Qt, Qnil, 1, sig, data);	/* Doesn't return */
 	return Qnil;
 }
 
@@ -2637,6 +2801,26 @@ signal_wrong_number_of_arguments_error(Lisp_Object function, int nargs)
 		       list2(function, make_int(nargs)));
 }
 
+static Lisp_Object
+funcall_sxcl_closure(Lisp_Object fun, Lisp_Object slot, int nargs, Lisp_Object *args)
+{
+	struct sxcl_closure *c = XSXCL_CLOSURE(fun);
+	struct gcpro gcpro1;
+
+	if (nargs < XINT(c->min_args) ||
+	    (!NILP(c->max_args) && nargs > XINT(c->max_args)))
+		return signal_wrong_number_of_arguments_error(fun, nargs);
+
+	Lisp_Object frame[nargs + 3];
+	frame[0] = c->code;
+	frame[1] = c->env;
+	frame[2] = slot;
+	if (nargs)
+		memcpy(frame + 3, args, nargs * sizeof(*args));
+	GCPROn(frame, nargs + 3);
+	RETURN_UNGCPRO(Ffuncall(nargs + 3, frame));
+}
+
 /* Used in list traversal macros for efficiency. */
 DOESNT_RETURN signal_malformed_list_error(Lisp_Object list)
 {
@@ -2720,13 +2904,14 @@ Interactively callable functions include
 (i.e. the interactive flag)
 -- compiled-function objects with a non-nil `compiled-function-interactive'
 value
+-- SXCL closures whose code makes provisions for interactive calling
 -- subrs (built-in functions) that are interactively callable
 
 Also, a symbol satisfies `commandp' if its function definition does so.
 */
       (function))
 {
-	Lisp_Object fun = indirect_function(function, 0);
+	Lisp_Object fun = sxcl_function_code(indirect_function(function, 0));
 
 	if (COMPILED_FUNCTIONP(fun))
 		return XCOMPILED_FUNCTION(fun)->flags.interactivep ? Qt : Qnil;
@@ -2787,7 +2972,8 @@ when reading the arguments.
 			break;
 	}
 
-	if (CONSP(final) || SUBRP(final) || COMPILED_FUNCTIONP(final)) {
+	if (CONSP(final) || SUBRP(final) || COMPILED_FUNCTIONP(final)
+	    || SXCL_CLOSUREP(final)) {
 		backtrace.function = &Qcall_interactively;
 		backtrace.args = &cmd;
 		backtrace.nargs = 1;
@@ -3178,15 +3364,15 @@ retry:
 			    signal_wrong_number_of_arguments_error(original_fun,
 								   nargs);
 		}
-	} else if (COMPILED_FUNCTIONP(fun)) {
-		struct gcpro gcpro1;
-		Lisp_Object args[nargs];
+	} else if (COMPILED_FUNCTIONP(fun) || SXCL_CLOSUREP(fun)) {
+		struct gcpro gcpro1, gcpro2;
+		Lisp_Object args[nargs + 1];
 		REGISTER Lisp_Object *p = args;
 
 		/* clean sweep */
 		memset(args, 0, sizeof(Lisp_Object)*nargs);
 
-		GCPROn(args, nargs);
+		GCPRO1n(fun, args, nargs);
 
 		LIST_LOOP_2(arg, original_args) {
 			*p++ = Feval(arg);
@@ -3196,7 +3382,9 @@ retry:
 		backtrace.nargs = nargs;
 		backtrace.evalargs = 0;
 
-		val = funcall_compiled_function(fun, nargs, args);
+		val = SXCL_CLOSUREP(fun)
+			? funcall_sxcl_closure(fun, Qnil, nargs, args)
+			: funcall_compiled_function(fun, nargs, args);
 
 		/* Do the debug-on-exit now, while args is still GCPROed.  */
 		if (backtrace.debug_on_exit)
@@ -3259,12 +3447,29 @@ retry:
 }
 
 
+static Lisp_Object funcall_with_slot(int, Lisp_Object *, Lisp_Object);
+
+DEFUN("sxcl--invoke", Fsxcl_invoke, 2, MANY, 0, /*
+Call FUNCTION with ARGS, passing SLOT to an SXCL closure.
+Usage: (sxcl--invoke SLOT FUNCTION &rest ARGS)
+*/
+      (int nargs, Lisp_Object *args))
+{
+	return funcall_with_slot(nargs - 1, args + 1, args[0]);
+}
+
 /* #### Why is Feval so anal about GCPRO, Ffuncall so cavalier? */
 DEFUN("funcall", Ffuncall, 1, MANY, 0,	/*
 Call first argument as a function, passing the remaining arguments to it.
 Thus, (funcall 'cons 'x 'y) returns (x . y).
 */
       (int nargs, Lisp_Object * args))
+{
+	return funcall_with_slot(nargs, args, Qnil);
+}
+
+static Lisp_Object
+funcall_with_slot(int nargs, Lisp_Object *args, Lisp_Object slot)
 {
 	/* This function can GC */
 	Lisp_Object fun;
@@ -3354,6 +3559,8 @@ Thus, (funcall 'cons 'x 'y) returns (x . y).
 		}
 	} else if (COMPILED_FUNCTIONP(fun)) {
 		val = funcall_compiled_function(fun, fun_nargs, fun_args);
+	} else if (SXCL_CLOSUREP(fun)) {
+		val = funcall_sxcl_closure(fun, slot, fun_nargs, fun_args);
 	} else if (CONSP(fun)) {
 		Lisp_Object funcar = XCAR(fun);
 
@@ -3393,7 +3600,7 @@ using for example `funcall' or `apply'.
 
 	return
 	    (SUBRP(object) ||
-	     COMPILED_FUNCTIONP(object) ||
+	     COMPILED_FUNCTIONP(object) || SXCL_CLOSUREP(object) ||
 	     (CONSP(object) &&
 	      (EQ(XCAR(object), Qlambda) || EQ(XCAR(object), Qautoload))))
 	    ? Qt : Qnil;
@@ -3416,6 +3623,9 @@ function_argcount(Lisp_Object function, int function_min_args_p)
 			return Fsubr_min_args(function);
 		else
 			return Fsubr_max_args(function);
+	} else if (SXCL_CLOSUREP(function)) {
+		struct sxcl_closure *c = XSXCL_CLOSURE(function);
+		return function_min_args_p ? c->min_args : c->max_args;
 	} else if (COMPILED_FUNCTIONP(function)) {
 		arglist =
 		    compiled_function_arglist(XCOMPILED_FUNCTION(function));
@@ -5010,6 +5220,7 @@ void warn_when_safe(Lisp_Object class, Lisp_Object level, const char *fmt, ...)
 void syms_of_eval(void)
 {
 	INIT_LRECORD_IMPLEMENTATION(subr);
+	INIT_LRECORD_IMPLEMENTATION(sxcl_closure);
 
 	defsymbol(&Qinhibit_quit, "inhibit-quit");
 	defsymbol(&Qautoload, "autoload");
@@ -5047,6 +5258,12 @@ void syms_of_eval(void)
 	DEFSUBR(Fprog2);
 	DEFSUBR(Fsetq);
 	DEFSUBR(Fquote);
+	DEFSUBR(Fsxcl_make_closure);
+	DEFSUBR(Fsxcl_invoke);
+	DEFSUBR(Fsxcl_values);
+	DEFSUBR(Fsxcl_capture);
+	DEFSUBR(Fsxcl_catch);
+	DEFSUBR(Fsxcl_throw);
 	DEFSUBR(Ffunction);
 	DEFSUBR(Fdefun);
 	DEFSUBR(Fdefmacro);

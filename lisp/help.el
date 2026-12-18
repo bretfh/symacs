@@ -1066,7 +1066,13 @@ arguments in the standard Lisp style."
 			 (args))))
 		(t t)))
 	 (print-gensym nil))
-    (cond ((listp arglist)
+    (cond ((and (eq (type-of fndef) 'sxcl-closure)
+                (fboundp 'sxcl-definition)
+                (declare-fboundp (sxcl-definition fndef)))
+           ;; The public list can contain defaults and keyword aliases.
+           (prin1-to-string
+            (cons function (car (declare-fboundp (sxcl-definition fndef))))))
+          ((listp arglist)
 	   (prin1-to-string
 	    (cons function (loop
 			     for arg in arglist
@@ -1274,6 +1280,8 @@ part of the documentation of internal subroutines."
 	     (funcall int "built-in special form" nil 'neither))
 	    ((subrp fndef)
 	     (funcall int "built-in" nil macrop))
+	    ((eq (type-of fndef) 'sxcl-closure)
+	     (funcall int "SXCL" t macrop))
 	    ((compiled-function-p fndef)
 	     (funcall int "compiled Lisp" nil macrop))
 	    ((eq (car-safe fndef) 'lambda)
@@ -1285,11 +1293,14 @@ part of the documentation of internal subroutines."
 	    (t
 	     nil)))
     (princ "\n")
-    (or file-name
+    (if (and (eq (type-of fndef) 'sxcl-closure)
+             (fboundp 'sxcl-definition))
+        (setq file-name (nth 2 (declare-fboundp (sxcl-definition fndef))))
+      (or file-name
 	(setq file-name
 	      (symbol-file (if aliases
 			       (symbol-function function)
-			     function) 'defun)))
+			     function) 'defun))))
     (when file-name
 	(princ "  -- loaded from \"")
 	(if (not (bufferp standard-output))

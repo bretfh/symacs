@@ -61,6 +61,33 @@
   (test-setq 42  (setq-default test-setq-bar 99 test-setq-var 42))
   )
 
+;; Throwing to a catch inside the protected call must reactivate its
+;; handler. A second signal used to go straight to the outer handler.
+(let ((signals 0))
+  (condition-case nil
+      (call-with-condition-handler
+       (lambda (err) (setq signals (1+ signals)) (throw 'resume nil))
+       (lambda ()
+         (catch 'resume (error "First"))
+         (garbage-collect)
+         (catch 'resume (error "Second"))))
+    (error nil))
+  (Assert (= signals 2)))
+
+;; A signal raised *inside* a handler must still go to an older one.
+(let ((seen nil))
+  (catch 'done
+    (call-with-condition-handler
+     (lambda (err) (push 'outer seen) (throw 'done nil))
+     (lambda ()
+       (call-with-condition-handler
+        (lambda (err)
+          (when seen (throw 'done nil))
+          (push 'inner seen)
+          (error "In handler"))
+        (lambda () (error "Initial"))))))
+  (Assert (equal seen '(outer inner))))
+
 ;; Following test dies on recent libc's with MALLOC_PERTURB_=69
 (Check-Error wrong-type-argument (length (current-buffer)))
 
@@ -281,6 +308,16 @@
 ;;       (Check-Error arith-error (/ n1 n2 zero)))))
 
 ;; Other tests for `/'
+;; A single compiled function must follow the setting at call time.
+(when (featurep 'bigq)
+  (let* ((common-lisp-slash nil)
+         (quotient (byte-compile '(lambda (a b) (/ a b)))))
+    (Assert (= (funcall quotient 3 2) 1))
+    (let ((common-lisp-slash t))
+      (Assert (= (funcall quotient 3 2) 3/2))
+      (Assert (= (funcall quotient 3 2) (/ 3 2))))
+    (Assert (= (funcall quotient 3 2) 1))))
+
 (Check-Error wrong-number-of-arguments (/))
 (let (x)
   (if (and (featurep 'bigq) common-lisp-slash)

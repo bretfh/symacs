@@ -1,0 +1,351 @@
+/* One xdg toplevel for SXCL's Harbor view. SPDX-License-Identifier: GPL-3.0-or-later */
+#define _GNU_SOURCE
+#include <errno.h>
+#include <poll.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#include <time.h>
+#include <cairo.h>
+#include <wayland-client.h>
+#include <xkbcommon/xkbcommon.h>
+#include "xdg.h"
+#include "view.h"
+
+struct image {
+	struct wl_buffer *buffer;
+	void *data;
+	size_t size;
+	int w, h, busy;
+};
+
+static struct {
+	struct wl_display *display;
+	struct wl_registry *registry;
+	struct wl_compositor *compositor;
+	struct wl_surface *surface;
+	struct wl_shm *shm;
+	struct wl_seat *seat;
+	struct wl_keyboard *keyboard;
+	struct xkb_context *context;
+	struct xkb_state *state;
+	struct xdg_wm_base *wm;
+	struct xdg_surface *xdg;
+	struct xdg_toplevel *top;
+	int width, height, closed, configured;
+	struct image images[2], *drawing;
+	cairo_t *cr;
+	struct wl_array events;
+	size_t head;
+	uint32_t repeating;
+	int rate, delay;
+	int64_t due;
+} v;
+
+/* Wayland callbacks only queue data. Lisp runs in the editor command loop. */
+static void emit(const char *type, int a, int b)
+{
+	struct view_event *event = wl_array_add(&v.events, sizeof(*event));
+	if (!event) { v.closed = 1; return; }
+	*event = (struct view_event){type, a, b};
+}
+
+#define UNUSED __attribute__((unused))
+static void keymap(void *p UNUSED, struct wl_keyboard *kb UNUSED,
+		   uint32_t format, int fd, uint32_t size)
+{
+	v.due = 0;
+	if (format == WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 && size > 0) {
+		char *text = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
+		if (text != MAP_FAILED) {
+			struct xkb_keymap *map = xkb_keymap_new_from_buffer(
+				v.context, text, size - 1, XKB_KEYMAP_FORMAT_TEXT_V1, 0);
+			if (map) {
+				xkb_state_unref(v.state);
+				v.state = xkb_state_new(map);
+				xkb_keymap_unref(map);
+			}
+			munmap(text, size);
+		}
+	}
+	close(fd);
+}
+
+static void enter(void *p UNUSED, struct wl_keyboard *k UNUSED, uint32_t s UNUSED,
+		  struct wl_surface *surf UNUSED, struct wl_array *keys UNUSED) {}
+static void leave(void *p UNUSED, struct wl_keyboard *k UNUSED, uint32_t s UNUSED,
+		  struct wl_surface *surf UNUSED) { v.due = 0; }
+
+static void repeat_info(void *p UNUSED, struct wl_keyboard *kb UNUSED,
+			int32_t rate, int32_t delay)
+{
+	v.rate = rate;
+	v.delay = delay;
+	v.due = 0;
+}
+
+static int64_t now_ms(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+static void modifiers(void *p UNUSED, struct wl_keyboard *k UNUSED, uint32_t s UNUSED,
+		      uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group)
+{
+	if (v.state) xkb_state_update_mask(v.state, depressed, latched, locked, 0, 0, group);
+}
+
+static int active(const char *mod)
+{
+	return xkb_state_mod_name_is_active(v.state, mod, XKB_STATE_MODS_EFFECTIVE) > 0;
+}
+
+static void send_key(uint32_t code)
+{
+	xkb_keysym_t sym = xkb_state_key_get_one_sym(v.state, code + 8);
+	int mods = active(XKB_MOD_NAME_CTRL) | (active(XKB_MOD_NAME_ALT) << 1)
+		| (active(XKB_MOD_NAME_LOGO) << 2);
+	int c;
+	switch (sym) {
+	case XKB_KEY_Return: case XKB_KEY_KP_Enter: c = -1; break;
+	case XKB_KEY_BackSpace: c = -2; break;
+	case XKB_KEY_Tab: case XKB_KEY_ISO_Left_Tab: c = -3; break;
+	case XKB_KEY_Escape: c = -4; break;
+	case XKB_KEY_Left: c = -5; break;
+	case XKB_KEY_Right: c = -6; break;
+	case XKB_KEY_Up: c = -7; break;
+	case XKB_KEY_Down: c = -8; break;
+	case XKB_KEY_Home: c = -9; break;
+	case XKB_KEY_End: c = -10; break;
+	case XKB_KEY_Delete: c = -11; break;
+	case XKB_KEY_Page_Up: c = -12; break;
+	case XKB_KEY_Page_Down: c = -13; break;
+	default:
+		c = xkb_keysym_to_utf32(sym);
+		if (c < 32) return;
+	}
+	if (c < 0 && active(XKB_MOD_NAME_SHIFT)) mods |= 8;
+	emit("key", c, mods);
+}
+
+static void key(void *p UNUSED, struct wl_keyboard *kb UNUSED, uint32_t serial UNUSED,
+		uint32_t time UNUSED, uint32_t code, uint32_t state)
+{
+	if (!v.state) return;
+	if (state != WL_KEYBOARD_KEY_STATE_PRESSED) {
+		if (code == v.repeating) v.due = 0;
+		return;
+	}
+	send_key(code);
+	if (v.rate > 0 && xkb_keymap_key_repeats(xkb_state_get_keymap(v.state), code + 8)) {
+		v.repeating = code;
+		v.due = now_ms() + v.delay;
+	}
+}
+
+static const struct wl_keyboard_listener keys = {
+	.keymap = keymap, .enter = enter, .leave = leave, .key = key, .modifiers = modifiers,
+	.repeat_info = repeat_info
+};
+
+static void seat_name(void *p UNUSED, struct wl_seat *s UNUSED, const char *n UNUSED) {}
+
+static void capabilities(void *p UNUSED, struct wl_seat *seat, uint32_t caps)
+{
+	if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !v.keyboard) {
+		v.keyboard = wl_seat_get_keyboard(seat);
+		wl_keyboard_add_listener(v.keyboard, &keys, NULL);
+	} else if (!(caps & WL_SEAT_CAPABILITY_KEYBOARD) && v.keyboard) {
+		wl_keyboard_destroy(v.keyboard);
+		v.keyboard = NULL;
+		v.due = 0;
+	}
+}
+static const struct wl_seat_listener seat_listener = { .capabilities = capabilities, .name = seat_name };
+
+static void ping(void *p UNUSED, struct xdg_wm_base *wm, uint32_t serial)
+{
+	xdg_wm_base_pong(wm, serial);
+}
+static const struct xdg_wm_base_listener wm_listener = { .ping = ping };
+
+static void global(void *p UNUSED, struct wl_registry *r, uint32_t id,
+		   const char *interface, uint32_t version)
+{
+	if (!strcmp(interface, "wl_compositor") && !v.compositor)
+		v.compositor = wl_registry_bind(r, id, &wl_compositor_interface, 1);
+	if (!strcmp(interface, "wl_shm") && !v.shm)
+		v.shm = wl_registry_bind(r, id, &wl_shm_interface, 1);
+	if (!strcmp(interface, "wl_seat") && !v.seat) {
+		v.seat = wl_registry_bind(r, id, &wl_seat_interface, version < 4 ? version : 4);
+		wl_seat_add_listener(v.seat, &seat_listener, NULL);
+	}
+	if (!strcmp(interface, "xdg_wm_base") && !v.wm) {
+		v.wm = wl_registry_bind(r, id, &xdg_wm_base_interface, 1);
+		xdg_wm_base_add_listener(v.wm, &wm_listener, NULL);
+	}
+}
+static void removed(void *p UNUSED, struct wl_registry *r UNUSED, uint32_t id UNUSED) {}
+static const struct wl_registry_listener registry_listener = {global, removed};
+
+static void configure(void *p UNUSED, struct xdg_surface *xdg, uint32_t serial)
+{
+	xdg_surface_ack_configure(xdg, serial);
+	v.configured = 1;
+	emit("size", v.width, v.height);
+}
+static const struct xdg_surface_listener surface_listener = {configure};
+
+static void resize(void *p UNUSED, struct xdg_toplevel *top UNUSED,
+		   int32_t w, int32_t h, struct wl_array *states UNUSED)
+{
+	if (w > 0) v.width = w;
+	if (h > 0) v.height = h;
+}
+static void closed(void *p UNUSED, struct xdg_toplevel *top UNUSED) { v.closed = 1; }
+static const struct xdg_toplevel_listener top_listener = {.configure = resize, .close = closed};
+
+int view_open(void)
+{
+	if (v.display) return !v.closed;
+	wl_array_init(&v.events);
+	v.width = 960;
+	v.height = 600;
+	v.display = wl_display_connect(NULL);
+	if (!v.display) return 0;
+	v.context = xkb_context_new(0);
+	v.registry = wl_display_get_registry(v.display);
+	wl_registry_add_listener(v.registry, &registry_listener, NULL);
+	if (wl_display_roundtrip(v.display) < 0 || !v.context || !v.compositor ||
+	    !v.shm || !v.wm) {
+		view_close();
+		return 0;
+	}
+	v.surface = wl_compositor_create_surface(v.compositor);
+	v.xdg = xdg_wm_base_get_xdg_surface(v.wm, v.surface);
+	xdg_surface_add_listener(v.xdg, &surface_listener, NULL);
+	v.top = xdg_surface_get_toplevel(v.xdg);
+	xdg_toplevel_add_listener(v.top, &top_listener, NULL);
+	xdg_toplevel_set_title(v.top, "SXEmacs CL");
+	xdg_toplevel_set_app_id(v.top, "sxemacs-cl");
+	xdg_toplevel_set_min_size(v.top, 420, 230);
+	wl_surface_commit(v.surface);
+	wl_display_flush(v.display);
+	return 1;
+}
+
+struct view_event view_poll(void)
+{
+	if (!v.display) return (struct view_event){0};
+	if (!v.closed && !v.events.size) {
+		struct pollfd fd = {wl_display_get_fd(v.display), POLLIN, 0};
+		if (wl_display_dispatch_pending(v.display) < 0 ||
+		    (wl_display_flush(v.display) < 0 && errno != EAGAIN) ||
+		    (poll(&fd, 1, 0) > 0 && wl_display_dispatch(v.display) < 0))
+			v.closed = 1;
+	}
+	/* Process queued releases before synthesizing an additional press.
+	   Don't replay a backlog after Lisp has been busy. */
+	if (v.due && !v.events.size && now_ms() >= v.due) {
+		send_key(v.repeating);
+		v.due = now_ms() + (v.rate > 1000 ? 1 : 1000 / v.rate);
+	}
+	if (v.closed) return (struct view_event){"close", 0, 0};
+	if (v.events.size) {
+		struct view_event e = ((struct view_event *)v.events.data)[v.head++];
+		if (v.head * sizeof(e) == v.events.size) v.head = v.events.size = 0;
+		return e;
+	}
+	return (struct view_event){0};
+}
+
+static void release(void *data, struct wl_buffer *buffer UNUSED)
+{
+	((struct image *)data)->busy = 0;
+}
+static const struct wl_buffer_listener image_listener = {release};
+
+static void discard(struct image *i)
+{
+	if (i->buffer) wl_buffer_destroy(i->buffer);
+	if (i->data) munmap(i->data, i->size);
+	*i = (struct image){0};
+}
+
+static int prepare(struct image *i)
+{
+	if (i->w == v.width && i->h == v.height && i->buffer) return 1;
+	discard(i);
+	if (v.width > 16384 || v.height > 16384 ||
+	    (size_t)v.width * v.height > 32u * 1024 * 1024) return 0;
+	size_t size = (size_t)v.width * v.height * 4;
+	int fd = memfd_create("sxcl-view", MFD_CLOEXEC);
+	if (fd < 0) return 0;
+	if (ftruncate(fd, size) < 0) { close(fd); return 0; }
+	void *data = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	if (data == MAP_FAILED) { close(fd); return 0; }
+	struct wl_shm_pool *pool = wl_shm_create_pool(v.shm, fd, size);
+	close(fd);
+	i->data = data;
+	i->w = v.width;
+	i->h = v.height;
+	i->size = size;
+	i->buffer = wl_shm_pool_create_buffer(pool, 0, i->w, i->h, 4 * i->w,
+					     WL_SHM_FORMAT_ARGB8888);
+	wl_shm_pool_destroy(pool);
+	wl_buffer_add_listener(i->buffer, &image_listener, i);
+	return 1;
+}
+
+int view_begin(void)
+{
+	if (!v.configured || v.closed || v.cr) return 0;
+	struct image *i = v.images[0].busy ? &v.images[1] : &v.images[0];
+	if (i->busy) return 0;
+	if (!prepare(i)) { v.closed = 1; return 0; }
+	cairo_surface_t *s = cairo_image_surface_create_for_data(i->data,
+		CAIRO_FORMAT_ARGB32, i->w, i->h, 4 * i->w);
+	v.cr = cairo_create(s);
+	cairo_surface_destroy(s);
+	v.drawing = i;
+	return 1;
+}
+
+cairo_t *view_context(void) { return v.cr; }
+void view_end(void)
+{
+	if (!v.cr) return;
+	struct image *i = v.drawing;
+	cairo_destroy(v.cr);
+	v.cr = NULL;
+	v.drawing = NULL;
+	i->busy = 1;
+	wl_surface_attach(v.surface, i->buffer, 0, 0);
+	wl_surface_damage(v.surface, 0, 0, i->w, i->h);
+	wl_surface_commit(v.surface);
+	wl_display_flush(v.display);
+}
+
+void view_close(void)
+{
+	if (!v.display) return;
+	if (v.cr) cairo_destroy(v.cr);
+	discard(&v.images[0]);
+	discard(&v.images[1]);
+	if (v.keyboard) wl_keyboard_destroy(v.keyboard);
+	if (v.seat) wl_seat_destroy(v.seat);
+	xkb_state_unref(v.state);
+	xkb_context_unref(v.context);
+	if (v.top) xdg_toplevel_destroy(v.top);
+	if (v.xdg) xdg_surface_destroy(v.xdg);
+	if (v.surface) wl_surface_destroy(v.surface);
+	if (v.wm) xdg_wm_base_destroy(v.wm);
+	if (v.shm) wl_shm_destroy(v.shm);
+	if (v.compositor) wl_compositor_destroy(v.compositor);
+	wl_registry_destroy(v.registry);
+	wl_display_flush(v.display);
+	wl_display_disconnect(v.display);
+	wl_array_release(&v.events);
+	memset(&v, 0, sizeof(v));
+}

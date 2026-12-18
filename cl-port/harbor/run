@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+dir=$(cd "$(dirname "$0")" && pwd)
+export SXCL_VIEW=${SXCL_VIEW:-wayland}
+startup=()
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --sdl3) SXCL_VIEW=sdl3 ;;
+        --compiled) startup=(--compiled) ;;
+        *) break ;;
+    esac
+    shift
+done
+case "$SXCL_VIEW" in wayland|sdl3) ;; *) echo "Invalid SXCL_VIEW" >&2; exit 2;; esac
+out=$dir/../.build/harbor/$SXCL_VIEW/sxview.so
+if [[ "$dir/sdl.c" -nt "$out" || "$dir/draw.c" -nt "$out" || "$dir/build" -nt "$out" ||
+      ! -f "$out" || "$dir/module.c" -nt "$out" || "$dir/view.c" -nt "$out" ||
+      "$dir/view.h" -nt "$out" || "$dir/../.build/tty/src/config.h" -nt "$out" ]]; then
+    "$dir/build"
+fi
+if [[ $# == 0 ]]; then set -- -f sxcl-scratch; fi
+exec "$dir/../run" "${startup[@]}" -l "$dir/view.el" "$@" -f sxcl-harbor-open

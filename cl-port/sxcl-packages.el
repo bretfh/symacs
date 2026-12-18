@@ -1,0 +1,348 @@
+;;; sxcl-packages.el --- Resolve source names on the shared SXEmacs heap
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;; Keep the token small enough to print in the editor. The registry maps
+;; package names to tokens and tokens to their symbol tables.
+(defstruct sxcl--namespace
+  names table imports exports uses definition)
+(defvar sxcl--packages (make-hash-table :test 'equal))
+(defvar sxcl--namespaces (make-hash-table :test 'eq))
+
+(defun sxcl--designator (x)
+  (cond ((stringp x) x)
+        ((keywordp x) (substring (symbol-name x) 1))
+        ((symbolp x) (symbol-name x))
+        (t (error "Expected a string or symbol: %S" x))))
+
+(defun sxcl--name (x) (upcase (sxcl--designator x)))
+
+(defun sxcl-find-package (name)
+  (if (gethash name sxcl--namespaces) name
+    (gethash (sxcl--name name) sxcl--packages)))
+
+(defun sxcl--package (name)
+  (or (sxcl-find-package name) (error "No package named %S" name)))
+
+(defun sxcl--namespace (package)
+  (or (gethash package sxcl--namespaces)
+      (error "Expected a package: %S" package)))
+
+(defun sxcl--new-package (names uses definition)
+  (let ((token (vector 'sxcl-package (car names))))
+    (puthash token
+             (make-sxcl--namespace
+              :names names :table (make-vector 151 0) :uses uses :definition definition
+              :imports (make-hash-table :test 'equal)
+              :exports (make-hash-table :test 'equal))
+             sxcl--namespaces)
+    token))
+
+(defun sxcl--register (package)
+  (dolist (name (sxcl--namespace-names (sxcl--namespace package)))
+    (puthash name package sxcl--packages))
+  package)
+
+(defun sxcl--builtin-package (&rest names)
+  (or (sxcl-find-package (car names))
+      (sxcl--register (sxcl--new-package names nil 'builtin))))
+
+(defconst sxcl--cl (sxcl--builtin-package "COMMON-LISP" "CL"))
+(defconst sxcl--user (sxcl--builtin-package "COMMON-LISP-USER" "CL-USER"))
+(defconst sxcl--keyword (sxcl--builtin-package "KEYWORD"))
+(defconst sxcl--elisp (sxcl--builtin-package "ELISP"))
+(defconst sxcl--editor (sxcl--builtin-package "SXCL" "EDITOR"))
+(defvar *package* sxcl--user)
+(put '*package* 'sxcl-special t)
+
+(defun sxcl--exported (package name)
+  (gethash name (sxcl--namespace-exports (sxcl--namespace package))))
+
+(defun sxcl--export-as (package name sym)
+  ;; Wrap the symbol so that NIL is distinguishable from no entry.
+  (puthash name (cons sym :external)
+           (sxcl--namespace-exports (sxcl--namespace package))))
+
+(defun sxcl--own-symbol (package name)
+  (let ((sym (intern name (sxcl--namespace-table (sxcl--namespace package)))))
+    (put sym 'sxcl-home package)
+    sym))
+
+;; This is the current language surface. Additional SXEmacs functions are
+;; always accessible as elisp:name without importing the global obarray.
+(dolist (sym '(nil t &optional &rest &key &allow-other-keys &aux &body &whole &environment
+               *package* defpackage in-package defun defvar defparameter defmacro
+               lambda function quote let let* flet labels macrolet symbol-macrolet locally declare special ignore ignorable
+               if progn eval-when when unless cond and or not null eq eql equal atom
+               block return return-from catch throw unwind-protect setq
+               handler-bind handler-case restart-case restart-name compute-restarts
+               invoke-restart find-restart error condition
+               multiple-value-bind multiple-value-list
+               multiple-value-call multiple-value-prog1
+               push pop incf decf dotimes dolist destructuring-bind
+               prog1 prog2 case ecase otherwise loop fourth realp plusp minusp
+               map mapc mapl maplist mapcan mapcon reduce some every notany notevery
+               find find-if find-if-not position position-if position-if-not
+               count count-if count-if-not remove-if remove-if-not delete-if delete-if-not
+               search mismatch concatenate copy-seq fill stable-sort vectorp identity
+               defclass defgeneric defmethod with-slots with-accessors make-instance initialize-instance inspect
+               shared-initialize reinitialize-instance update-instance-for-redefined-class
+               make-instances-obsolete getf
+               class-of class-name find-class slot-value slot-boundp slot-exists-p
+               slot-makunbound next-method-p call-next-method standard-object
+               number real rational integer ratio float character sequence array
+               string symbol hash-table
+               setf psetf rotatef shiftf defsetf define-setf-expander get-setf-expansion
+               get make-hash-table remhash clrhash hash-table-count nthcdr elt
+               list listp cons consp car cdr caar cadr caddr cddr first second third
+               rest nth nthcdr assoc member append length
+               gensym make-symbol symbol-name symbolp symbol-value boundp fboundp
+               keywordp numberp integerp stringp string= string< char= vector aref
+               + - * = /= < > <= >= 1+ 1- min max mod zerop evenp oddp abs))
+  (sxcl--export-as sxcl--cl (symbol-name sym) sym))
+(dolist (sym '(interactive while buffer marker extent with-current-buffer current-buffer buffer-name
+               save-current-buffer save-excursion save-restriction save-window-excursion
+               save-match-data with-temp-buffer widen narrow-to-region buffer-substring
+               make-local-variable local-variable-p add-hook remove-hook copy-marker set-marker
+               buffer-string buffer-live-p point point-min point-max point-marker
+               marker-buffer marker-position goto-char insert delete-region
+               message search-forward forward-line beginning-of-line end-of-line
+               switch-to-buffer set-buffer))
+  (sxcl--export-as sxcl--editor (symbol-name sym) sym))
+
+;; Adapt CL functions whose Elisp counterparts have different contracts.
+;; A separate symbol preserves direct access to elisp:intern and friends.
+(dolist (binding '((/ . sxcl--divide)
+                   (round . sxcl--cl-round)
+                   (floor . sxcl--cl-floor)
+                   (ceiling . sxcl--cl-ceiling)
+                   (truncate . sxcl--cl-truncate)
+                   (mapcar . mapcar*)
+                   (map-into . sxcl--cl-map-into)
+                   (subseq . sxcl--cl-subseq)
+                   (replace . sxcl--cl-replace)
+                   (reverse . sxcl--cl-reverse)
+                   (nreverse . sxcl--cl-nreverse)
+                   (sort . sort*)
+                   (remove . remove*)
+                   (delete . delete*)
+                   (read-from-string . sxcl--cl-read-from-string)
+                   (values . sxcl--cl-values)
+                   (values-list . sxcl--cl-values-list)
+                   (funcall . sxcl--cl-funcall)
+                   (apply . sxcl--cl-apply)
+                   (macro-function . sxcl--cl-macro-function)
+                   (macroexpand-1 . sxcl--cl-macroexpand-1)
+                   (macroexpand . sxcl--cl-macroexpand)
+                   (compile-file . sxcl--cl-compile-file)
+                   (load . sxcl--cl-load)
+                   (find-package . sxcl-find-package)
+                   (package-name . sxcl-package-name)
+                   (packagep . sxcl-package-p)
+                   (find-symbol . sxcl-find-symbol)
+                   (intern . sxcl-intern)
+                   (break . sxcl-break)
+                   (gethash . sxcl-gethash)
+                   (typep . sxcl-typep)
+                   (type-of . sxcl-type-of)
+                   (symbol-package . sxcl-symbol-package)))
+  (let* ((name (symbol-name (car binding))) (sym (sxcl--own-symbol sxcl--cl name)))
+    ;; Keep the interned implementation name for bytecode saved to disk.
+    (put sym 'sxcl-adapter (cdr binding))
+    (fset sym (cdr binding))
+    (sxcl--export-as sxcl--cl name sym)))
+
+(defun sxcl-package-p (object) (and (gethash object sxcl--namespaces) t))
+
+(defun sxcl-package-name (package)
+  (car (sxcl--namespace-names (sxcl--namespace (sxcl--package package)))))
+
+(defun sxcl-symbol-package (sym)
+  (cond ((get sym 'sxcl-home))
+        ((not (eq sym (intern-soft (symbol-name sym)))) nil)
+        ((keywordp sym) sxcl--keyword)
+        ((eq sym (car (sxcl--exported sxcl--cl (symbol-name sym)))) sxcl--cl)
+        ((sxcl--exported sxcl--cl (symbol-name sym)) sxcl--elisp)
+        ((sxcl--exported sxcl--editor (symbol-name sym)) sxcl--editor)
+        (t sxcl--user)))
+
+(defun sxcl--global-entry (name status)
+  (let ((sym (intern-soft name)))
+    (when (or sym (equal name "nil")) (cons sym status))))
+
+(defun sxcl--lookup-symbol (name package)
+  "Return (SYMBOL . STATUS) or nil. NAME is a normalized name."
+  (let* ((ns (sxcl--namespace package))
+         (own (intern-soft name (sxcl--namespace-table ns)))
+         (uses (sxcl--namespace-uses ns))
+         inherited)
+    (or (sxcl--exported package name)
+        (cond
+         ((eq package sxcl--user)
+          (let ((entry (or (sxcl--exported sxcl--cl name)
+                           (sxcl--exported sxcl--editor name))))
+            (if entry (cons (car entry) :inherited)
+              (sxcl--global-entry name :internal))))
+         ((eq package sxcl--elisp) (sxcl--global-entry name :external))
+         ((eq package sxcl--keyword)
+          (sxcl--global-entry (concat ":" name) :external))
+         (own (cons own :internal))
+         ((gethash name (sxcl--namespace-imports ns)))
+         (t
+          (dolist (source uses)
+            (let ((entry (sxcl--exported source name)))
+              (when entry
+                (when (and inherited (not (eq (car entry) (car inherited))))
+                  (error "Conflicting inherited symbols named %s" name))
+                (setq inherited (cons (car entry) :inherited)))))
+          inherited)))))
+
+(defun sxcl--intern-entry (name package)
+  (or (sxcl--lookup-symbol name package)
+      (cons (cond ((eq package sxcl--keyword) (intern (concat ":" name)))
+                  ((memq package (list sxcl--elisp sxcl--user)) (intern name))
+                  ((memq package (list sxcl--cl sxcl--editor))
+                   (error "Unknown built-in symbol %s" name))
+                  (t (sxcl--own-symbol package name)))
+            nil)))
+
+(defun sxcl--symbol-entry (name package create)
+  (unless (stringp name) (error "Expected a symbol name string"))
+  (funcall (if create 'sxcl--intern-entry 'sxcl--lookup-symbol)
+           (downcase name) (sxcl--package package)))
+
+(defun sxcl--defpackage (name options)
+  (let* ((primary (sxcl--name name)) (names (list primary))
+         (spec (mapcar (lambda (option)
+                         (cons (car option) (mapcar 'sxcl--name (cdr option))))
+                       options))
+         (existing (sxcl-find-package primary)) uses exports shadows imports)
+    (if existing
+        (if (and (equal (sxcl-package-name existing) primary)
+                 (equal spec (sxcl--namespace-definition (sxcl--namespace existing))))
+            existing
+          (error "Package %s already has a different definition" primary))
+      (dolist (item spec)
+        (cond ((eq (car item) :use) (setq uses (append uses (cdr item))))
+              ((eq (car item) :nicknames) (setq names (append names (cdr item))))
+              ((eq (car item) :export) (setq exports (append exports (cdr item))))
+              ((eq (car item) :shadow) (setq shadows (append shadows (cdr item))))
+              ((eq (car item) :import-from) (push (cdr item) imports))
+              (t (error "Unsupported package option: %S" (car item)))))
+      (dolist (alias names)
+        (when (sxcl-find-package alias) (error "Package name in use: %s" alias)))
+      (unless (assq :use spec) (setq uses '("CL")))
+      (setq uses (mapcar 'sxcl--package uses))
+      (when (memq sxcl--elisp uses)
+        (error "Use elisp:name or :import-from for editor primitives"))
+      (let* ((pkg (sxcl--new-package names uses spec))
+             (ns (sxcl--namespace pkg))
+             (table (sxcl--namespace-imports ns)) registered)
+        (unwind-protect
+            (progn
+              (dolist (s shadows) (sxcl--own-symbol pkg (downcase s)))
+              (dolist (item imports)
+                (let ((source (sxcl--package (car item))))
+                  (dolist (key (cdr item))
+                    (let* ((s (downcase key)) (entry (sxcl--lookup-symbol s source)))
+                      (unless entry (error "Missing import: %s" s))
+                      (when (or (member key shadows)
+                                (and (gethash s table)
+                                     (not (eq (car (gethash s table)) (car entry)))))
+                        (error "Conflicting import: %s" s))
+                      (puthash s (cons (car entry) :internal) table)))))
+              ;; Check the complete inherited set before publishing the package.
+              (dolist (source uses)
+                (maphash (lambda (key entry) (sxcl--lookup-symbol key pkg))
+                         (sxcl--namespace-exports (sxcl--namespace source))))
+              (dolist (key exports)
+                (let ((s (downcase key)))
+                  (sxcl--export-as pkg s (car (sxcl--intern-entry s pkg)))))
+              (setq registered (sxcl--register pkg)))
+          (unless registered (remhash pkg sxcl--namespaces)))))))
+
+(defun sxcl--read-symbol (sym)
+  (let* ((spelling (symbol-name sym)) (name (downcase spelling))
+         (colon (string-match ":" name)))
+    (cond
+     ;; Preserve the reader's identity for #:foo, as well as compiler gensyms.
+     ((not (eq sym (intern-soft spelling))) sym)
+     ((memq sym '(backquote \, \,@ \,.)) sym)
+     ((null colon) (car (sxcl--intern-entry name *package*)))
+     ((= colon 0)
+      (when (string-match ":" name 1) (error "Invalid keyword: %s" name))
+      (intern name))
+     (t
+      (let* ((pkg (sxcl--package (substring name 0 colon)))
+             (private (and (< (1+ colon) (length name)) (eq (aref name (1+ colon)) ?:)))
+             (key (substring name (+ colon (if private 2 1)))))
+        (when (or (equal key "") (string-match ":" key))
+          (error "Invalid qualified name: %s" name))
+        (if (or private (eq pkg sxcl--elisp))
+            (car (sxcl--intern-entry key pkg))
+          (let ((entry (sxcl--lookup-symbol key pkg)))
+            (unless (eq (cdr entry) :external)
+              (error "%s is not exported by %s" key (sxcl-package-name pkg)))
+            (car entry))))))))
+
+(defun sxcl--map-symbols (object transform seen &optional code)
+  ;; Quoted data needs the same names as code. Preserve reader sharing,
+  ;; dotted tails, and cycles. Walk long list spines without recursing.
+  (cond ((null object) nil)
+        ((symbolp object) (funcall transform object))
+        ((gethash object seen))
+        ((and code (compiled-function-p object))
+         (puthash object (funcall code object transform seen) seen))
+        ((consp object)
+         (let* ((head (cons nil nil)) (tail head))
+           (while (and (consp object) (not (gethash object seen)))
+             (puthash object tail seen)
+             (setcar tail (sxcl--map-symbols (car object) transform seen code))
+             (setq object (cdr object))
+             (when (and (consp object) (not (gethash object seen)))
+               (setcdr tail (cons nil nil))
+               (setq tail (cdr tail))))
+           (setcdr tail (sxcl--map-symbols object transform seen code))
+           head))
+        ((vectorp object)
+         (let ((copy (make-vector (length object) nil)))
+           (puthash object copy seen)
+           (dotimes (i (length object))
+             (aset copy i (sxcl--map-symbols (aref object i) transform seen code)))
+           copy))
+        (t object)))
+
+(defun sxcl--resolve-form (form)
+  (sxcl--map-symbols form 'sxcl--read-symbol (make-hash-table :test 'eq)))
+
+(defun sxcl--print-symbol (sym)
+  (let* ((pkg (sxcl-symbol-package sym))
+         (name (symbol-name sym)))
+    (cond ((null pkg) sym)
+          ((or (eq pkg sxcl--keyword)
+               (eq sym (car (sxcl--lookup-symbol name *package*))))
+           (intern name))
+          (t
+           (let ((entry (sxcl--lookup-symbol name pkg)))
+             (intern (concat (downcase (sxcl-package-name pkg))
+                             (if (eq (cdr entry) :external) ":" "::") name)))))))
+
+(defun sxcl-prin1-to-string (object)
+  (if (sxcl-package-p object)
+      (format "#<package %s>" (sxcl-package-name object))
+    (let ((print-circle t) (print-gensym t))
+      (prin1-to-string
+       (sxcl--map-symbols object 'sxcl--print-symbol (make-hash-table :test 'eq))))))
+
+(defun sxcl--publish-command (name function)
+  ;; M-x completes in the ordinary obarray. Give an exported command a
+  ;; qualified alias while keeping the definition on its real symbol.
+  (let ((pkg (get name 'sxcl-home)))
+    (when (and pkg (commandp function)
+               (eq name (car (sxcl--exported pkg (symbol-name name)))))
+      (let ((alias (intern (concat (downcase (sxcl-package-name pkg))
+                                   ":" (symbol-name name)))))
+        (when (and (fboundp alias) (not (eq (symbol-function alias) name)))
+          (error "Command name in use: %S" alias))
+        (defalias alias name)))))
+
+(provide 'sxcl-packages)

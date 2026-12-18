@@ -85,7 +85,10 @@ read_event_from_tty_or_stream_desc(Lisp_Event * event,
 	nread = read(fd, &ch, 1);
 	if (nread <= 0) {
 		/* deleting the console might not be safe right now ... */
-		enqueue_magic_eval_event(io_error_delete_console, console);
+		/* Closed stdin is normal in a batch job waiting for a child.
+		   Stop polling it, but keep the console for output. */
+		if (!(noninteractive && CONSOLE_STREAM_P(con) && nread == 0))
+			enqueue_magic_eval_event(io_error_delete_console, console);
 		/* but we definitely need to unselect it to avoid infinite
 		   loops reading EOF's */
 		Fconsole_disable_input(console);

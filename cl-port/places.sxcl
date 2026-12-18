@@ -1,0 +1,163 @@
+;;;; places.sxcl --- Generalized assignment on SXEmacs objects
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+;;;; The five-value protocol and the separation of address, read and store
+;;;; follow Miser's src/kernel/setf.lisp. See MISER-LICENSE.
+
+(defmacro defsetf (accessor updater &optional doc)
+  (unless (and (symbolp accessor) (symbolp updater) (or (null doc) (stringp doc)))
+    (error "Expected the short form of defsetf"))
+  `(eval-when (:compile-toplevel :load-toplevel :execute)
+     (put ',accessor 'sxcl-expander nil)
+     (put ',accessor 'sxcl-updater ',updater)
+     ',accessor))
+
+(defmacro define-setf-expander (name params &body forms)
+  `(eval-when (:compile-toplevel :load-toplevel :execute)
+     (put ',name 'sxcl-updater nil)
+     (put ',name 'sxcl-expander (sxcl--expander-lambda ,name ,params ,@forms))
+     ',name))
+
+(defun sxcl--values-place (places env)
+  (let ((temps nil) (inputs nil) (stores nil) (writers nil) (readers nil))
+    (dolist (place places)
+      (multiple-value-bind (vars forms new write read) (get-setf-expansion place env)
+        (unless (= (length new) 1) (error "Expected a single-valued subplace"))
+        (setq temps (append temps vars)
+              inputs (append inputs forms)
+              stores (cons (car new) stores)
+              writers (cons write writers)
+              readers (cons read readers))))
+    (values temps inputs (nreverse stores)
+            (cons 'values (nreverse writers))
+            (cons 'values (nreverse readers)))))
+
+(defun get-setf-expansion (place &optional (env sxcl--expansion-scope))
+  "Return temporaries, inputs, store variables, the writer and the reader."
+  (let ((store (gensym)))
+    (cond
+     ((symbolp place)
+      (sxcl--variable place)
+      (multiple-value-bind (expansion changed) (macroexpand place env)
+        (if changed (get-setf-expansion expansion env)
+          (values nil nil (list store) (list 'setq place store) place))))
+     ((or (not (consp place)) (not (symbolp (car place))))
+      (error "Invalid place %S" place))
+     ((eq (car place) 'values) (sxcl--values-place (cdr place) env))
+     ((get (car place) 'sxcl-expander)
+      (sxcl--apply-expander (get (car place) 'sxcl-expander) place env))
+     ((sxcl--macro-function (car place) env)
+      (get-setf-expansion (sxcl--expand place env) env))
+     (t
+      (let* ((op (car place))
+             (args (cdr place))
+             (vars (mapcar (lambda (item) (gensym)) args))
+             (updater (get op 'sxcl-updater)))
+        (values vars args (list store)
+                (if updater
+                    `(,updater ,@vars ,store)
+                  `(funcall (function (setf ,op)) ,store ,@vars))
+                (cons op vars)))))))
+
+(defun sxcl--place-bindings (vars inputs)
+  (unless (= (length vars) (length inputs))
+    (error "Mismatched SETF temporaries and inputs"))
+  (mapcar #'list vars inputs))
+
+(defun sxcl--assign (pairs parallel writes)
+  (if (null pairs)
+      (if parallel `(progn ,@(reverse writes) nil) nil)
+    (progn
+      (unless (cdr pairs) (error "Missing SETF value"))
+      (multiple-value-bind (vars inputs stores write) (get-setf-expansion (car pairs))
+        (let* ((rest (cddr pairs))
+               (bindings (sxcl--place-bindings vars inputs))
+               (body (if parallel
+                         (sxcl--assign rest t (cons write writes))
+                       write))
+               (store `(let* ,bindings
+                         (multiple-value-bind ,stores ,(cadr pairs) ,body))))
+          (if (and rest (not parallel))
+              `(progn ,store ,(sxcl--assign rest nil nil))
+            store))))))
+
+(defmacro setf (&rest pairs) (sxcl--assign pairs nil nil))
+(defmacro psetf (&rest pairs) (sxcl--assign pairs t nil))
+
+;; All address subforms run once, left to right. The explicit increment
+;; runs before the old value is fetched, even if it changes the same place.
+(defun sxcl--modify-place (place op argument)
+  (multiple-value-bind (vars inputs stores write read) (get-setf-expansion place)
+    (unless (= (length stores) 1) (error "Expected one store variable"))
+    (let ((delta (gensym)) (old (gensym)) (new (car stores))
+          (bindings (sxcl--place-bindings vars inputs)))
+      (cond
+       ((eq op 'push)
+        `(let* ((,delta ,argument) ,@bindings (,new (cons ,delta ,read))) ,write))
+       ((eq op 'pop)
+        `(let* (,@bindings (,old ,read) (,new (cdr ,old))) ,write (car ,old)))
+       (t
+        `(let* (,@bindings (,delta ,argument) (,new (,op ,read ,delta))) ,write))))))
+
+(defmacro incf (place &optional (delta 1)) (sxcl--modify-place place '+ delta))
+(defmacro decf (place &optional (delta 1)) (sxcl--modify-place place '- delta))
+(defmacro push (item place) (sxcl--modify-place place 'push item))
+(defmacro pop (place) (sxcl--modify-place place 'pop nil))
+
+(defun sxcl--rotate (places shifting last-value)
+  (let ((bindings nil) (stores nil) (reads nil) (writes nil))
+    (dolist (place places)
+      (multiple-value-bind (vars inputs new write read) (get-setf-expansion place)
+        (setq bindings (append bindings (sxcl--place-bindings vars inputs)))
+        (push new stores)
+        (push write writes)
+        (push read reads)))
+    ;; Lists are reversed. Build the innermost binding first so each
+    ;; reader runs in source order, with every write after all the reads.
+    (let ((first (car (last reads))) (body `(progn ,@(reverse writes) nil)))
+      (when (and (not shifting) (null (cdr places)))
+        (return-from sxcl--rotate `(let* ,bindings nil)))
+      (let ((last-stores (pop stores)))
+        (when shifting
+          (setq body `(multiple-value-bind ,last-stores ,last-value ,body)))
+        (dolist (new stores)
+          (setq body `(multiple-value-bind ,new ,(pop reads) ,body)))
+        `(let* ,bindings
+           ,(if shifting
+                `(multiple-value-prog1 ,first ,body)
+              `(multiple-value-bind ,last-stores ,first ,body)))))))
+
+(defmacro rotatef (&rest places)
+  (when places (sxcl--rotate places nil nil)))
+
+(defmacro shiftf (&rest args)
+  (unless (cdr args) (error "SHIFTF needs a place and a value"))
+  (sxcl--rotate (butlast args) t (car (last args))))
+
+(defun sxcl--write-nth (index sequence new)
+  (unless (and (integerp index) (>= index 0)) (error "Bad list index %S" index))
+  (setcar (nthcdr index sequence) new))
+
+(defun sxcl--write-elt (sequence index new)
+  (if (listp sequence) (sxcl--write-nth index sequence new) (aset sequence index new)))
+
+(defun sxcl--write-hash (key table &rest args)
+  ;; The optional default is evaluated, even when only storing.
+  (unless (memq (length args) '(1 2)) (error "Invalid GETHASH place"))
+  (puthash key (car (last args)) table))
+
+(defun sxcl--write-property (symbol key &rest args)
+  (unless (memq (length args) '(1 2)) (error "Invalid GET place"))
+  (put symbol key (car (last args))))
+
+(defsetf car setcar)
+(defsetf first setcar)
+(defsetf cdr setcdr)
+(defsetf rest setcdr)
+(defsetf nth sxcl--write-nth)
+(defsetf aref aset)
+(defsetf elt sxcl--write-elt)
+(defsetf subseq sxcl--write-subseq)
+(defsetf gethash sxcl--write-hash)
+(defsetf symbol-value set)
+(defsetf elisp:gethash sxcl--write-hash)
+(defsetf get sxcl--write-property)

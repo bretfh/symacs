@@ -1,0 +1,157 @@
+;;;; control.sxcl --- Conditional forms and iteration
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+
+(defmacro prog1 (first &body forms)
+  (let ((value (gensym)))
+    `(let ((,value ,first)) ,@forms ,value)))
+
+(defmacro prog2 (first second &body forms)
+  `(progn ,first (prog1 ,second ,@forms)))
+
+(defun sxcl--case-form (value clauses exhaustive)
+  (let ((item (gensym)) (choices nil))
+    (while clauses
+      (destructuring-bind (keys &body forms) (pop clauses)
+        (let ((test
+               (cond ((and (not exhaustive) (or (eq keys t) (eq keys 'otherwise)))
+                      (when clauses (error "CASE default must be last"))
+                      t)
+                     ((listp keys)
+                      `(or ,@(mapcar (lambda (key) `(eql ,item ',key)) keys)))
+                     (t `(eql ,item ',keys)))))
+          (push `(,test (progn ,@forms)) choices))))
+    (when exhaustive
+      (push `(t (error "No matching ECASE clause for %S" ,item)) choices))
+    `(let ((,item ,value)) (cond ,@(nreverse choices)))))
+
+(defmacro case (value &body clauses)
+  (sxcl--case-form value clauses nil))
+
+(defmacro ecase (value &body clauses)
+  (sxcl--case-form value clauses t))
+
+(defun sxcl--loop-key (token)
+  ;; LOOP grammar words are recognized by spelling in any package.
+  (when (symbolp token)
+    (if (keywordp token) token (intern (symbol-name token) :keyword))))
+
+(defun sxcl--loop-pattern (pattern source)
+  ;; In LOOP, NIL skips a slot. Short lists supply NIL and extra elements
+  ;; are ignored, so this differs from DESTRUCTURING-BIND.
+  (cond ((null pattern) nil)
+        ((symbolp pattern) (list (list pattern source)))
+        ((consp pattern)
+         (append (sxcl--loop-pattern (car pattern) `(car ,source))
+                 (sxcl--loop-pattern (cdr pattern) `(cdr ,source))))
+        (t (error "Invalid LOOP variable %S" pattern))))
+
+(defun sxcl--loop-form (clauses)
+  (let ((start nil) (body nil) (before nil) (after nil) (done (gensym))
+        (first nil) (acc (gensym)) (kind nil) (names nil))
+    (labels
+        ((initial () (or first (setq first (gensym))))
+         (take ()
+           (unless clauses (error "Missing LOOP operand"))
+           (pop clauses))
+         (peek () (sxcl--loop-key (car clauses)))
+         (forms ()
+           (let ((result nil))
+             (while (consp (car clauses)) (push (pop clauses) result))
+             (unless result (error "Missing LOOP body"))
+             (nreverse result)))
+         (bind (var value)
+           (when (memq var names) (error "Repeated LOOP variable %S" var))
+           (push var names)
+           (push (list var value) start)
+           var)
+         (temp (value) (bind (gensym) value))
+         (emit (form) (push form body))
+         (stop-if (test) (emit `(when ,test (return-from ,done))))
+         (assign (target value)
+           (let ((source (gensym)) (steps nil))
+             (dolist (pair (sxcl--loop-pattern target source))
+               (destructuring-bind (var init) pair
+                 (bind var nil)
+                 (push `(setq ,var ,init) steps)))
+             (emit `(let ((,source ,value)) ,@(nreverse steps)))))
+         (numeric (target way)
+           (let* ((down (eq way :downfrom))
+                  (limit (when (memq (peek) '(:to :below :downto :above)) (sxcl--loop-key (take))))
+                  (end (when limit (temp (take))))
+                  (step (if (eq (peek) :by) (progn (take) (temp (take))) 1)))
+             (when (memq limit '(:downto :above)) (setq down t))
+             (unless (eq step 1)
+               (emit `(when (and ,(initial) (not (plusp ,step))) (error "Nonpositive LOOP step"))))
+             (when (and down (eq limit :below)) (error "Cannot step down BELOW"))
+             (emit `(unless ,(initial) (,(if down 'decf 'incf) ,target ,step)))
+             (when limit
+               (stop-if `(,(case limit (:below '>=) (:above '<=) (t (if down '< '>)))
+                          ,target ,end)))))
+         (driver ()
+           (let* ((target (take)) (way (sxcl--loop-key (take))) (value (take)))
+             (case way
+               ((:in :on)
+                (let ((tail (temp value))
+                      (step (when (eq (peek) :by) (take) (temp (take)))))
+                  (emit `(unless ,(initial) (setq ,tail ,(if step `(funcall ,step ,tail) `(cdr ,tail)))))
+                  (stop-if `(null ,tail))
+                  (assign target (if (eq way :on) tail `(car ,tail)))))
+               (:across
+                (let* ((seq (temp value)) (i (temp 0)) (end (temp `(length ,seq))))
+                  (stop-if `(>= ,i ,end))
+                  (assign target `(aref ,seq ,i))
+                  (emit `(incf ,i))))
+               (:= (assign target (if (eq (peek) :then)
+                                      (progn (take) `(if ,(initial) ,value ,(take))) value)))
+               ((:from :upfrom :downfrom)
+                (bind target value)
+                (numeric target way))
+               (t (error "Unsupported LOOP iteration %S" way)))))
+         (result (which)
+           (when (and kind (not (eq which kind)))
+             (error "Incompatible LOOP results %S and %S" kind which))
+           (setq kind which))
+         (action (word)
+           (case word
+             ((:do :doing) (cons 'progn (forms)))
+             ((:collect :collecting) (result :list) `(push ,(take) ,acc))
+             ((:append :appending)
+              (result :list)
+              (let ((item (gensym))) `(dolist (,item ,(take)) (push ,item ,acc))))
+             ((:sum :summing) (result :number) `(incf ,acc ,(take)))
+             ((:count :counting) (result :number) `(when ,(take) (incf ,acc)))
+             (:return `(return ,(take)))
+             (:thereis (result :thereis)
+                       (let ((x (gensym))) `(let ((,x ,(take))) (when ,x (return ,x)))))
+             (:always (result :boolean) `(unless ,(take) (return nil)))
+             (:never (result :boolean) `(when ,(take) (return nil)))
+             (t (error "Unsupported LOOP clause %S" word)))))
+      (while clauses
+        (let ((word (sxcl--loop-key (take))))
+          (case word
+            ((:for :as) (driver))
+            (:repeat (let ((left (temp (take)))) (stop-if `(<= ,left 0)) (emit `(decf ,left))))
+            (:while (stop-if `(not ,(take))))
+            (:until (stop-if (take)))
+            (:initially (setq before (append before (forms))))
+            (:finally (setq after (append after (forms))))
+            ((:when :unless)
+             (let ((test (take)))
+               (emit `(,(if (eq word :when) 'when 'unless) ,test
+                      ,(action (sxcl--loop-key (take)))))))
+            (t (emit (action word))))))
+      `(block nil
+         (let* (,@(when first (list (list first t)))
+                ,@(when (memq kind '(:list :number))
+                    (list (list acc (if (eq kind :number) 0 nil))))
+                ,@(nreverse start))
+           ,@before
+           (block ,done
+             (while t ,@(nreverse body) ,@(when first (list (list 'setq first nil)))))
+           ,@after
+           ,(case kind (:list `(nreverse ,acc)) (:number acc) (:boolean t)))))))
+
+(defmacro loop (&rest clauses)
+  (if (or (null clauses) (consp (car clauses)))
+      `(block nil (while t ,@clauses))
+    (sxcl--loop-form clauses)))

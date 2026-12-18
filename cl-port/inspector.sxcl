@@ -1,0 +1,186 @@
+;;;; inspector.sxcl --- Inspect live SXCL and editor objects
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+
+(defclass sxcl-inspection ()
+  ((object :initarg :object :accessor sxcl-inspected-object)
+   (history :initform nil :accessor sxcl-inspection-history)
+   (rows :initform nil :accessor sxcl-inspection-rows)))
+
+(defvar sxcl-inspector-buffer nil)
+(defvar sxcl-inspection-state nil)
+
+;; A row is (label value) for read-only data or (label value slot-name)
+;; for an instance slot. Follow links by object identity, never by reading
+;; the displayed text back into Lisp.
+(defgeneric sxcl-inspection-fields (object)
+  (:documentation "Return the rows to show for OBJECT."))
+
+(defmethod sxcl-inspection-fields ((object t))
+  (list (list "Value" object)))
+
+(defmethod sxcl-inspection-fields ((object standard-object))
+  (mapcar (lambda (spec)
+            (let ((key (car spec)))
+              (list (symbol-name key) (cdr (sxcl--slot object key)) key)))
+          (sxcl--instance-slots object)))
+
+(defmethod sxcl-inspection-fields ((object marker))
+  (list (list "Buffer" (marker-buffer object))
+        (list "Position" (marker-position object))))
+
+(defmethod sxcl-inspection-fields ((object buffer))
+  (if (buffer-live-p object)
+      (with-current-buffer object
+        (list (list "Name" (buffer-name))
+              (list "File" (buffer-file-name))
+              (list "Mode" major-mode)
+              (list "Point" (point-marker))
+              (list "Length" (buffer-size))
+              (list "Modified" (buffer-modified-p))))
+    (list (list "Status" "Killed"))))
+
+(defmethod sxcl-inspection-fields ((object cons))
+  (list (list "Car" (car object)) (list "Cdr" (cdr object))))
+
+(defmethod sxcl-inspection-fields ((object vector))
+  (let ((rows nil))
+    (dotimes (index (min 32 (length object)))
+      (push (list (format "[%d]" index) (aref object index)) rows))
+    (cons (list "Length" (length object)) (nreverse rows))))
+
+(defmethod sxcl-inspection-fields ((object string))
+  (list (list "Text" object) (list "Length" (length object))))
+
+(defun sxcl--preview (object)
+  (let ((print-escape-newlines t) (print-length 8) (print-level 3))
+    (declare (special print-escape-newlines print-length print-level))
+    (cond ((eq object sxcl--unbound-slot) "#<unbound>")
+          ((sxcl--instance-class object)
+           (format "#<%s>" (sxcl-prin1-to-string (class-name (class-of object)))))
+          ((consp object) "#<cons>")
+          ((and (stringp object) (> (length object) 64))
+           (concat (prin1-to-string (substring object 0 64)) "..."))
+          ((vectorp object) (format "#<vector of length %d>" (length object)))
+          ((symbolp object) (sxcl-prin1-to-string object))
+          (t (prin1-to-string object)))))
+
+(defun sxcl-inspector-refresh (&optional row)
+  "Re-read all fields from the live object."
+  (interactive)
+  (let* ((state sxcl-inspection-state)
+         (object (sxcl-inspected-object state))
+         (fields (sxcl-inspection-fields object))
+         (index (or row (max 0 (- (line-number) 4))))
+         (inhibit-read-only t))
+    (declare (special inhibit-read-only))
+    ;; After editing DEFCLASS, keep point on the same slot by name.
+    (unless row
+      (let ((key (nth 2 (nth index (sxcl-inspection-rows state)))) (i 0))
+        (when key
+          (dolist (field fields)
+            (when (eq (nth 2 field) key) (setq index i))
+            (incf i)))))
+    (setf (sxcl-inspection-rows state) fields)
+    (erase-buffer)
+    (insert (format "SXCL    %s    %s\n"
+                    (sxcl-prin1-to-string (class-name (class-of object)))
+                    (sxcl--preview object)))
+    (insert "RET follow   b back   e edit slot   d class   g refresh   q close\n\n")
+    (dolist (entry fields)
+      (insert (format "%s %-18s  %s\n" (if (nth 2 entry) "*" " ")
+                      (car entry) (sxcl--preview (cadr entry)))))
+    (goto-char (point-min))
+    (forward-line (+ 3 (min index (max 0 (1- (length fields))))))
+    (set-buffer-modified-p nil)))
+
+(defun sxcl--current-field ()
+  (let ((index (- (line-number) 4)))
+    (or (when (>= index 0) (nth index (sxcl-inspection-rows sxcl-inspection-state)))
+        (error "Move to a field first"))))
+
+(defun sxcl-inspector-follow ()
+  "Inspect the value at point."
+  (interactive)
+  (let ((state sxcl-inspection-state) (target (cadr (sxcl--current-field))))
+    (when (eq target sxcl--unbound-slot) (error "Slot is unbound"))
+    (push (cons (sxcl-inspected-object state) (- (line-number) 4))
+          (sxcl-inspection-history state))
+    (setf (sxcl-inspected-object state) target)
+    (sxcl-inspector-refresh 0)))
+
+(defun sxcl-inspector-back ()
+  "Return to the parent object and field."
+  (interactive)
+  (let* ((state sxcl-inspection-state)
+         (prior (pop (sxcl-inspection-history state))))
+    (unless prior (error "No parent object"))
+    (setf (sxcl-inspected-object state) (car prior))
+    (sxcl-inspector-refresh (cdr prior))))
+
+(defun sxcl-inspector-edit (&optional text)
+  "Evaluate an SXCL expression and assign its primary value to the selected slot."
+  (interactive)
+  (let* ((key (nth 2 (sxcl--current-field)))
+         (object (sxcl-inspected-object sxcl-inspection-state))
+         (view (current-buffer)))
+    (unless key (error "Only starred slots are editable"))
+    (let ((result (sxcl-eval-string (or text (read-string "New value (SXCL): ")))))
+      (unless result (error "No value returned"))
+      (setf (slot-value object key) (car result))
+      (when (buffer-live-p view)
+        (with-current-buffer view (sxcl-inspector-refresh))))))
+
+(defun sxcl-inspector-definition ()
+  "Visit the class definition of the displayed object. M-, returns here."
+  (interactive)
+  (let ((class (class-of (sxcl-inspected-object sxcl-inspection-state))))
+    (sxcl-find-definition (class-name class) class)))
+
+(defun sxcl-inspector-close ()
+  "Close this inspection and release its object history."
+  (interactive)
+  (when (eq major-mode 'sxcl-inspector-mode) (kill-buffer (current-buffer))))
+
+(defvar sxcl-inspector-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map "\r" 'sxcl-inspector-follow)
+    (define-key map "b" 'sxcl-inspector-back)
+    (define-key map "e" 'sxcl-inspector-edit)
+    (define-key map "d" 'sxcl-inspector-definition)
+    (define-key map "g" 'sxcl-inspector-refresh)
+    (define-key map "q" 'sxcl-inspector-close)
+    map))
+
+(defun inspect (object)
+  "Visit OBJECT in the live SXCL inspector."
+  (let ((source-package *package*))
+    (unless (and (buffer-live-p sxcl-inspector-buffer)
+                 (with-current-buffer sxcl-inspector-buffer
+                   (eq major-mode 'sxcl-inspector-mode)))
+      (setq sxcl-inspector-buffer (generate-new-buffer "*SXCL Inspector*")))
+    (switch-to-buffer sxcl-inspector-buffer)
+    (use-local-map sxcl-inspector-map)
+    (setq major-mode 'sxcl-inspector-mode mode-name "SXCL Inspector")
+    (make-local-variable 'sxcl-inspection-state)
+    (make-local-variable '*package*)
+    (setq *package* source-package
+          sxcl-inspection-state (make-instance 'sxcl-inspection :object object)
+          buffer-read-only t)
+    (buffer-disable-undo)
+    (sxcl-inspector-refresh 0)
+    (values)))
+
+(defun sxcl-inspect-expression (text)
+  "Read an expression and open its primary value in the inspector."
+  (interactive "sInspect SXCL expression: ")
+  (inspect (car (sxcl-eval-string text))))
+
+(defun sxcl-inspect-last-sexp ()
+  "Open the primary value of the form before point in the inspector."
+  (interactive)
+  (inspect (car (sxcl--eval-nearby nil nil))))
+
+(defun sxcl-inspect-buffer ()
+  "Inspect the current buffer."
+  (interactive)
+  (inspect (current-buffer)))

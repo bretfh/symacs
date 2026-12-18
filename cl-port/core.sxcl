@@ -1,0 +1,101 @@
+;;;; core.sxcl --- Initial macros written in the editor's Lisp
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+
+(defmacro when (test &body forms)
+  `(if ,test (progn ,@forms)))
+
+(defmacro unless (test &body forms)
+  `(if ,test nil (progn ,@forms)))
+
+(defmacro and (&rest forms)
+  (if forms
+      (if (cdr forms) `(if ,(car forms) (and ,@(cdr forms))) (car forms))
+      t))
+
+(defmacro or (&rest forms)
+  (if (cdr forms)
+      (let ((value (gensym)))
+        `(let ((,value ,(car forms)))
+           (if ,value ,value (or ,@(cdr forms)))))
+      (car forms)))
+
+(defmacro cond (&rest clauses)
+  (when clauses
+    (let ((clause (car clauses)))
+      (if (cdr clause)
+          `(if ,(car clause) (progn ,@(cdr clause)) (cond ,@(cdr clauses)))
+        `(or ,(car clause) (cond ,@(cdr clauses)))))))
+
+(defmacro destructuring-bind (pattern expression &body forms)
+  `(let* ,(sxcl--destructure pattern expression) ,@forms))
+
+(defmacro dotimes ((var count &optional result) &body forms)
+  (let ((n (gensym)))
+    `(block nil
+       (let ((,n ,count) (,var 0))
+         (while (< ,var ,n)
+           ,@forms
+           (incf ,var))
+         ,result))))
+
+(defmacro dolist ((var items &optional result) &body forms)
+  (let ((tail (gensym)))
+    `(block nil
+       (let ((,tail ,items) (,var nil))
+         (while ,tail
+           (setq ,var (car ,tail) ,tail (cdr ,tail))
+           ,@forms)
+         (setq ,var nil)
+         ,result))))
+
+;; These editor macros expand entirely into forms SXCL can lower. Hand
+;; Elisp only the outer form. The body still sees SXCL lexical bindings,
+;; local macros, and the caller's multiple-value slot.
+(defmacro with-current-buffer (buffer &body forms)
+  (elisp:macroexpand `(with-current-buffer ,buffer ,@forms)))
+
+(defmacro with-temp-buffer (&body forms)
+  (elisp:macroexpand (cons 'with-temp-buffer forms)))
+
+(defmacro save-match-data (&body forms)
+  (elisp:macroexpand (cons 'save-match-data forms)))
+
+(defun sxcl--cl-read-from-string (text &optional (eof-error-p t) eof-value
+                                       &key (start 0) end preserve-whitespace)
+  (let ((entry (sxcl--read-substring text eof-error-p eof-value start
+                                     (or end (length text)) preserve-whitespace)))
+    (values (car entry) (cdr entry))))
+
+(defun sxcl--cl-compile-file (file &key output-file)
+  (sxcl-compile-file file output-file))
+
+(defun sxcl--cl-load (file &key (if-does-not-exist t))
+  (when (or if-does-not-exist (file-exists-p file))
+    (sxcl-load-file file)
+    t))
+
+;; Keep the editor's one-argument rounding primitives available via ELISP.
+;; CL also takes a divisor and returns the remainder in the caller's slot.
+(defun sxcl--quotient (number divisor operation)
+  (when (zerop divisor) (error "Zero divisor"))
+  (let* ((ratio (/ number divisor))
+         (q (funcall operation ratio)))
+    (values q (- number (* divisor q)))))
+
+(defun sxcl--nearest-even (ratio)
+  (let ((base (elisp:truncate ratio)))
+    (if (and (evenp base) (= (abs (- ratio base)) 1/2))
+        base
+      (elisp:round ratio))))
+
+(defun sxcl--cl-round (number &optional (divisor 1))
+  (sxcl--quotient number divisor #'sxcl--nearest-even))
+
+(defun sxcl--cl-floor (number &optional (divisor 1))
+  (sxcl--quotient number divisor #'elisp:floor))
+
+(defun sxcl--cl-ceiling (number &optional (divisor 1))
+  (sxcl--quotient number divisor #'elisp:ceiling))
+
+(defun sxcl--cl-truncate (number &optional (divisor 1))
+  (sxcl--quotient number divisor #'elisp:truncate))

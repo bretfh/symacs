@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+cd "$(dirname "$0")/.."
+port=$PWD/cl-port
+out=$port/.build
+unset EMACSLOADPATH EMACSNATIVELOADPATH
+case ${1:-} in
+    --editing)
+        if [[ -n ${GNU_EMACS:-} ]]; then
+            gnu=("$GNU_EMACS")
+        else
+            gnu=(guix shell emacs-minimal -- emacs)
+        fi
+        SXCL_EDIT_OUTPUT="$out/edits-gnu.txt" "${gnu[@]}" -Q --batch -l "$port/editing-tests.el"
+        SXCL_EDIT_OUTPUT="$out/edits-sxcl.txt" "$port/run" -batch -l "$port/editing-tests.el"
+        diff -u "$out/edits-gnu.txt" "$out/edits-sxcl.txt"
+        echo "GNU Emacs, SXEmacs Elisp and both SXCL execution paths agree on editing results."
+        exit ;;
+    --reference)
+        # Optional development check only. No editor subprocess protocol.
+        if [ -z "${MISER:-}" ]; then
+            MISER="$(guix build -f "$port/miser.scm")/bin/miser"
+        fi
+        "$MISER" "$port/reference.lisp" > "$out/miser.txt"
+        SXCL_REFERENCE_OUTPUT="$out/sxcl.txt" "$port/run" -batch -l "$port/reference.el"
+        guix shell sbcl -- sbcl --noinform --script "$port/reference.lisp" > "$out/sbcl.txt"
+        test -s "$out/sxcl.txt"
+        diff -u "$out/miser.txt" "$out/sxcl.txt"
+        diff -u "$out/sbcl.txt" "$out/sxcl.txt"
+        echo "$(wc -l < "$out/sxcl.txt") results agree across interpreted SXCL, compiled SXCL, Miser and interpreted SBCL."
+        # The compiler and both loaders start in separate editor processes.
+        {
+            "$port/run" --sxcl-eval '(compile-file "cl-port/phase-tests.sxcl" :output-file "cl-port/.build/phase-tests.sxclc") (phases:events)'
+            "$port/run" --sxcl-eval '(load "cl-port/.build/phase-tests.sxclc") (list (phases:events) (phases:answer) (phases:reader-answer))'
+            "$port/run" --sxcl-eval '(load "cl-port/phase-tests.sxcl") (list (phases:events) (phases:answer) (phases:reader-answer))'
+        } > "$out/phase-sxcl.txt"
+        guix shell sbcl -- sbcl --noinform --script "$port/phase-reference.lisp" > "$out/phase-sbcl.txt"
+        diff -u "$out/phase-sbcl.txt" "$out/phase-sxcl.txt"
+        echo "SXCL and SBCL agree on the reader, destructuring and EVAL-WHEN at compile time, compiled load and source load."
+        exit ;;
+    ""|--all) ;;
+    *) echo "usage: cl-port/check [--all|--reference|--editing]" >&2; exit 2 ;;
+esac
+mkdir -p "$out/home"
+export HOME="$out/home"
+check_sxcl_library() {
+    "$port/run" "$@" -batch -l "$port/check.el" -l "$port/semantics.el" -l "$port/reader-tests.el" -l "$port/workspace-tests.el" \
+        -l "$port/package-tests.el" -l "$port/sequence-tests.el" -l "$port/control-tests.el" -l "$port/object-tests.el" -l "$port/migration-tests.el" \
+        -l "$port/debugger-tests.el" -l "$port/interop-tests.el" </dev/null
+}
+check_sxcl_library
+if [ "${1:-}" = --all ]; then
+    # Load a compiled package in a different process without its compiler.
+    "$port/run" -batch -f sxcl-compile-library -l "$port/compiled-tests.el" -f sxcl-test-build-library </dev/null
+    "$port/run" --compiled -batch -l "$port/compiled-tests.el" -f sxcl-test-load-library </dev/null
+    check_sxcl_library --compiled
+    # The source extension selects the editing mode. The loader takes any path.
+    cp "$port/editor.sxcl" "$out/editor.lisp"
+    SXCL_TEST_FILE="$out/editor.lisp" "$port/run" -batch -eval '
+      (progn
+        (sxcl-load-file (getenv "SXCL_TEST_FILE"))
+        (unless (and (commandp (quote sxcl-remember-location))
+                     (equal (nth 2 (sxcl-definition (quote sxcl-remember-location)))
+                            (getenv "SXCL_TEST_FILE"))
+                     (eq (sxcl-location) (current-buffer)))
+          (error "Could not run editor.lisp")))' </dev/null
+    # Round-trip through an .elc file and a fresh editor process. A loaded
+    # command must see the same lexical cell across calls and a collection.
+    cp "$port/counter.el" "$out/counter.el"
+    cp "$port/interop.el" "$out/interop.el"
+    "$port/run" -batch -f batch-byte-compile "$out/counter.el" "$out/interop.el" </dev/null
+    "$port/run" -batch -l "$out/counter.elc" -l "$out/interop.elc" -eval '
+      (progn
+        (unless (equal (sxcl-interop-demo) (quote (t (6 2) "XYabc")))
+          (error "Compiled edit hook failed"))
+        (unless (and (commandp (quote sxcl-counter))
+                     (= 1 (command-execute (quote sxcl-counter)))
+                     (progn (garbage-collect) (= 5 (sxcl-counter 4))))
+          (error "Compiled counter failed")))' </dev/null
+    tests=$PWD/tests/automated
+    cd "$out/tty"
+    src/sxemacs -batch -vanilla -l "$tests/test-harness.el" \
+        -f batch-test-emacs "$tests" > "$out/suite.log" 2>&1 </dev/null
+    # The upstream harness can exit successfully after a failed assertion.
+    awk '
+        /FAIL:/ {print; bad=1}
+        /tests successful/ {passed+=$2; total+=$4}
+        /No tests run/ {skipped++}
+        /^Done/ {done=1}
+        END {
+            printf "%d/%d assertions passed, %d files ran no tests.\n",passed,total,skipped
+            exit (bad || !done || !total || passed != total)
+        }
+    ' "$out/suite.log"
+fi

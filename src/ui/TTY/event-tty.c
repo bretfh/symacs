@@ -26,6 +26,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
 
 #include "ui/device.h"
 #include "console-tty.h"
+#include "ui/console-stream.h"
 #define INCLUDE_EVENTS_H_PRIVATE_SPHERE
 #include "events/events.h"
 #include "ui/frame.h"
@@ -145,6 +146,9 @@ tty_find_console_from_fd(int fd)
 		struct console *c;
 
 		c = XCONSOLE(XCAR(concons));
+		/* tty_only_mask also includes the batch stream console. */
+		if (CONSOLE_STREAM_P(c) && fileno(CONSOLE_STREAM_DATA(c)->in) == fd)
+			return c;
 		if (CONSOLE_TTY_P(c) && CONSOLE_TTY_DATA(c)->infd == fd)
 			return c;
 	}

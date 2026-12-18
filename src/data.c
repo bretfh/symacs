@@ -612,6 +612,77 @@ Return t if OBJECT is a floating point number.
 }
 #endif				/* HAVE_FPFLOAT */
 
+/* SXCL keeps the layout and bindings together so an update can publish
+   or restore both with one store. Slot lookup and migration live in Lisp. */
+struct sxcl_instance {
+	struct lcrecord_header header;
+	Lisp_Object klass, storage;
+};
+
+DECLARE_LRECORD(sxcl_instance, struct sxcl_instance);
+#define XSXCL_INSTANCE(x) XRECORD(x, sxcl_instance, struct sxcl_instance)
+#define SXCL_INSTANCEP(x) RECORDP(x, sxcl_instance)
+
+static Lisp_Object mark_sxcl_instance(Lisp_Object object)
+{
+	struct sxcl_instance *instance = XSXCL_INSTANCE(object);
+	mark_object(instance->klass);
+	return instance->storage;
+}
+
+static const struct lrecord_description sxcl_instance_description[] = {
+	{XD_LISP_OBJECT, offsetof(struct sxcl_instance, klass)},
+	{XD_LISP_OBJECT, offsetof(struct sxcl_instance, storage)},
+	{XD_END}
+};
+
+DEFINE_LRECORD_IMPLEMENTATION("sxcl-instance", sxcl_instance,
+			      mark_sxcl_instance, 0, 0, 0, 0,
+			      sxcl_instance_description, struct sxcl_instance);
+
+DEFUN("sxcl--allocate-instance", Fsxcl_allocate_instance, 2, 2, 0, /*
+Allocate an instance of KLASS with STORAGE, a pair of layout and slot alist.
+*/
+      (klass, storage))
+{
+	struct sxcl_instance *instance;
+	Lisp_Object result;
+	CHECK_VECTOR(klass);
+	CHECK_CONS(storage);
+	instance = alloc_lcrecord_type(struct sxcl_instance, &lrecord_sxcl_instance);
+	instance->klass = klass;
+	instance->storage = storage;
+	XSETRECORD(result, instance, sxcl_instance);
+	return result;
+}
+
+DEFUN("sxcl--instance-class", Fsxcl_instance_class, 1, 1, 0, /*
+Return the class of OBJECT if it is an SXCL instance, or nil.
+*/
+      (object))
+{
+	return SXCL_INSTANCEP(object) ? XSXCL_INSTANCE(object)->klass : Qnil;
+}
+
+DEFUN("sxcl--instance-storage", Fsxcl_instance_storage, 1, 1, 0, /*
+Return the layout and slot bindings of OBJECT, or nil for a non-instance.
+*/
+      (object))
+{
+	return SXCL_INSTANCEP(object) ? XSXCL_INSTANCE(object)->storage : Qnil;
+}
+
+DEFUN("sxcl--set-instance-storage", Fsxcl_set_instance_storage, 2, 2, 0, /*
+Replace the layout and slot bindings of OBJECT with STORAGE.
+*/
+      (object, storage))
+{
+	if (!SXCL_INSTANCEP(object))
+		signal_simple_error("Expected an SXCL instance", object);
+	CHECK_CONS(storage);
+	return XSXCL_INSTANCE(object)->storage = storage;
+}
+
 DEFUN("type-of", Ftype_of, 1, 1, 0,	/*
 Return a symbol representing the type of OBJECT.
 */
@@ -2897,6 +2968,7 @@ init_errors_once_early (void)
 void syms_of_data(void)
 {
 	INIT_LRECORD_IMPLEMENTATION(weak_list);
+	INIT_LRECORD_IMPLEMENTATION(sxcl_instance);
 
 	DEFSYMBOL(Qquote);
 	DEFSYMBOL(Qlambda);
@@ -2975,6 +3047,10 @@ void syms_of_data(void)
 	DEFSUBR(Fsubr_min_args);
 	DEFSUBR(Fsubr_max_args);
 	DEFSUBR(Fsubr_interactive);
+	DEFSUBR(Fsxcl_allocate_instance);
+	DEFSUBR(Fsxcl_instance_class);
+	DEFSUBR(Fsxcl_instance_storage);
+	DEFSUBR(Fsxcl_set_instance_storage);
 	DEFSUBR(Ftype_of);
 	DEFSUBR(Fcar);
 	DEFSUBR(Fcdr);

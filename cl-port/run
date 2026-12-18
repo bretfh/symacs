@@ -1,0 +1,27 @@
+#!/bin/sh
+# Run the editor from the build tree, isolated from GNU Emacs libraries.
+set -eu
+port=$(cd "$(dirname "$0")" && pwd)
+unset EMACSLOADPATH EMACSNATIVELOADPATH
+exe="$port/.build/tty/src/sxemacs"
+if [ ! -x "$exe" ]; then
+    echo "First run cl-port/build to build SXEmacs." >&2
+    exit 1
+fi
+unset SXCL_COMPILED_LIBRARY
+if [ "${1:-}" = --compiled ]; then
+    export SXCL_COMPILED_LIBRARY=1
+    shift
+fi
+case ${1:-} in
+    -batch)
+        shift
+        exec "$exe" -vanilla -batch -l "$port/sxcl.el" "$@" ;;
+    --sxcl-eval)
+        [ "$#" = 2 ] || { echo 'usage: cl-port/run --sxcl-eval FORM' >&2; exit 2; }
+        export SXCL_INPUT="$2"
+        exec "$exe" -vanilla -batch -l "$port/sxcl.el" -eval \
+            '(progn (princ (sxcl-format-values (sxcl-eval-string (getenv "SXCL_INPUT")))) (terpri))' ;;
+    "") set -- -f sxcl-scratch ;;
+esac
+exec "$exe" -vanilla -l "$port/sxcl.el" "$@"

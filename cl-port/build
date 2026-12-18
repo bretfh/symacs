@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# A separate source snapshot keeps autoreconf and generated Lisp out of Git.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [ "${1:-}" != --inside ]; then
+    exec guix shell gcc-toolchain make libtool autoconf automake pkg-config \
+        texinfo@6.8 ncurses bison flex gmp -- bash cl-port/build --inside
+fi
+out=$PWD/cl-port/.build
+mkdir -p "$out/source" "$out/tty"
+# Use the tracked working files, including local edits, without .git metadata.
+git ls-files -z -- . ':!cl-port' | tar -cf - --null -T - | tar -xf - -C "$out/source"
+cd "$out/source"
+unset PHAMMER HAMMER EMACSLOADPATH EMACSNATIVELOADPATH
+GIT=false bash autogen.sh > "$out/bootstrap.log" 2>&1
+cd "$out/tty"
+bash ../source/configure --without-x --with-tty --without-ffi \
+    --with-modules=none --without-openssl --without-postgresql --without-ldap \
+    --with-sound=none --with-image=none --with-media=none > "$out/configure.log" 2>&1
+make -j"${JOBS:-6}" > "$out/make.log" 2>&1
+# An incremental dump can regenerate even the empty module autoload file
+# after the normal compilation pass. Keep batch output free of stale-file
+# diagnostics and ensure the editor reads the current generated source.
+if [[ modules/auto-autoloads.el -nt modules/auto-autoloads.elc ]]; then
+    src/sxemacs -vanilla -batch -f batch-byte-compile \
+        "$PWD/modules/auto-autoloads.el" >> "$out/make.log" 2>&1 </dev/null
+fi
+echo "$out/tty/src/sxemacs"

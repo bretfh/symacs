@@ -1,0 +1,53 @@
+;;;; A Harbor tree containing a live SXEmacs buffer. GPL-3.0-or-later
+(defclass sxcl-viewport (harbor/ui:widget)
+  ((buffer :accessor sxcl-view-buffer :initarg :buffer)))
+
+(defclass sxcl-caption (harbor/ui:label) ())
+(defclass sxcl-echo (harbor/ui:label) ())
+
+(defvar sxcl-harbor-pane nil)
+(defvar sxcl-harbor-medium (make-instance 'harbor/ui:medium))
+
+(defun sxcl-harbor-new (buffer)
+  (let ((view (make-instance 'sxcl-viewport :buffer buffer :expand 1))
+        (title (make-instance 'sxcl-caption :text "SXEmacs" :min-height 48))
+        (echo (make-instance 'sxcl-echo :text "M-:  Eval     C-c C-i  Inspect     C-c C-d  Debug"
+                             :min-height 40)))
+    (make-instance 'harbor/wayland:pane :name "SXEmacs CL" :shell nil
+                   :tree (make-instance 'harbor/ui:column :align :stretch
+                                        :parts (list title view echo)))))
+
+(defun sxcl-harbor-view (pane)
+  (second (harbor/ui:parts (harbor/wayland:tree pane))))
+
+(defun sxcl-harbor-resize (pane width height)
+  (harbor/wayland:%sized pane width height)
+  (harbor/ui:with-pass
+    (harbor/ui:lay (harbor/wayland:tree pane) sxcl-harbor-medium
+                   0 0 (harbor/wayland:width pane) (harbor/wayland:height pane)))
+  (setf (harbor/wayland:dirty pane) t))
+
+(defmethod harbor/ui:paint ((w sxcl-caption) medium)
+  (sxcl-view-title (harbor/ui:width w) (harbor/ui:text w)))
+
+(defmethod harbor/ui:paint ((w sxcl-viewport) medium)
+  (sxcl-view-lines (sxcl-view-buffer w) (harbor/ui:width w)
+                   (harbor/ui:top w) (harbor/ui:height w)))
+
+(defmethod harbor/ui:paint ((w sxcl-echo) medium)
+  (let ((hint (case major-mode
+                (sxcl-debugger-mode "e  Eval in frame     .  Expression     d  Definition     M-,  Back")
+                (sxcl-inspector-mode "RET  Follow     b  Back     e  Edit     d  Definition     q  Close")
+                (sxcl-mode (harbor/ui:text w))
+                (otherwise "M-x  Command     C-x C-f  Open file     C-x C-s  Save"))))
+    (sxcl-view-message (harbor/ui:width w) (harbor/ui:top w) hint)))
+
+(defun sxcl-harbor-paint (pane buffer)
+  (setf (sxcl-view-buffer (sxcl-harbor-view pane)) buffer)
+  (harbor/ui:paint (harbor/wayland:tree pane) sxcl-harbor-medium)
+  (setf (harbor/wayland:dirty pane) nil))
+
+(defun sxcl-harbor-inspect ()
+  "Inspect the live Harbor pane and its widget tree."
+  (interactive)
+  (inspect sxcl-harbor-pane))

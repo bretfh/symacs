@@ -1,3 +1,24 @@
+SXCL development branch (based on SXEmacs)
+Read SXCL.org for the single-heap design, terminal build and tests.
+Run cl-port/build, cl-port/check and cl-port/run from this directory.
+For compiled startup, run cl-port/run -batch -f sxcl-compile-library,
+then cl-port/run --compiled or cl-port/harbor/run --compiled.
+Recompile after editing the library. See SXCL.org for .sxclc files.
+Run the mixed Elisp and SXCL editing example with
+cl-port/run -batch -l "$PWD/cl-port/interop.el" -eval '(prin1 (sxcl-interop-demo))'
+In *SXCL*, try C-j, then C-c C-k and M-x count-up.
+C-c C-m shows the preceding form's outer macro expansion. C-u stops after one step.
+Try M-x sxcl-inspect-buffer or C-c C-i after a form. RET follows a field,
+b goes back, e edits a starred slot, d visits class source and q closes.
+Edit the class, evaluate it with C-M-x and press M-, to see the updated instance.
+C-c C-d installs a definition for debugging. Try (break "pause") inside
+it, use e to evaluate in the suspended call, s to step, o to step over,
+u to step out, . to visit the current expression, and c to continue.
+For a graphical view of this terminal session, use cl-port/harbor/run
+or cl-port/harbor/run --sdl3. Set SXCL_HARBOR to a trusted Harbor checkout.
+Try M-x sxcl-harbor-inspect to explore the live UI.
+Open the project notebook with cl-port/run SXCL.org and try M-x headings:jump.
+
 This directory tree holds version 22.1 of SXEmacs, the extensible,
 customizable, self-documenting real-time display editor.
 

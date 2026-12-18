@@ -118,3 +118,7 @@ finder-inf.el
 ## Exceptions
 !cl-loop-parser.y
 !etc/tests/external-widget/Makefile
+
+# Local SXEmacs CL build and logs
+/cl-port/.build/
+*.sxclc

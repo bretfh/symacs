@@ -811,27 +811,6 @@
 
      (t (byte-optimize-predicate form)))))
 
-(defun byte-optimize-divide (form)
-  ;; Put constants at the end, except the first arg.
-  (setq form (byte-optimize-delay-constants-math form 2 '*))
-  ;; Now only the first and last args can be integers.
-  (let ((last (car (last (nthcdr 3 form)))))
-    (cond
-     ;; If form is (/ CONST foo... CONST), merge first and last.
-     ((and (numberp (nth 1 form)) (numberp last))
-      (condition-case nil
-	  (cons (nth 0 form)
-		(cons (/ (nth 1 form) last)
-		      (butlast (cdr (cdr form)))))
-	(error form)))
-
-     ;; (/ 0 x y) --> (progn x y 0)
-     ((eq (nth 1 form) 0)
-      (append '(progn) (cdr (cdr form)) '(0)))
-
-     ;; We don't have to check for divide-by-zero because `/' does.
-     (t (byte-optimize-predicate form)))))
-
 ;; BEGIN SYNC WITH 20.7.
 
 (defun byte-optimize-logmumble (form)
@@ -922,7 +901,9 @@
 (put '+   'byte-optimizer 'byte-optimize-plus)
 (put '*   'byte-optimizer 'byte-optimize-multiply)
 (put '-   'byte-optimizer 'byte-optimize-minus)
-(put '/   'byte-optimizer 'byte-optimize-divide)
+;; Division depends on the dynamic value of common-lisp-slash.
+;; Keep even literal operands until the byte-quo instruction runs.
+(put '/   'byte-optimizer nil)
 (put '%   'byte-optimizer 'byte-optimize-predicate)
 (put 'max 'byte-optimizer 'byte-optimize-associative-math)
 (put 'min 'byte-optimizer 'byte-optimize-associative-math)

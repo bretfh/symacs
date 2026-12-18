@@ -1,0 +1,99 @@
+;;;; recovery.sxcl --- Nonlocal handlers and named restarts
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;; One SXEmacs handler per handler-bind cluster. Its dynamic context still
+;; contains the signalling frames, including their available restarts.
+(defun sxcl--handlers (pairs)
+  (lambda (condition)
+    (let ((types (get (car condition) 'error-conditions)))
+      (dolist (pair pairs)
+        (when (or (eq (car pair) t) (eq (car pair) 'condition)
+                  (memq (car pair) types))
+          (funcall (cdr pair) condition))))))
+
+;; A handler always receives one condition. A handler-case clause can
+;; omit its variable, which makes its corresponding continuation nullary.
+(defun sxcl--case-handler (continuation)
+  (lambda (condition)
+    (if (= (function-max-args continuation) 0)
+        (funcall continuation)
+      (funcall continuation condition))))
+
+;; Return a thunk across the block boundary. Only execute its body after
+;; cleanup and after removing the handler cluster from dynamic scope.
+(defmacro handler-case (form &rest clauses)
+  (let ((done (gensym)) (failed (gensym)) (ok nil) (handlers nil))
+    (dolist (clause clauses)
+      (let ((type (car clause)) (args (cadr clause)) (body (cddr clause)))
+        (if (eq type :no-error)
+            (progn
+              (when ok (error "Duplicate :no-error clause"))
+              (setq ok `(lambda ,args (return-from ,done (progn ,@body)))))
+          (progn
+            (when (cdr args) (error "Expected zero or one condition variable"))
+            (push `(,type (sxcl--case-handler
+                           (lambda ,args
+                             (return-from ,failed (lambda () ,@body)))))
+                  handlers)))))
+    (let ((protected `(handler-bind ,(nreverse handlers) ,form)))
+      `(block ,done
+         (funcall
+          (block ,failed
+            ,(if ok
+                 `(multiple-value-call ,ok ,protected)
+               `(return-from ,done ,protected))))))))
+
+(defvar *sxcl-restarts* nil "Active SXCL restarts in dynamic search order.")
+
+(defun restart-name (restart) (aref restart 0))
+
+(defun compute-restarts ()
+  (copy-sequence *sxcl-restarts*))
+
+(defun find-restart (designator)
+  (dolist (entry *sxcl-restarts*)
+    (when (or (eq entry designator) (eq (restart-name entry) designator))
+      (return entry))))
+
+(defun invoke-restart (designator &rest arguments)
+  (let ((entry (find-restart designator)))
+    (unless entry (error "No active restart named %S" designator))
+    (apply (aref entry 1) arguments)))
+
+(defmacro restart-case (form &rest clauses)
+  (let ((done (gensym)) (transfer (gensym)) (entries nil))
+    (dolist (clause clauses)
+      (let ((name (car clause)) (params (cadr clause)) (body (cddr clause))
+            (report nil) (args (gensym)))
+        (when (eq (car body) :report)
+          (setq report (cadr body) body (cddr body))
+          (unless (stringp report) (error "Expected a restart report string")))
+        (when (memq (car body) '(:test :report :interactive))
+          (error "Unsupported restart option %S" (car body)))
+        (push `(vector ',name
+                       (lambda (&rest ,args)
+                         (return-from ,transfer
+                           (lambda () (apply (lambda ,params ,@body) ,args))))
+                       ,report ,(if params nil t))
+              entries)))
+    `(block ,done
+       (funcall
+        (block ,transfer
+          (let ((*sxcl-restarts* (append (list ,@(nreverse entries))
+                                         *sxcl-restarts*)))
+            (return-from ,done ,form)))))))
+
+(defun sxcl-choose-restart (condition)
+  "Offer the active no-argument restarts in the minibuffer."
+  (let ((choices nil))
+    (dolist (entry (compute-restarts))
+      (when (aref entry 3)
+        (push (cons (or (aref entry 2) (symbol-name (restart-name entry))) entry)
+              choices)))
+    (when choices
+      (let* ((options (nreverse choices))
+             (prompt (format "%s. Restart (TAB lists choices): "
+                             (error-message-string condition)))
+             (answer (completing-read prompt options nil t)))
+        (when (assoc answer options)
+          (invoke-restart (cdr (assoc answer options))))))))

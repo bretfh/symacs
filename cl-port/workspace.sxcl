@@ -1,0 +1,149 @@
+;;;; workspace.sxcl --- Live evaluation in an SXEmacs buffer
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+
+(defun sxcl-format-values (results)
+  (let ((print-escape-newlines t))
+    (declare (special print-escape-newlines))
+    (if results
+        (mapconcat #'sxcl-prin1-to-string results "  ")
+      "(no values)")))
+
+(defun sxcl-eval-expression (text)
+  "Read SXCL forms in the minibuffer and display the last values."
+  (interactive "sSXCL> ")
+  (handler-bind ((error #'sxcl--workspace-error))
+    (message "%s" (sxcl-format-values (sxcl-eval-string text)))))
+
+(defun sxcl-eval-last-sexp (&optional compilep)
+  "Evaluate the preceding form. With a prefix argument, byte-compile it."
+  (interactive "P")
+  (handler-bind ((error #'sxcl--debug-error))
+    (message "%s" (sxcl-format-values
+                   (sxcl--eval-nearby nil compilep)))))
+
+(defun sxcl-macroexpand-last-sexp (&optional once)
+  "Show the preceding form's outer macro expansion. A prefix takes one step."
+  (interactive "P")
+  (let ((form (sxcl--resolve-form (cdr (sxcl--read-nearby nil)))))
+    (multiple-value-bind (result expanded)
+        (if once (macroexpand-1 form) (macroexpand form))
+      (message "%s" (if expanded (sxcl-prin1-to-string result) "No outer macro"))
+      (values result expanded))))
+
+(defun sxcl-eval-print-last-sexp ()
+  "Evaluate the preceding form and insert its values as a comment."
+  (interactive)
+  (let* ((where (point-marker))
+         (text (handler-bind ((error #'sxcl--debug-error))
+                 (sxcl-format-values (sxcl--eval-nearby nil nil)))))
+    (when (marker-buffer where)
+      (with-current-buffer (marker-buffer where)
+        (goto-char where)
+        (insert "\n;; => " text "\n")))))
+
+(defun sxcl-eval-defun (&optional compilep)
+  "Evaluate the enclosing definition. A prefix argument compiles it."
+  (interactive "P")
+  (message "%s" (sxcl-format-values
+                 (sxcl--eval-nearby t compilep))))
+
+(defun sxcl-eval-buffer (&optional compilep)
+  "Evaluate the current buffer sequentially. A prefix compiles each form."
+  (interactive "P")
+  (message "%s" (sxcl-format-values (sxcl-eval-string (buffer-string) compilep (current-buffer) (point-min)))))
+
+(defun sxcl-eval-region (start end)
+  "Evaluate all SXCL forms in the region."
+  (interactive "r")
+  (message "%s" (sxcl-format-values
+                 (sxcl-eval-string (buffer-substring start end) nil (current-buffer) start))))
+
+(defvar sxcl-definition-history nil "Locations visited by sxcl-find-definition.")
+
+(defun sxcl-find-definition (&optional name object)
+  "Visit an SXCL definition, using the name at point when possible."
+  (interactive)
+  (let* ((sym (or name (sxcl--read-definition)))
+         (info (sxcl-definition (or object sym)))
+         (source-name (or (nth 4 info) sym))
+         (marker (nth 1 info))
+         (file (nth 2 info))
+         (where (point-marker))
+         (target (if (and marker (marker-buffer marker))
+                     (marker-buffer marker)
+                   (when file (find-file-noselect file)))))
+    (unless target (error "No live SXCL source for %s" sym))
+    (let ((pos (if (and marker (marker-buffer marker))
+                   (marker-position marker)
+                 (nth 3 info))))
+      (with-current-buffer target
+        (setq pos (sxcl--definition-position source-name pos)))
+      (push where sxcl-definition-history)
+      (switch-to-buffer target)
+      (goto-char pos))))
+
+(defun sxcl-pop-definition ()
+  "Return to the previous live SXCL source location."
+  (interactive)
+  (while sxcl-definition-history
+    (let ((where (car sxcl-definition-history)))
+      (setq sxcl-definition-history (cdr sxcl-definition-history))
+      (when (marker-buffer where)
+        (switch-to-buffer (marker-buffer where))
+        (goto-char where)
+        (when (eq major-mode 'sxcl-inspector-mode)
+          (sxcl-inspector-refresh))
+        (return-from sxcl-pop-definition (point)))))
+  (error "No earlier SXCL source location"))
+
+(defvar sxcl-mode-map
+  (let ((map (make-sparse-keymap)))
+    (set-keymap-name map 'sxcl-mode-map)
+    (set-keymap-parents map (list emacs-lisp-mode-map))
+    (define-key map "\C-j" 'sxcl-eval-print-last-sexp)
+    (define-key map "\C-x\C-e" 'sxcl-eval-last-sexp)
+    (define-key map "\e\C-x" 'sxcl-eval-defun)
+    (define-key map "\C-c\C-k" 'sxcl-eval-buffer)
+    (define-key map "\C-c\C-r" 'sxcl-eval-region)
+    (define-key map "\C-c\C-d" 'sxcl-debug-defun)
+    (define-key map "\C-c\C-b" 'sxcl-debug-buffer)
+    (define-key map "\C-c\C-i" 'sxcl-inspect-last-sexp)
+    (define-key map "\C-c\C-m" 'sxcl-macroexpand-last-sexp)
+    (define-key map "\e." 'sxcl-find-definition)
+    (define-key map "\e," 'sxcl-pop-definition)
+    (define-key map "\e:" 'sxcl-eval-expression)
+    map))
+
+(defun sxcl-mode ()
+  "Edit SXCL source. C-j prints values and C-x C-e echoes them."
+  (interactive)
+  (kill-all-local-variables)
+  (make-local-variable '*package*)
+  (use-local-map sxcl-mode-map)
+  (setq major-mode 'sxcl-mode mode-name "SXCL")
+  (set-syntax-table emacs-lisp-mode-syntax-table)
+  (lisp-mode-variables nil)
+  (run-hooks 'sxcl-mode-hook))
+
+(unless (assoc "\\.sxcl\\'" auto-mode-alist)
+  (push '("\\.sxcl\\'" . sxcl-mode) auto-mode-alist))
+
+(defun sxcl-scratch ()
+  "Open the SXCL scratch buffer in this editor."
+  (interactive)
+  (switch-to-buffer (get-buffer-create "*SXCL*"))
+  (unless (eq major-mode 'sxcl-mode) (sxcl-mode))
+  (when (= (buffer-size) 0)
+    (insert ";; SXCL   |   C-j prints values   C-x C-e echoes   C-M-x defines\n"
+            ";; C-c C-k evaluates this buffer.  A prefix compiles each form.\n"
+            ";; C-c C-i inspects the preceding form.  M-. visits source.\n"
+            ";; C-c C-d debugs a definition. C-c C-b debugs this buffer.\n"
+            ";; Try C-j below, then C-c C-k and M-x count-up.\n\n"
+            "(defvar *count* 0)\n\n"
+            "(defun count-up (&optional (step 1))\n"
+            "  \"Advance a buffer-independent counter by STEP.\"\n"
+            "  (interactive \"p\")\n"
+            "  (message \"Count is %d\" (incf *count* step)))\n\n"
+            "(let ((n 6))\n"
+            "  (values (* n 7) (/ n 4) (current-buffer)))")
+    (set-buffer-modified-p nil)))

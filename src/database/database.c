@@ -68,7 +68,8 @@ typedef uint64_t u_int64_t;
 # define DB_VERSION_MINOR 0
 #endif				/* DB_VERSION_MINOR */
 Lisp_Object Qberkeley_db;
-Lisp_Object Qhash, Qbtree, Qrecno, Qunknown;
+Lisp_Object Qhash, Qbtree, Qrecno;
+static Lisp_Object Qdb_unknown;
 #if DB_VERSION_MAJOR > 2
 Lisp_Object Qqueue;
 #endif
@@ -378,7 +379,7 @@ static Lisp_Object berkdb_subtype(Lisp_Database * db)
 	case DB_UNKNOWN:
 #endif
 	default:
-		return Qunknown;
+		return Qdb_unknown;
 	}
 }
 
@@ -795,7 +796,7 @@ void syms_of_database(void)
 #if DB_VERSION_MAJOR > 2
 	defsymbol(&Qqueue, "queue");
 #endif
-	defsymbol(&Qunknown, "unknown");
+	defsymbol(&Qdb_unknown, "unknown");
 #endif
 
 	DEFSUBR(Fopen_database);

@@ -236,7 +236,7 @@ when reading the arguments.
 	int speccount = specpdl_depth();
 	Lisp_Object prefix;
 
-	Lisp_Object fun;
+	Lisp_Object fun, code;
 	Lisp_Object specs = Qnil;
 #ifdef IT_SEEMS_THAT_MLY_DOESNT_LIKE_THIS
 	Lisp_Object enable;
@@ -270,13 +270,14 @@ when reading the arguments.
 #endif
 
 	fun = indirect_function(function, 1);
+	code = sxcl_function_code(fun);
 
 	/* Decode the kind of function.  Either handle it and return,
 	   or go to `lose' if not interactive, or go to `retry'
 	   to specify a different function, or set either PROMPT_DATA or SPECS. */
 
-	if (SUBRP(fun)) {
-		prompt_data = XSUBR(fun)->prompt;
+	if (SUBRP(code)) {
+		prompt_data = XSUBR(code)->prompt;
 		if (!prompt_data) {
 		      lose:
 			function = wrong_type_argument(Qcommandp, function);
@@ -287,25 +288,25 @@ when reading the arguments.
 			/* Let SPECS (which is nil) be used as the args.  */
 			prompt_data = 0;
 #endif
-	} else if (COMPILED_FUNCTIONP(fun)) {
-		Lisp_Compiled_Function *f = XCOMPILED_FUNCTION(fun);
+	} else if (COMPILED_FUNCTIONP(code)) {
+		Lisp_Compiled_Function *f = XCOMPILED_FUNCTION(code);
 		if (!f->flags.interactivep)
 			goto lose;
 		specs = compiled_function_interactive(f);
-	} else if (!CONSP(fun))
+	} else if (!CONSP(code))
 		goto lose;
 	else {
-		Lisp_Object funcar = Fcar(fun);
+		Lisp_Object funcar = Fcar(code);
 
 		if (EQ(funcar, Qautoload)) {
 			struct gcpro gcpro1;
 			GCPRO1(prefix);
 			/* do_autoload GCPROs both arguments */
-			do_autoload(fun, function);
+			do_autoload(code, function);
 			UNGCPRO;
 			goto retry;
 		} else if (EQ(funcar, Qlambda)) {
-			specs = Fassq(Qinteractive, Fcdr(Fcdr(fun)));
+			specs = Fassq(Qinteractive, Fcdr(Fcdr(code)));
 			if (NILP(specs))
 				goto lose;
 			specs = Fcar(Fcdr(specs));
@@ -390,9 +391,9 @@ when reading the arguments.
 	/* Translate interactive prompt. */
 	if (STRINGP(specs)) {
 		Lisp_Object domain = Qnil;
-		if (COMPILED_FUNCTIONP(fun))
+		if (COMPILED_FUNCTIONP(code))
 			domain =
-			    compiled_function_domain(XCOMPILED_FUNCTION(fun));
+			    compiled_function_domain(XCOMPILED_FUNCTION(code));
 		if (NILP(domain))
 			specs = Fgettext(specs);
 		else

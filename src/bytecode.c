@@ -912,7 +912,9 @@ execute_optimized_program(const Opbyte *program,
 		}
 		case Bquo: {
 			Lisp_Object arg = POP;
-			TOP = ent_binop(ASE_BINARY_OP_DIV, TOP, arg);
+			/* Like Fent_binop_divquo, consult the dynamic binding. */
+			TOP = ent_binop(common_lisp_slash ? ASE_BINARY_OP_QUO
+					: ASE_BINARY_OP_DIV, TOP, arg);
 			break;
 		}
 		case Bmax: {

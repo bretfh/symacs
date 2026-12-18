@@ -2287,10 +2287,75 @@ read_structure(Lisp_Object readcharfun)
 static Lisp_Object read_compiled_function(Lisp_Object readcharfun, int);
 static Lisp_Object read_vector(Lisp_Object readcharfun, int terminator);
 
-/* Get the next character; filter out whitespace and comments */
+/* Only the buffer dynamically selected by the SXCL source loader gets
+   these extensions. A nested read from an Elisp stream stays Elisp. */
+static Lisp_Object Vsxcl_read_buffer, Vsxcl_read_positions;
 
+static int
+sxcl_source_p(Lisp_Object stream)
+{
+	return BUFFERP(stream) && EQ(stream, Vsxcl_read_buffer);
+}
+
+static Lisp_Object
+sxcl_read_character(Lisp_Object stream)
+{
+	static const struct { const char *name; Emchar code; } names[] = {
+		{"space", ' '}, {"newline", '\n'}, {"linefeed", '\n'},
+		{"tab", '\t'}, {"return", '\r'}, {"page", '\f'},
+		{"backspace", '\b'}, {"rubout", 127}
+	};
+	char name[16];
+	size_t i, len = 0;
+	Emchar first = readchar(stream), c = first;
+
+	if (first < 0)
+		signal_error(Qend_of_file, list1(stream));
+
+	/* A terminating character immediately after #\ denotes itself. */
+	while (c > 040 && (c > 127 || !strchr("()[];\"'#,\\`", c))) {
+		if (len == sizeof(name) - 1)
+			read_syntax_error("SXCL character name too long");
+		if (c >= 'A' && c <= 'Z')
+			c += 'a' - 'A';
+		name[len++] = c > 127 ? '?' : (char)c;
+		c = readchar(stream);
+	}
+	if (len)
+		unreadchar(stream, c);
+	if (len <= 1)
+		return make_char(first);
+	name[len] = '\0';
+	for (i = 0; i < sizeof(names) / sizeof(names[0]); ++i)
+		if (!strcmp(name, names[i].name))
+			return make_char(names[i].code);
+	return continuable_read_syntax_error("Unknown SXCL character name");
+}
+
+static void
+sxcl_skip_comment(Lisp_Object stream)
+{
+	int depth = 1;
+	Emchar prev = 0;
+	while (depth) {
+		Emchar c = readchar(stream);
+		QUIT;
+		if (c < 0)
+			signal_error(Qend_of_file, list1(stream));
+		if (prev == '#' && c == '|') {
+			++depth;
+			c = 0;
+		} else if (prev == '|' && c == '#') {
+			--depth;
+			c = 0;
+		}
+		prev = c;
+	}
+}
+
+/* Filter whitespace and comments. Only the top level accepts a clean EOF. */
 static Emchar
-reader_nextchar(Lisp_Object readcharfun)
+reader_nextchar_or_eof(Lisp_Object readcharfun)
 {
 	/* This function can GC */
 	Emchar c;
@@ -2299,8 +2364,15 @@ reader_nextchar(Lisp_Object readcharfun)
 	QUIT;
 	c = readchar(readcharfun);
 	if (c < 0)
-		signal_error(Qend_of_file,
-			     list1(READCHARFUN_MAYBE(readcharfun)));
+		return c;
+	if (c == '#' && sxcl_source_p(readcharfun)) {
+		Emchar next = readchar(readcharfun);
+		if (next == '|') {
+			sxcl_skip_comment(readcharfun);
+			goto retry;
+		}
+		unreadchar(readcharfun, next);
+	}
 
 	switch (c) {
 	default:
@@ -2319,6 +2391,30 @@ reader_nextchar(Lisp_Object readcharfun)
 			goto retry;
 		}
 	}
+}
+
+static Emchar
+reader_nextchar(Lisp_Object readcharfun)
+{
+	Emchar c = reader_nextchar_or_eof(readcharfun);
+	if (c < 0)
+		signal_error(Qend_of_file,
+			     list1(READCHARFUN_MAYBE(readcharfun)));
+	return c;
+}
+
+DEFUN("sxcl--skip-space", Fsxcl_skip_space, 0, 0, 0, /*
+Skip whitespace and comments in the current buffer.
+Return nil at end of input, leaving point before the next form otherwise.
+*/
+      ())
+{
+	Lisp_Object buffer = Fcurrent_buffer();
+	Emchar c = reader_nextchar_or_eof(buffer);
+	if (c < 0)
+		return Qnil;
+	unreadchar(buffer, c);
+	return Qt;
 }
 
 #if 0
@@ -2422,6 +2518,20 @@ retry:
 
 	switch (c) {
 	case '(': {
+		/* The ordinary reader takes no source maps. When installing a
+		   debug definition, key each list by identity so even adjacent
+		   copies of the same expression have distinct locations. */
+		if (sxcl_source_p(readcharfun)) {
+			Bufpos pos = BUF_PT(XBUFFER(readcharfun)) - 1;
+			Lisp_Object form = read_list(readcharfun, ')', 1, 1);
+			if (CONSP(form) && !NILP(Vsxcl_read_positions)) {
+				struct gcpro gcpro1;
+				GCPRO1(form);
+				Fputhash(form, make_int(pos), Vsxcl_read_positions);
+				UNGCPRO;
+			}
+			return form;
+		}
 #ifdef LISP_BACKQUOTES		/* old backquote compatibility in lisp reader */
 		/* if this is disabled, then other code in eval.c must be
 		   enabled */
@@ -2535,6 +2645,14 @@ retry:
 
 	case '#': {
 		c = readchar(readcharfun);
+		if (sxcl_source_p(readcharfun)) {
+			if (c == '(')
+				return read_vector(readcharfun, ')');
+			if (c == '\\')
+				return sxcl_read_character(readcharfun);
+			if (c == 'X' || c == 'O' || c == 'B')
+				c += 'a' - 'A';
+		}
 		switch (c) {
 #if 0				/* FSFmacs silly char-table syntax */
 		case '^':
@@ -2554,14 +2672,6 @@ retry:
 			/* #'x => (function x) */
 		case '\'':
 			return list2(Qfunction, read0(readcharfun));
-#if 0
-			/* RMS uses this syntax for fat-strings.
-			   If we use it for vectors, then obscure bugs happen.
-			*/
-			/* "#(" -- Scheme/CL vector syntax */
-		case '(':
-			return read_vector(readcharfun, ')');
-#endif
 #if 0				/* FSFmacs */
 /* When are we going to drop this crap??? -hroptatyr */
 		case '(': {
@@ -3351,6 +3461,7 @@ read_vector(Lisp_Object readcharfun, Emchar terminator)
 	s.tail = Qnil;
 	s.length = 0;
 	s.allow_dotted_lists = 0;
+	s.terminator = terminator;
 	GCPRO2(s.head, s.tail);
 
 	sequence_reader(readcharfun, terminator, &s, read_list_conser);
@@ -3483,6 +3594,7 @@ void init_lread(void)
 void syms_of_lread(void)
 {
 	DEFSUBR(Fread);
+	DEFSUBR(Fsxcl_skip_space);
 	DEFSUBR(Fread_from_string);
 	DEFSUBR(Fload_internal);
 	DEFSUBR(Flocate_file);
@@ -3525,6 +3637,15 @@ void reinit_vars_of_lread(void)
 void vars_of_lread(void)
 {
 	reinit_vars_of_lread();
+
+	DEFVAR_LISP("sxcl--read-buffer", &Vsxcl_read_buffer /*
+Buffer currently being read as SXCL source, or nil for ordinary Elisp.
+*/ );
+	Vsxcl_read_buffer = Qnil;
+	DEFVAR_LISP("sxcl--read-positions", &Vsxcl_read_positions /*
+Optional EQ table mapping SXCL source lists to starting buffer positions.
+*/ );
+	Vsxcl_read_positions = Qnil;
 
 	DEFVAR_LISP("values", &Vvalues	/*
 List of values of all expressions which were read, evaluated and printed.

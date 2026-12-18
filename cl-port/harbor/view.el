@@ -1,0 +1,95 @@
+;;; Live Harbor view of the selected SXEmacs window. GPL-3.0-or-later
+(load (expand-file-name "harbor/import.el" sxcl-directory) nil t)
+(load (expand-file-name "paint.el" sxcl-harbor-dir) nil t)
+(sxcl-load-file (expand-file-name "pane.sxcl" sxcl-harbor-dir))
+
+(defvar sxcl-view-timer nil)
+(defvar sxcl-view-stamp nil)
+(defvar sxcl-view-size nil)
+(defvar sxcl-view-running nil)
+(defvar sxcl-view-main nil)
+(defconst sxcl-view-keys
+  [nil return backspace tab escape left right up down home end delete prior next])
+
+(defun sxcl-view-event (n mods)
+  ;; The backend supplies an event-time keysym, with Shift already applied
+  ;; to printable characters. Leave prefix state entirely to SXEmacs.
+  (let ((key (cond ((< n 0) (aref sxcl-view-keys (- n)))
+                   ((and (= n 32) (zerop mods)) 'space)
+                   ((< n 256) (int-to-char n))
+                   (t (ucs-char n))))
+        flags)
+    (when (/= 0 (logand mods 1)) (push 'control flags))
+    (when (/= 0 (logand mods 2)) (push 'meta flags))
+    (when (/= 0 (logand mods 4)) (push 'super flags))
+    (when (/= 0 (logand mods 8)) (push 'shift flags))
+    (when key (character-to-event (append flags (list key))))))
+
+(defun sxcl-harbor-close ()
+  "Close the optional view, leaving the editor and buffers running."
+  (interactive)
+  (when sxcl-view-timer (disable-timeout sxcl-view-timer))
+  (setq sxcl-view-timer nil sxcl-view-size nil sxcl-view-main nil
+        sxcl-view-stamp nil sxcl-view-last-buffer nil sxcl-harbor-pane nil)
+  (when (fboundp 'sxview-close) (sxview-close)))
+
+(defun sxcl-view-draw ()
+  (let* ((active (selected-window))
+         (mini (eq active (minibuffer-window)))
+         (sxcl-view-prompt
+          (when mini
+            (with-current-buffer (window-buffer active)
+              (concat (sxview-prompt) (buffer-string) "|"))))
+         (sxcl-view-echo (let ((msg (current-message)))
+                           (unless (and msg (string-match "^Loading " msg)) msg)))
+         (buffer (if (and mini (buffer-live-p sxcl-view-main))
+                     sxcl-view-main (window-buffer active))))
+    (setq sxcl-view-main buffer)
+    (with-current-buffer buffer
+      (let ((stamp (list sxcl-view-size buffer (point) (buffer-modified-tick)
+                         (point-min) (point-max) mode-name (buffer-name)
+                         sxcl-view-prompt sxcl-view-echo)))
+        (when (and (not (equal sxcl-view-stamp stamp)) (sxview-begin))
+          (unwind-protect
+              (progn (sxcl-harbor-paint sxcl-harbor-pane buffer)
+                     (setq sxcl-view-stamp stamp))
+            (sxview-end)))))))
+
+(defun sxcl-view-pump (unused)
+  ;; Timer callbacks run on the command loop. Never enter a second event
+  ;; loop or interpret a key inside a native callback.
+  (when (and sxcl-harbor-pane (not sxcl-view-running))
+    (let ((sxcl-view-running t) (budget 128) event keys)
+      (condition-case problem
+          (progn
+            (while (and sxcl-harbor-pane (> budget 0) (setq event (sxview-event)))
+              (setq budget (1- budget))
+              (cond ((eq (car event) 'close) (sxcl-harbor-close))
+                    ((eq (car event) 'size)
+                     (setq sxcl-view-stamp nil)
+                     (unless (equal (cdr event) sxcl-view-size)
+                       (setq sxcl-view-size (cdr event))
+                       (apply 'sxcl-harbor-resize sxcl-harbor-pane sxcl-view-size)))
+                    ((eq (car event) 'key)
+                     (let ((key (apply 'sxcl-view-event (cdr event))))
+                       (when key (push key keys))))))
+            (when keys
+              (setq unread-command-events (append unread-command-events (nreverse keys))))
+            (when sxcl-view-size (sxcl-view-draw)))
+        (error (sxcl-harbor-close)
+               (message "Harbor view: %s" (error-message-string problem)))))))
+
+(defun sxcl-harbor-open ()
+  "Show a Harbor view of this session. The terminal remains usable."
+  (interactive)
+  (unless sxcl-view-timer
+    (unless (featurep 'sxview)
+      (load-module-file (expand-file-name (format ".build/harbor/%s/sxview.so"
+                                             (or (getenv "SXCL_VIEW") "wayland")) sxcl-directory)))
+    (unless (sxview-open) (error "Cannot open the graphical view"))
+    (condition-case problem
+        (progn
+          (setq sxcl-harbor-pane (sxcl-harbor-new (current-buffer))
+                sxcl-view-timer (add-timeout 0.02 'sxcl-view-pump nil 0.02))
+          (add-hook 'kill-emacs-hook 'sxcl-harbor-close))
+      (error (sxcl-harbor-close) (signal (car problem) (cdr problem))))))

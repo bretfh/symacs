@@ -3365,6 +3365,7 @@ Lisp_Object intern(const char *);
 Lisp_Object oblookup(Lisp_Object, const Bufbyte *, Bytecount);
 void map_obarray(Lisp_Object, int (*)(Lisp_Object, void *), void *);
 Lisp_Object indirect_function(Lisp_Object, int);
+Lisp_Object sxcl_function_code(Lisp_Object);
 Lisp_Object symbol_value_in_buffer(Lisp_Object, Lisp_Object);
 void kill_buffer_local_variables(struct buffer *);
 int symbol_value_buffer_local_info(Lisp_Object, struct buffer *);

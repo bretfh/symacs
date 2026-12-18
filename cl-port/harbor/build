@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+export SXCL_VIEW=${SXCL_VIEW:-wayland}
+case "$SXCL_VIEW" in
+  wayland) deps=(wayland wayland-protocols libxkbcommon);;
+  sdl3) deps=(sdl3 libdecor wayland libxkbcommon);;
+  *) echo "SXCL_VIEW must be wayland or sdl3" >&2; exit 2;;
+esac
+out=$PWD/cl-port/.build/harbor/$SXCL_VIEW
+src=$PWD/cl-port/harbor
+test -e cl-port/.build/tty/src/config.h || cl-port/build
+if [[ ${1-} != --inside ]]; then
+  exec guix shell gcc-toolchain gmp ncurses pkg-config cairo "${deps[@]}" -- bash "$src/build" --inside
+fi
+mkdir -p "$out"
+if [[ $SXCL_VIEW == wayland ]]; then
+  xdg=$(pkg-config --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml
+  wayland-scanner client-header "$xdg" "$out/xdg.h"
+  wayland-scanner private-code "$xdg" "$out/xdg.c"
+  native=("$src/view.c" "$out/xdg.c")
+  libs=(wayland-client xkbcommon)
+else
+  native=("$src/sdl.c")
+  libs=(sdl3)
+fi
+inc=$PWD/cl-port/.build
+gcc -std=gnu17 -O2 -Wall -fno-strict-aliasing -fPIC -I"$inc/tty/src" -I"$inc/tty" \
+  -I"$inc/source/src" -I"$inc/source" -c "$src/module.c" -o "$out/module.o"
+gcc -std=gnu17 -O2 -Wall -Wextra -fPIC -shared -I"$out" -o "$out/sxview.so" \
+  "$out/module.o" "$src/draw.c" "${native[@]}" $(pkg-config --cflags --libs "${libs[@]}" cairo)

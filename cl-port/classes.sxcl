@@ -1,0 +1,227 @@
+;;;; classes.sxcl --- Class layout and native instance storage
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+;;;; Precedence and lazy updates adapt Miser src/clos/classes.lisp
+;;;; and src/clos/metaobjects.lisp to SXEmacs records.
+;;;; See MISER-LICENSE.
+
+(defvar sxcl--unbound-slot (gensym))
+
+(defun find-class (name &optional (errorp t))
+  (or (get name 'sxcl-class)
+      (when errorp (error "Unknown class %S" name))))
+
+(defun class-name (class)
+  (unless (and (vectorp class) (= (length class) 2)
+               (eq (aref class 0) 'sxcl-class)
+               (eq (find-class (aref class 1) nil) class))
+    (error "Expected a class"))
+  (aref class 1))
+
+;; Check the proposed parent list against every affected class before
+;; changing the graph. Each row imposes its local left-to-right order.
+(defun sxcl--precedence (name changed parents)
+  (let ((todo (list name)) (pending nil) (recent nil) (orders nil))
+    (while todo
+      (let ((base (pop todo)))
+        (unless (memq base pending)
+          (let ((supers (if (eq base changed) parents (get base 'sxcl-parents))))
+            (push base pending)
+            (push (cons base supers) orders)
+            (setq todo (append supers todo))))))
+    (while pending
+      (let ((choices nil) (blocked nil))
+        (dolist (order orders) (setq blocked (append (cdr order) blocked)))
+        (dolist (base pending) (unless (memq base blocked) (push base choices)))
+        (unless choices (error "Inconsistent superclass order for %S" name))
+        (let ((next (block choose
+                      (dolist (child recent)
+                        (dolist (p (if (eq child changed) parents (get child 'sxcl-parents)))
+                          (when (memq p choices) (return-from choose p))))
+                      (car choices))))
+          (push next recent)
+          (setq pending (delq next pending)
+                orders (mapcar (lambda (row) (if (eq (car row) next) (cdr row) row))
+                               orders)))))
+    (nreverse recent)))
+
+(defun sxcl--descendants (name)
+  (let ((pending (list name)) (seen nil))
+    (while pending
+      (let ((item (pop pending)))
+        (unless (memq item seen)
+          (push item seen)
+          (setq pending (append (get item 'sxcl-children) pending)))))
+    (nreverse seen)))
+
+(defun sxcl--compute-slots (order changed slots)
+  ;; Direct slot = (name initarg-names initializer-thunk). A missing
+  ;; initializer can be inherited. An explicit nil initializer is a thunk.
+  (let ((result nil))
+    (dolist (base order)
+      (dolist (spec (if (eq base changed) slots (get base 'sxcl-slots)))
+        (let ((prior (assq (car spec) result)))
+          (if prior
+              (progn
+                (setf (nth 1 prior) (append (cadr prior) (cadr spec)))
+                (unless (nth 2 prior) (setf (nth 2 prior) (nth 2 spec))))
+            (push (copy-sequence spec) result)))))
+    (nreverse result)))
+
+;; A layout is [effective-slot-specs successor]. The class only holds the
+;; newest layout. Older versions live as long as an instance needs them.
+(defun sxcl--publish-layout (name specs force)
+  (let ((old (get name 'sxcl-layout)))
+    (if (and old (not force)
+             (equal (mapcar #'car specs) (mapcar #'car (aref old 0))))
+        (setf (aref old 0) specs)
+      (let ((new (vector specs nil)))
+        (when old (setf (aref old 1) new))
+        (put name 'sxcl-layout new)))))
+
+(defun sxcl--install-class (name parents slots builtin)
+  (let ((old (find-class name nil)) (plans nil))
+    (when (and (not builtin) (get name 'sxcl-builtin))
+      (error "Cannot redefine built-in class %S" name))
+    (dolist (parent parents)
+      (when (memq parent (cdr (memq parent parents)))
+        (error "Duplicate superclass %S" parent))
+      (find-class parent)
+      (unless (or builtin (memq 'standard-object (get parent 'sxcl-cpl)))
+        (error "Expected a standard superclass, got %S" parent)))
+    (dolist (child (sxcl--descendants name))
+      (let ((order (sxcl--precedence child name parents)))
+        (push (list child order (sxcl--compute-slots order name slots)) plans)))
+    (dolist (parent (get name 'sxcl-parents))
+      (put parent 'sxcl-children (delq name (get parent 'sxcl-children))))
+    (dolist (parent parents)
+      (put parent 'sxcl-children (cons name (get parent 'sxcl-children))))
+    (put name 'sxcl-parents parents)
+    (put name 'sxcl-builtin builtin)
+    (put name 'sxcl-slots slots)
+    (dolist (plan plans)
+      (let ((child (car plan)) (order (cadr plan)))
+        (sxcl--publish-layout child (nth 2 plan) (not (equal order (get child 'sxcl-cpl))))
+        (put child 'sxcl-cpl order)))
+    (or old (put name 'sxcl-class (vector 'sxcl-class name)))))
+
+(defun make-instances-obsolete (class)
+  (let ((name (if (symbolp class) (class-name (find-class class)) (class-name class))))
+    (when (get name 'sxcl-builtin) (error "Cannot invalidate built-in class %S" name))
+    (dolist (child (sxcl--descendants name))
+      (sxcl--publish-layout child (aref (get child 'sxcl-layout) 0) t)))
+  class)
+
+(dolist (entry '((t) (standard-object t) (number t) (real number) (rational real)
+                 (integer rational) (ratio rational) (float real) (character t)
+                 (sequence t) (list sequence) (cons list) (symbol t) (null symbol list)
+                 (array t) (vector array sequence) (string vector)
+                 (function t) (hash-table t) (buffer t) (marker t) (extent t)))
+  (sxcl--install-class (car entry) (cdr entry) nil t))
+
+(defun class-of (object)
+  (or (sxcl--instance-class object)
+      (find-class
+       (cond ((null object) 'null)
+             ((integerp object) 'integer)
+             ((eq (elisp:type-of object) 'bigq) 'ratio)
+             ((and (not (symbolp object)) (functionp object)) 'function)
+             ((find-class (elisp:type-of object) nil) (elisp:type-of object))
+             (t t)))))
+
+(defun sxcl-type-of (object)
+  (if (sxcl--instance-class object)
+      (class-name (class-of object))
+    (elisp:type-of object)))
+
+(defun sxcl-typep (object type)
+  (let ((name (if (symbolp type) type (class-name type))))
+    (if (memq name (get (class-name (class-of object)) 'sxcl-cpl)) t nil)))
+
+(defvar sxcl--updating-instances nil)
+
+(defun sxcl--migrate (object old next)
+  ;; Fresh binding cells share the values. A failing hook can assign a
+  ;; retained slot without corrupting the previous version of the object.
+  (let ((bindings nil) (added nil) (removed nil) (properties nil) (done nil))
+    (dolist (spec (aref next 0))
+      (let* ((key (car spec)) (prior (assq key (cdr old))))
+        (unless prior (push key added))
+        (push (cons key (if prior (cdr prior) sxcl--unbound-slot)) bindings)))
+    (dolist (pair (cdr old))
+      (unless (assq (car pair) bindings)
+        (push (car pair) removed)
+        (unless (eq (cdr pair) sxcl--unbound-slot)
+          (setq properties (cons (car pair) (cons (cdr pair) properties))))))
+    (let ((sxcl--updating-instances (cons object sxcl--updating-instances)))
+      (declare (special sxcl--updating-instances))
+      (unwind-protect
+          (progn
+            (sxcl--set-instance-storage object (cons next (nreverse bindings)))
+            (update-instance-for-redefined-class
+             object (nreverse added) (nreverse removed) properties)
+            (setq done t))
+        (unless done (sxcl--set-instance-storage object old))))))
+
+(defun sxcl--current-storage (object)
+  ;; A hook can inspect this object and can cause another object to update.
+  ;; Finish each pending transition in turn, including a slot removed and
+  ;; added back between two accesses.
+  (let ((storage (sxcl--instance-storage object)))
+    (when (and storage (not (memq object sxcl--updating-instances)))
+      (while (aref (car storage) 1)
+        (sxcl--migrate object storage (aref (car storage) 1))
+        (setq storage (sxcl--instance-storage object))))
+    storage))
+
+(defun sxcl--instance-slots (object)
+  (aref (car (sxcl--current-storage object)) 0))
+
+(defun sxcl--slot (object name)
+  (or (assq name (cdr (sxcl--current-storage object)))
+      (error "No slot %S in %S" name object)))
+
+(defun slot-exists-p (object name)
+  (if (assq name (cdr (sxcl--current-storage object))) t nil))
+
+(defun slot-boundp (object name)
+  (not (eq (cdr (sxcl--slot object name)) sxcl--unbound-slot)))
+
+(defun slot-makunbound (object name)
+  (setcdr (sxcl--slot object name) sxcl--unbound-slot)
+  object)
+
+(defun slot-value (object name)
+  (let ((binding (sxcl--slot object name)))
+    (when (eq (cdr binding) sxcl--unbound-slot)
+      (return-from slot-value
+        (restart-case (error "Unbound slot %S" name)
+          (use-value (value) value)
+          (store-value (value) (setcdr binding value)))))
+    (cdr binding)))
+
+(defun (setf slot-value) (value object name)
+  (setcdr (sxcl--slot object name) value))
+
+(defun sxcl--fill-slots (object names args)
+  (let ((slots (sxcl--instance-slots object)) (known nil))
+    (dolist (spec slots) (setq known (append (cadr spec) known)))
+    (sxcl--keywords args known nil)
+    (dolist (spec slots)
+      (let ((slot (car spec)) (keys (cadr spec)) (init (nth 2 spec)) (tail args))
+        (while (and tail (not (memq (car tail) keys))) (setq tail (cddr tail)))
+        (cond (tail (setf (slot-value object slot) (cadr tail)))
+              ((and init (or (eq names t) (memq slot names))
+                    (not (slot-boundp object slot)))
+               (setf (slot-value object slot) (funcall init))))))
+    object))
+
+(defun make-instance (designator &rest args)
+  (let* ((class (if (symbolp designator) (find-class designator) designator))
+         (name (class-name class))
+         (layout (get name 'sxcl-layout)))
+    (when (get name 'sxcl-builtin) (error "Cannot instantiate built-in class %S" name))
+    (let* ((bindings (mapcar (lambda (slot) (cons (car slot) sxcl--unbound-slot))
+                             (aref layout 0)))
+           (object (sxcl--allocate-instance class (cons layout bindings))))
+      (apply #'initialize-instance object args)
+      object)))

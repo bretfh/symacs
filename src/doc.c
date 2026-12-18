@@ -560,7 +560,7 @@ string is passed through `substitute-command-keys'.
 	Lisp_Object fun;
 	Lisp_Object doc;
 
-	fun = Findirect_function(function);
+	fun = sxcl_function_code(Findirect_function(function));
 
 	if (SUBRP(fun)) {
 		if (XSUBR(fun)->doc == 0)

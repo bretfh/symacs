@@ -71,6 +71,7 @@ struct backtrace {
 struct catchtag {
 	Lisp_Object tag;
 	Lisp_Object val;
+	Lisp_Object sxcl_slot;	/* nil for ordinary Elisp catches */
 	struct catchtag *next;
 	struct gcpro *gcpro;
 	JMP_BUF jmp;

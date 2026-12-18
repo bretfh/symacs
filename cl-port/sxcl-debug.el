@@ -1,0 +1,173 @@
+;;; sxcl-debug.el --- Opt-in lexical debugging for SXCL
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+(defvar sxcl--debug-build nil)
+(defvar sxcl--debug-body nil)
+(defvar sxcl--debug-stack nil)
+(defvar sxcl--debug-sites nil)
+(defvar sxcl--step-state nil)
+(defvar sxcl--active-sites nil)
+
+(defun sxcl--resolve-sites (seen raw origin)
+  ;; The package resolver copies the graph. Match by identity using the
+  ;; resolver's own table, never by a textual search for the form.
+  (let ((base (gethash raw sxcl--read-positions))
+        (marker (car origin)) (file (nth 1 origin))
+        (sites (make-hash-table :test 'eq))
+        (print-level 3) (print-length 6) (print-escape-newlines t))
+    (when base
+      (maphash
+       (lambda (source resolved)
+         (let ((pos (gethash source sxcl--read-positions)))
+           (when pos
+             (let* ((offset (- pos base))
+                    (location
+                     (cond ((and marker (marker-buffer marker))
+                            (sxcl--origin-at (marker-buffer marker)
+                                             (+ (marker-position marker) offset)))
+                           (file (sxcl--origin-at file (+ (nth 2 origin) offset))))))
+               (puthash resolved (cons (prin1-to-string source) location) sites)))))
+       seen))
+    sites))
+
+(defun sxcl--at-site (site)
+  (let ((frame (copy-sequence (car sxcl--debug-stack))))
+    (aset frame 7 site)
+    (cons frame (cdr sxcl--debug-stack))))
+
+(defun sxcl--step-if-requested ()
+  ;; Compare live activations, not printed names or source positions. In
+  ;; a loop the next visit to the same form must count as a new stop.
+  (let ((request (car sxcl--step-state)))
+    (when (and request (not sxcl--debug-frames)
+               (cond ((eq (car request) :over)
+                      (not (memq (cdr request) sxcl--active-sites)))
+                     ((eq (car request) :out)
+                      (let ((frames sxcl--debug-stack))
+                        (while (and frames (not (eq (cdr request) (aref (car frames) 4))))
+                          (setq frames (cdr frames)))
+                        (null frames)))
+                     (t t)))
+      (setcar sxcl--step-state nil)
+      (sxcl-break "Step"))))
+
+;; Emit references to the very same cells used by lexical reads and
+;; writes. Capture decisions have to precede sxcl--bind's lowering pass.
+(defun sxcl--debug-scope (scope code)
+  (let (seen functions syntax private bindings)
+    ;; Keep the nearest lexical definitions in each namespace. FLET and
+    ;; LABELS point at private cells. MACROLET has a ready expander.
+    (dolist (entry scope)
+      (let ((name (car entry)))
+        (cond
+         ((eq (car-safe name) 'function)
+          (unless (memq (cdr name) functions)
+            (push (cdr name) functions)
+            (push entry syntax)
+            (when (symbolp (cdr entry)) (push (cdr entry) private))))
+         ((and name (symbolp name) (not (memq name seen)))
+          (push name seen)
+          (when (eq (car-safe (cdr entry)) sxcl--symbol-expansion)
+            (push entry syntax)
+            ;; A WITH-SLOTS expansion may refer to the private variable
+            ;; that holds its instance. Don't evaluate the place here.
+            (sxcl--map-symbols
+             (cddr entry) (lambda (sym) (when (and sym (not (sxcl-symbol-package sym)))
+                                        (push sym private)) sym)
+             (make-hash-table :test 'eq)))))))
+    (dolist (name seen)
+      (when (and (or (memq name private) (sxcl-symbol-package name))
+                 (not (sxcl--symbol-macro name scope)))
+        (let ((loc (sxcl--lookup name scope)))
+          (when loc
+            (setcar (car loc) 'captured)
+            (setcdr (car loc) t)
+            (push (list 'cons (list 'quote name) (cdr loc)) bindings)))))
+    (list 'let (list (list 'sxcl--debug-stack
+                           (list 'sxcl--with-locals (cons 'list bindings)
+                                 (list 'quote syntax))))
+          code)))
+
+(defun sxcl--debug-wrap (name global args slot code)
+  ;; Save supplied arguments before optional/keyword defaults and lexical
+  ;; boxing. Retrying never re-evaluates the caller's argument expressions.
+  (let (required)
+    (while (and args (not (eq (car args) '&rest)))
+      (push (pop args) required))
+    (let ((actual (cons 'list (nreverse required))))
+      (when args (setq actual (list 'append actual (list 'copy-sequence (cadr args)))))
+      (list 'sxcl--debug-call (list 'quote name) (list 'quote global)
+            (list 'quote *package*) actual slot
+            (list 'function (list 'lambda nil code))))))
+
+;; Frame = [display-name global-name package arguments exit-tag locals syntax site].
+;; Each LET dynamically replaces the top view until its body exits.
+(defun sxcl--with-locals (bindings syntax)
+  (let ((frame (copy-sequence (car sxcl--debug-stack))))
+    (aset frame 5 bindings)
+    (aset frame 6 syntax)
+    (cons frame (cdr sxcl--debug-stack))))
+
+;; Keep debugger internals out of user special variables. SXEmacs Elisp
+;; has dynamic scope, so even the formal arguments of these helpers matter.
+(defvar sxcl--retry-target nil)
+
+(defun sxcl--debug-call (sxcl-name sxcl-global sxcl-package sxcl-args sxcl-slot sxcl-thunk)
+  (let* ((sxcl--step-state (if sxcl--debug-stack sxcl--step-state (list nil)))
+         (sxcl-tag (make-symbol "sxcl-frame"))
+         (sxcl-exit (if (and sxcl-global (eq sxcl-global (car sxcl--retry-target)))
+                        (cdr sxcl--retry-target) sxcl-tag))
+         (sxcl-frame (vector sxcl-name sxcl-global sxcl-package sxcl-args sxcl-exit nil nil nil))
+         (sxcl-answer
+          (catch sxcl-tag
+            (let ((sxcl--debug-stack (cons sxcl-frame sxcl--debug-stack))
+                  (sxcl--retry-target nil))
+              (cons :normal (funcall sxcl-thunk))))))
+    ;; Retry in a loop. A second failure in the replacement call transfers
+    ;; here again, so repeatedly fixing a definition won't grow the stack.
+    (while (eq (car sxcl-answer) :retry)
+      (sxcl--values sxcl-slot nil)
+      (setq sxcl-answer
+            (catch sxcl-tag
+              (let ((sxcl--retry-target (cons sxcl-global sxcl-tag)))
+                (cons :normal (apply 'sxcl--invoke sxcl-slot sxcl-global sxcl-args))))))
+    (if (eq (car sxcl-answer) :return)
+        (apply 'sxcl--values sxcl-slot (cdr sxcl-answer))
+      (cdr sxcl-answer))))
+
+(defun sxcl--eval-in-frame (sxcl-frame sxcl-text sxcl-buffer)
+  "Evaluate SXCL-TEXT with the selected frame's package and live cells."
+  (unless (buffer-live-p sxcl-buffer) (error "The signalling buffer was killed"))
+  (save-excursion
+    (set-buffer sxcl-buffer)
+    (let ((*package* (aref sxcl-frame 2)) (sxcl--debug-build nil)
+          (sxcl--origin nil) (sxcl--class-source nil)
+          (sxcl-scope (aref sxcl-frame 6)) sxcl-results)
+      (dolist (sxcl-binding (aref sxcl-frame 5))
+        (push (cons (car sxcl-binding)
+                    (cons (cons 'captured t) (list 'quote (cdr sxcl-binding)))) sxcl-scope))
+      (dolist (sxcl-form (sxcl--read-forms sxcl-text))
+        (setq sxcl-results
+              (eval (sxcl--finish
+                     (sxcl--collect (sxcl--resolve-form sxcl-form) sxcl-scope)))))
+      sxcl-results)))
+
+(defun sxcl--debug-session ()
+  ;; Recursive editing, source visits and the inspector can all switch
+  ;; buffers. Restore the caller's windows on every transfer, even a retry.
+  (let ((max-lisp-eval-depth (+ max-lisp-eval-depth 500))
+        (max-specpdl-size (+ max-specpdl-size 1000)))
+    (save-window-excursion
+      (unwind-protect
+          (progn
+            (switch-to-buffer sxcl--debug-buffer)
+            (setq major-mode 'sxcl-debugger-mode mode-name "SXCL Debugger")
+            (use-local-map sxcl-debugger-map)
+            (buffer-disable-undo)
+            (setq buffer-read-only t)
+            (sxcl-debug-refresh)
+            (if sxcl--debug-driver (funcall sxcl--debug-driver) (recursive-edit)))
+        (when (buffer-live-p sxcl--debug-buffer)
+          (kill-buffer sxcl--debug-buffer))))))
+
+(provide 'sxcl-debug)

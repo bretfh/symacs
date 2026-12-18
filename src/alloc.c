@@ -4822,6 +4822,7 @@ void garbage_collect_1(void)
 		for (catch = catchlist; catch; catch = catch->next) {
 			mark_object(catch->tag);
 			mark_object(catch->val);
+			mark_object(catch->sxcl_slot);
 		}
 	}
 

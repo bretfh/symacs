@@ -1,0 +1,1240 @@
+#+title: SXCL — one editor, one heap, two Lisp dialects
+#+date: 2026-12-18
+#+options: toc:2 num:nil
+
+* What are we trying to build?
+
+SXCL is the working name for this editor and its developing Common Lisp
+implementation. The source tree and executable still use SXEmacs names.
+
+The goal is an Emacs built around Common Lisp. Editing, the
+compiler and the debugger should all be accessible from the running Lisp.
+A mode written in Elisp should be able to pass a buffer, marker or extent
+to a CL function and get the same object back. A user should be able to
+redefine that function without restarting the editor.
+
+This is a local fork of [[https://www.sxemacs.org/][SXEmacs]], based on =b4fd747= on branch =sxemacs-cl=.
+The concrete starting point is the existing C editor, object representation,
+collector, evaluator, byte compiler and portable dumper. We keep them running
+while changing one language feature at a time. The editor has no dependency
+on a second Lisp executable, runtime, heap or object marshalling layer.
+
+* Decision for the first working editor
+
+Start from SXEmacs. We can spend the next several iterations on a Lisp
+implementation and use a real editor at every step. The test for keeping
+a subsystem is whether we can use it from the new language and from
+existing Elisp with the same objects.
+
+| Keep running | Change in small steps | Defer until there is a failing example |
+|--------------+-----------------------+----------------------------------------|
+| Buffers, markers, extents, undo | Scoping, calls, return values | Text storage and redisplay rewrite |
+| Keymaps, command loop, TTY | Command metadata and debugger | Replacing the event loop |
+| Collector and portable dumper | Closure representation, GC roots | A new object layout |
+| Elisp reader and compiler | Separate CL reader and package rules | Whole-package GNU emulation |
+
+A fresh C editor would let us choose a cleaner object layout, but it would
+make every language experiment wait on an editor or use substitutes for
+editor objects. Revisit the evaluator independently if its stack discipline
+or bytecode prevents correct nonlocal exits or acceptable call performance.
+Measure that on real commands. The buffer and event machinery can survive
+an evaluator replacement.
+
+The first cleanup has already paid off. The multiple-value experiment used
+a pair of named functions and a symbol property for each definition. One
+callable object now handles both styles of caller. Leave unused backends
+out of the terminal build while we establish coverage. Keep their sources
+available for reference, especially the device and redisplay interfaces.
+
+* Try it on Guix
+
+For the optional graphical view, see [[*Harbor as the editor UI][Harbor as the editor UI]].
+
+Run these commands from the checkout. Skip the build if the terminal
+editor is current.
+
+#+begin_src sh
+cl-port/build
+cl-port/check
+cl-port/run
+#+end_src
+
+To start with the 13 SXCL library modules compiled to disk, use the
+following commands. The default launcher still loads source.
+
+#+begin_src sh
+cl-port/run -batch -f sxcl-compile-library
+cl-port/run --compiled
+# Or, for the optional graphical view
+cl-port/harbor/run --compiled
+#+end_src
+
+The [[file:cl-port/run][launcher]] opens =*SXCL*= with point after a form. Type =C-j=.
+The printed values should include =42=, =3/2= and the buffer itself.
+Type =C-c C-k=, then =M-x count-up=. Try =C-u 4 M-x count-up=. Edit the
+function, put point inside it, and use =C-M-x= to replace it while the
+counter keeps its value. Ordinary Elisp still runs in =*scratch*=.
+
+| In an SXCL buffer | Action |
+|-------------------+--------|
+| =C-j= | Print the last form's values as a comment |
+| =C-x C-e= | Echo the last form's values |
+| =C-M-x= | Evaluate the enclosing definition |
+| =C-c C-k= | Evaluate the buffer in source order |
+| =C-c C-r= | Evaluate a region |
+| =C-c C-d= | Install the enclosing definition with lexical debugging |
+| =C-c C-b= | Evaluate the whole buffer with lexical debugging |
+| =C-c C-i= | Inspect the primary value of the preceding form |
+| =C-c C-m= | Show the outer macro expansion. A prefix takes one step |
+| =M-x sxcl-inspect-buffer= | Inspect the current buffer |
+| =M-:= | Enter an expression and offer available no-argument restarts on error |
+| =M-.= and =M-,= | Visit a definition and return |
+| =M-x sxcl-scratch= | Reopen the workspace from any buffer |
+| =M-x sxcl-compile-file= | Write a compiled library next to its source |
+| =M-x sxcl-load-file= | Load trusted source or compiled SXCL |
+| =M-x sxcl-compile-library= | Rebuild the editor library for the next compiled startup |
+
+A prefix argument on =C-x C-e=, =C-M-x=, =C-c C-k= or
+=M-x sxcl-load-file= requests in-memory byte compilation.
+
+Try these in =*SXCL*=. The source language accepts ordinary =defun=
+forms directly. =M-x sxcl-load-file= takes a filename of any extension.
+The =.sxcl= suffix selects [[file:cl-port/workspace.sxcl][the source mode]] without changing the editing
+mode for existing =.lisp= or =.el= files. Loading source executes code
+inside the editor, so use trusted files.
+
+#+begin_src lisp
+(defun split-total (n &key (parts 2))
+  (values (/ n parts) (current-buffer)))
+
+(split-total 9 :parts 4)
+(multiple-value-list (sxcl-location))
+(labels ((fact (n) (if (zerop n) 1 (* n (fact (1- n))))))
+  (fact 6))
+#+end_src
+
+Try this through =M-:=. Type =Use zero= at the restart prompt. The
+result is two values, =0= and =42=.
+
+#+begin_src lisp
+(restart-case (error "Missing")
+  (use-zero () :report "Use zero" (values 0 42)))
+#+end_src
+
+The following run with the terminal build and require no desktop changes.
+
+#+begin_src sh
+cl-port/run --sxcl-eval '(values (* 6 7) (/ 3 2))'
+cl-port/run SXCL.org
+#+end_src
+
+In this file, try =M-x headings:jump=. Type part of a heading path and
+press Tab. Line numbers distinguish repeated titles. A numeric prefix
+limits the depth, so =M-1 M-x headings:jump= shows top-level headings.
+The [[file:cl-port/headings.sxcl][index]] returns an alist of paths and live markers. It preserves point
+and match data and only searches accessible text. =M-x headings:next=
+and =M-x headings:previous= take numeric prefixes and restore point if
+there are too few headings. All three commands recognize lines starting
+with stars and a space. They do not parse Org syntax.
+
+=M-x sxcl-find-lines= collects live markers for lines containing literal
+text. Edit the buffer and use =M-x sxcl-next-line-match= to continue.
+=M-x sxcl-remember-location= and =M-x sxcl-return-to-location= save and
+restore a single point across buffer switches.
+
+** Debug a running function
+
+Append this definition in =*SXCL*=, put point inside it and type
+=C-c C-d=. Use =C-u C-c C-d= to try the byte-compiled version.
+
+#+begin_src lisp
+(defun twice (x)
+  (let ((y (* 2 x)))
+    (break "Check y")
+    y))
+#+end_src
+
+Type =M-:= and enter =(+ 1000 (twice 20))=. The debugger shows the
+original argument 20 and the current lexical bindings =x= and =y=.
+Press =e=, enter =(incf y 2)=, then press =c=. The suspended function
+reads the changed binding and the caller returns 1042.
+
+For a repair during an error, remove the example above and append
+the following definitions. Use =C-c C-b= to evaluate the whole buffer
+with debugging enabled. This runs all its top-level forms again.
+
+#+begin_src lisp
+(defun inner (x)
+  (let ((y (* x 2)))
+    (error "Check the result")))
+
+(defun outer (a)
+  (1+ (inner a)))
+#+end_src
+
+1. Evaluate =(outer 20)= with =M-:=. Use =e= with =(values x y)= to
+   see 20 and 40. Press =n= to see the caller's =a=, then =p= to return.
+2. Press =d= to visit the definition of =inner=. Replace the error form
+   with =(1+ y)= and type =C-c C-d= to install that definition.
+3. Press =M-,= to return to the debugger, then =r= to retry the selected
+   call. The original caller adds one to 41 and finishes with 42.
+
+| In the debugger | Action |
+|-----------------+--------|
+| =n= / =p= | Select the caller / younger call |
+| =e= | Evaluate in the selected frame. Assignment changes live bindings |
+| =i= | Inspect the primary value of an expression. Use =q= to come back |
+| =g= | Refresh the display |
+| =d= | Visit the current source of a global function |
+| =.= | Visit the current expression. Use =M-,= to come back |
+| =s= | Step to the next source expression from a pause in the innermost frame |
+| =o= | Step over the current expression, including calls it makes |
+| =u= | Step out of this call and stop at the next expression in the caller |
+| =r= | Unwind the selected call and invoke its current global definition |
+| =v= | Evaluate an expression and return its values from the selected call |
+| =R= | Choose a no-argument restart. Use =e= for =(invoke-restart 'name arg)= |
+| =c= | Continue from an explicit =break= |
+| =q= | Propagate the error or abort an explicit pause |
+
+The debugger catches errors from instrumented calls through =M-:=,
+=C-j=, =C-x C-e=, =C-c C-b= and =M-x sxcl-debug-command=. The last
+command prompts for an interactive command to run. A closer handler can
+recover before the debugger sees the error. Remove explicit =break=
+forms and use =C-M-x= or =C-c C-k= to reinstall ordinary definitions.
+A retry uses the supplied arguments, including the original keyword
+arguments. It repeats the function's effects and runs cleanup forms
+when unwinding. It does not evaluate the caller's argument forms again.
+
+** Inspect an object and change it while the editor runs
+
+For a quick tour, type =M-x sxcl-inspect-buffer=. Move to Point and
+press =RET= to inspect a real marker. Follow Buffer to get back to its
+buffer. Use =b= to go back one step, =g= to refresh and =q= to close.
+
+For an editable object, append these forms in =*SXCL*= and type =C-c C-k=.
+With point just after the last =*note*=, type =C-c C-i=. You can also use
+=M-x sxcl-inspect-expression= and enter =*note*=.
+
+#+begin_src lisp
+(defclass note ()
+  ((score :initform 5 :accessor score)
+   (here :initform (point-marker))))
+
+(defvar *note* (make-instance 'note))
+*note*
+#+end_src
+
+1. On the starred score row, press =e= and enter =(* 6 7)=. The row
+   now shows 42. The expression runs as SXCL with the editor's privileges.
+   If evaluation fails the inspector skips the assignment. Effects of the
+   expression itself can still persist.
+2. Move down to here. Follow the marker and then its buffer with =RET=
+   twice. Press =b= twice to get back to the note.
+3. Press =d= to visit the class definition, then =M-,= to return to the
+   inspector. Close it with =q=.
+4. Use =M-:= to evaluate =(score *note*)=. It reads 42 from the same
+   instance. Try =(incf (score *note*))= and inspect it again.
+
+[[file:cl-port/inspector.sxcl][The inspector]] is itself written in SXCL. Its state is an instance.
+The generic function =sxcl-inspection-fields= supplies rows. An ordinary
+row is a label and a live value. A third element names an editable slot.
+For example, add this method and reopen the note.
+
+#+begin_src lisp
+(defmethod sxcl-inspection-fields ((item note))
+  (cons (list "Double score" (* 2 (score item))) (call-next-method)))
+#+end_src
+
+The calculated row is read-only. Edit the score on the next row and
+watch both numbers change.
+
+** Redefine a class while its instances are live
+
+Open =*note*= in the inspector and press =d=. Edit the class in place,
+adding a label before the score.
+
+#+begin_src lisp
+(defclass note ()
+  ((label :initform "saved" :accessor label)
+   (score :initform 5 :accessor score)
+   (here :initform (point-marker))))
+#+end_src
+
+Type =C-M-x= inside the definition, then =M-,=. The inspector refreshes
+on return. The new label reads "saved", the score keeps your edit, and
+the original marker moved with the source edit. If point was on score,
+it stays on score. You can also refresh with =g=.
+
+To rename the label while keeping the text, define an update method
+before evaluating the next class definition. Try changing the label to
+your own string first.
+
+#+begin_src lisp
+(defmethod update-instance-for-redefined-class :after
+    ((item note) added removed old-values &rest args)
+  (when (and (member 'label removed) (member 'title added))
+    (setf (slot-value item 'title) (getf old-values 'label "untitled"))))
+
+(defclass note ()
+  ((title :initform "untitled" :accessor note-title)
+   (score :initform 5 :accessor score)
+   (here :initform (point-marker))))
+
+(values (note-title *note*) (note-title (make-instance 'note)))
+#+end_src
+
+The existing note keeps its label as the title. A fresh note gets
+"untitled". The method receives a property list of bound discarded
+slots, so a missing entry and an explicitly stored nil are distinct.
+
+** From Elisp
+
+The =sxcl= macro gives Elisp callers explicit access to the language.
+These expressions are for the ordinary Elisp =*scratch*= buffer.
+
+#+begin_src emacs-lisp
+(sxcl-location)                              ; current buffer
+(sxcl (multiple-value-list (sxcl-location))) ; buffer and live marker
+(sxcl (multiple-value-list (values)))        ; nil
+(sxcl (multiple-value-list (values nil)))    ; (nil)
+(values 1 2)                                 ; SXEmacs Elisp returns (1 2)
+#+end_src
+
+*** An editing hook crossing both ways
+
+[[file:cl-port/interop.el][This small Elisp file]] defines a callback in ordinary Elisp and a function
+in SXCL that returns a lexical closure. Try it from the checkout.
+
+#+begin_src sh
+cl-port/run -batch -l "$PWD/cl-port/interop.el" -eval '(prin1 (sxcl-interop-demo))'
+#+end_src
+
+#+begin_src emacs-lisp
+(defun sxcl-record-edit (m n)
+  (setq sxcl-observed (list m (marker-position m) n)))
+
+(sxcl-defun sxcl-watch-edits (m)
+  (let ((n 0))
+    (lambda (start end old)
+      (declare (ignore start end old))
+      (elisp:sxcl-record-edit m (incf n)))))
+#+end_src
+
+Elisp creates a marker after =abc=, runs =(sxcl-watch-edits m)= and
+installs the returned function on the buffer's =after-change-functions=.
+After a collection, inserting =X= and =Y= at the front produces
+=(t (6 2) "XYabc")=. The first result comes from =eq= on the original
+and returned markers. Its position moved from 4 to 6. The closure kept
+its private count of two edits while the Elisp callback wrote into a
+dynamically bound variable. The hook disappears with the temporary buffer.
+
+*** How the caller chooses a dialect
+
+In ordinary Elisp, =sxcl= and =sxcl-defun= resolve names in =CL-USER=
+at macro expansion. An explicit prefix picks the requested package.
+Evaluate these in Elisp.
+
+#+begin_src emacs-lisp
+(sxcl (list (/ 3 2) (funcall #'/ 3 2) (elisp:/ 3 2))) ; (3/2 3/2 1)
+(sxcl (multiple-value-list (funcall #'values 1 2)))     ; (1 2)
+(sxcl (multiple-value-list (elisp:values 1 2)))         ; ((1 2))
+(sxcl-eval-values '(values 1 2))                        ; (1 2)
+#+end_src
+
+The last example takes a raw form and resolves it in the current
+=*package*=. In a source file, top-level package changes take effect
+between forms. A package referred to inside the Elisp macro must already
+exist at expansion time. An exported function can be called there even
+when it has no global command alias. Use an SXCL source file and
+=sxcl-compile-file= when package-local symbols need to survive a restart.
+Ordinary Elisp =.elc= files still lack this package information.
+
+The launcher uses =-vanilla= and clears inherited GNU Emacs load paths.
+[[file:cl-port/build][The build script]] copies tracked working files, including unstaged
+edits, to =cl-port/.build/source= and builds in the sibling =tty= directory.
+Include new C sources in that snapshot before relying on them. The
+language files under =cl-port/= load directly from the checkout.
+
+* Why one heap works
+
+Guile provides a useful precedent. Its Elisp and Scheme front ends can
+target the same runtime. Separate readers, lexical analysis and compiler
+rules do not require separate collectors. This local Guile probe returned
+=#t= when Scheme passed a list through compiled Elisp.
+
+#+begin_src scheme
+(use-modules (system base compile))
+(let ((x (list 1 2))
+      (f (compile '(function (lambda (x) x)) #:from 'elisp #:to 'value)))
+  (eq? x (f x)))
+#+end_src
+
+See [[https://www.gnu.org/software/guile/manual/guile.pdf#page=496][Guile's Elisp support]] and [[https://www.deinprogramm.de/sperber/papers/hopl-4-emacs-lisp.pdf][Evolution of Emacs Lisp]]. Guile is an architectural
+reference. The editor runs SXEmacs code.
+
+#+begin_example
+      Existing Elisp                CL forms in sxcl (experimental)
+             |                                  |
+             |                        lexical scope, return contexts
+             |                                  |
+             +----------- SXEmacs forms --------+
+                               |
+                 interpreter or byte compiler
+                               |
+                Lisp_Object, lrecords, one GC
+                               |
+           buffers, markers, extents, events, display
+#+end_example
+
+The shared representation gives us identity and lifetime. Language rules
+still need design. For example, GNU Elisp treats a character as an integer,
+SXEmacs gives it its own tag, and CL wants a distinct type. A GNU-facing
+adapter can convert at character APIs without changing the representation
+of every integer. A symbol's name, home package, bindings and printed
+syntax are another separate problem.
+
+** Where a form goes
+
+#+begin_example
+   .el file or *scratch*                 .sxcl file or *SXCL*
+          |                                       |
+   ordinary read                       read with sxcl--read-buffer
+          |                                       |
+   Elisp macros                        resolve package symbols
+   (including cl.el)                   expand macros, bind names
+          |                            emit SXEmacs forms
+          |                                       |
+          +---------- SXEmacs Lisp forms ---------+
+                                |
+             +------------------+------------------+
+             |                                     |
+          eval.c                           bytecomp.el
+             |                                     |
+             |                       .sxclc stores code and
+             |                       package identities on disk
+             |                                     |
+             |                              bytecode.c
+             |                                     |
+             +---------- calls in eval.c ----------+
+                                |
+             one collector, one set of editor objects
+           buffers, markers, hooks and the command loop
+                       /                   \
+                 TTY redisplay         Harbor prototype
+#+end_example
+
+Both reads enter [[file:src/lread.c][lread.c]]. The SXCL path is selected for the buffer being
+read. An Elisp =(sxcl ...)= already has a form, so it joins at package
+resolution. Follow [[file:cl-port/sxcl-source.el][sxcl--top-level]] and [[file:cl-port/sxcl.el][sxcl--emit-form]] to see what the
+evaluator and byte compiler receive. In-memory bytecode goes straight to
+the VM. [[file:cl-port/sxcl-compile.el][File compilation]] also records how to find symbols again.
+
+At a call, [[file:src/eval.c][funcall_sxcl_closure]] puts the captured environment and the
+caller's result slot ahead of the public arguments. An Elisp caller
+supplies nil for the slot. The same function can be a buffer hook and
+return several values to a caller in SXCL. Try [[file:cl-port/interop.el][the editing hook]].
+
+** Where GNU cl-lib belongs
+
+The file that says =(require 'cl-lib)= is Elisp. A package can use
+=cl-loop= without asking for rational division or CL packages. Keep that
+decision with the caller all the way through macro expansion.
+
+#+begin_src emacs-lisp
+;; GNU Emacs 30.2, with cl-lib
+(cl-loop for x in '(3 5) collect (/ x 2))    ; (1 2)
+(cl-values 1 2)                               ; one list
+(cl-position 2 [1 2 3 2] :from-end t)         ; 3
+#+end_src
+
+#+begin_src lisp
+;; SXCL
+(loop for x in '(3 5) collect (/ x 2))        ; (3/2 5/2)
+(values 1 2)                                  ; two values
+#+end_src
+
+The starting editor dumps [[file:lisp/cl.el][cl.el]]. Its =position= parses keywords and
+calls a private =cl-position= with a starting index. Giving the latter
+name to =position= would make the function call itself. Check both the
+callers and the argument list before taking a name for GNU Elisp.
+
+The compatibility target is unmodified .el source. Compile it here.
+GNU .elc and .eln files are outside that target. Compare interpreted
+and compiled calls with GNU Emacs, including calls through a function
+argument, error cases, and what gets changed in the buffer.
+
+1. Clear private name collisions. Start with sequence functions, then
+   check multiple values and iteration. Keep the old entry points for
+   the editor's own code. Exercise both in one process.
+2. Bring up lexical binding for Elisp files that request it. Test a
+   closure returned by a file after load, collection and shadowing.
+   Preserve dynamic binding for old files and declared special variables.
+3. Follow real packages into macro expansion, generalized variables
+   (=gv=), structures and generic dispatch. Check argument evaluation
+   order, setters and method selection before sharing implementations.
+4. Move the SXCL lambda list parser, macroexpander and emitter into SXCL
+   one at a time. Bootstrap with the Elisp implementation, rebuild the
+   compiler with itself and load the result in a fresh editor.
+5. Keep SXEmacs forms as the common target until we can name a case
+   they handle badly. A lower intermediate representation would need
+   to carry lexical cells, dynamic bindings, exits, value destinations
+   and source sites for both dialects.
+
+* What we take from Miser
+
+Miser 0.1.0 at =bd780c8= is also the commit used by the LGE2 native build.
+LGE's embedding technique is useful when Miser owns the Lisp world. Here
+the editor already owns one. Miser's tagged words, allocation rules, GC
+roots and image loader assume its own object layout. Installing them intact
+would create two incompatible object systems.
+
+Instead, adapt small algorithms to the editor's native objects. The first
+example comes from =src/vm/interp.c= in [[https://github.com/coalton-lang/miser/tree/bd780c860505283998e5b43f3e8892ef234556e7][Miser]]. Its VALUES instruction returns
+a primary value and records the others separately. Its =values_to_list=
+constructs a list only when requested. The attribution and MIT terms are
+in [[file:cl-port/MISER-LICENSE][MISER-LICENSE]]. The fork retains [[file:COPYING][GPLv3]] with the existing source notices.
+
+| Concern | Miser | This experiment |
+|---------+-------+-----------------|
+| Primary value | Accumulator | Existing C return value |
+| Extra values | Per-thread buffer | Vector on the SXEmacs heap |
+| Zero values | Count equals zero | Explicit flag in a fresh return slot |
+| Collection | VM visits active values | Existing GCPRO roots and object traversal |
+| Caller context | Compiler and VM instructions | Opt-in expansion of return positions |
+
+[[file:src/eval.c::Fsxcl_values][The C primitives]] and [[file:cl-port/sxcl.el][the small front end]] implement this convention. A
+single-value call passes nil as the destination. A collecting call supplies
+a fresh slot. An ordinary Elisp return counts as one value even if it is a
+list or nil. Nested captures and nonlocal exits need no shared global
+multiple-value state. Only =multiple-value-list= builds a result list.
+=multiple-value-bind= evaluates the producer once, binds the primary
+directly and reads any remaining values from the secondary vector.
+A binding with zero or one name requires no slot.
+
+* Lexical functions in the running editor
+
+A source =defun= or embedded =sxcl-defun= installs a function with =defalias=.
+A closure
+is an [[file:src/eval.c::struct sxcl_closure][SXEmacs record]] containing ordinary interpreted or compiled code,
+a vector of captures and the public argument range. The collector traces those
+fields. The C call path passes the environment and result slot as two
+private arguments. Ordinary Elisp sees the primary value. An SXCL caller
+in a multiple-value context can use a name, an alias, =funcall= or =apply=.
+Replacing a definition changes subsequent named calls. Existing references
+to the old function keep their identity.
+
+The expander tracks free references across intervening lambdas.
+Following Miser's =src/compiler/analyze.lisp= and =src/compiler/ir.lisp=,
+it records capture and assignment separately. Only bindings that need
+both get a shared cons cell. Immutable captures go directly in the
+closure vector. Uncaptured lexicals use private symbols. A final pass
+chooses how to read and write each binding after seeing all assignments,
+including writes that occur after a lambda referring to the binding.
+
+=let=, =let*=, lambda arguments and =multiple-value-bind= introduce lexical
+names. =setq= updates the corresponding binding. A leading
+=(declare (special name))= on a locally bound name requests dynamic binding.
+Unbound lexical references fall through to Elisp variables. The language
+also supports =if=, =progn=, =quote=, =function=, =values= and
+=multiple-value-list=. A docstring and =(interactive)= or a string spec
+can precede a function body. [[file:src/callint.c][Interactive dispatch]] reads the spec from the
+code and invokes the closure with its environment intact.
+
+** Source and packages
+
+[[file:cl-port/sxcl-source.el][The source evaluator]] takes a snapshot of the forms before running them.
+It resolves names one form at a time so =in-package= changes subsequent
+forms and =defmacro= affects subsequent expansion. An incomplete final
+form fails during reading. A runtime failure can leave earlier definitions
+installed. A weak table keyed by the actual function stores its public
+lambda list and source. An unsaved definition uses a marker. The Help
+buffer shows the argument list, including default forms.
+
+[[file:cl-port/sxcl-packages.el][The package layer]] gives each named package its own SXEmacs obarray.
+=CL-USER= shares the editor's global symbols for convenience. The =CL=
+package exposes the current language subset, and =EDITOR= exposes a
+selection of editor primitives. Use =elisp:name= for explicit access to
+other editor functions. A qualified alias in the editor's global obarray
+makes exported interactive definitions visible to =M-x=.
+
+#+begin_src lisp
+(defpackage :notes (:use :cl :editor) (:export :where))
+(in-package :notes)
+(defun where ()
+  (interactive)
+  (message "%s at %d" (buffer-name) (point)))
+(in-package :cl-user)
+(notes:where)
+#+end_src
+
+The command is =M-x notes:where=. A single colon requires an export.
+Double colon allows private access. The package layer supports =:use=,
+=:export=, =:nicknames=, =:shadow= and =:import-from=. Repeating the
+same package declaration preserves symbol identity. Changing a live
+package declaration is currently rejected. File loads restore the
+caller's package. Source buffers have a local =*package*=.
+
+** Reading SXCL source
+
+The [[file:src/lread.c][native reader]] recognizes these forms while [[file:cl-port/sxcl-source.el][reading an SXCL buffer]].
+Try them in =*SXCL*= or pass a source string to =sxcl-eval-string=.
+
+#+begin_src lisp
+#| Punctuation, even #| nested comments |# and unmatched ( are OK here. |#
+(destructuring-bind ((left . right) &optional (scale 2))
+    '((#X0f . #B110))
+  (values (* scale (+ left right))
+          (char= (aref #(#\Space #\Tab) 0) #\ )))
+(read-from-string "  (a b)  tail" t nil :preserve-whitespace t)
+#+end_src
+
+The first form returns 42 and true. The second returns the list and
+index 7. By default =read-from-string= consumes one following whitespace
+character. It accepts =:start= and =:end=, distinguishes a clean EOF
+from a truncated object and resolves symbols in the caller's package.
+A literal character preserves case. The names Space, Tab, Return,
+Newline, Linefeed, Backspace, Rubout and Page are case insensitive.
+
+The resulting characters and vectors are native editor objects. Elisp
+=read= and the bytecode loader retain SXEmacs syntax. The Elisp macro
+entry points apply the package resolver to forms already read by Elisp.
+Ordinary symbol names fold to lowercase internally. Escaped case, custom
+readtables, full CL dispatch, package mutation and portable printing of
+cyclic structures remain open. Strings still use SXEmacs escapes.
+
+** Compiling an SXCL library
+
+Bytecode format 2 passes the whole call and its environment to a macro
+expander. Rebuild older libraries from source, including the editor
+library with =cl-port/run -batch -f sxcl-compile-library=.
+
+Compile the [[file:cl-port/compiled-tests.sxcl][test library]] in one editor and use it in a fresh one. Run from
+the checkout. The library records visits to a live editor marker.
+
+#+begin_src sh
+cl-port/run --sxcl-eval '(compile-file "cl-port/compiled-tests.sxcl" :output-file "cl-port/.build/compiled-tests.sxclc")'
+cl-port/run --compiled --sxcl-eval '(load "cl-port/.build/compiled-tests.sxclc") (trail:visit (trail:new))'
+#+end_src
+
+The second invocation returns a marker in =*scratch*=, a visit count of
+1 and a load count of 1. Try these forms in =*SXCL*= to keep the same
+closure around through a reload. Each call returns the marker followed by
+the visit count, library load count and closure's own call count.
+
+#+begin_src lisp
+(load "cl-port/.build/compiled-tests.sxclc")
+(defparameter *watch* (trail:watch (trail:new)))
+(funcall *watch*)                          ; marker  1  1  1
+(load "cl-port/.build/compiled-tests.sxclc")
+(funcall *watch*)                          ; marker  2  2  2
+#+end_src
+
+The [[file:cl-port/sxcl-compile.el][file compiler]] uses the same lowering and SXEmacs byte compiler as
+in-memory compilation. SXEmacs writes nested compiled functions with
+=#[...]= and assigns reader labels to symbols outside the global obarray.
+Each top-level form carries a table identifying the labels that belong
+to packages. A SETF function name refers to its accessor. Other gensyms
+keep their own identities. The loader reads the file before running any
+forms, then links each form after the preceding package declarations
+have run. Source locations still refer to the original file.
+
+- =compile-file= accepts a filename string and optional =:output-file=.
+  It returns the output path. A file named =notes.sxcl= produces
+  =notes.sxclc= by default. Other names have =.sxclc= appended.
+- =load= returns true on success. With =:if-does-not-exist nil= a missing
+  file returns nil. Elisp's =sxcl-load-file= returns the last form's
+  values as a list. Use =elisp:load= for the original editor loader.
+- Top-level package declarations, special declarations and macro and
+  SETF definitions affect the compiling editor. Ordinary top-level calls
+  and initializers run at load time unless selected for compilation by
+  =eval-when=. Only compile and load
+  trusted code. A runtime error can leave earlier definitions installed.
+- The format is local to this fork. The loader checks a format version
+  and the editor version. Recompile after changing the compiler, macros
+  or library sources. Compiled startup reads =cl-port/.build/*.sxclc=
+  in the same order as the source library. The Elisp bootstrap still
+  loads from source. No automatic dependency rebuild happens on startup.
+- This subset lacks pathname objects and the secondary diagnostic values
+  of ANSI =compile-file=.
+
+** When does a form run?
+
+Try the following in an SXCL file. The helper and macro are available
+to the compiler and during source evaluation. The compiled file needs
+only the resulting function.
+
+#+begin_src lisp
+(eval-when (:compile-toplevel :execute)
+  (defun add-form (x) (list '+ x x))
+  (defmacro twice (x) (add-form x)))
+
+(defun answer () (twice 21))
+#+end_src
+
+Load the compiled file in a fresh editor. =(answer)= returns 42 even
+though =add-form= and =twice= are absent. In the compiling editor, put
+point after =(twice 21)= and press =C-c C-m= to see =(+ 21 21)=.
+The command runs the macro expander. It leaves evaluation of the
+result to you. It uses the source package and global macros and does
+not reconstruct local bindings from enclosing code.
+
+The [[file:cl-port/sxcl-source.el][top-level evaluator]] processes sibling forms in order, including a
+=progn=, =locally=, =symbol-macrolet= or =macrolet= produced by a macro.
+It distinguishes source
+evaluation, in-memory byte compilation, file compilation and file
+compilation with immediate execution. One source form can emit zero
+or several bytecode records. Each retains the original form's location.
+
+- During source evaluation or inside a function, =:execute= selects the
+  body. Otherwise the result is a single nil.
+- During file compilation, =:compile-toplevel= runs a top-level body in
+  the compiler. =:load-toplevel= emits it for loading. Selecting both
+  also lets a nested =:execute= body run at compile time.
+- The implementation follows [[https://www.lispworks.com/documentation/HyperSpec/Body/03_bca.htm][CLHS 3.2.3.1]] for these cases. It supports
+  the three keyword situations. Deprecated situation names remain open.
+  The reader takes a snapshot before the compiler processes any forms.
+
+** Calls, expansion and recovery
+
+- [[file:cl-port/sxcl-lambda.el][Lambda lists]] support required, optional, supplied-p, rest, keyword,
+  keyword aliases, =&allow-other-keys= and auxiliary variables. Private
+  arguments remain hidden from arity checks. Defaults see earlier bindings.
+- =flet= sees the outer function environment in its definitions.
+  =labels= makes all local functions visible to one another. Function
+  names, variable names and block names occupy different lexical scopes.
+- [[file:cl-port/core.sxcl][Core macros]] include =when=, =unless=, =cond=, =and=, =or=, =dolist= and
+  =dotimes=. Global macros and =macrolet= expand through closures.
+  Macro lambda lists and =destructuring-bind= support nested patterns,
+  =&whole=, =&body= and dotted tails. Macro expanders also accept
+  =&environment= at the outer level. Use =macroexpand-1= for a single step, =macroexpand=
+  to follow a chain of outer macros, and =macro-function= for the
+  callable expander. Pass the environment explicitly to see a local
+  macro or a shadowing function binding. SETF expanders use the same
+  context. Ordinary function parameters still require variable names.
+- =symbol-macrolet= introduces a local expansion in the variable
+  namespace. A closer lexical binding shadows it. Assignment through
+  =setq= uses the same place expansion as =setf=. A =locally= form can
+  introduce a =special= declaration without binding a new value.
+- =block=, =return-from=, =catch=, =throw= and =unwind-protect= use the
+  shared catch stack. The target catch receives secondary values. A
+  cleanup clause can supersede the pending transfer.
+- [[file:cl-port/recovery.sxcl][Recovery]] uses the existing =call-with-condition-handler= primitive.
+  =handler-bind= sees signalling frames. =handler-case= and =restart-case=
+  transfer control before running their recovery clauses. Conditions
+  currently use SXEmacs signal data and names. Restarts support explicit
+  arguments and string reports. Interactive choices are limited to
+  no-argument clauses. The CL condition hierarchy remains open.
+
+** Iteration, sequences and arithmetic
+
+[[file:cl-port/control.sxcl][Control forms]] include =case=, =ecase=, =prog1=, =prog2= and a subset of
+=loop=. A simple loop runs its forms until a nonlocal exit. The extended
+form accepts keywords or ordinary symbols. It supports list elements
+and tails, vectors, numeric ranges, stepping expressions, =repeat=,
+=while=, =until=, =initially=, =finally=, =do=, single-action =when= and
+=unless=, collection, summation, counting and early returns. LOOP list
+patterns can skip fields with nil. Parallel stepping groups, type
+declarations, named loops, =into= and general conditional clauses remain
+open.
+
+#+begin_src lisp
+(loop for (label amount) in '((a 17) (b 25) (c -1))
+      when (plusp amount) collect label)
+(let ((v (vector 1 2 3 4)))
+  (setf (subseq v 1 3) '(20 21))
+  (reduce #'+ v :end 3))
+#+end_src
+
+The results are =(a b)= and 42. [[file:cl-port/sequences.sxcl][Sequence operations]] use editor lists,
+vectors and strings. CL's =mapcar= takes several lists, =map-into=
+updates the destination, and =reverse= also handles strings and vectors.
+=subseq= and =replace= check bounds before mutation. The [[file:cl-port/sxcl-packages.el][package table]]
+also exposes inherited operations including =find=, =position=, =count=,
+=search= and =sort=. The keyword and type behavior of the inherited
+library has only been tested for a subset of inputs.
+
+=floor=, =ceiling=, =round= and =truncate= accept an optional divisor
+and return the quotient and remainder. =(round 5 2)= returns 2 and 1.
+Use =elisp:round= for the editor's one-argument convention.
+
+** Places, classes and methods
+
+[[file:cl-port/places.sxcl][Generalized assignment]] builds on the five results of =get-setf-expansion=.
+The temporaries and their input forms locate a place once. The remaining
+results describe the new value bindings, writer and reader. This lets
+=incf= read and update the same location even when an index expression
+has side effects. =setf= stores each pair in order. =psetf= delays the
+writes until the inputs and values have been evaluated. =shiftf=,
+=rotatef=, =decf=, =push= and =pop= use the same protocol. Extend it with
+a =(defun (setf name) ...)=, short =defsetf= or a =define-setf-expander=
+with a macro lambda list. Nested =values= places with multiple stores
+per subplace are still out of scope. Miser's =src/kernel/setf.lisp= and
+=src/clos/classes.lisp= informed the expansion and precedence algorithms.
+
+[[file:src/data.c::struct sxcl_instance][An instance]] holds a class and a pair of layout and slot bindings. Both
+fields are visible to the editor collector.
+A slot can point directly to an editor object, another instance or the
+instance itself. Elisp sees the native type =sxcl-instance=. SXCL's
+=type-of= returns the class name for these instances. The CL package also
+provides its own =typep= for named classes and a two-value =gethash=.
+The original Elisp functions remain available through =elisp:=.
+
+- =with-slots= and =with-accessors= evaluate their instance form once.
+  They use local symbol macros so escaped closures continue to access
+  the same instance, including after garbage collection.
+- [[file:cl-port/class-syntax.sxcl][defclass]] generates methods for readers, writers and accessors.
+  [[file:cl-port/classes.sxcl][Class layout]] supports multiple inheritance, per-instance slots,
+  =:initarg= aliases and lexical =:initform= thunks. Reading an unbound
+  slot offers =use-value= and =store-value= restarts to handlers.
+  Redefinition preserves class identity. Generated accessor methods
+  are tracked individually so removing an accessor preserves unrelated
+  methods on the same generic.
+- [[file:cl-port/methods.sxcl][Generic functions]] dispatch on required arguments from left to right.
+  Methods can specialize on classes, including =buffer=, =marker= and
+  =extent=, or individual objects with =eql=. Around methods wrap the
+  before, primary and after methods. =call-next-method= can replace
+  arguments if the applicable methods stay the same. Redefining a method
+  replaces its behavior for existing objects.
+- =M-.= finds a generic's defining form, including the first =defmethod=
+  of an implicit generic or the =defclass= that generated an accessor.
+  Lookup reads complete top-level forms and tracks literal package
+  changes. It skips definitions inside comments and quoted data, and
+  recognizes definitions inside top-level grouping forms. It does not
+  predict which method will run from the runtime argument types.
+- This is a CLOS subset. Generic functions accept required arguments and
+  =&rest= or =&key= tails with basic arity checks. Optional generic
+  arguments, full keyword congruence, class-allocated slots, =change-class=,
+  custom method combinations and a metaobject protocol remain open.
+  Initarg validation currently uses slot declarations.
+
+** How existing instances catch up
+
+The editor computes precedence and effective slots for a proposed class
+and all descendants before installing the change. An impossible diamond
+or cycle fails during that check. Built-in classes cannot be redefined.
+
+The design adapts the successor links in Miser's =src/clos/metaobjects.lisp=.
+Each class points to its latest layout. A change to the slot names, their
+order or class precedence links the old layout to a successor. Existing
+instances still point to their own layout. No registry of live instances
+or heap scan is needed. Changing only defaults leaves existing values
+alone. Use =make-instances-obsolete= to explicitly request an update.
+
+On the next slot operation, including an inspector refresh, the instance
+follows each pending transition in order. Retained slots keep their value
+or unbound state. Removed slots go to the update method. The default
+=update-instance-for-redefined-class= calls =shared-initialize= for added
+slots. =initialize-instance= uses the same generic for all slots and
+=reinitialize-instance= applies explicit initargs without rerunning defaults.
+
+Each step installs fresh binding cells before calling the method. A method
+can follow cycles and read or write the object during the update. If the
+method exits abnormally, the editor restores that step's previous storage.
+The next access retries it. For example, fix a failing initializer with
+=C-M-x= and refresh again. This rollback covers slot assignments on the
+updating object. It cannot undo edits to a buffer, mutation of a shared
+value, or previously completed updates. A hook for a sequence of pending
+layouts should use the added and removed lists to decide what to touch.
+
+** Lexical debugging
+
+[[file:cl-port/sxcl-debug.el][The instrumentation]] runs during expansion of a debug definition. It
+places visible lexical variables in the cells already used by captured
+mutable variables. A suspended call holds references to those cells.
+Entering a nested binding form temporarily changes which names are
+visible. Frame evaluation uses the defining package and the buffer where
+the call stopped. Each retry or forced return targets one activation,
+even when several recursive calls have the same name.
+
+[[file:cl-port/debugger.sxcl][The debugger commands]] run in a recursive editor session while those
+bindings and restarts are live. Leaving restores the previous windows.
+The frame list covers instrumented SXCL functions. Ordinary Elisp, C
+frames, and uninstrumented helpers are omitted. Evaluation exposes
+lexical variables, the active dynamic environment, local functions and
+macros. Try the following definition with =C-c C-d=, then call it in
+the scratch buffer.
+
+#+begin_src lisp
+(defun adjust (initial)
+  (let ((cell (list initial)))
+    (symbol-macrolet ((value (car cell)))
+      (flet ((twice (x) (+ x x)))
+        (break "Inspect value")
+        value))))
+(adjust 20)
+#+end_src
+
+In the paused frame, press =e= and enter =(setq value (twice 21))=.
+Continue with =c= to see 42. The debugger lists local function and
+macro names without calling them. A slot alias still refers to the
+original instance. Local closures can return values with =v=. Block
+targets are not reconstructed for frame evaluation. Source lookup and
+retry require a global function.
+
+When installing a debug definition, the native reader records the
+starting position of each list in an identity table. Package resolution
+transfers these positions to the corresponding resolved objects.
+Instrumentation attaches live markers to the executable forms. =s=
+stops before the next evaluated source list, including inside an
+instrumented callee. An atom by itself has no step, and code introduced
+by a macro is skipped unless it reuses a source form. =.= visits that
+marker even when the same expression occurs several times. The debugger
+shows the surrounding source when the buffer is still live. =o= tracks
+the active expression and =u= tracks the active call. A new iteration
+of the same form or a recursive call has its own identity. Explicit
+breakpoints can interrupt a step. A pending request expires when the
+instrumented call tree returns. File compilation leaves instrumentation
+off.
+
+* Test notebook
+
+#+begin_src sh
+cl-port/check                    # local tests, no Miser needed
+cl-port/check --all              # also run SXEmacs's batch suite
+cl-port/check --reference        # optional standalone result comparison
+cl-port/check --editing          # compare editor effects with GNU Emacs
+cl-port/check-generated 160000 100   # first case number and number of trials
+#+end_src
+
+The reference check reads [[file:cl-port/cases.sxcl][a shared corpus]] through [[file:cl-port/reference.el][SXCL]] and
+[[file:cl-port/reference.lisp][the CL reference program]]. Set =MISER= to an executable path or use the
+default [[file:cl-port/miser.scm][Guix lookup]] in =$DOTS_SOURCE= (default =~/dots=). Guix shell
+provides SBCL. Both reference programs run independently of the editor.
+
+[[file:cl-port/check-generated][Generated tests]] run [[file:cl-port/generate-cases.lisp][deterministic forms]] in SBCL and compare every return
+value with interpreted SXCL, in-memory bytecode and a fresh editor
+loading a compiled file. Cases from 160000 mix iteration and rounding
+with binding, closure and sequence checks. Replay one failing case with
+=cl-port/check-generated ID 1=. Set =SXCL_STRESS_GC= to 1 to lower the GC
+threshold during trials. Each run snapshots the Lisp sources under
+=cl-port/.build/trials-ID/= and reuses the batch files. Use another
+starting ID to preserve an earlier snapshot. A numeric =SXCL_SERIES=
+reuses the frozen library and generator across several batches. Use
+=SXCL_UNTIL= with an epoch timestamp to stop before the next batch.
+Set =SXCL_DEBUG_TRIALS= to 1 to also check instrumented closures on
+every eleventh case.
+
+[[file:cl-port/editing-tests.el][Editing comparisons]] use =guix shell emacs-minimal= by default. Set
+=GNU_EMACS= to an executable to use a specific installation. The same
+seven programs run in GNU Emacs, SXEmacs Elisp, interpreted SXCL and
+compiled SXCL. They agree on marker insertion and deletion, point and
+mark after edits, narrowing, undo, change hooks, buffer-local values
+and cleanup during a throw. These comparisons use =(mark t)= to include
+inactive marks. In SXEmacs, =mark-marker= can yield nil for an inactive
+region.
+
+The [[file:cl-port/edit-trials.el][editing scripts]] also compare every intermediate state after 32
+operations. A script mixes cursor and mark movement, deletion, marker
+insertion types, narrowing, change hooks and temporary excursions.
+=SXCL_EDIT_FIRST= and =SXCL_EDIT_COUNT= select the range. The default
+starts at zero and plays 64 scripts. To replay script 400, use
+=SXCL_EDIT_FIRST=400 SXCL_EDIT_COUNT=1 cl-port/check --editing=.
+
+The editor package exposes =save-excursion=, =save-restriction=,
+=save-current-buffer= and =save-window-excursion=. Their unwinding is
+native to SXEmacs. =with-temp-buffer=, =with-current-buffer= and
+=save-match-data= reuse the existing Elisp macro expansions. SXCL
+compiles the resulting body with its lexical environment and the
+caller's destination for secondary values.
+
+** Results on the Guix terminal build
+
+*** 2026-12-18 overnight checks
+
+The generated tests covered consecutive case numbers 0 through
+1,199,999 across successive snapshots of this branch. All 1,200,000
+results matched SBCL in source evaluation and in-memory bytecode.
+Starting at case 160,000, 1,040,000 also matched after writing a
+compiled file and loading it in a fresh editor. The final two series
+also checked a sample of 61,113 instrumented closures. The generator varies inputs and expressions within twenty
+families of tests. These counts measure the workload and leave many
+parts of Common Lisp untested.
+
+An intermediate regression in assignment to captured variables stopped
+one run. Fixing it restored the original cell update. Another shell
+picked up a script edit at exit, and two runs received termination
+signals. Each restart continued at the next unverified case. The
+finished code also passed the 2,000 cases around those four boundaries.
+The totals exclude those replays. To keep a run reproducible, use
+a new numeric series when changing the library or generator.
+
+The 100,000 editing scripts compared 3,200,000 intermediate states.
+The Wayland test drove the real recursive debugger in a private Sway
+session. It installed a function with =C-c C-d=, paused it at =break=,
+stepped to an assignment, stepped over it, and continued to return 43.
+Both the source and compiled libraries passed. The [[file:cl-port/.build/validation-20261218.txt][local run report]]
+lists the covered ranges and source fingerprints. The [[file:cl-port/.build/harbor/test/wayland/us-compiled/debugger.png][debugger capture]]
+shows the original argument 40 and the updated value 42.
+
+*** Coverage by subsystem
+
+- [[file:cl-port/reader-tests.el][Reader and pattern tests]], [[file:cl-port/sequence-tests.el][sequence tests]] and [[file:cl-port/control-tests.el][control tests]] also run in
+  a fresh editor with the compiled library.
+- [[file:cl-port/check.el][Closure and value tests]], [[file:cl-port/semantics.el][language and recovery tests]],
+  [[file:cl-port/workspace-tests.el][workspace tests]] and [[file:cl-port/package-tests.el][package tests]] passed. These include GC during
+  transfers, sibling closures, local recursion, dynamic binding restoration,
+  live redefinition, source navigation, imports, private names and command
+  dispatch. The extended check also loads the editor commands as =editor.lisp=
+  and round-trips [[file:cl-port/counter.el][a compiled command]] through a fresh process.
+- [[file:cl-port/object-tests.el][Object and inspector tests]] cover place evaluation order, inherited
+  slots, diamond precedence, method replacement, multiple values through
+  method combination, GC with a live marker, inspector edits and jumping
+  between an instance and an unsaved class definition.
+- [[file:cl-port/migration-tests.el][Live redefinition tests]] cover inherited and renamed slots, graph
+  validation, generated methods, interrupted updates, cyclic objects,
+  retrying after an initializer fix, and editing a class from the inspector
+  while retaining a marker across collection.
+- [[file:cl-port/debugger-tests.el][Debugger tests]] cover caller selection, captured variables, sequential
+  initializers, editing source, restoring windows, package lookup, multiple
+  return values, interactive commands, user handlers and repeated retry.
+- The batch harness reported 86,656 successful assertions out of 86,656.
+  Eleven files ran no tests, covering ASE, CL LOOP, OpenSSL and OS tests.
+  The terminal build disables optional modules and OpenSSL. This leaves
+  graphical backends and those optional configurations unverified.
+- The extended suite runs the SXCL tests from source and again after
+  starting with the compiled library. [[file:cl-port/compiled-tests.el][File compiler checks]] load a new
+  package with source reading and recompilation disabled during the load.
+  They verify private names, exports, imports, macro expansion, source
+  lookup, command dispatch and a live instance and closure across reload.
+- [[file:cl-port/interop-tests.el][Interop checks]] cover calling conventions, a package export without a
+  command alias and the local edit hook. The extended check compiles the
+  hook to disk and runs it again in a fresh editor process.
+- [[file:cl-port/phase-tests.sxcl][The phase tests]] check all eight combinations of =eval-when= keywords in
+  five enclosing contexts. SXCL and [[file:cl-port/phase-reference.lisp][SBCL]] produced identical event lists
+  during file compilation, compiled loading and source loading. A macro
+  used a local expansion environment to define a function returning 42.
+  A fresh SXCL process ran it without the compile-time helpers.
+- All 86 examples agreed between interpreted SXCL, compiled SXCL, Miser
+  0.1.0 and interpreted SBCL 2.6.4. SBCL's default compiler differed from
+  its interpreter on the following case. The check reports this specific
+  difference and fails on any new disagreement.
+
+#+begin_src lisp
+(funcall ((lambda (a &optional (b (lambda () a))) (setq a 23) b) 4))
+#+end_src
+
+The compiler returned 4. Both SXCL paths, Miser and the SBCL interpreter
+returned 23. SXCL keeps the earlier parameter's binding visible to the
+default closure. See [[https://www.lispworks.com/documentation/HyperSpec/Body/03_da.htm][Common Lisp HyperSpec section 3.4.1]] for parameter
+visibility. This probe does not establish full language conformance.
+
+Keyboard checks in a private pseudo-terminal covered =C-j=, =C-c C-k=,
+=C-M-x=, numeric prefixes, =M-.=, =M-,=, the restart prompt, moving
+markers and qualified heading commands in this file. In the inspector,
+editing the note's score, following the marker to the buffer, returning
+and closing left the original note's score at 42. A later keyboard test
+added the label with =d=, =C-M-x= and =M-,=. The 40-character source
+insertion moved the same marker from 607 to 647.
+
+Terminal checks also covered changing a compiled local at =break=,
+selecting a caller, repairing a function during an error, retrying it
+and forcing a return with two values.
+
+** Defects found while building
+
+- Division and multiple values originally depended on the syntax of a
+  call. =(funcall #'/ 3 2)= returned 1, while =(elisp:/ 3 2)= gave 3/2.
+  The package layer now distinguishes the CL and Elisp functions for
+  =/=, =values=, =values-list=, =funcall= and =apply=. The compiler can
+  specialize a call after resolving lexical bindings and package names.
+- A nonlocal transfer from =call-with-condition-handler= to a catch
+  inside its protected computation left the handler masked. Repeated
+  retries uncovered this in plain Elisp. [[file:src/eval.c::restore_condition_handlers][The runtime]] now restores
+  the handler list on unwind. [[file:tests/automated/lisp-tests.el][Elisp tests]] also check that errors
+  inside a handler still reach an older handler.
+- Berkeley DB and the worker code both defined =Qunknown=. The database
+  now has a private C variable while interning the same Lisp symbol.
+- A batch stream descriptor was looked up only among TTY consoles when
+  waiting on a child. The TTY event code now recognizes both, and EOF on
+  batch input stops polling without discarding the output console.
+- With =common-lisp-slash= enabled, interpreted division gave =3/2= and
+  bytecode gave =1=. The division opcode now consults the live binding.
+  The optimizer also used to fold literal divisions before that binding
+  was known. [[file:tests/automated/lisp-tests.el::A single compiled function][The regression]] switches modes around a compiled function.
+
+* Performance notebook
+
+Run =cl-port/bench= from the checkout after =cl-port/build=. The script
+uses =guix shell emacs-minimal sbcl= and the same Miser package lookup
+as the reference check. Set =MISER= to use another executable. Each
+program runs separately. The raw files under =cl-port/.build/bench/=
+contain the implementation version, iteration counts and elapsed
+microseconds. Running the benchmark again replaces the latest samples.
+
+** Guix terminal build, 2026-12-17
+
+Median wall-clock nanoseconds per iteration, rounded to one decimal.
+Lower is faster. The first and third rows use the same editor binary.
+
+| Implementation                      | Named | Counter | Pair | Edit |
+|-------------------------------------+-------+---------+------+------|
+| SXEmacs Elisp, fork                 | 51.8 | 126.8 | 153.1 | 618.0 |
+| SXCL before these optimizations     | 183.7 | 85.7 | 846.7 | 862.0 |
+| SXCL after both changes             | 94.3 | 86.2 | 348.5 | 668.6 |
+| GNU Emacs 30.2, lexical bytecode    | 11.9 | 14.3 | 93.8 | 347.3 |
+| Miser 0.1.0                         | 13.9 | 17.1 | 19.5 |   —   |
+| SBCL 2.6.4                          | 4.1 | 4.1 | 5.0 |   —   |
+
+The [[file:cl-port/bench.el][editor workloads]] compile to bytecode in each editor. Both SXEmacs
+runs use the same Elisp driver around their callbacks. The [[file:cl-port/bench.lisp][CL workloads]]
+use the respective implementation's ordinary code generation and request
+no inlining for the named functions. Loop and dispatch costs are included.
+
+- Named calls a one-argument function to increment a running total.
+- Counter creates one stateful closure per batch, then repeatedly calls
+  it. Ordinary SXEmacs uses =lexical-let=. That generates a wrapper, so
+  the result also measures the cost of that compatibility mechanism.
+- Pair computes =x + 3= and =2= in a function, then subtracts the latter
+  from the former in the caller. Elisp returns a cons. SXCL and CL use
+  =values= and =multiple-value-bind=.
+- Edit inserts a character before a live marker, checks that the marker
+  moved, deletes the character and increments the total. The temporary
+  buffer starts with one character and undo is disabled. This omits
+  display, input, modes, file I/O and realistic buffer sizes.
+
+Each workload doubles a warm-up batch until it runs for at least 50 ms
+or reaches 2^24 iterations. Seven timed batches follow, each checked
+against its expected result. Compilation and process startup are outside
+the timed region. GC runs normally with implementation defaults.
+Scheduling, GC and CPU frequency contribute noise. These are local
+measurements on a shared machine, with no CPU pinning.
+
+** What changed
+
+Binding multiple values directly reduced the pair median from 847 to
+614 ns. Removing unnecessary lexical cells brought that to 341 ns in
+the first optimized run and 349 ns in the repeat above. The counter
+still needs a shared cell and its time barely changed. Named calls
+roughly halved in cost.
+
+One edit now costs about 51 ns more than Elisp in this fork. A much
+larger gap remains between the two editors. These numbers predate the
+package and recovery changes. Revisit them after the editing and display
+paths have representative workloads.
+
+* Where to go next
+
+The language work starts at [[*Where GNU cl-lib belongs][the Elisp compatibility plan]].
+The [[*Where a form goes][execution paths]] describe what the editor runs today.
+
+Keep the editor core small enough to understand. For each inherited
+subsystem, identify its callers, the builds that use it and the behavior
+we intend to preserve. Remove redundant paths once the replacement passes
+the same editing tests. The terminal build already omits X, database
+clients such as PostgreSQL, media and optional modules. An omitted build
+option alone says little about which files are safe to retire.
+
+The first cleanup targets are duplicated language rules and display
+logic. A package owns a function's calling convention. The editor owns
+window geometry, faces, keymaps and text layout. The Harbor experiment
+should eventually use that data directly. Avoid growing a second
+redisplay implementation in the view.
+
+1. Extend the iteration and sequence tests using more real editor code.
+   Move more editor commands into packages as they become expressible in
+   the language.
+2. Extend the reader and compiler. Check escaped symbols, reader
+   dispatch and read-time package handling. Track macro dependencies so a
+   change can invalidate the compiled files that used the old expansion.
+3. Extend the condition model and debugger with conditional breakpoints
+   and lexical block targets. Test saving an image that contains closures.
+4. Extend the editing comparisons to real package workflows. Test
+   overlays, text properties and undo across multiple commands. Match
+   data and inactive marks deserve explicit coverage before assuming
+   GNU package compatibility.
+5. Keep the TTY path usable during Wayland work. Defer performance tuning
+   until the commands and display path are representative.
+
+** Harbor as the editor UI
+
+From a terminal in a graphical session, use either launcher below. Both
+use the same live SXCL and Elisp session. The regular =cl-port/run= path
+still works without Harbor or graphical dependencies.
+
+#+begin_src sh
+cl-port/harbor/run
+cl-port/harbor/run --sdl3
+#+end_src
+
+The [[file:cl-port/harbor/run][launcher]] builds an optional extension with Guix on first use. Point
+=SXCL_HARBOR= at a trusted Harbor checkout if it is elsewhere. The
+default sibling checkout is =~/git/cl/harbor= here. We tested revision
+=385894b=. The loader evaluates selected source forms directly.
+
+Use =C-x C-e= at the initial expression or =M-:= for a new one.
+Try =M-x sxcl-harbor-inspect= and follow =tree= with =RET=. This is the
+Harbor pane that is currently drawing the inspector. It contains a
+column with a caption, a viewport holding a live SXEmacs buffer, and an
+echo area. Closing the graphical view leaves the terminal running.
+=M-x sxcl-harbor-open= can reopen it. Exiting SXEmacs closes both.
+
+*** What runs where
+
+- [[file:cl-port/harbor/import.el][The loader]] selects the pane class and sizing function from
+  [[file:../../cl/harbor/src/wayland/pane.lisp][Harbor's pane code]], classes from [[file:../../cl/harbor/src/ui/widget.lisp][widget.lisp]] and the relevant measure,
+  lay and paint definitions from [[file:../../cl/harbor/src/ui/layout.lisp][layout.lisp]]. SXCL now handles inline
+  =defgeneric= methods and =ignore= declarations. The [[file:cl-port/harbor/compat.sxcl][package declarations]]
+  inherit =loop=, =ecase= and =prog1= from CL. This selection leaves out
+  Harbor's graph, theme system, WM, and Wayflan display pump. The native
+  surface and shell slots of the Harbor pane are unused.
+- [[file:cl-port/harbor/pane.sxcl][The editor tree]] and its methods run on the editor heap. [[file:cl-port/harbor/paint.el][The paint code]]
+  reads the selected buffer and point. Both backends draw with Cairo.
+  [[file:cl-port/harbor/view.el][The driver]] polls every 20 ms using an SXEmacs timer and feeds key
+  events into the ordinary command loop. Keymaps, prefixes, minibuffer
+  evaluation and editing stay in SXEmacs.
+- [[file:cl-port/harbor/view.c][Direct Wayland]] handles xdg configure, shared buffers, XKB translation
+  and repeat. [[file:cl-port/harbor/sdl.c][SDL3]] uses a window surface, key events for shortcuts and
+  text events for ordinary typing. Select one backend per process.
+  Neither needs a second Lisp runtime.
+
+*** Comparing keyboard input
+
+The [[file:cl-port/harbor/test][test]] runs a private headless Sway using software rendering. It sends
+physical key codes and modifier changes from a US XKB keymap through
+the compositor. It also tries Caps Lock mapped to Control, checks repeat
+and release, inspects the live pane, resizes the window and requests
+close. Ordinary text is typed with =wtype=. The optional =--wtype= case
+uses that tool's synthetic keymap for the shortcuts as well.
+
+#+begin_src sh
+cl-port/harbor/test
+cl-port/harbor/test --sdl3
+cl-port/harbor/test --compiled   # rebuild the library and boot Wayland with it
+cl-port/harbor/test --wtype
+cl-port/harbor/test --sdl3 --wtype  # known failure at Meta-colon
+#+end_src
+
+| Probe | Direct Wayland | SDL 3.4.4 on Wayland |
+|-------+----------------+----------------------|
+| US keyboard, =C-x C-e=, =M-:=, =C-M-x= and =M-x= | passed | passed |
+| Remapped Control, held Left and release | passed | passed |
+| Pane identity, resize and close | passed | passed |
+| =C-c C-m= showing the expansion of =when= | passed | untested |
+| Debugger pause, step, step over, continue and result | passed | untested |
+| Synthetic =wtype= modifiers | passed | =M-:= inserted a literal colon |
+
+The last command intentionally reports a failure until this discrepancy
+is resolved. The SDL key event lacked Alt in this case. The test does
+not isolate which component lost it. [[https://github.com/lem-project/lem/issues/1867][Lem's SDL2 discussion]] and its
+[[https://github.com/lem-project/lem/pull/1811][sdl2-compat Meta report]] motivated the probe. They concern a different
+input stack. Screenshots and logs are in =cl-port/.build/harbor/test/=.
+
+*** What to keep
+
+Keep the Harbor tree and editor-owned keymaps. Use direct Wayland for
+this machine while keeping SDL3 available for portability experiments.
+Both were tested under Sway only. A backend decision for everyday use
+needs real keyboard layouts, Compose, AltGr, IME preedit and commit,
+selection and clipboard tests.
+
+This is a keyboard-driven companion to a TTY session. It shows one buffer
+with simple token colors. It lacks native SXEmacs frame geometry, split
+windows, face and extent rendering, pointer support, full Unicode shaping,
+input methods and HiDPI scaling. A proper editor display should consume
+SXEmacs redisplay data and wake on input readiness. Keep Harbor for the
+surrounding widgets and use the same input tests for the next backend.
+
+Two ideas from the other local systems are worth testing later. Pine's
+derived regions suggest trying a live view attached to buffer extents.
+Darterfly's shared layout descriptions suggest deriving inspector views
+from the runtime's object definitions.
