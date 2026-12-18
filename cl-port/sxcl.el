@@ -565,8 +565,8 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
     (if (eq value absent) (values default nil) (values value t))))
 
 (defconst sxcl-library
-  '("core" "sequences" "places" "control" "recovery" "classes" "methods" "class-syntax"
-    "editor" "workspace" "headings" "inspector" "debugger"))
+  '("core" "sequences" "places" "lambda" "control" "recovery" "classes" "methods"
+    "class-syntax" "editor" "workspace" "headings" "inspector" "debugger"))
 
 (defun sxcl--library-file (name compiled)
   (if compiled

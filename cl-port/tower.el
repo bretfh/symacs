@@ -10,6 +10,7 @@
     ("Lower and compile"
      ("cl-port/sxcl.el" "sxcl--collect" "sxcl--emit-form" "sxcl--lambda")
      ("cl-port/sxcl-lambda.el" "sxcl--parameters")
+     ("cl-port/lambda.sxcl" "sxcl--parse-parameters")
      ("lisp/lexical.el" "lexical--finish")
      ("cl-port/sxcl-compile.el" "sxcl--compile-unit" "sxcl--link-unit")
      ("lisp/bytecomp.el" "byte-compile"))
