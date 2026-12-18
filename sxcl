@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+root=$(dirname "$(realpath "$0")")
+port=$root/cl-port
+export SXCL_BUILD_ROOT="$(realpath -m "${SXCL_BUILD_ROOT:-$port/.build}")"
+library=--auto
+view=
+batch=
+args=()
+while (($#)); do
+    case $1 in
+        --help|-h)
+            cat <<'HELP'
+Usage: sxcl [OPTIONS] [[+LINE] FILE]...
+       sxcl --eval FORM
+       sxcl --batch [-l FILE] [-eval ELISP]
+
+  --wayland        Open the Harbor window (default on Wayland)
+  --tty, -nw       Edit in the terminal
+  --compiled       Require the compiled SXCL library
+  --source         Load the SXCL library from source
+  --eval FORM      Evaluate SXCL in batch mode and print all values
+  --batch, -batch  Run noninteractively, with native SXEmacs options
+  --version        Show the SXCL revision and editor build
+  --help, -h       Show this help
+
+The library defaults to bytecode when current, otherwise source.
+Use -- before filenames that look like options.
+HELP
+            exit ;;
+        --version)
+            rev=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo development)
+            printf 'SXCL %s\n' "$rev"
+            exec "$SXCL_BUILD_ROOT/tty/src/sxemacs" -vanilla -batch -version ;;
+        --compiled|--source) library=$1 ;;
+        --tty|-nw) view=--tty ;;
+        --wayland) view=--wayland ;;
+        --batch|-batch) batch=-batch ;;
+        --eval|--sxcl-eval)
+            if (($# != 2 || ${#args[@]})); then
+                echo 'usage: sxcl [--batch] --eval FORM' >&2
+                exit 2
+            fi
+            exec "$port/run" "$library" --sxcl-eval "$2" ;;
+        --)
+            shift
+            for file in "$@"; do
+                if [[ $file = /* ]]; then args+=("$file"); else args+=("./$file"); fi
+            done
+            break ;;
+        -l|-f|-eval|--load|--funcall)
+            (($# >= 2)) || { echo "sxcl: $1 needs an argument" >&2; exit 2; }
+            args+=("$1" "$2")
+            shift ;;
+        *) args+=("$1") ;;
+    esac
+    shift
+done
+if [[ -n $batch ]]; then
+    exec "$port/run" "$library" -batch "${args[@]}"
+fi
+if [[ -z $view ]]; then
+    if [[ -n ${WAYLAND_DISPLAY:-} ]]; then view=--wayland; else view=--tty; fi
+fi
+if [[ $view = --wayland ]]; then
+    export SXCL_EXIT_ON_CLOSE=1
+    module=$SXCL_BUILD_ROOT/harbor/wayland/sxview.so
+    if [[ ! -r $module ]]; then
+        echo "sxcl: run $port/harbor/build for Wayland, or use --tty" >&2
+        exit 1
+    fi
+    # A graphical launcher has no terminal. The native editor still needs
+    # one for its command loop. Quote each argument for the child Bash.
+    if [[ ! -t 0 || ! -t 1 ]]; then
+        printf -v command '%q ' "$port/run" "$library" --prebuilt-wayland "${args[@]}"
+        export SHELL=$BASH TERM=xterm
+        exec script -qec "exec $command" /dev/null </dev/null >/dev/null
+    fi
+    view=--prebuilt-wayland
+fi
+exec "$port/run" "$library" "$view" "${args[@]}"

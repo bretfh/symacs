@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+port=$(cd "$(dirname "$0")" && pwd)
+build=$(realpath "${SXCL_BUILD_ROOT:-$port/.build}")
+out=$build/launch-test
+mkdir -p "$out/home" "$out/bin" "$out/work tree" "$out/missing"
+export HOME=$out/home SXCL_BUILD_ROOT=$out
+# Exercise PATH, symlink resolution and a working directory outside cl-port.
+for path in "$out/tty" "$out/missing/tty"; do
+    [[ -L $path ]] || ln -s "$build/tty" "$path"
+done
+[[ -L $out/bin/sxcl ]] || ln -s "$port/../sxcl" "$out/bin/sxcl"
+export PATH=$out/bin:$PATH
+cd "$out/work tree"
+printf 'one\ntwo\nthree\n' > "a file.txt"
+printf 'four\n' > "./-eval"
+sxcl --help | grep 'Usage: sxcl'
+sxcl --version | grep '^SXCL '
+export WAYLAND_DISPLAY=not-a-display
+[[ $(sxcl --eval '(values 42 7)') = '42  7' ]]
+[[ $(sxcl --batch --eval '(+ 40 2)') = 42 ]]
+[[ $(sxcl -nw --batch +3 "a file.txt" -eval \
+    '(princ (list (file-name-nondirectory buffer-file-name) (line-number)))') = '(a file.txt 3)' ]]
+sxcl --batch -- -eval
+# Force a real interactive terminal even with a Wayland display in the environment.
+printf -v command '%q ' sxcl -nw +3 "a file.txt" -eval \
+    '(kill-emacs (if (and (= (line-number) 3)
+                          (equal (file-name-nondirectory buffer-file-name) "a file.txt")
+                          (not (boundp (quote sxcl-view-timer)))) 0 1))'
+TERM=xterm SHELL=$BASH timeout 10 script -qec "exec $command" /dev/null </dev/null >/dev/null
+probe() { sxcl "$@" --batch -eval '(princ sxcl-compiled-library)'; }
+[[ $(SXCL_BUILD_ROOT="$out/missing" probe) = nil ]]
+if SXCL_BUILD_ROOT="$out/missing" probe --compiled >/dev/null 2>&1; then
+    echo 'Missing bytecode should fail with --compiled' >&2
+    exit 1
+fi
+sxcl --source --batch -f sxcl-compile-library
+[[ $(probe) = t && $(probe --source) = nil ]]
+touch -d 2000-01-01 "$out/core.sxclc"
+[[ $(probe) = nil && $(probe --compiled) = t ]]
+echo 'SXCL launch passed paths, +LINE, batch evaluation and library selection.'

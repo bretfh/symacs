@@ -8,6 +8,9 @@ unset SXCL_COMPILED_LIBRARY
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --wayland) view=wayland ;;
+        --prebuilt-wayland) view=prebuilt ;;
+        --source) unset SXCL_COMPILED_LIBRARY ;;
+        --auto) export SXCL_COMPILED_LIBRARY=auto ;;
         --tty) view= ;;
         --x11|--sdl3) echo 'Use --wayland for a graphical session or --tty for a terminal.' >&2; exit 2 ;;
         --compiled) export SXCL_COMPILED_LIBRARY=1 ;;
@@ -16,7 +19,7 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 export SXCL_BUILD_ROOT="${SXCL_BUILD_ROOT:-$port/.build}"
-if [ -n "$view" ]; then
+if [ "$view" = wayland ]; then
     "$port/harbor/build" --if-needed
 fi
 exe="$SXCL_BUILD_ROOT/tty/src/sxemacs"
