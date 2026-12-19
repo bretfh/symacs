@@ -183,4 +183,30 @@
                         'retained-live-marker)
             (command-execute (key-binding "q"))))
       (when (buffer-live-p source) (kill-buffer source)))))
+
+;; A layout change can keep the slot name but change its storage.
+(sxcl-object-check
+ "(defclass sxcl-pool () ((item :allocation :class :initform 1)))
+  (defclass sxcl-pool-child (sxcl-pool) ())
+  (defparameter *pool-a* (make-instance 'sxcl-pool))
+  (defparameter *pool-b* (make-instance 'sxcl-pool-child))
+  (setf (slot-value *pool-a* 'item) 7)
+  (defclass sxcl-pool () ((item :allocation :class :initform 2)))
+  (defparameter *pool-prior* (slot-value *pool-b* 'item))
+  (defclass sxcl-pool () ((item :initform 3)))
+  (setf (slot-value *pool-a* 'item) 8)
+  (defparameter *pool-copy* (slot-value *pool-b* 'item))
+  (defclass sxcl-pool () ((item :allocation :class :initform 4)))
+  (defparameter *pool-new* (slot-value *pool-b* 'item))
+  (setf (slot-value *pool-a* 'item) 9)
+  (values *pool-prior* *pool-copy* *pool-new* (slot-value *pool-b* 'item))"
+ '(7 7 4 9))
+
+(sxcl-source-error "(defclass bad-alloc () ((x :allocation :heap)))")
+(sxcl-source-error "(defclass bad-alloc () ((x :allocation :class :allocation :instance)))")
+(sxcl-object-check
+ "(defclass sxcl-shared-unbound () ((item :allocation :class :initform 3)))
+  (slot-makunbound (make-instance 'sxcl-shared-unbound) 'item)
+  (slot-boundp (make-instance 'sxcl-shared-unbound) 'item)"
+ '(nil))
 (princ "SXCL class redefinition and live migration checks passed\n")

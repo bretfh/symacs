@@ -54,7 +54,7 @@
     (nreverse seen)))
 
 (defun sxcl--compute-slots (order changed slots)
-  ;; Direct slot = (name initarg-names initializer-thunk). A missing
+  ;; Direct slot = (name initarg-names initializer-thunk shared-cell). A missing
   ;; initializer can be inherited. An explicit nil initializer is a thunk.
   (let ((result nil))
     (dolist (base order)
@@ -69,10 +69,17 @@
 
 ;; A layout is [effective-slot-specs successor]. The class only holds the
 ;; newest layout. Older versions live as long as an instance needs them.
+(defun sxcl--same-storage-p (specs old)
+  ;; Replacing a shared cell changes the layout even if the name survives.
+  (and (equal (mapcar #'car specs) (mapcar #'car old))
+       (dolist (spec specs t)
+         (unless (eq (nth 3 spec) (nth 3 (car old))) (return nil))
+         (pop old))))
+
 (defun sxcl--publish-layout (name specs force)
   (let ((old (get name 'sxcl-layout)))
     (if (and old (not force)
-             (equal (mapcar #'car specs) (mapcar #'car (aref old 0))))
+             (sxcl--same-storage-p specs (aref old 0)))
         (setf (aref old 0) specs)
       (let ((new (vector specs nil)))
         (when old (setf (aref old 1) new))
@@ -88,9 +95,21 @@
       (find-class parent)
       (unless (or builtin (memq 'standard-object (get parent 'sxcl-cpl)))
         (error "Expected a standard superclass, got %S" parent)))
+    ;; Effective specs copy the outer list, retaining the defining class's
+    ;; binding cell. A new declaration on a subclass shadows that cell.
+    (dolist (spec slots)
+      (when (eq (nth 3 spec) :class)
+        (let ((old-cell (nth 3 (assq (car spec) (get name 'sxcl-slots)))))
+          (setf (nth 3 spec) (or old-cell (cons (car spec) sxcl--unbound-slot))))))
     (dolist (child (sxcl--descendants name))
       (let ((order (sxcl--precedence child name parents)))
         (push (list child order (sxcl--compute-slots order name slots)) plans)))
+    ;; Initialize new shared slots once, after validating the hierarchy
+    ;; and before publishing any layout. Preserve even an unbound old cell.
+    (dolist (spec slots)
+      (let ((cell (nth 3 spec)) (init (nth 2 spec)))
+        (when (and cell init (not (nth 3 (assq (car spec) (get name 'sxcl-slots)))))
+          (setcdr cell (funcall init)))))
     (dolist (parent (get name 'sxcl-parents))
       (put parent 'sxcl-children (delq name (get parent 'sxcl-children))))
     (dolist (parent parents)
@@ -147,10 +166,14 @@
   (let ((bindings nil) (added nil) (removed nil) (properties nil) (done nil))
     (dolist (spec (aref next 0))
       (let* ((key (car spec)) (prior (assq key (cdr old))))
-        (unless prior (push key added))
-        (push (cons key (if prior (cdr prior) sxcl--unbound-slot)) bindings)))
+        (unless (or prior (nth 3 spec)) (push key added))
+        (push (or (nth 3 spec)
+                  (cons key (if prior (cdr prior) sxcl--unbound-slot)))
+              bindings)))
     (dolist (pair (cdr old))
-      (unless (assq (car pair) bindings)
+      (unless (or (nth 3 (assq (car pair) (aref (car old) 0)))
+                  (and (assq (car pair) bindings)
+                       (not (nth 3 (assq (car pair) (aref next 0))))))
         (push (car pair) removed)
         (unless (eq (cdr pair) sxcl--unbound-slot)
           (setq properties (cons (car pair) (cons (cdr pair) properties))))))
@@ -212,7 +235,7 @@
       (let ((slot (car spec)) (keys (cadr spec)) (init (nth 2 spec)) (tail args))
         (while (and tail (not (memq (car tail) keys))) (setq tail (cddr tail)))
         (cond (tail (setf (slot-value object slot) (cadr tail)))
-              ((and init (or (eq names t) (memq slot names))
+              ((and init (not (nth 3 spec)) (or (eq names t) (memq slot names))
                     (not (slot-boundp object slot)))
                (setf (slot-value object slot) (funcall init))))))
     object))
@@ -222,7 +245,9 @@
          (name (class-name class))
          (layout (get name 'sxcl-layout)))
     (when (get name 'sxcl-builtin) (error "Cannot instantiate built-in class %S" name))
-    (let* ((bindings (mapcar (lambda (slot) (cons (car slot) sxcl--unbound-slot))
+    (let* ((bindings (mapcar (lambda (slot)
+                                (or (nth 3 slot)
+                                    (cons (car slot) sxcl--unbound-slot)))
                              (aref layout 0)))
            (object (sxcl--allocate-instance class (cons layout bindings))))
       (apply #'initialize-instance object args)
