@@ -1636,6 +1636,68 @@ If there is no completion possible, say so and continue searching."
 ;;;========================================================
 ;;; Searching
 
+(defvar isearch-search-fun-function 'isearch-search-fun-default
+  "Function returning a search function for incremental search.")
+
+(defun isearch-search-fun-default ()
+  "Choose a search function according to the current search flags."
+  (cond (isearch-word
+         (if isearch-forward 'word-search-forward 'word-search-backward))
+        (isearch-regexp
+         (if isearch-forward 're-search-forward 're-search-backward))
+        (t (if isearch-forward 'search-forward 'search-backward))))
+
+(defun isearch-search-fun-in-text-property (function properties)
+  "Restrict FUNCTION to text bearing any of PROPERTIES."
+  (apply-partially 'isearch--search-property
+                   (or function (isearch-search-fun-default))
+                   (if (listp properties) properties (list properties))))
+
+(defun isearch--search-property (function properties string
+                                         &optional bound noerror count)
+  ;; Search each run with an explicit bound.  In particular, a greedy
+  ;; regexp must never consume the rest of a directory listing.
+  (let* ((start (point))
+         (remaining (abs (or count 1)))
+         (forward (if (< (or count 1) 0) (not isearch-forward) isearch-forward))
+         (step (if forward 1 -1))
+         (limit (or bound (if forward (point-max) (point-min))))
+         (change (if forward 'next-single-property-change
+                   'previous-single-property-change)))
+    (while (and (> remaining 0) (if forward (< (point) limit) (> (point) limit)))
+      (let ((pos (if forward (point) (1- (point))))
+            (edge limit) active)
+        (dolist (property properties)
+          (when (get-text-property pos property) (setq active t))
+          (setq edge (funcall change (point) property nil edge)))
+        (if (and active (funcall function string edge t
+                                 (if (< (or count 1) 0) -1 1)))
+            (progn
+              (setq remaining (1- remaining))
+              (when (and (> remaining 0) (= (match-beginning 0) (match-end 0)))
+                (forward-char step)))
+          (goto-char edge))))
+    (cond ((zerop remaining) (point))
+          ((not noerror) (goto-char start) (signal 'search-failed (list string)))
+          (t (goto-char (if (eq noerror t) start limit)) nil))))
+
+(defun looking-back (regexp &optional limit greedy)
+  "Return non-nil if REGEXP ends at point without starting before LIMIT.
+If GREEDY, also extend the match as far back as possible."
+  (save-excursion
+    (let ((end (point)) (pattern (concat "\\(?:" regexp "\\)\\=")))
+      (when (re-search-backward pattern limit t)
+        (when greedy
+          (let ((beg (point)))
+            (save-restriction
+              (narrow-to-region (point-min) end)
+              (while (and (> beg (point-min)) (progn (goto-char (1- beg))
+                          (looking-at (concat "\\(?:" regexp "\\)\\'"))))
+                (setq beg (point)))
+              (goto-char beg)
+              (looking-at (concat "\\(?:" regexp "\\)\\'")))))
+        t))))
+
 (defun isearch-search ()
   ;; Do the search with the current search string.
   (isearch-message nil t)
@@ -1649,15 +1711,8 @@ If there is no completion possible, say so and continue searching."
 	(while retry
 	  (setq isearch-success
 		(funcall
-		 (cond (isearch-word
-			(if isearch-forward
-			    'word-search-forward 'word-search-backward))
-		       (isearch-regexp
-			(if isearch-forward
-			    're-search-forward 're-search-backward))
-		       (t
-			(if isearch-forward 'search-forward 'search-backward)))
-		 isearch-string nil t))
+		 (funcall isearch-search-fun-function)
+                 isearch-string nil t))
 	  ;; Clear RETRY unless we matched some invisible text
 	  ;; and we aren't supposed to do that.
 	  (if (or (eq search-invisible t)
