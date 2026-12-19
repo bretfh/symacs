@@ -11,6 +11,8 @@ excluded. Each file retains its copyright and license. See ../../COPYING.
 | [[https://github.com/minad/vertico][Vertico]] | 2.8 | vertico.el and vertico-directory.el |
 | [[https://github.com/oantolin/orderless][Orderless]] | 1.6 | orderless.el |
 | [[https://github.com/emacs-compat/compat][Compat]] | 30.1.0.1 | compat.el, compat-macs.el and versions 25 through 30 |
+| [[https://github.com/magit/transient][Transient]] | 0.13.1 | transient.el |
+| [[https://github.com/tarsius/cond-let][Cond-let]] | 1.1.2 | cond-let.el |
 | [[https://github.com/alexluigit/dirvish][Dirvish]] | 2.3.0 | dirvish.el |
 
 Keep editor-specific code outside this directory. When updating, check
