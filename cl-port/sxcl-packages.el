@@ -79,7 +79,7 @@
                multiple-value-bind multiple-value-list multiple-value-setq nth-value
                multiple-value-call multiple-value-prog1
                push pop incf decf dotimes dolist destructuring-bind
-               do do* prog prog* prog1 prog2 case ecase otherwise loop fourth realp plusp minusp
+               do do* prog prog* prog1 prog2 case ecase otherwise loop loop-finish fourth realp plusp minusp
                map mapc mapl maplist mapcan mapcon reduce some every notany notevery
                find find-if find-if-not position position-if position-if-not
                count count-if count-if-not remove-if remove-if-not delete-if delete-if-not
