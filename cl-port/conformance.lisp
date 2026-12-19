@@ -1,0 +1,22 @@
+;;;; conformance.lisp --- Independently check the corpus under SBCL
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+(defvar *checks* nil)
+(defun sxcl-record-result (id expected actual)
+  (unless (and (keywordp id) (not (member id *checks*)))
+    (error "Bad or repeated case ID ~S" id))
+  (unless (equal expected actual)
+    (error "~S expected ~S, got ~S" id expected actual))
+  (push id *checks*))
+
+(destructuring-bind (source fasl output) (cdr sb-ext:*posix-argv*)
+  (if (string= fasl "-")
+      (let ((sb-ext:*evaluator-mode* :interpret)) (load source))
+    (multiple-value-bind (path warnings failed)
+        (compile-file source :output-file fasl :verbose nil :print nil)
+      (declare (ignore warnings))
+      (when failed (error "SBCL failed to compile ~A" source))
+      (load path)))
+  (unless *checks* (error "Empty conformance corpus"))
+  (with-open-file (out output :direction :output :if-exists :supersede)
+    (dolist (id (reverse *checks*))
+      (write-line (string-downcase (symbol-name id)) out))))
