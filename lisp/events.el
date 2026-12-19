@@ -76,6 +76,7 @@ Return nil unless both (mouse-event-p EVENT) and
   "Return the key, mouse button or event type without modifier flags."
   (cond ((key-press-event-p event) (event-key event))
         ((button-event-p event) (intern (format "mouse-%d" (event-button event))))
+        ((motion-event-p event) 'mouse-movement)
         ((eventp event) (event-type event))
         ((consp event) (car event))
         (t event)))
@@ -89,6 +90,10 @@ Return nil unless both (mouse-event-p EVENT) and
 (defun motion-event-p (object)
   "Return t if OBJECT is a mouse motion event."
   (and (event-live-p object) (eq 'motion (event-type object))))
+
+(defun mouse-movement-p (object)
+  "Return t for a native motion event or a GNU mouse movement event."
+  (or (motion-event-p object) (eq (car-safe object) 'mouse-movement)))
 
 (defun mouse-event-p (object)
   "Return t if OBJECT is a mouse button-press, button-release or motion event."

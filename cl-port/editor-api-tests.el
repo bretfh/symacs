@@ -43,6 +43,10 @@
 
 (defun sxcl-test-editor-api ()
   (sxcl-test-loading-primitives)
+  (prin1 (mapcar #'mouse-movement-p
+                 '(nil 97 mouse-movement (mouse-movement 1) (mouse-1 3)
+                   (scroll-bar-movement 4) (drag-mouse-1 3))))
+  (terpri)
   (let ((calls 0))
     (prin1 (list (cl-typecase (progn (setq calls (1+ calls)) "ok")
                    (integer 'wrong) (string 'right) (otherwise 'miss))

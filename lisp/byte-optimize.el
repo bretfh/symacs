@@ -1281,7 +1281,7 @@
 	 invocation-directory invocation-name
 	 keymapp list listp
 	 make-marker mark mark-marker markerp memory-limit minibuffer-window
-	 ;; mouse-movement-p not in XEmacs
+	 mouse-movement-p
 	 natnump nlistp not null number-or-marker-p numberp
 	 one-window-p ;; overlayp not in XEmacs
 	 point point-marker point-min point-max processp

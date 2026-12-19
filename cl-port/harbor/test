@@ -503,7 +503,9 @@ try:
         expect(lambda: type_keys('0llh'), 'evil normal 2 alpha beta')
         expect(lambda: type_keys('iX'), 'evil insert 3 aXlpha beta')
         expect(lambda: type_keys('-k', 'Escape'), 'evil normal 2 aXlpha beta')
-        assert not seen('*Warnings*'), 'warnings while executing Evil commands'
+        if seen('*Warnings*'):
+            shot('warnings')
+            raise AssertionError('warnings while executing Evil commands')
         snapshot('normal')
         print('Wayland Evil passed insert, Escape and normal movement', profile)
         sys.exit(0)
