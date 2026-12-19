@@ -59,6 +59,9 @@
                                     ("SPC" . space) ("ESC" . escape)
                                     ("LFD" . linefeed) ("DEL" . 127)
                                     ("NUL" . 0)))))))
+    ;; Native printable key events carry the shifted character.
+    (when (and (characterp key) (memq 'shift mods) (<= ?a (downcase key)) (<= (downcase key) ?z))
+      (setq key (upcase key) mods (delq 'shift mods)))
     (cond ((and key mods) (list (nreverse (cons key mods))))
           (key (list key))
           (mods (error "Expected a single modified key, got %s" word))
@@ -364,7 +367,22 @@ as described in the documentation for the `define-key' function."
       (define-key (current-local-map) key nil)))
 
 
-;; FSF-inherited brain-death.
+(defvar emulation-mode-map-alists nil
+  "Lists of minor-mode maps taking precedence over ordinary minor modes.
+Each element may also name a variable holding one of these lists.")
+
+(defvar menu-bar-final-items '(help-menu)
+  "Keys for menu bar entries placed after mode-specific groups.")
+
+(defun current-active-maps (&optional olp position)
+  "Return active keymaps, in binding lookup order.
+With OLP include overriding maps.  POSITION defaults to point."
+  (let ((overriding-local-map (and olp overriding-local-map))
+        (overriding-terminal-local-map (and olp overriding-terminal-local-map)))
+    (let ((maps (current-keymaps))
+          (map (and (not overriding-local-map) (not overriding-terminal-local-map)
+                    (get-char-property (or position (point)) 'keymap))))
+      (if (keymapp map) (cons map maps) maps))))
 (defun minor-mode-key-binding (key &optional accept-default)
   "Find the visible minor mode bindings of KEY.
 Return an alist of pairs (MODENAME . BINDING), where MODENAME is

@@ -182,7 +182,7 @@ static Lisp_Object Vglobal_tty_map, Vglobal_window_system_map;
 static Lisp_Object Vmouse_grabbed_buffer;
 
 /* Alist of minor mode variables and keymaps.  */
-static Lisp_Object Qminor_mode_map_alist;
+static Lisp_Object Qminor_mode_map_alist, Qemulation_mode_map_alists;
 
 static Lisp_Object Voverriding_local_map;
 
@@ -1520,10 +1520,9 @@ define_key_check_and_coerce_keysym(Lisp_Object spec,
 	}
 }
 
-/* GNU keymaps encode the modifiers on a mouse event in its symbol.
-   Strip them only for button names that the existing canonicalizer
-   can map to a native press or release. */
-static int mouse_symbol_modifiers(Lisp_Object *key)
+/* GNU keymaps use symbols like C-up and M-S-down-mouse-1.  Decode
+   their modifier prefixes before native keysym canonicalization. */
+static int key_symbol_modifiers(Lisp_Object *key)
 {
 	const char *name = (const char *)string_data(XSYMBOL(*key)->name);
 	const char *number;
@@ -1541,14 +1540,16 @@ static int mouse_symbol_modifiers(Lisp_Object *key)
 		}
 		name += 2;
 	}
-	if (!modifiers)
+	if (!modifiers || !*name)
 		return 0;
 	if (!strncmp(name, "down-mouse-", 11))
 		number = name + 11;
 	else if (!strncmp(name, "mouse-", 6))
 		number = name + 6;
-	else
-		return 0;
+	else {
+		*key = intern(name);
+		return modifiers;
+	}
 	if (*number < '1' || *number > '9')
 		return 0;
 	button = *number++ - '0';
@@ -1569,13 +1570,26 @@ static int mouse_symbol_modifiers(Lisp_Object *key)
 
 static void define_key_parser(Lisp_Object spec, struct key_data *returned_value)
 {
+	/* GNU character literals in vectors can carry six high modifier
+	   bits (see read_escape). Strip those before character conversion. */
+	int modifiers = 0;
+	if (INTP(spec) && XINT(spec) >= (1 << 22) && XINT(spec) < (1 << 28)) {
+		int bits = XINT(spec);
+		if (bits & (1 << 22)) modifiers |= XEMACS_MOD_ALT;
+		if (bits & (1 << 23)) modifiers |= XEMACS_MOD_SUPER;
+		if (bits & (1 << 24)) modifiers |= XEMACS_MOD_HYPER;
+		if (bits & (1 << 25)) modifiers |= XEMACS_MOD_SHIFT;
+		if (bits & (1 << 26)) modifiers |= XEMACS_MOD_CONTROL;
+		if (bits & (1 << 27)) modifiers |= XEMACS_MOD_META;
+		spec = make_int(bits & ((1 << 22) - 1));
+	}
 	if (CHAR_OR_CHAR_INTP(spec)) {
 		Lisp_Event event;
 		event.event_type = empty_event;
 		character_to_event(XCHAR_OR_CHAR_INT(spec), &event,
 				   XCONSOLE(Vselected_console), 0, 0);
 		returned_value->keysym = event.event.key.keysym;
-		returned_value->modifiers = event.event.key.modifiers;
+		returned_value->modifiers = event.event.key.modifiers | modifiers;
 	} else if (EVENTP(spec)) {
 		switch (XEVENT(spec)->event_type) {
 		case key_press_event: {
@@ -1753,7 +1767,7 @@ static void define_key_parser(Lisp_Object spec, struct key_data *returned_value)
 		if (bucky_sym_to_bucky_bit(spec) != 0)
 			signal_simple_error("Key is a modifier name", spec);
 		Lisp_Object keysym = spec;
-		int modifiers = mouse_symbol_modifiers(&keysym);
+		int modifiers = key_symbol_modifiers(&keysym);
 		define_key_check_and_coerce_keysym(spec, &keysym, modifiers);
 		returned_value->keysym = keysym;
 		returned_value->modifiers = modifiers;
@@ -2598,7 +2612,7 @@ static void relevant_map_push(Lisp_Object map, struct relevant_maps *closure)
 	if (nmaps < closure->max_maps) {
 		closure->maps[nmaps] = map;
 #if !defined HAVE_BDWGC || !defined EF_USE_BDWGC
-		closure->gcpro->nvars = nmaps;
+		closure->gcpro->nvars = nmaps + 1;
 #endif	/* !BDWGC */
 	}
 }
@@ -2827,20 +2841,37 @@ minor_mode_keymap_predicate(Lisp_Object assoc, Lisp_Object buffer)
 }
 
 static void
-get_relevant_minor_maps(Lisp_Object buffer, struct relevant_maps *closure)
+push_mode_maps(Lisp_Object buffer, Lisp_Object alist, struct relevant_maps *closure)
 {
-	/* This function can GC */
-	Lisp_Object alist;
-
-	/* Will you ever lose badly if you make this circular! */
-	for (alist = symbol_value_in_buffer(Qminor_mode_map_alist, buffer);
-	     CONSP(alist); alist = XCDR(alist)) {
-		Lisp_Object m = minor_mode_keymap_predicate(XCAR(alist),
-							    buffer);
-		if (!NILP(m))
-			relevant_map_push(m, closure);
+	struct gcpro gcpro1;
+	GCPRO1(alist);
+	for (; CONSP(alist); alist = XCDR(alist)) {
+		Lisp_Object map = minor_mode_keymap_predicate(XCAR(alist), buffer);
+		if (!NILP(map))
+			relevant_map_push(map, closure);
 		QUIT;
 	}
+	UNGCPRO;
+}
+
+static void
+get_relevant_minor_maps(Lisp_Object buffer, struct relevant_maps *closure)
+{
+	/* Emulation layers have priority over ordinary minor modes.
+	   Resolve symbols in the event's buffer, including mouse events. */
+	Lisp_Object layers = symbol_value_in_buffer(Qemulation_mode_map_alists, buffer);
+	struct gcpro gcpro1, gcpro2;
+	GCPRO2(buffer, layers);
+	for (; CONSP(layers); layers = XCDR(layers)) {
+		Lisp_Object layer = XCAR(layers);
+		if (SYMBOLP(layer))
+			layer = symbol_value_in_buffer(layer, buffer);
+		if (CONSP(layer))
+			push_mode_maps(buffer, layer, closure);
+		QUIT;
+	}
+	push_mode_maps(buffer, symbol_value_in_buffer(Qminor_mode_map_alist, buffer), closure);
+	UNGCPRO;
 }
 
 /* #### Would map-current-keymaps be a better thing?? */
@@ -2911,6 +2942,8 @@ is non-nil, *only* those two maps and the current global map are searched.
 	GCPRO2(keys, accept_default);	/* get_relevant_keymaps may autoload */
 
 	nmaps = get_relevant_keymaps(keys, countof(maps), maps);
+	if (nmaps > countof(maps))
+		nmaps = countof(maps);
 
 	UNGCPRO;
 
@@ -4546,6 +4579,7 @@ void syms_of_keymap(void)
 	INIT_LRECORD_IMPLEMENTATION(keymap);
 
 	defsymbol(&Qminor_mode_map_alist, "minor-mode-map-alist");
+	DEFSYMBOL(Qemulation_mode_map_alists);
 
 	defsymbol(&Qkeymapp, "keymapp");
 
@@ -4766,6 +4800,7 @@ You should *bind* this, not set it.
 	Voverriding_local_map = Qnil;
 
 	Fset(Qminor_mode_map_alist, Qnil);
+	Fset(Qemulation_mode_map_alists, Qnil);
 
 	DEFVAR_LISP("key-translation-map", &Vkey_translation_map /*
 Keymap of key translations that can override keymaps.

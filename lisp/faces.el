@@ -1929,4 +1929,6 @@ in that frame; otherwise change each frame."
   (set-face-reverse-p   'isearch                 t 'global '(default tty))
   )
 
+(make-face 'mode-line-highlight "Mouse over an active part of the mode line.")
+
 ;;; faces.el ends here

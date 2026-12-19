@@ -2058,5 +2058,8 @@ in Lisp; do not use it in performance-critical code."
 	    list (nconc list (list (second list) ?- (second list) ?-))))
     (apply #'string list)))
 
+(defconst regexp-unmatchable "\\`a\\`"
+  "Regexp that cannot match any input.")
+
 (provide 'subr)
 ;;; subr.el ends here

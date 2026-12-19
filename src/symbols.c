@@ -58,7 +58,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
 #include "ui/console.h"
 #include "elhash.h"
 
-Lisp_Object Qad_advice_info, Qad_activate;
+static Lisp_Object Qdefalias_fset_function;
 Lisp_Object Qfunction_documentation;
 
 Lisp_Object Qget_value, Qset_value, Qbound_predicate, Qmake_unbound;
@@ -943,12 +943,6 @@ Set SYMBOL's function definition to NEWDEF, and return NEWDEF.
 		    Fcons(Fcons(symbol, XSYMBOL(symbol)->function),
 			  Vautoload_queue);
 	XSYMBOL(symbol)->function = newdef;
-	/* Handle automatic advice activation */
-	if (CONSP(XSYMBOL(symbol)->plist) &&
-	    !NILP(Fget(symbol, Qad_advice_info, Qnil))) {
-		call2(Qad_activate, symbol, Qnil);
-		newdef = XSYMBOL(symbol)->function;
-	}
 	return newdef;
 }
 
@@ -962,7 +956,14 @@ changing the documentation of NEWDEF.
       (symbol, newdef, docstring))
 {
 	/* This function can GC */
-	Ffset(symbol, newdef);
+	/* Advice wraps definition changes, while its own low-level fset
+	   must install the wrapper without recursively activating it. */
+	CHECK_SYMBOL(symbol);
+	Lisp_Object setter = Fget(symbol, Qdefalias_fset_function, Qnil);
+	if (NILP(setter))
+		Ffset(symbol, newdef);
+	else
+		call2(setter, symbol, newdef);
 	if (!NILP(docstring))
 		Fput(symbol, Qfunction_documentation, docstring);
 	LOADHIST_ATTACH (Fcons (Qdefun, symbol));
@@ -3519,11 +3520,12 @@ follow_varalias_pointers(Lisp_Object symbol, Lisp_Object follow_past_lisp_magic)
 	return hare;
 }
 
-DEFUN("defvaralias", Fdefvaralias, 2, 2, 0,	/*
+DEFUN("defvaralias", Fdefvaralias, 2, 3, 0,	/*
 Define a variable as an alias for another variable.
 Thenceforth, any operations performed on VARIABLE will actually be
 performed on ALIAS.  Both VARIABLE and ALIAS should be symbols.
 If ALIAS is nil, remove any aliases for VARIABLE.
+Optional DOCSTRING documents VARIABLE.
 ALIAS can itself be aliased, and the chain of variable aliases
 will be followed appropriately.
 If VARIABLE already has a value, this value will be shadowed
@@ -3532,7 +3534,7 @@ Currently VARIABLE cannot be a built-in variable, a variable that
 has a buffer-local value in any buffer, or the symbols nil or t.
 \(ALIAS, however, can be any type of variable.)
 */
-      (variable, alias))
+      (variable, alias, docstring))
 {
 	struct symbol_value_varalias *bfwd;
 	Lisp_Object valcontents;
@@ -3552,6 +3554,10 @@ has a buffer-local value in any buffer, or the symbols nil or t.
 	}
 
 	CHECK_SYMBOL(alias);
+	if (!NILP(docstring)) {
+		CHECK_STRING(docstring);
+		Fput(variable, Qvariable_documentation, docstring);
+	}
 	if (SYMBOL_VALUE_VARALIAS_P(valcontents)) {
 		/* transmogrify */
 		XSYMBOL_VALUE_VARALIAS(valcontents)->aliasee = alias;
@@ -3959,8 +3965,7 @@ void syms_of_symbols(void)
 	DEFSYMBOL(Qfunction_documentation);
 	DEFSYMBOL(Qvariable_documentation);
 	DEFSYMBOL(Qvariable_domain);	/* I18N3 */
-	DEFSYMBOL(Qad_advice_info);
-	DEFSYMBOL(Qad_activate);
+	DEFSYMBOL(Qdefalias_fset_function);
 
 	DEFSYMBOL(Qget_value);
 	DEFSYMBOL(Qset_value);

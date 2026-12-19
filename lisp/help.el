@@ -1088,6 +1088,40 @@ the pair even without usage.  The symbols usage and doc select one part."
           ((or (eq section t) (and (null section) start)) (cons usage doc)))))
 
 ;; taken out of `describe-function-1'
+(defun help-function-arglist (function &optional preserve-names)
+  "Return the argument list of FUNCTION or t if unknown.
+Use names from the documentation of builtins when PRESERVE-NAMES is non-nil."
+  (when (and (symbolp function) (fboundp function))
+    (setq function (indirect-function function)))
+  (when (fboundp 'advice--cd*r)
+    (setq function (declare-fboundp (advice--cd*r function))))
+  (when (eq (car-safe function) 'macro) (setq function (cdr function)))
+  (let ((code (sxcl--function-code function)))
+    (cond
+     ((or (compiled-function-p code) (eq (car-safe code) 'lambda))
+      (let ((args (if (compiled-function-p code)
+                      (compiled-function-arglist code) (cadr code))))
+        ;; Lexical closures take two private parameters before public ones.
+        (if (eq code function) args (cddr args))))
+     ((subrp code)
+      (or (and preserve-names
+               (ignore-errors
+                 (save-match-data
+                   (let ((doc (documentation code)))
+                     (when (string-match "\narguments: *(" doc)
+                       (let ((args (car (read-from-string
+                                         (downcase doc) (1- (match-end 0))))))
+                         (and (every #'symbolp args) args)))))))
+          (let ((min (function-min-args code)) (max (function-max-args code)) args)
+            (dotimes (i (or max min))
+              (when (= i min) (push '&optional args))
+              (push (intern (format "arg%d" (1+ i))) args))
+            (unless max (push '&rest args) (push 'rest args))
+            (nreverse args))))
+     ((eq (car-safe code) 'autoload)
+      "[Arg list not available until function definition is loaded.]")
+     (t t))))
+
 (defun function-arglist (function)
   "Return a string giving the argument list of FUNCTION.
 For example:

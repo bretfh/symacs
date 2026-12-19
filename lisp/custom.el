@@ -490,6 +490,8 @@ Fourth argument TYPE is the custom option type."
 	 (custom-add-dependencies symbol value))
 	((eq keyword :risky)
 	 (put symbol 'risky-local-variable value))
+	((eq keyword :safe)
+	 (put symbol 'safe-local-variable value))
 	(t
 	 (signal 'error (list "Unknown keyword" keyword)))))
 

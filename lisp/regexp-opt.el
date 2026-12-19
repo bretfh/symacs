@@ -235,15 +235,17 @@ so we can use character sets rather than grouping parenthesis."
   ;; The basic idea is to find character ranges.  Also we take care in the
   ;; position of character set meta characters in the character set regexp.
   ;;
-  (let* ((charwidth 256)				; Yeah, right.
+  (let* ((charwidth 256)
+         (wide nil)
 	 ;; XEmacs: use bit-vectors instead of bool-vectors
 	 (charmap (make-bit-vector charwidth 0))
 	 (charset "")
 	 (bracket "") (dash "") (caret ""))
     ;;
     ;; Make a character map but extract character set meta characters.
-    (dolist (char (mapcar 'string-to-char chars))
-      (case char
+    (dolist (item chars)
+      (let ((char (if (stringp item) (string-to-char item) (int-char item))))
+        (case char
 	(?\]
 	 (setq bracket "]"))
 	(?^
@@ -251,8 +253,11 @@ so we can use character sets rather than grouping parenthesis."
 	(?-
 	 (setq dash "-"))
 	(otherwise
-	 ;; XEmacs: 1
-	 (aset charmap char 1))))
+         ;; Mule character IDs are sparse.  Keep wide characters literal
+         ;; rather than spanning unrelated character sets with a range.
+         (if (< (char-int char) charwidth)
+             (aset charmap (char-int char) 1)
+           (unless (memq char wide) (push char wide)))))))
     ;;
     ;; Make a character set from the map using ranges where applicable.
     (dotimes (char charwidth)
@@ -266,6 +271,7 @@ so we can use character sets rather than grouping parenthesis."
 	      ((> char start)
 	       (setq charset (format "%s%c" charset (setq char start)))))))
     ;;
+    (when wide (setq charset (concat charset (apply #'string wide))))
     ;; Make sure a caret is not first and a dash is first or last.
     (if (and (string-equal charset "") (string-equal bracket ""))
 	(concat "[" dash caret "]")

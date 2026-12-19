@@ -1027,6 +1027,15 @@ DEFINE_LRECORD_IMPLEMENTATION("sxcl-closure", sxcl_closure,
 			      mark_sxcl_closure, 0, 0, 0, 0,
 			      sxcl_closure_description, struct sxcl_closure);
 
+DEFUN("sxcl--function-code", Fsxcl_function_code, 1, 1, 0, /*
+Return FUNCTION's executable code for argument and command introspection.
+A lexical closure's captured environment stays private.
+*/
+      (function))
+{
+	return sxcl_function_code(function);
+}
+
 DEFUN("sxcl--compiled-closure-p", Fsxcl_compiled_closure_p, 1, 1, 0, /*
 Return t when OBJECT is a lexical closure backed by bytecode.
 */
@@ -1145,10 +1154,10 @@ In byte compilation, `function' causes its argument to be compiled.
 /************************************************************************/
 /*			Defining functions/variables			*/
 /************************************************************************/
+EXFUN(Fdefine_function, 3);
 static Lisp_Object define_function(Lisp_Object name, Lisp_Object defn)
 {
-	Ffset(name, defn);
-	LOADHIST_ATTACH (Fcons (Qdefun, name));
+	Fdefine_function(name, defn, Qnil);
 	return name;
 }
 
@@ -5426,6 +5435,7 @@ void syms_of_eval(void)
 	DEFSUBR(Fsetq);
 	DEFSUBR(Fquote);
 	DEFSUBR(Fsxcl_make_closure);
+	DEFSUBR(Fsxcl_function_code);
 	DEFSUBR(Fsxcl_closure_properties);
 	DEFSUBR(Fsxcl_compiled_closure_p);
 	DEFSUBR(Fsxcl_invoke);

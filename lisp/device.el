@@ -57,6 +57,20 @@ Value is `tty' for a tty device (a character-only terminal),
   (if (not (device-live-p device)) 'dead
     (console-type (device-console device))))
 
+(defun display-mouse-p (&optional display)
+  "Return non-nil for a graphical view or a device reporting mouse buttons."
+  (or (display-graphic-p display)
+      (> (or (device-system-metric
+              (if (framep display) (frame-device display) display) 'mouse-buttons) 0) 0)))
+
+(defun display-images-p (&optional display)
+  "Return non-nil when DISPLAY supports image glyphs in buffer text."
+  (and (display-graphic-p display)
+       (memq (device-type (cond ((framep display) (frame-device display))
+                                (display display) (t (selected-device))))
+             '(x gtk mswindows ns))
+       (fboundp 'make-glyph)))
+
 (defun display-graphic-p (&optional display)
   "Return non-nil when DISPLAY is a graphical device or frame.
 With no argument test the selected display, including its Harbor view."
@@ -148,5 +162,9 @@ If DEVICE is not provided then the selected device is used."
 (defalias 'valid-device-type-p 'valid-console-type-p)
 (defalias 'device-type-list 'console-type-list)
 (defalias 'device-pixel-depth 'device-bitplanes)
+
+(defun frame-terminal (&optional frame)
+  "Return the device displaying FRAME, defaulting to the selected frame."
+  (frame-device (or frame (selected-frame))))
 
 ;;; device.el ends here

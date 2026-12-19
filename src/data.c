@@ -378,6 +378,19 @@ or nil if it takes an arbitrary number of arguments or is a special form.
 		return make_int(nargs);
 }
 
+DEFUN("subr-arity", Fsubr_arity, 1, 1, 0, /*
+Return the pair (MIN . MAX) of argument counts accepted by SUBR.
+MAX is `many' for variadic functions and `unevalled' for special forms.
+*/
+      (subr))
+{
+	CHECK_SUBR(subr);
+	int max = XSUBR(subr)->max_args;
+	return Fcons(make_int(XSUBR(subr)->min_args),
+		     max == MANY ? intern("many") :
+		     max == UNEVALLED ? intern("unevalled") : make_int(max));
+}
+
 DEFUN("subr-interactive", Fsubr_interactive, 1, 1, 0,	/*
 Return the interactive spec of the subr object SUBR, or nil.
 If non-nil, the return value will be a list whose first element is
@@ -3167,6 +3180,7 @@ void syms_of_data(void)
 	DEFSUBR(Fsubrp);
 	DEFSUBR(Fsubr_min_args);
 	DEFSUBR(Fsubr_max_args);
+	DEFSUBR(Fsubr_arity);
 	DEFSUBR(Fsubr_interactive);
 	DEFSUBR(Fsxcl_allocate_instance);
 	DEFSUBR(Fsxcl_instance_class);

@@ -4776,6 +4776,10 @@ Keep the native undo records created by BODY."
            (run-hook-with-args 'after-change-functions
                                ,from (- (buffer-size) ,delta) (- ,to ,from)))))))
 
+(defun libxml-available-p ()
+  "Return non-nil when the editor provides the libxml parser operations."
+  (and (fboundp 'libxml-parse-region) (fboundp 'libxml-parse-html-region)))
+
 (defmacro dlet (bindings &rest body)
   "Bind BINDINGS dynamically for BODY, including in lexical code."
   (declare (indent 1))
@@ -4813,5 +4817,23 @@ For graphical views this tests character support, not font coverage."
                                         (eq (coding-system-type (terminal-coding-system))
                                             'utf-8))))
          t)))
+
+(defmacro condition-case-unless-debug (var body &rest handlers)
+  "Handle errors in BODY unless debugging is enabled."
+  (declare (indent 2))
+  (list 'if 'debug-on-error body (cons 'condition-case (cons var (cons body handlers)))))
+
+(defvar deactivate-current-input-method-function nil
+  "Function called to deactivate the current input method.")
+
+(defalias 'move-beginning-of-line 'beginning-of-line)
+(defalias 'move-end-of-line 'end-of-line)
+
+(defun minibufferp (&optional buffer)
+  "Return non-nil if BUFFER or the current buffer is a minibuffer."
+  (let ((buf (get-buffer (or buffer (current-buffer)))))
+    (and buf
+         (or (eq buf (window-buffer (minibuffer-window)))
+             (string-match "\\` \\*Minibuf-[0-9]+\\'" (buffer-name buf))))))
 
 ;;; simple.el ends here
