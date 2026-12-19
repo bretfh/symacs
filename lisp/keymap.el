@@ -124,6 +124,27 @@ Modifiers must appear in A-C-H-M-S-s order."
   (define-key map (keymap--parse key)
     (if (stringp definition) (keymap--parse definition) definition)))
 
+(defun define-key-after (keymap key definition &optional after)
+  "Bind KEY in KEYMAP to DEFINITION immediately after the event AFTER.
+If AFTER is nil, t or absent from the local map, append the binding.
+A multi-event KEY addresses an existing prefix.  As with `define-key',
+a nil definition removes the local binding."
+  (unless (keymapp keymap)
+    (signal 'wrong-type-argument (list 'keymapp keymap)))
+  (let ((last (1- (length key))))
+    (when (> last 0)
+      (setq keymap (lookup-key keymap (subseq key 0 last))))
+    (when (keymapp keymap)
+      (keymap--define-after keymap (aref key last) definition (or after t)))))
+
+(defun keymap-set-after (map key definition &optional after)
+  "Like `keymap-set', placing KEY immediately after event AFTER in MAP."
+  (define-key-after map (keymap--parse key)
+    (if (stringp definition) (keymap--parse definition) definition)
+    ;; GNU parses a string into a sequence, which never matches a
+    ;; single event in the map.  Validate it before appending.
+    (if (stringp after) (progn (keymap--parse after) t) after)))
+
 (defun define-keymap (&rest definitions)
   "Create a native keymap from options followed by key and binding pairs.
 Options are :parent, :full, :suppress, :prefix, :name and :keymap.

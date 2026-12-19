@@ -39,7 +39,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
 #include "window.h"
 #include "events/events-mod.h"
 
-/* A keymap contains six slots:
+/* A keymap contains the following slots:
 
    parents	   Ordered list of keymaps to search after
 		   this one if no match is found.
@@ -52,6 +52,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
 		   -- a character, representing something printable
 		      (not ?\C-c meaning C-c, for instance)
 		   -- an integer representing a modifier combination
+
+   order           Local keys in menu order, including modifier buckets.
+                   Key lookup still goes straight to the hash table.
 
    inverse_table   A hash table, hashing bindings to the list of keysyms
 		   in this keymap which are bound to them.  This is to make
@@ -151,6 +154,7 @@ struct Lisp_Keymap {
 	Lisp_Object prompt;	/* Qnil or a string to print in the minibuffer
 				   when reading from this keymap */
 	Lisp_Object table;	/* The contents of this keymap */
+	Lisp_Object order;	/* Local keys in menu order */
 	Lisp_Object inverse_table;	/* The inverse mapping of the above */
 	Lisp_Object default_binding;	/* Use this if no other binding is found
 					   (this overrides parent maps and the
@@ -229,6 +233,7 @@ Lisp_Object Qbutton26up, Qbutton27up, Qbutton28up, Qbutton29up, Qbutton30up;
 Lisp_Object Qbutton31up, Qbutton32up;
 
 Lisp_Object Qmenu_selection;
+static Lisp_Object Qmenu_item;
 /* Emacs compatibility */
 Lisp_Object Qdown_mouse_1, Qmouse_1;
 Lisp_Object Qdown_mouse_2, Qmouse_2;
@@ -275,6 +280,7 @@ static Lisp_Object mark_keymap(Lisp_Object obj)
 	Lisp_Keymap *keymap = XKEYMAP(obj);
 	mark_object(keymap->parents);
 	mark_object(keymap->prompt);
+	mark_object(keymap->order);
 	mark_object(keymap->inverse_table);
 	mark_object(keymap->sub_maps_cache);
 	mark_object(keymap->default_binding);
@@ -303,6 +309,7 @@ static const struct lrecord_description keymap_description[] = {
 	{XD_LISP_OBJECT, offsetof(Lisp_Keymap, parents)},
 	{XD_LISP_OBJECT, offsetof(Lisp_Keymap, prompt)},
 	{XD_LISP_OBJECT, offsetof(Lisp_Keymap, table)},
+	{XD_LISP_OBJECT, offsetof(Lisp_Keymap, order)},
 	{XD_LISP_OBJECT, offsetof(Lisp_Keymap, inverse_table)},
 	{XD_LISP_OBJECT, offsetof(Lisp_Keymap, default_binding)},
 	{XD_LISP_OBJECT, offsetof(Lisp_Keymap, sub_maps_cache)},
@@ -624,8 +631,11 @@ keymap_store_internal(Lisp_Object keysym, Lisp_Keymap * keymap, Lisp_Object def)
 					       keysym, prev_def);
 	if (NILP(def)) {
 		Fremhash(keysym, keymap->table);
+		keymap->order = delq_no_quit(keysym, keymap->order);
 	} else {
 		Fputhash(keysym, def, keymap->table);
+		if (NILP(prev_def))
+			keymap->order = Fcons(keysym, keymap->order);
 		keymap_store_inverse_internal(keymap->inverse_table,
 					      keysym, def);
 	}
@@ -647,7 +657,7 @@ create_bucky_submap(Lisp_Keymap * k, int modifiers,
 }
 
 /* Relies on caller to gc-protect keymap, keysym, value */
-static void
+static Lisp_Keymap *
 keymap_store(Lisp_Object keymap, const struct key_data *key, Lisp_Object value)
 {
 	Lisp_Object keysym = key->keysym;
@@ -692,6 +702,7 @@ keymap_store(Lisp_Object keymap, const struct key_data *key, Lisp_Object value)
 	}
 	k->sub_maps_cache = Qt;	/* Invalidate cache */
 	keymap_store_internal(keysym, k, value);
+	return k;
 }
 
 /************************************************************************/
@@ -770,6 +781,7 @@ static Lisp_Object make_keymap(size_t size)
 	keymap->parents = Qnil;
 	keymap->prompt = Qnil;
 	keymap->table = Qnil;
+	keymap->order = Qnil;
 	keymap->inverse_table = Qnil;
 	keymap->default_binding = Qnil;
 	keymap->sub_maps_cache = Qnil;	/* No possible submaps */
@@ -1041,6 +1053,15 @@ static Lisp_Object get_keyelt(Lisp_Object object, int accept_default)
 	if (!CONSP(object))
 		return object;
 
+	/* Keep the label and properties available to map-keymap, but
+	   resolve the command (or prefix) and its filter at lookup time. */
+	if (EQ(XCAR(object), Qmenu_item)) {
+		Lisp_Object tail = Fcdr(Fcdr(object));
+		Lisp_Object binding = Fcar(tail);
+		Lisp_Object filter = Fplist_get(Fcdr(tail), Q_filter, Qnil);
+		return NILP(filter) ? binding : call1(filter, binding);
+	}
+
 	{
 		struct gcpro gcpro1;
 		GCPRO1(object);
@@ -1127,6 +1148,7 @@ static Lisp_Object copy_keymap_internal(Lisp_Keymap * keymap)
 	new_keymap->parents = Fcopy_sequence(keymap->parents);
 	new_keymap->sub_maps_cache = Qnil;	/* No submaps */
 	new_keymap->table = Fcopy_hash_table(keymap->table);
+	new_keymap->order = Fcopy_sequence(keymap->order);
 	new_keymap->inverse_table = Fcopy_hash_table(keymap->inverse_table);
 	new_keymap->default_binding = keymap->default_binding;
 	/* After copying the inverse map, we need to copy the conses which
@@ -1932,6 +1954,43 @@ ensure_meta_prefix_char_keymapp(Lisp_Object keys, int indx, Lisp_Object keymap)
 				(char *)XSTRING_DATA(tmp2),
 				(char *)XSTRING_DATA(tmp3));
 	}
+}
+
+DEFUN("keymap--define-after", Fkeymap_define_after, 4, 4, 0, /*
+Bind EVENT to DEFINITION in KEYMAP immediately after AFTER.
+Use t to append.  Each modifier combination has its own order.
+*/
+      (keymap, event, definition, after))
+{
+	struct key_data key, anchor;
+	Lisp_Keymap *k;
+	Lisp_Object *link;
+	struct gcpro gcpro1, gcpro2, gcpro3, gcpro4;
+
+	GCPRO4(keymap, event, definition, after);
+	keymap = get_keymap(keymap, 1, 1);
+	define_key_parser(event, &key);
+	if (!EQ(after, Qt)) {
+		define_key_parser(after, &anchor);
+		after = anchor.modifiers == key.modifiers ? anchor.keysym : Qt;
+	}
+	k = keymap_store(keymap, &key, definition);
+	if (!NILP(definition)) {
+		/* Reordering is observable even if the command is unchanged.
+		   Search only local bindings, never the inherited keymaps. */
+		k->order = delq_no_quit(key.keysym, k->order);
+		link = &k->order;
+		while (CONSP(*link)) {
+			Lisp_Object entry = XCAR(*link);
+			link = &XCDR(*link);
+			if (EQ(entry, after))
+				break;
+		}
+		*link = Fcons(key.keysym, *link);
+		keymap_tick++;
+	}
+	UNGCPRO;
+	return Qnil;
 }
 
 DEFUN("define-key", Fdefine_key, 3, 3, 0,	/*
@@ -3124,11 +3183,37 @@ map_keymap(Lisp_Object keymap_table, int sort_first,
 	}
 }
 
+/* Snapshot each modifier bucket before calling a mapper that may edit it.
+   We never expose those internal maps as menu entries. */
+static void
+map_keymap_ordered(Lisp_Object function, Lisp_Object map, int modifiers)
+{
+	struct gcpro gcpro1, gcpro2;
+	Lisp_Object order = Qnil, table = Qnil;
+
+	GCPRO2(order, table);
+	order = Fcopy_sequence(XKEYMAP(map)->order);
+	table = Fcopy_hash_table(XKEYMAP(map)->table);
+	for (; CONSP(order); order = XCDR(order)) {
+		Lisp_Object sym = XCAR(order);
+		Lisp_Object value = Fgethash(sym, table, Qnil);
+		int bits = MODIFIER_HASH_KEY_BITS(sym);
+		if (bits) {
+			map_keymap_ordered(function, value, modifiers | bits);
+		} else {
+			struct key_data key;
+			key.keysym = sym;
+			key.modifiers = modifiers;
+			map_keymap_mapper(&key, value, LISP_TO_VOID(function));
+		}
+	}
+	UNGCPRO;
+}
+
 DEFUN("map-keymap", Fmap_keymap, 2, 3, 0,	/*
 Apply FUNCTION to each element of KEYMAP.
 FUNCTION will be called with two arguments: a key-description list, and
-the binding.  The order in which the elements of the keymap are passed to
-the function is unspecified.  If the function inserts new elements into
+the binding.  If the function inserts new elements into
 the keymap, it may or may not be called with them later.  No element of
 the keymap will ever be passed to the function more than once.
 
@@ -3140,8 +3225,9 @@ two-character sequences.
 
 If the optional third argument SORT-FIRST is non-nil, then the elements of
 the keymap will be passed to the mapper function in a canonical order.
-Otherwise, they will be passed in hash (that is, random) order, which is
-faster.
+Otherwise the elements follow menu order.  New bindings come first
+unless positioned with `define-key-after'.  Modified keys are grouped
+by their modifiers.
 */
       (function, keymap, sort_first))
 {
@@ -3159,14 +3245,12 @@ faster.
 	GCPRO3(function, keymap, table);
 	keymap = get_keymap(keymap, 1, 1);
 
-	/* elisp_maphash does not allow mapping functions to modify the hash
-	   table being mapped over.  Since map-keymap explicitly allows a
-	   mapping function to modify KEYMAP, we map over a copy of the hash
-	   table instead.  */
-	table = Fcopy_hash_table(XKEYMAP(keymap)->table);
-
-	map_keymap(table, !NILP(sort_first),
-		   map_keymap_mapper, LISP_TO_VOID(function));
+	if (!NILP(sort_first)) {
+		table = Fcopy_hash_table(XKEYMAP(keymap)->table);
+		map_keymap(table, 1, map_keymap_mapper, LISP_TO_VOID(function));
+	} else {
+		map_keymap_ordered(function, keymap, 0);
+	}
 	UNGCPRO;
 	return Qnil;
 }
@@ -4399,6 +4483,7 @@ void syms_of_keymap(void)
 	DEFSUBR(Fmap_keymap);
 	DEFSUBR(Fevent_matches_key_specifier_p);
 	DEFSUBR(Fdefine_key);
+	DEFSUBR(Fkeymap_define_after);
 	DEFSUBR(Flookup_key);
 	DEFSUBR(Fkey_binding);
 	DEFSUBR(Fuse_global_map);
@@ -4552,6 +4637,7 @@ void syms_of_keymap(void)
 	defsymbol(&Qdown_mouse_31, "down-mouse-31");
 	defsymbol(&Qdown_mouse_32, "down-mouse-32");
 	defsymbol(&Qmenu_selection, "menu-selection");
+	defsymbol(&Qmenu_item, "menu-item");
 	defsymbol(&QLFD, "LFD");
 	defsymbol(&QTAB, "TAB");
 	defsymbol(&QRET, "RET");
