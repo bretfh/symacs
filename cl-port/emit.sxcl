@@ -124,12 +124,12 @@
     ((eq (car form) 'handler-bind)
      (let (handlers)
        (dolist (pair (cadr form))
-         (unless (and (= (length pair) 2) (symbolp (car pair)))
+         (unless (and (= (length pair) 2) (or (symbolp (car pair)) (consp (car pair))))
            (error "Expected a condition type and handler: %S" pair))
          (push (list 'cons (list 'quote (car pair))
                      (sxcl--emit (cadr pair) nil scope)) handlers))
-       (list 'call-with-condition-handler
-             (list 'sxcl--handlers (cons 'list (nreverse handlers)))
+       (list 'sxcl--call-with-handlers
+             (cons 'list (nreverse handlers))
              (list 'function (list 'lambda nil (sxcl--body (cddr form) slot scope))))))
     ((eq (car form) 'progv)
      (unless (cddr form) (error "Expected symbols and values for PROGV"))

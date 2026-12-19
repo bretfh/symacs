@@ -1,0 +1,176 @@
+;;;; conditions.sxcl --- Conditions shared with the editor debugger
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+
+(defclass condition () ())
+
+(defmacro define-condition (name parents slots &rest options)
+  (let ((class-options nil) (report nil))
+    (dolist (option options)
+      (case (car option)
+        (:default-initargs (push option class-options))
+        (:documentation (unless (stringp (cadr option)) (error "Expected documentation")))
+        (:report
+         (unless (and (stringp (cadr option)) (null (cddr option)))
+           (error "Expected a condition report string"))
+         (setq report (cadr option)))
+        (otherwise (error "Unknown condition option: %S" option))))
+    `(progn
+       (dolist (parent ',parents)
+         (unless (memq 'condition (get parent 'sxcl-cpl))
+           (error "Expected a condition superclass: %S" parent)))
+       (defclass ,name ,(or parents '(condition)) ,slots ,@(nreverse class-options))
+       (put ',name 'sxcl-condition-report ,report)
+       ',name)))
+
+(define-condition serious-condition (condition) ())
+(define-condition error (serious-condition) ())
+(define-condition warning (condition) ())
+(define-condition simple-condition (condition)
+  ((control :initarg :format-control :reader simple-condition-format-control)
+   (arguments :initarg :format-arguments :initform nil
+              :reader simple-condition-format-arguments)))
+(define-condition simple-error (simple-condition error) ())
+(define-condition simple-warning (simple-condition warning) ())
+(define-condition type-error (error)
+  ((datum :initarg :datum :reader type-error-datum)
+   (expected :initarg :expected-type :reader type-error-expected-type)))
+(define-condition simple-type-error (simple-condition type-error) ())
+(define-condition cell-error (error)
+  ((name :initarg :name :reader cell-error-name)))
+(define-condition unbound-variable (cell-error) ())
+(define-condition undefined-function (cell-error) ())
+(define-condition unbound-slot (cell-error)
+  ((instance :initarg :instance :reader unbound-slot-instance)))
+(define-condition program-error (error) ())
+(define-condition arithmetic-error (error)
+  ((operation :initarg :operation :reader arithmetic-error-operation)
+   (operands :initarg :operands :reader arithmetic-error-operands)))
+(define-condition division-by-zero (arithmetic-error) ())
+
+(defun make-condition (type &rest arguments)
+  (let ((class (if (symbolp type) (find-class type) type)))
+    (unless (memq 'condition (get (class-name class) 'sxcl-cpl))
+      (elisp:error "Expected a condition type: %S" type))
+    (apply #'make-instance class arguments)))
+
+(defun sxcl--coerce-condition (datum arguments default)
+  (let ((sxcl--condition-building t))
+    (declare (special sxcl--condition-building))
+    (cond ((stringp datum)
+           (make-condition default :format-control datum :format-arguments arguments))
+          ((symbolp datum) (apply #'make-condition datum arguments))
+          ((and (null arguments) (typep datum 'condition)) datum)
+          (t (elisp:error "Invalid condition designator: %S" datum)))))
+
+(defun sxcl--native-condition (native)
+  (let ((sxcl--condition-building t))
+    (declare (special sxcl--condition-building))
+    (case (car native)
+      (wrong-type-argument
+       (make-condition 'type-error :datum (caddr native)
+                       :expected-type (list 'satisfies (cadr native))))
+      (void-variable (make-condition 'unbound-variable :name (cadr native)))
+      (void-function (make-condition 'undefined-function :name (cadr native)))
+      (otherwise (make-condition 'simple-error :format-control (error-message-string native))))))
+
+(defun sxcl--simple-report (text arguments)
+  ;; Existing compiler diagnostics still use the editor's percent escapes.
+  (cond ((not (stringp text)) (elisp:format "%S" text))
+        ((not (string-match "~" text))
+         (if arguments (apply #'elisp:format text arguments) text))
+        (t
+         (let ((parts nil) (start 0) (index 0))
+           (while (< index (length text))
+             (when (and (char= (aref text index) #\~) (< (1+ index) (length text)))
+               (push (substring text start index) parts)
+               (incf index)
+               (let ((code (downcase (substring text index (1+ index)))))
+                 (push (cond ((string= code "~") "~")
+                             ((string= code "%") "\n")
+                             ((string= code "s") (sxcl-prin1-to-string (pop arguments)))
+                             ((or (string= code "a") (string= code "d"))
+                              (elisp:format "%s" (pop arguments)))
+                             (t (concat "~" code))) parts))
+               (setq start (1+ index)))
+             (incf index))
+           (push (substring text start) parts)
+           (apply #'concat (nreverse parts))))))
+
+(defun sxcl--condition-message (object)
+  (if (not (typep object 'condition))
+      (error-message-string object)
+    (let* ((name (class-name (class-of object)))
+           (report (some (lambda (class) (get class 'sxcl-condition-report))
+                         (get name 'sxcl-cpl))))
+      (cond (report report)
+            ((and (typep object 'simple-condition) (slot-boundp object 'control))
+             (sxcl--simple-report (simple-condition-format-control object)
+                                  (simple-condition-format-arguments object)))
+            ((and (typep object 'type-error) (slot-boundp object 'datum)
+                  (slot-boundp object 'expected))
+             (elisp:format "Expected %S, got %S" (type-error-expected-type object)
+                           (type-error-datum object)))
+            ((and (typep object 'cell-error) (slot-boundp object 'name))
+             (elisp:format "%s: %S" name (cell-error-name object)))
+            (t (symbol-name name))))))
+
+(defun signal (datum &rest arguments)
+  (let ((condition (sxcl--coerce-condition datum arguments 'simple-condition))
+        (clusters *sxcl-handler-clusters*))
+    (while clusters
+      (sxcl--run-cluster clusters condition nil)
+      (pop clusters)))
+  nil)
+
+(defun sxcl--raise (datum arguments)
+  ;; The native handler sees the very same data tail. Elisp still gets
+  ;; an ordinary printable (error MESSAGE), even across a nested error.
+  (let* ((condition (sxcl--coerce-condition datum arguments 'simple-error))
+         (data (list (sxcl--condition-message condition)))
+         (*sxcl-signalled-error* (cons data condition)))
+    (elisp:signal 'elisp:error data)))
+
+(defmacro ignore-errors (&body forms)
+  `(handler-case (progn ,@forms) (error (condition) (values nil condition))))
+
+(defmacro check-type (place type &optional description)
+  (let ((value (gensym)) (new (gensym)) (again (gensym)))
+    `(tagbody
+       ,again
+       (let ((,value ,place))
+         (unless (typep ,value ',type)
+           (restart-case
+               (error 'simple-type-error :datum ,value :expected-type ',type
+                      :format-control "Expected ~A, got ~S"
+                      :format-arguments (list ,(or description `',type) ,value))
+             (store-value (,new)
+               :report "Store a new value and check again"
+               :interactive sxcl--replacement-arguments
+               (setf ,place ,new)))
+           (go ,again))))))
+
+(defun sxcl--correctable-case (place clauses typep)
+  (let ((key (gensym)) (new (gensym)) (again (gensym)) (done (gensym)))
+    (let ((retry `(progn
+                    (setq ,key
+                          (restart-case
+                              (error 'type-error :datum ,key
+                                     :expected-type ',(sxcl--case-expected clauses typep))
+                            (store-value (,new)
+                              :report "Store a new value and retry dispatch"
+                              :interactive sxcl--replacement-arguments
+                              (setf ,place ,new) ,new)))
+                    (go ,again))))
+      `(let ((,key ,place))
+         (block ,done
+           (tagbody
+             ,again
+             (return-from ,done
+               ,(if typep (sxcl--typecase-form key clauses t retry)
+                  (sxcl--case-form key clauses t retry)))))))))
+
+(defmacro ctypecase (place &body clauses)
+  (sxcl--correctable-case place clauses t))
+
+(defmacro ccase (place &body clauses)
+  (sxcl--correctable-case place clauses nil))

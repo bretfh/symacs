@@ -75,7 +75,7 @@
                if progn eval-when when unless cond and or not null eq eql equal atom
                block return return-from catch throw unwind-protect progv setq psetq tagbody go
                handler-bind handler-case restart-case restart-name compute-restarts
-               invoke-restart find-restart error condition
+               invoke-restart find-restart
                multiple-value-bind multiple-value-list multiple-value-setq nth-value
                multiple-value-call multiple-value-prog1
                push pop incf decf dotimes dolist destructuring-bind
@@ -109,6 +109,15 @@
 ;; Elisp obarray.  CLOS functions and macros need independent function
 ;; cells, including the SETF names linked into compiled files.
 (dolist (name '("defclass" "defgeneric" "defmethod" "with-slots" "with-accessors"
+                "condition" "serious-condition" "warning" "simple-condition" "simple-warning"
+                "simple-error" "simple-condition-format-control" "simple-condition-format-arguments"
+                "type-error" "simple-type-error" "type-error-datum" "type-error-expected-type"
+                "cell-error" "cell-error-name" "unbound-slot" "unbound-slot-instance"
+                "unbound-variable" "undefined-function" "program-error" "arithmetic-error"
+                "arithmetic-error-operation" "arithmetic-error-operands" "division-by-zero"
+                "define-condition" "make-condition" "signal" "ignore-errors" "check-type"
+                "invoke-restart-interactively" "with-condition-restarts"
+                "use-value" "store-value" "ctypecase" "ccase"
                 "deftype" "subtypep" "typecase" "etypecase" "integer-length" "boolean" "bit"
                 "signed-byte" "unsigned-byte" "satisfies" "simple-string" "simple-vector"
                 "method" "standard-method" "generic-function" "standard-generic-function"
@@ -157,6 +166,7 @@
                    (find-symbol . sxcl-find-symbol)
                    (intern . sxcl-intern)
                    (break . sxcl-break)
+                   (error . sxcl--cl-error)
                    (gethash . sxcl-gethash)
                    (typep . sxcl-typep)
                    (type-of . sxcl-type-of)

@@ -180,6 +180,28 @@
             (sxcl (unwind-protect (progn (set-buffer orig) (error "abort"))
                     (set-buffer other)))
           (error (eq other (current-buffer))))))) t)
+(sxcl-check-form
+ '(sxcl (handler-case (car 23)
+          (type-error (c) (list (type-error-datum c)
+                                (typep nil (type-error-expected-type c))))))
+ '(23 t))
+(sxcl-check-form
+ '(sxcl (handler-case (elisp:error "legacy")
+          (error (c) (sxcl--condition-message c)))) "legacy")
+(sxcl-check-form
+ '(condition-case e (sxcl (error "Wrong ~S" 48))
+    (error (list (car e) (error-message-string e))))
+ '(error "Wrong 48"))
+(sxcl-check-form
+ '(sxcl
+   (let ((original (make-condition 'type-error :datum 4 :expected-type 'string))
+         (inner nil))
+     (handler-case
+         (handler-bind ((type-error (lambda (c) (setq inner c) (garbage-collect))))
+           (error original))
+       (type-error (caught) (list (eq inner caught) (eq original caught))))))
+ '(t t))
+
 ;; Handlers run before unwind. A transfer removes the restart and runs
 ;; cleanup before invoking the clause. Retaining the object cannot revive it.
 (sxcl-check-form
@@ -188,7 +210,7 @@
      (list (multiple-value-list
             (handler-bind
                 ((error (lambda (c)
-                          (push (car c) log)
+                          (push (typep c 'simple-error) log)
                           (invoke-restart 'recover 9))))
               (restart-case
                   (unwind-protect (error "bad") (push 'cleanup log))
@@ -196,12 +218,12 @@
                   (push 'recovery log)
                   (values n (find-restart 'recover))))))
            log)))
- '((9 nil) (recovery cleanup error)))
+ '((9 nil) (recovery cleanup t)))
 (sxcl-check-form
  '(sxcl (handler-case
             (restart-case (error "fail") (retry () 1))
-          (error (e) (list (car e) (find-restart 'retry)))))
- '(error nil))
+          (error (e) (list (typep e 'error) (find-restart 'retry)))))
+ '(t nil))
 (sxcl-check-form
  '(sxcl (restart-case
             (let ((r (find-restart 'retry)))
@@ -214,5 +236,5 @@
 (sxcl-check-form
  '(sxcl (handler-case (handler-case (error "first")
                         (error () (error "second")))
-          (error (e) (cadr e)))) "second")
+          (error (e) (simple-condition-format-control e)))) "second")
 (princ "SXCL parameter, local function and control checks passed\n")

@@ -68,8 +68,21 @@
 (defmacro prog2 (first second &body forms)
   `(progn ,first (prog1 ,second ,@forms)))
 
-(defun sxcl--case-form (value clauses exhaustive)
+(defun sxcl--case-expected (clauses types)
+  (if types (cons 'or (mapcar #'car clauses))
+    (let ((keys nil))
+      (dolist (clause clauses (cons 'member (nreverse keys)))
+        (let ((items (car clause)))
+          (if (listp items)
+              (dolist (key items) (push key keys))
+            (push items keys)))))))
+
+(defun sxcl--case-failure (key clauses types)
+  `(error 'type-error :datum ,key :expected-type ',(sxcl--case-expected clauses types)))
+
+(defun sxcl--case-form (value clauses exhaustive &optional retry)
   (let ((item (gensym)) (choices nil))
+    (when (and exhaustive (not retry)) (setq retry (sxcl--case-failure item clauses nil)))
     (while clauses
       (destructuring-bind (keys &body forms) (pop clauses)
         (let ((test
@@ -81,7 +94,7 @@
                      (t `(eql ,item ',keys)))))
           (push `(,test (progn ,@forms)) choices))))
     (when exhaustive
-      (push `(t (error "No matching ECASE clause for %S" ,item)) choices))
+      (push `(t ,retry) choices))
     `(let ((,item ,value)) (cond ,@(nreverse choices)))))
 
 (defmacro case (value &body clauses)

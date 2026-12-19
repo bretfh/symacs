@@ -7,6 +7,14 @@
 (load (expand-file-name "sxcl-lambda.el" sxcl-directory) nil t)
 (load (expand-file-name "sxcl-debug.el" sxcl-directory) nil t)
 
+;; While bootstrapping CLOS the only available errors are editor errors.
+;; Failed construction of a condition must not recursively construct another.
+(defvar sxcl--condition-building nil)
+(defun sxcl--cl-error (datum &rest arguments)
+  (if (or sxcl--condition-building (not (fboundp 'sxcl--raise)))
+      (apply 'error datum arguments)
+    (sxcl--raise datum arguments)))
+
 (defun sxcl--variable (name)
   (unless (and (symbolp name) (not (memq name '(nil t)))
                (not (string-match "^[&:]" (symbol-name name))))
@@ -448,7 +456,7 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
 
 (defconst sxcl-library
   '("core" "sequences" "places" "lambda" "expand" "emit" "control" "recovery" "classes"
-    "methods" "class-syntax" "types" "subtype" "editor" "workspace" "headings" "inspector" "debugger"))
+    "methods" "class-syntax" "types" "subtype" "conditions" "editor" "workspace" "headings" "inspector" "debugger"))
 
 (defun sxcl--library-file (name compiled)
   (if compiled

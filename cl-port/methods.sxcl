@@ -362,9 +362,10 @@
 
 (defgeneric slot-unbound (class object name))
 (defmethod slot-unbound (class object name)
-  (restart-case (error "Unbound slot %S" name)
-    (use-value (value) value)
-    (store-value (value) (setf (slot-value object name) value))))
+  (restart-case (error 'unbound-slot :instance object :name name)
+    (use-value (value) :report "Use a value once" :interactive sxcl--replacement-arguments value)
+    (store-value (value) :report "Store a value in the slot" :interactive sxcl--replacement-arguments
+                 (setf (slot-value object name) value))))
 
 (defgeneric no-applicable-method (generic &rest args))
 (defmethod no-applicable-method (generic &rest args)

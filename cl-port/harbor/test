@@ -524,6 +524,13 @@ try:
             expect(lambda: type_keys('e'), 'dispatch restored', 'compiled values',
                    'values 42 3/2 t')
             shot('values')
+            execute_extended('sxcl-eval-expression', 'expression input')
+            expect(lambda: type_keys("(let ((x :bad)) (check-type x integer) (set 'sxcl-proof x))",
+                                     '-k', 'Return'), 'type restart')
+            shot('type-error')
+            expect(lambda: type_keys('Store', '-k', 'Tab', '-k', 'Return'), 'replacement input')
+            shot('store-value')
+            expect(lambda: type_keys('(* 6 7)', '-k', 'Return'), 'proof 42', 'prompt closed')
             execute_extended('sxcl-inspect-dispatch', 'dispatch input')
             expect(lambda: type_keys('(sxcl-inspection-fields (current-buffer))', '-k', 'Return'),
                    'dispatch buffer first')
@@ -546,7 +553,7 @@ try:
             shot('error')
             raise
         close_editor()
-        print('Wayland Transient and Magit Section passed quit, C-g, compile, values, folding, fringe click and source jump', profile)
+        print('Wayland Transient and Magit Section passed quit, C-g, compile, values, type recovery, method inspection, folding, fringe click and source jump', profile)
         sys.exit(0)
     if org_only:
         expect(lambda: chord('C-x C-f', '-M','ctrl','-k','x','-k','f','-m','ctrl'),

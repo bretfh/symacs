@@ -119,15 +119,16 @@
       (sxcl--class-typep object type)
     (sxcl--test-type object type environment nil)))
 
-(defun sxcl--typecase-form (key clauses exhaustive)
+(defun sxcl--typecase-form (key clauses exhaustive &optional retry)
   (let ((object (gensym)) (choices nil))
+    (when (and exhaustive (not retry)) (setq retry (sxcl--case-failure object clauses t)))
     (while clauses
       (destructuring-bind (type &body body) (pop clauses)
         (let ((default (and (not exhaustive) (memq type '(t otherwise)))))
           (when (and default clauses) (error "TYPECASE default must be last"))
           (push `(,(if default t `(typep ,object ',type)) (progn ,@body)) choices))))
     (when exhaustive
-      (push `(t (error "No matching ETYPECASE clause for %S" ,object)) choices))
+      (push `(t ,retry) choices))
     `(let ((,object ,key)) (cond ,@(nreverse choices)))))
 
 (defmacro typecase (key &body clauses)

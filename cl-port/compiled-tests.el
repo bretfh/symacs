@@ -32,18 +32,19 @@
                      'output-file)
     ;; Use the same fixture file to check rejection before linking. The
     ;; actual payload is valid, but an old header must block execution.
-    (with-temp-buffer
-      (let ((coding-system-for-read 'escape-quoted)
-            (coding-system-for-write 'escape-quoted))
-        (insert-file-contents custom)
-        (goto-char (point-min))
-        (search-forward "(sxcl-bytecode 4 ")
-        (replace-match "(sxcl-bytecode 3 " t t)
-        (write-region (point-min) (point-max) custom nil 'silent)))
-    (sxcl-file-check (condition-case err (progn (sxcl-load-file custom) nil)
-                       (error (string-match "Recompile" (error-message-string err))))
-                     'reject-old-method-format)
-    (sxcl-compile-file plain custom))
+    (dolist (version '(3 4))
+      (with-temp-buffer
+        (let ((coding-system-for-read 'escape-quoted)
+              (coding-system-for-write 'escape-quoted))
+          (insert-file-contents custom)
+          (goto-char (point-min))
+          (search-forward (format "(sxcl-bytecode %d " sxcl--file-version))
+          (replace-match (format "(sxcl-bytecode %d " version) t t)
+          (write-region (point-min) (point-max) custom nil 'silent)))
+      (sxcl-file-check (condition-case err (progn (sxcl-load-file custom) nil)
+                         (error (string-match "Recompile" (error-message-string err))))
+                       (list 'reject-old-bindings version))
+      (sxcl-compile-file plain custom)))
   (sxcl-file-check (condition-case nil
                        (progn (sxcl-compile-file sxcl-test-library sxcl-test-library) nil)
                      (error t)) 'protect-source))

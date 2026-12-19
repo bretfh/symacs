@@ -1,15 +1,36 @@
 ;;;; recovery.sxcl --- Nonlocal handlers and named restarts
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
-;; One SXEmacs handler per handler-bind cluster. Its dynamic context still
-;; contains the signalling frames, including their available restarts.
-(defun sxcl--handlers (pairs)
-  (lambda (condition)
-    (let ((types (get (car condition) 'error-conditions)))
-      (dolist (pair pairs)
-        (when (or (eq (car pair) t) (eq (car pair) 'condition)
-                  (memq (car pair) types))
+;; The same clusters serve editor errors and CL SIGNAL. A handler runs
+;; with its own cluster and all younger clusters disabled. The native
+;; handler stack enforces that rule on editor entry. Binding the tail
+;; here also enforces it when handlers cross between the two languages.
+(defvar *sxcl-handler-clusters* nil)
+(defvar *sxcl-signalled-error* nil)
+
+(defun sxcl--run-cluster (cluster condition native)
+  (let ((*sxcl-handler-clusters* (cdr cluster)))
+    (dolist (pair (car cluster))
+      (let ((type (car pair)))
+        (when (or (and native (memq type (get (car native) 'error-conditions)))
+                  (typep condition type))
           (funcall (cdr pair) condition))))))
+
+(defun sxcl--call-with-handlers (pairs thunk)
+  (let* ((cluster (cons pairs *sxcl-handler-clusters*))
+         (*sxcl-handler-clusters* cluster))
+    (elisp:call-with-condition-handler
+     (lambda (native)
+       ;; A CL handler can signal back into Elisp without unwinding.
+       (when (and (memq pairs *sxcl-handler-clusters*)
+                  (memq 'elisp:error (get (car native) 'error-conditions)))
+         (sxcl--run-cluster
+          cluster (if (and *sxcl-signalled-error*
+                           (eq (cdr native) (car *sxcl-signalled-error*)))
+                      (cdr *sxcl-signalled-error*)
+                    (sxcl--native-condition native))
+          native)))
+     thunk)))
 
 ;; A handler always receives one condition. A handler-case clause can
 ;; omit its variable, which makes its corresponding continuation nullary.
@@ -47,53 +68,108 @@
 
 (defun restart-name (restart) (aref restart 0))
 
-(defun compute-restarts ()
-  (copy-sequence *sxcl-restarts*))
+(defvar *sxcl-restart-associations* nil)
 
-(defun find-restart (designator)
+(defmacro with-condition-restarts (condition restarts &body forms)
+  `(let ((*sxcl-restart-associations*
+          (cons (cons ,condition ,restarts) *sxcl-restart-associations*)))
+     ,@forms))
+
+(defun sxcl--restart-visible (entry condition)
+  (let ((test (aref entry 4)) (visible t))
+    (when condition
+      (dolist (pair *sxcl-restart-associations*)
+        (when (memq entry (cdr pair))
+          (setq visible (eq condition (car pair)))
+          (when visible (return)))))
+    (and visible (or (null test) (funcall test condition)))))
+
+(defun compute-restarts (&optional condition)
+  (let ((visible nil))
+    (dolist (entry *sxcl-restarts* (nreverse visible))
+      (when (sxcl--restart-visible entry condition) (push entry visible)))))
+
+(defun find-restart (designator &optional condition)
   (dolist (entry *sxcl-restarts*)
-    (when (or (eq entry designator) (eq (restart-name entry) designator))
+    (when (and (or (eq entry designator)
+                   (and designator (eq (restart-name entry) designator)))
+               (sxcl--restart-visible entry condition))
       (return entry))))
 
+(defun sxcl--active-restart (designator)
+  (or (if (symbolp designator) (find-restart designator)
+        (and (memq designator *sxcl-restarts*) designator))
+      (error "No active restart named %S" designator)))
+
 (defun invoke-restart (designator &rest arguments)
-  (let ((entry (find-restart designator)))
-    (unless entry (error "No active restart named %S" designator))
-    (apply (aref entry 1) arguments)))
+  (apply (aref (sxcl--active-restart designator) 1) arguments))
+
+(defun invoke-restart-interactively (designator)
+  (let* ((entry (sxcl--active-restart designator)) (prompt (aref entry 3)))
+    (apply (aref entry 1) (when (and prompt (not (eq prompt t))) (funcall prompt)))))
+
+(defun store-value (value &optional condition)
+  (let ((entry (find-restart 'store-value condition)))
+    (when entry (invoke-restart entry value))))
+
+(defun use-value (value &optional condition)
+  (let ((entry (find-restart 'use-value condition)))
+    (when entry (invoke-restart entry value))))
+
+(defun sxcl--restart-form (form entries)
+  ;; The association belongs only to a direct signalling form. Evaluate
+  ;; the arguments once and let the handlers see the same object.
+  (if (and (consp form) (memq (car form) '(signal error)))
+      (let ((object (gensym)))
+        `(let ((,object (sxcl--coerce-condition
+                         ,(cadr form) (list ,@(cddr form))
+                         ',(if (eq (car form) 'error) 'simple-error 'simple-condition))))
+           (with-condition-restarts ,object ,entries (,(car form) ,object))))
+    form))
 
 (defmacro restart-case (form &rest clauses)
-  (let ((done (gensym)) (transfer (gensym)) (entries nil))
+  (let ((done (gensym)) (transfer (gensym)) (cluster (gensym)) (entries nil))
     (dolist (clause clauses)
-      (let ((name (car clause)) (params (cadr clause)) (body (cddr clause))
-            (report nil) (args (gensym)))
-        (when (eq (car body) :report)
-          (setq report (cadr body) body (cddr body))
-          (unless (stringp report) (error "Expected a restart report string")))
-        (when (memq (car body) '(:test :report :interactive))
-          (error "Unsupported restart option %S" (car body)))
+      (let* ((name (car clause)) (params (cadr clause)) (body (cddr clause))
+            (report nil) (prompt (if params nil t)) (test nil) (args (gensym))
+            (seen nil))
+        (while (memq (car body) '(:test :report :interactive))
+          (let ((key (pop body)) (option (pop body)))
+            (when (memq key seen) (error "Duplicate restart option %S" key))
+            (push key seen)
+            (case key
+              (:report
+               (unless (stringp option) (error "Expected a restart report string"))
+               (setq report option))
+              (:test (setq test `(function ,option)))
+              (:interactive (setq prompt `(function ,option))))))
         (push `(vector ',name
                        (lambda (&rest ,args)
                          (return-from ,transfer
                            (lambda () (apply (lambda ,params ,@body) ,args))))
-                       ,report ,(if params nil t))
+                       ,report ,prompt ,test)
               entries)))
     `(block ,done
        (funcall
         (block ,transfer
-          (let ((*sxcl-restarts* (append (list ,@(nreverse entries))
-                                         *sxcl-restarts*)))
-            (return-from ,done ,form)))))))
+          (let* ((,cluster (list ,@(nreverse entries)))
+                 (*sxcl-restarts* (append ,cluster *sxcl-restarts*)))
+            (return-from ,done ,(sxcl--restart-form form cluster))))))))
+
+(defun sxcl--replacement-arguments ()
+  (list (car (sxcl-eval-string (read-string "Replacement value (SXCL): ")))))
 
 (defun sxcl-choose-restart (condition)
-  "Offer the active no-argument restarts in the minibuffer."
+  "Offer restarts that can obtain their arguments in the editor."
   (let ((choices nil))
-    (dolist (entry (compute-restarts))
+    (dolist (entry (compute-restarts condition))
       (when (aref entry 3)
         (push (cons (or (aref entry 2) (symbol-name (restart-name entry))) entry)
               choices)))
     (when choices
       (let* ((options (nreverse choices))
              (prompt (format "%s. Restart (TAB lists choices): "
-                             (error-message-string condition)))
+                             (sxcl--condition-message condition)))
              (answer (completing-read prompt options nil t)))
         (when (assoc answer options)
-          (invoke-restart (cdr (assoc answer options))))))))
+          (invoke-restart-interactively (cdr (assoc answer options))))))))

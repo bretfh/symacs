@@ -51,7 +51,7 @@
     (declare (special inhibit-read-only))
     (unless (eq (current-buffer) sxcl--debug-buffer) (error "Not in the SXCL debugger"))
     (erase-buffer)
-    (insert (format "SXCL    %s\n" (error-message-string sxcl--debug-condition)))
+    (insert (format "SXCL    %s\n" (sxcl--condition-message sxcl--debug-condition)))
     (insert "n/p frame   e eval   i inspect   d definition   . expression\n"
             (if sxcl--debug-paused "s step  o over  u out  c continue  " "")
             "r retry   v return   R restart   q quit\n")
@@ -171,7 +171,7 @@
     (throw (aref frame 4) (cons :return (sxcl--debug-values text)))))
 
 (defun sxcl-debug-restart ()
-  "Choose an active no-argument restart."
+  "Choose an active restart and prompt for its arguments if needed."
   (interactive)
   (sxcl-choose-restart sxcl--debug-condition))
 

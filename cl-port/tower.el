@@ -36,6 +36,8 @@
      ("cl-port/methods.sxcl" "sxcl--check-keywords" "sxcl--check-initargs")
      ("cl-port/types.sxcl" "sxcl-typep" "sxcl--test-type")
      ("cl-port/subtype.sxcl" "subtypep" "sxcl--subtype")
+     ("cl-port/recovery.sxcl" "sxcl--call-with-handlers" "restart-case")
+     ("cl-port/conditions.sxcl" "define-condition" "sxcl--raise" "check-type")
      ("cl-port/inspector.sxcl" "sxcl-inspect-dispatch"))))
 
 (defun sxcl-tower-location (file symbol)

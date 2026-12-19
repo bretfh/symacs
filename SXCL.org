@@ -194,7 +194,7 @@ counter keeps its value. Ordinary Elisp still runs in =*scratch*=.
 | =C-c C-i= | Inspect the primary value of the preceding form |
 | =C-c C-m= | Show the outer macro expansion. A prefix takes one step |
 | =M-x sxcl-inspect-buffer= | Inspect the current buffer |
-| =M-:= | Enter an expression and offer available no-argument restarts on error |
+| =M-:= | Enter an expression and offer available interactive restarts on error |
 | =M-.= and =M-,= | Visit a definition and return |
 | =M-x sxcl-scratch= | Reopen the workspace from any buffer |
 | =M-x sxcl-compile-file= | Write a compiled library next to its source |
@@ -299,7 +299,7 @@ with debugging enabled. This runs all its top-level forms again.
 | =u= | Step out of this call and stop at the next expression in the caller |
 | =r= | Unwind the selected call and invoke its current global definition |
 | =v= | Evaluate an expression and return its values from the selected call |
-| =R= | Choose a no-argument restart. Use =e= for =(invoke-restart 'name arg)= |
+| =R= | Choose a restart. Use =e= for =(invoke-restart 'name arg)= |
 | =c= | Continue from an explicit =break= |
 | =q= | Propagate the error or abort an explicit pause |
 
@@ -1468,9 +1468,9 @@ cyclic structures remain open. Strings still use SXEmacs escapes.
 
 ** Compiling an SXCL library
 
-Bytecode format 4 records the keyword policy of each method. It keeps
-the package-aware CLOS bindings from format 3. Recompile version 3
-units so the generated registration calls pass the new metadata.
+Bytecode format 5 binds CL conditions and dynamic handler clusters.
+Recompile version 3 and 4 files from source. Format 4 records the keyword policy of each method. It keeps
+the package-aware CLOS bindings from format 3.
 It keeps the whole form and lexical environment passed to macro expanders
 in format 2. Older =.sxclc= files could call Elisp definitions installed
 by EIEIO. The loader rejects them. Rebuild the editor modules with
@@ -1593,7 +1593,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 119 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 139 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.
@@ -1607,10 +1607,43 @@ or several bytecode records. Each retains the original form's location.
   =multiple-values-limit= remains open.
 - [[file:cl-port/recovery.sxcl][Recovery]] uses the existing =call-with-condition-handler= primitive.
   =handler-bind= sees signalling frames. =handler-case= and =restart-case=
-  transfer control before running their recovery clauses. Conditions
-  currently use SXEmacs signal data and names. Restarts support explicit
-  arguments and string reports. Interactive choices are limited to
-  no-argument clauses. The CL condition hierarchy remains open.
+  transfer control before running their recovery clauses.
+
+** Conditions, restarts and the minibuffer
+
+[[file:cl-port/conditions.sxcl][Conditions]] are native CLOS instances. A CL =error= crosses into the
+editor as =(error MESSAGE)=. Its handler receives the original instance,
+even across a collection. A native wrong-type argument enters CL as a
+=type-error=. Plain =signal= visits the same handler clusters and returns
+nil if they decline. Within a handler, the current cluster and younger
+ones are inactive even if a handler switches languages.
+
+Evaluate this with =M-x sxcl-eval-expression=.
+
+#+begin_src lisp
+(let ((x :bad)) (check-type x integer) (+ x 1))
+#+end_src
+
+Complete =Store= with TAB and RET. Enter =(* 6 7)= at the replacement
+prompt. The =store-value= restart writes 42 to =x=, [[https://www.lispworks.com/documentation/HyperSpec/Body/m_check_.htm][check-type]] rechecks
+the place, and the enclosing form returns 43. The [[file:cl-port/harbor/test][Wayland test]]
+checks the stored value through the editor. To automate recovery, try
+
+#+begin_src lisp
+(let ((cell (list :bad)))
+  (handler-bind ((type-error (lambda (c) (store-value 42 c))))
+    (ctypecase (car cell)
+      (integer (values (car cell) :ok)))))
+#+end_src
+
+=Ccase= and =ctypecase= retry dispatch. =Ecase= and =etypecase= expose
+the rejected datum and expected type to handlers. =unbound-slot=
+supports temporary =use-value= and persistent =store-value=.
+[[file:cl-port/recovery.sxcl][The restart registry]] supports =:interactive= and =:test= functions,
+condition-specific lookup and =with-condition-restarts=. A direct
+=error= or =signal= inside =restart-case= associates its condition with
+the new restarts. Function reports and the full ANSI condition
+hierarchy remain open.
 
 ** Iteration, sequences and arithmetic
 
