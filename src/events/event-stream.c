@@ -233,6 +233,7 @@ Lisp_Object Vcontrolling_terminal;
 Lisp_Object Vthis_command_keys;
 /* Events preceding the most recent key sequence, e.g. C-u. */
 static int command_prefix_length;
+static int replaying_command_keys;
 Lisp_Object Vthis_command_keys_tail;
 
 /* #### kludge! */
@@ -3721,6 +3722,7 @@ reset_this_command_keys(Lisp_Object console, int clear_echo_area_p)
 	}
 
 	command_prefix_length = 0;
+	replaying_command_keys = 0;
 	deallocate_event_chain(Vthis_command_keys);
 	Vthis_command_keys = Qnil;
 	Vthis_command_keys_tail = Qnil;
@@ -4158,7 +4160,9 @@ execute_command_event(struct command_builder *cmd_builder, Lisp_Object event)
 			   another command.  Also don't quit here.  */
 			int speccount = specpdl_depth();
 			specbind(Qinhibit_quit, Qt);
-			command_prefix_length = event_chain_count(Vthis_command_keys);
+			if (!replaying_command_keys)
+				command_prefix_length = event_chain_count(Vthis_command_keys);
+			replaying_command_keys = 0;
 			maybe_echo_keys(cmd_builder, 0);
 			unbind_to(speccount, Qnil);
 
@@ -4712,22 +4716,14 @@ to keep and modify them. With SINGLE non-nil, omit prefix arguments.
 }
 
 DEFUN("reset-this-command-lengths", Freset_this_command_lengths, 0, 0, 0, /*
-Used for complicated reasons in `universal-argument-other-key'.
-
-`universal-argument-other-key' rereads the event just typed.
-It then gets translated through `function-key-map'.
-The translated event gets included in the echo area and in
-the value of `this-command-keys' in addition to the raw original event.
-That is not right.
-
-Calling this function directs the translated event to replace
-the original event, so that only one version of the event actually
-appears in the echo area and in the value of `this-command-keys'.
+Preserve the prefix boundary when replaying the next key.
+`universal-argument-other-key' has already recorded that key in
+`this-command-keys'. Reading it back from `unread-command-events'
+does not append it again.
 */
       ())
 {
-	/* #### I don't understand this at all, so currently it does nothing.
-	   If there is ever a problem, maybe someone should investigate. */
+	replaying_command_keys = 1;
 	return Qnil;
 }
 

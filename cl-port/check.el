@@ -184,4 +184,27 @@
 ;; Replace an opted-in function with an ordinary Elisp function.
 (fset 'sxcl-check-pair (lambda (x) (list x)))
 (sxcl-check-form '(sxcl (multiple-value-list (sxcl-check-pair 5))) '((5)))
+(defvar sxcl-check-key-log nil)
+(defun sxcl-check-prefix-command ()
+  (interactive)
+  (setq sxcl-check-key-log
+        (list current-prefix-arg (this-single-command-keys)
+              (length (this-command-keys))))
+  (let ((record (length (recent-keys))))
+    (clear-this-command-keys t)
+    (sxcl-check (and (> record 0) (= record (length (recent-keys)))
+                     (equal (this-single-command-keys) []))
+                'clear-command-keep-recent)))
+
+(save-window-excursion
+  (with-temp-buffer
+    (switch-to-buffer (current-buffer))
+    (use-local-map (make-sparse-keymap))
+    (local-set-key "z" 'sxcl-check-prefix-command)
+    (let ((sxcl-check-key-log nil))
+      (execute-kbd-macro "\C-uz")
+      (sxcl-check (equal sxcl-check-key-log '((4) [?z] 2)) 'single-command-keys)
+      (clear-this-command-keys)
+      (sxcl-check (equal (recent-keys) []) 'clear-command-and-recent))))
+
 (princ "SXCL checks passed\n")
