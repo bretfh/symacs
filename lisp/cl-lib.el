@@ -18,6 +18,22 @@
   "Map FUNCTION over corresponding elements up to the shortest sequence."
   (apply #'mapcar* function (mapcar #'cl-lib--input (cons sequence sequences))))
 
+(defun cl-some (predicate sequence &rest sequences)
+  "Return the first non-nil result of PREDICATE, stopping at the shortest sequence."
+  (apply #'some predicate (mapcar #'cl-lib--input (cons sequence sequences))))
+
+(defun cl-every (predicate sequence &rest sequences)
+  "Return t if PREDICATE succeeds on every corresponding set of elements."
+  (apply #'every predicate (mapcar #'cl-lib--input (cons sequence sequences))))
+
+(defun cl-notany (predicate sequence &rest sequences)
+  "Return t if PREDICATE never succeeds."
+  (not (apply #'cl-some predicate sequence sequences)))
+
+(defun cl-notevery (predicate sequence &rest sequences)
+  "Return t if PREDICATE fails at least once."
+  (not (apply #'cl-every predicate sequence sequences)))
+
 (defun cl-mapcan (function sequence &rest sequences)
   "Map FUNCTION across SEQUENCE and SEQUENCES and concatenate the lists."
   (apply #'nconc (apply #'cl-mapcar function sequence sequences)))

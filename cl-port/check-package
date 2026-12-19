@@ -67,6 +67,7 @@ SXCL_TEST_EXECUTABLE=$pkg/bin/sxcl cl-port/check-magit
 if [[ ${1:-} == --wayland ]]; then
     export SXCL_TEST_EXECUTABLE=$pkg/bin/sxcl SXCL_TEST_LAUNCHER=2
     export XDG_CONFIG_HOME=$home/.config
+    cl-port/check --wayland --project --compiled
     cl-port/check --wayland --magit
     cl-port/check --wayland --transient
     cl-port/check --wayland --org

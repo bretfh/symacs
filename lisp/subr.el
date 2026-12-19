@@ -958,6 +958,15 @@ Otherwise treat `\\' in NEWTEXT as special:
 	      str newstr))
       str)))
 
+(defun remove-list-of-text-properties (start end properties &optional object)
+  "Remove each property in PROPERTIES from START to END in OBJECT.
+Return non-nil if any character changed.  OBJECT defaults to this buffer."
+  (let (plist)
+    (while properties
+      (setq plist (cons (car properties) (cons nil plist))
+            properties (cdr properties)))
+    (remove-text-properties start end plist object)))
+
 (defun string-prefix-p (prefix string &optional ignore-case)
   "Return t when STRING starts with PREFIX, optionally ignoring case."
   (and (<= (length prefix) (length string))

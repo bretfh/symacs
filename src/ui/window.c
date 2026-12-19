@@ -5250,6 +5250,17 @@ Return t if OBJECT is a window-configuration object.
 	return WINDOW_CONFIGURATIONP(object) ? Qt : Qnil;
 }
 
+DEFUN("window-configuration-frame", Fwindow_configuration_frame, 1, 1, 0, /*
+Return the frame whose windows were saved in CONFIGURATION.
+*/
+      (configuration))
+{
+	struct window_config *config;
+	CHECK_WINDOW_CONFIGURATION(configuration);
+	config = XWINDOW_CONFIGURATION(configuration);
+	return XWINDOW(SAVED_WINDOW_N(config, 0)->window)->frame;
+}
+
 static int mark_windows_in_use_closure(struct window *w, void *closure)
 {
 	int mark = *(int *)closure;
@@ -6259,6 +6270,7 @@ void syms_of_window(void)
 	DEFSUBR(Fwindow_memory_usage);
 #endif
 	DEFSUBR(Fwindow_configuration_p);
+	DEFSUBR(Fwindow_configuration_frame);
 	DEFSUBR(Fset_window_configuration);
 	DEFSUBR(Fcurrent_window_configuration);
 	DEFSUBR(Fsave_window_excursion);

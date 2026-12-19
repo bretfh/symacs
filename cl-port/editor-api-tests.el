@@ -43,6 +43,19 @@
 
 (defun sxcl-test-editor-api ()
   (sxcl-test-loading-primitives)
+  (let ((text (copy-sequence "abc")))
+    (add-text-properties 0 3 '(role label weight 4 keep yes) text)
+    (prin1 (list (remove-list-of-text-properties 0 2 '(role weight) text)
+                 (remove-list-of-text-properties 0 2 '(role weight) text)
+                 (get-text-property 1 'weight text) (get-text-property 1 'keep text)
+                 (get-text-property 2 'role text))))
+  (prin1 (eq (selected-frame) (window-configuration-frame (current-window-configuration))))
+  (let ((buffer (generate-new-buffer " *kill query*")) (calls nil)
+        (kill-buffer-query-functions nil))
+    (add-hook 'kill-buffer-query-functions (lambda () (push 'global calls) t))
+    (with-current-buffer buffer
+      (add-hook 'kill-buffer-query-functions (lambda () (push 'local calls) t) nil t))
+    (prin1 (list (kill-buffer buffer) (reverse calls))))
   ;; Opening a minibuffer makes inhibit-read-only local there. A
   ;; synchronous process still writes to another buffer under the
   ;; caller's dynamic binding, unless the target has its own binding.

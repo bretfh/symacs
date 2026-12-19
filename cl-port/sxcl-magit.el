@@ -21,6 +21,9 @@
 (unless (lookup-key global-map [menu-bar edit])
   (define-key global-map [menu-bar edit] (cons "Edit" menu-bar-edit-menu)))
 
+;; stage-magit ships GNU VC's Git backend. Let VC skip probing
+;; unrelated backends on every visit, save and revert.
+(defvar vc-handled-backends '(Git))
 (defvar idle-update-delay 0.5)
 (defvar mode-line-misc-info nil)
 (defvar internal--daemon-sockname nil)

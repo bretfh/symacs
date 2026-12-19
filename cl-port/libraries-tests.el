@@ -134,6 +134,11 @@
                   (condition-case nil
                       (cl-assert (= n 1) nil "%s" (cl-incf n))
                     (error 'failed)) n))
+          (let ((calls 0))
+            (list 'predicates
+                  (cl-some (lambda (x y) (cl-incf calls) (and (= x y) x)) "abc" [65 98 99])
+                  calls (cl-every #'< '(1 2 4) [2 3])
+                  (cl-notany #'zerop []) (cl-notevery #'numberp '(1 f))))
           (list 'reduce (cl-reduce #'- '(1 2 3) :from-end t)
                 (cl-reduce #'+ "ABC" :initial-value 1))))
       (prin1 answer)

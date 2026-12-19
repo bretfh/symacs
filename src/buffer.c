@@ -174,6 +174,7 @@ Lisp_Object Vinhibit_read_only;
 /* List of functions to call that can query about killing a buffer.
    If any of these functions returns nil, we don't kill it.  */
 Lisp_Object Vkill_buffer_query_functions;
+static Lisp_Object Qkill_buffer_query_functions;
 
 /* Non-nil means delete a buffer's auto-save file when the buffer is saved. */
 int delete_auto_save_files;
@@ -1123,20 +1124,19 @@ with `delete-process'.
 	 */
 	if (BUFFER_LIVE_P(b)) {
 		int speccount = specpdl_depth();
-		Lisp_Object tail = Qnil;
+		Lisp_Object query = Qkill_buffer_query_functions;
 
-		GCPRO2(buf, tail);
+		GCPRO2(buf, query);
 		record_unwind_protect(save_excursion_restore,
 				      save_excursion_save());
 		Fset_buffer(buf);
 
 		/* First run the query functions; if any query is answered no,
 		   don't kill the buffer.  */
-		EXTERNAL_LIST_LOOP(tail, Vkill_buffer_query_functions) {
-			if (NILP(call0(Fcar(tail)))) {
-				UNGCPRO;
-				return unbind_to(speccount, Qnil);
-			}
+		/* Buffer-local hooks use t to include the global value. */
+		if (NILP(run_hook_with_args(1, &query, RUN_HOOKS_UNTIL_FAILURE))) {
+			UNGCPRO;
+			return unbind_to(speccount, Qnil);
 		}
 
 		/* Then run the hooks.  */
@@ -2067,6 +2067,7 @@ void syms_of_buffer(void)
 	defsymbol(&Qmode_class, "mode-class");
 	defsymbol(&Qrename_auto_save_file, "rename-auto-save-file");
 	defsymbol(&Qkill_buffer_hook, "kill-buffer-hook");
+	defsymbol(&Qkill_buffer_query_functions, "kill-buffer-query-functions");
 	defsymbol(&Qpermanent_local, "permanent-local");
 
 	defsymbol(&Qfirst_change_hook, "first-change-hook");

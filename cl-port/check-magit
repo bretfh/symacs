@@ -23,6 +23,8 @@ printf 'base\nstaged\n' > tracked.txt
 git add -- tracked.txt
 printf 'first\nmodified\n3\n4\n5\n6\n7\n8\n9\n10\nother\n' > 'work file.txt'
 printf 'draft\n' > new.txt
+git config user.name "SXCL test"
+git config user.email sxcl@example.invalid
 tree=$(git write-tree)
 git diff > "$HOME/before.patch"
 if [[ -n ${SXCL_TEST_EXECUTABLE:-} ]]; then
@@ -31,7 +33,9 @@ if [[ -n ${SXCL_TEST_EXECUTABLE:-} ]]; then
 else
     bash "$port/run" -batch -l "$port/magit-tests.el" </dev/null
 fi
+test "$(git log -1 --format=%s)" = "test staged changes"
+test "$(git rev-parse 'HEAD^{tree}')" = "$tree"
 test "$(git write-tree)" = "$tree"
 git diff | cmp - "$HOME/before.patch"
 printf 'draft\n' | cmp - new.txt
-echo 'Magit status, refresh, file and hunk staging passed. Index and working tree unchanged.'
+echo 'Magit status, refresh, staging, cancel and With-Editor commit passed. Unstaged edits preserved.'

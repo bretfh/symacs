@@ -2929,6 +2929,9 @@ mechanism, this hook is not used.")
 (defvar revert-buffer-internal-hook nil
   "Don't use this.")
 
+(defvar revert-buffer-in-progress-p nil
+  "Non-nil while reverting a buffer, including calls to its hooks.")
+
 (defun revert-buffer (&optional ignore-auto noconfirm preserve-modes)
   "Replace the buffer text with the text of the visited file on disk.
 This undoes all changes since the file was visited or saved.
@@ -2969,6 +2972,10 @@ Revert only if they differ."
   ;; reversal of the argument sense.  So I'm just changing the user
   ;; interface, but leaving the programmatic interface the same.
   (interactive (list (not current-prefix-arg)))
+  (let ((revert-buffer-in-progress-p t))
+    (revert-buffer--perform ignore-auto noconfirm preserve-modes)))
+
+(defun revert-buffer--perform (ignore-auto noconfirm preserve-modes)
   (if revert-buffer-function
       (funcall revert-buffer-function ignore-auto noconfirm)
     (let* ((opoint (point))

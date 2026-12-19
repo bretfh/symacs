@@ -15,7 +15,7 @@ install -m644 "$build"/gnu-editor/*.el "$port/.build/gnu-editor/"
 install -m644 cl-port/vendor/{*.el,README.org} "$port/vendor/"
 cp -R "$build/org-runtime" "$build/magit-runtime" "$port/.build/"
 bash cl-port/make-image "$build/tty/src" "$tty/src/sxcl" "$port" "$port/.build" \
-    "$(basename "$prefix")" "${2:?Harbor sources}" "${3:?coreutils bin}"
+    "$(basename "$prefix")" "${2:?Harbor sources}" "${3:?runtime tools path}"
 # Keep the editor's in-tree lookup of DOC, lisp and lib-src.
 ln -s ../libexec/sxcl/cl-port/.build/tty/src/sxcl "$prefix/bin/sxcl"
 install -m644 cl-port/{sxcl*.el,*.sxcl,native.el,entry.el,unicode.el,mule-prompts.el,elisp-version.el,tour.el,tower.el} "$port/"

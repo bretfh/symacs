@@ -90,7 +90,9 @@
         (replace 'install
           (lambda* (#:key inputs #:allow-other-keys)
             (invoke "bash" "cl-port/install-image" #$output #$harbor
-                    (dirname (search-input-file inputs "/bin/realpath")))
+                    ;; With-Editor needs sh, sleep and kill even with an empty profile.
+                    (string-append (dirname (search-input-file inputs "/bin/realpath"))
+                                   ":" (dirname (search-input-file inputs "/bin/sh"))))
             (unsetenv "SXCL_BUILD_ROOT")
             (invoke (string-append #$output "/bin/sxcl") "--batch"
                     "-f" "sxcl-compile-library")))

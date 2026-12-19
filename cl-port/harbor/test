@@ -430,6 +430,8 @@ try:
         def git(*args):
             return run('git', '-C', repo, *args)
         git('init', '-q', '-b', 'main')
+        git('config', 'user.name', 'SXCL test')
+        git('config', 'user.email', 'test@example.invalid')
         sample = repo / 'sample.txt'
         sample.write_text('original\n')
         git('add', 'sample.txt')
@@ -548,11 +550,25 @@ try:
             assert sample.read_text() == 'changed\n'
             wait_for(lambda: seen('magit magit-unstage Unstaged changes (1)'), 'unstage refresh')
             shot('unstaged')
+            expect(lambda: type_keys('s'), 'magit magit-stage Staged changes (1)')
+            expect(lambda: type_keys('c'), 'magit commit menu')
+            shot('commit-menu')
+            type_keys('c')
+            wait_for(lambda: seen('magit editing commit'), 'With-Editor commit buffer', timeout=13)
+            type_keys('edit sample in sxcl')
+            shot('commit-message')
+            type_keys('-M','ctrl','-k','c','-k','c','-m','ctrl')
+            wait_for(lambda: git('rev-list', '--count', 'HEAD').strip() == '2', 'commit')
+            assert git('log', '-1', '--format=%s').strip() == 'edit sample in sxcl'
+            assert git('show', 'HEAD:sample.txt') == 'changed\n'
+            assert git('status', '--porcelain') == ''
+            wait_for(lambda: seen('magit returned to status'), 'restored status')
+            shot('committed')
         except RuntimeError:
             shot('error')
             raise
         close_editor()
-        print('Wayland M-x magit-status, section navigation, stage and unstage passed', profile)
+        print('Wayland M-x magit-status, section navigation, stage, unstage and commit passed', profile)
         sys.exit(0)
     if transient_only:
         try:

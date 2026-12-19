@@ -45,3 +45,37 @@
   (sxcl-test-magit-key "u" 'magit-unstage)
   (unless (equal (magit-staged-files) '("tracked.txt"))
     (error "Unstage changed the wrong file")))
+
+;; Use the same asynchronous editor protocol as the commit transient.
+(defun sxcl-test-magit-commit (cancel)
+  (let ((status (current-buffer)) (attempts 100) commit process)
+    (command-execute 'magit-commit-create)
+    (setq process magit-this-process)
+    (while (and (> attempts 0) (not commit))
+      (accept-process-output nil 0.05)
+      (setq attempts (1- attempts)
+            commit (get-file-buffer (expand-file-name ".git/COMMIT_EDITMSG"
+                                                      (getenv "SXCL_MAGIT_FIXTURE")))))
+    (unless (and commit (buffer-live-p commit)) (error "Missing commit buffer"))
+    (switch-to-buffer commit)
+    (unless (and with-editor-mode with-editor--pid) (error "Missing With-Editor process"))
+    ;; Give With-Editor's deferred usage message a turn while the buffer
+    ;; is live, as it gets during interactive typing.
+    (sleep-for 0.1)
+    (if cancel
+        (sxcl-test-magit-key "\C-c\C-k" 'with-editor-cancel)
+      (insert "test staged changes")
+      (sxcl-test-magit-key "\C-c\C-c" 'with-editor-finish))
+    (setq attempts 100)
+    (while (and (> attempts 0) (process-live-p process))
+      (accept-process-output nil 0.05)
+      (setq attempts (1- attempts)))
+    (unless (and (not (process-live-p process)) (eq status (current-buffer))
+                 (not (buffer-live-p commit)))
+      (error "With-Editor did not restore status"))))
+
+(sxcl-test-magit-commit t)
+(unless (and (equal (magit-git-string "log" "-1" "--format=%s") "first revision")
+             (equal (magit-staged-files) '("tracked.txt")))
+  (error "Cancel lost staged changes or made a commit"))
+(sxcl-test-magit-commit nil)
