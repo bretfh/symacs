@@ -324,7 +324,7 @@
          (sxcl-current-project nil) (sxcl-definition-history nil)
          (example (expand-file-name "examples/outline/" sxcl-directory)))
     (make-directory (expand-file-name "library" root) t)
-    (dolist (file '("project.sxcl-project" "commands.sxcl" "library/library.sxcl-project"
+    (dolist (file '("project.sxcl-project" "commands.sxcl" "inspection.sxcl" "library/library.sxcl-project"
                     "library/package.sxcl" "library/style.sxcl" "library/syntax.sxcl"))
       (sxcl--file-output (expand-file-name file root)
                          (sxcl--file-input (expand-file-name file example)) :supersede))
@@ -340,6 +340,9 @@
         (sxcl-rebuild-project)
         (garbage-collect)
         (command-execute 'outline-tools:inspect-heading)
+        (sxcl-check (and (string-match "Heading +\"Target\"" (buffer-string))
+                         (string-match "Current level +2" (buffer-string)))
+                    'heading-extension)
         (command-execute (key-binding "c"))
         (sxcl-check (search-forward "outline-tools:visit (" nil t) 'heading-method)
         (beginning-of-line)

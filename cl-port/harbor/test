@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Exercise the Wayland view under a private Sway without desktop access."""
 # SPDX-License-Identifier: GPL-3.0-or-later
-import json, os, socket as sockets, pty, subprocess, sys, threading, time, signal, tempfile, termios
+import json, os, socket as sockets, pty, subprocess, sys, threading, time, signal, tempfile, termios, shutil
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
 os.chdir(root)
-if set(sys.argv[1:]) - {'--inside', '--compiled', '--wtype', '--clipboard', '--minibuffer', '--editing', '--geometry', '--completion', '--evil', '--org', '--transient', '--magit'}:
-    sys.exit('usage: cl-port/harbor/test [--compiled] [--wtype] [--clipboard] [--minibuffer] [--editing] [--geometry] [--completion] [--evil] [--org] [--transient] [--magit]')
+if set(sys.argv[1:]) - {'--inside', '--compiled', '--wtype', '--clipboard', '--minibuffer', '--editing', '--geometry', '--completion', '--evil', '--org', '--transient', '--magit', '--project'}:
+    sys.exit('usage: cl-port/harbor/test [--compiled] [--wtype] [--clipboard] [--minibuffer] [--editing] [--geometry] [--completion] [--evil] [--org] [--transient] [--magit] [--project]')
 mini_only = '--minibuffer' in sys.argv
 clipboard_only = '--clipboard' in sys.argv
 editing_only = '--editing' in sys.argv
@@ -17,11 +17,12 @@ evil_only = '--evil' in sys.argv
 org_only = '--org' in sys.argv
 transient_only = '--transient' in sys.argv
 magit_only = '--magit' in sys.argv
-launcher = magit_only or transient_only or org_only or evil_only or geometry_only or completion_only or ((editing_only or clipboard_only or mini_only) and os.environ.get('SXCL_TEST_LAUNCHER') in ('1', '2'))
-no_tty = launcher and os.environ.get('SXCL_TEST_LAUNCHER') == '2'
+project_only = '--project' in sys.argv
+launcher = project_only or magit_only or transient_only or org_only or evil_only or geometry_only or completion_only or ((editing_only or clipboard_only or mini_only) and os.environ.get('SXCL_TEST_LAUNCHER') in ('1', '2'))
+no_tty = project_only or launcher and os.environ.get('SXCL_TEST_LAUNCHER') == '2'
 installed = launcher and os.environ.get('SXCL_TEST_EXECUTABLE')
 standalone = launcher or os.environ.get('SXCL_EXIT_ON_CLOSE') == '1'
-if sum((mini_only, clipboard_only, editing_only, geometry_only, completion_only, evil_only, org_only, transient_only, magit_only)) > 1:
+if sum((mini_only, clipboard_only, editing_only, geometry_only, completion_only, evil_only, org_only, transient_only, magit_only, project_only)) > 1:
     sys.exit('Choose one scenario per run')
 compiled = '--compiled' in sys.argv
 use_wtype = '--wtype' in sys.argv
@@ -45,6 +46,8 @@ if '--inside' not in sys.argv:
                        __file__, '--inside', *sys.argv[1:]])
 
 profile = ('wtype' if use_wtype else 'us') + ('-compiled' if compiled else '')
+if project_only:
+    profile += '-project'
 if magit_only:
     profile += '-magit'
 if transient_only:
@@ -150,6 +153,28 @@ def click(x, y):
 def execute_extended(name, *events):
     expect(lambda: chord('M-x', '-M', 'alt', '-k', 'x', '-m', 'alt'), 'minibuffer')
     expect(lambda: type_keys(name, '-k', 'Return'), *events)
+
+def outline_test(cached):
+    wait_for(lambda: seen('project cached' if cached else 'project ready'), 'project opening')
+    expect(lambda: chord('C-x C-f', '-M','ctrl','-k','x','-k','f','-m','ctrl'),
+           'find-file prompt')
+    expect(lambda: type_keys('~/notes.txt', '-k', 'Return'), 'selected notes.txt')
+    execute_extended('outline-tools:remember-heading', 'heading point 1')
+    execute_extended('outline-tools:demote', 'outline-tools:demote')
+    # Save the actual edit, then restore the fixture between sessions.
+    expect(lambda: type_keys('-M','ctrl','-k','x','-k','s','-m','ctrl'), 'save-buffer')
+    assert (home/'notes.txt').read_text() == '*** Target\n'
+    execute_extended('outline-tools:inspect-heading',
+                     'heading migrated' if cached else 'heading original')
+    if not cached:
+        source = example/'commands.sxcl'
+        text = source.read_text()
+        source.write_text(text.replace('(level :initarg', '(note :initform "draft")\n   (level :initarg'))
+        expect(lambda: type_keys('-M','ctrl','-k','c','-k','l','-m','ctrl'),
+               'sxcl-inspector-rebuild', 'heading migrated')
+    shot('cached' if cached else 'rebuilt')
+    execute_extended('outline-tools:visit-heading', 'heading point 1')
+    close_editor()
 
 def completion_test():
     execute_extended('vertico-mode', 'vertico enabled')
@@ -390,6 +415,11 @@ try:
     home = (out if editing_only or launcher else build) / 'home'
     home.mkdir(exist_ok=True)
     os.environ['HOME'] = str(home)
+    if project_only:
+        os.environ['SXCL_PROBE_OUTLINE'] = '1'
+        example = home / 'examples/outline'
+        shutil.copytree(root/'cl-port/examples/outline', example, dirs_exist_ok=True)
+        (home/'notes.txt').write_text('** Target\n')
     if magit_only:
         for name in list(os.environ):
             if name.startswith('GIT_'):
@@ -424,26 +454,29 @@ try:
     os.environ['SXCL_VIEW_PROBE'] = str(probe)
     if mini_only:
         os.environ['SXCL_PROBE_MINI'] = '1'
-    pid, master = (os.fork(), None) if no_tty else pty.fork()
-    if not pid:
-        if no_tty:
-            os.setsid()
-            os.environ.pop('TERM', None)
-            with open(os.devnull, 'r+b') as null, (out/'terminal.log').open('wb') as log:
-                os.dup2(null.fileno(), 0)
-                os.dup2(null.fileno(), 1)
-                os.dup2(log.fileno(), 2)
-        else:
-            # The optional mirror shares the terminal. Standalone SXCL
-            # must take its grid from the surface even on a tiny terminal.
-            termios.tcsetwinsize(0, (14, 57) if geometry_only else (32, 112))
-        flags = ['--compiled', '-eval', '(unless sxcl-compiled-library (error "Expected bytecode"))'] if compiled else []
-        if installed:
-            os.environ.pop('SXCL_BUILD_ROOT', None)
-            os.environ.pop('SXCL_HARBOR', None)
-        command = [installed or './sxcl'] if launcher else ['cl-port/run', '--wayland']
-        os.execv(command[0], [*command, *flags, '-f', 'sxcl-scratch',
-                              '-l', str(root/'cl-port/harbor/probe.el')])
+    def start_editor():
+        pid, master = (os.fork(), None) if no_tty else pty.fork()
+        if not pid:
+            if no_tty:
+                os.setsid()
+                os.environ.pop('TERM', None)
+                with open(os.devnull, 'r+b') as null, (out/'terminal.log').open('wb') as log:
+                    os.dup2(null.fileno(), 0)
+                    os.dup2(null.fileno(), 1)
+                    os.dup2(log.fileno(), 2)
+            else:
+                # The optional mirror shares the terminal. Standalone SXCL
+                # must take its grid from the surface even on a tiny terminal.
+                termios.tcsetwinsize(0, (14, 57) if geometry_only else (32, 112))
+            flags = ['--compiled', '-eval', '(unless sxcl-compiled-library (error "Expected bytecode"))'] if compiled else []
+            if installed:
+                os.environ.pop('SXCL_BUILD_ROOT', None)
+                os.environ.pop('SXCL_HARBOR', None)
+            command = [installed or './sxcl'] if launcher else ['cl-port/run', '--wayland']
+            action = ['--project', str(example/'project.sxcl-project')] if project_only else ['-f', 'sxcl-scratch']
+            os.execv(command[0], [*command, *flags, *action, '-l', str(root/'cl-port/harbor/probe.el')])
+        return pid, master
+    pid, master = start_editor()
     def drain():
         with (out/'terminal.log').open('wb',buffering=0) as log:
             try:
@@ -478,6 +511,19 @@ try:
     else:
         assert seen('device tty tty tty tty'), 'expected a terminal mirror'
     snapshot('scratch')
+    if project_only:
+        outline_test(False)
+        os.waitpid(pid, 0)
+        pid = None
+        (home/'notes.txt').write_text('** Target\n')
+        probe = out / 'cached-events'
+        probe.write_text('')
+        os.environ['SXCL_VIEW_PROBE'] = str(probe)
+        pid, master = start_editor()
+        wait_for(lambda: seen('watch open'), 'fresh Wayland editor')
+        outline_test(True)
+        print('Wayland project passed live class migration, method extension, marker and cached restart', profile)
+        sys.exit(0)
     if magit_only:
         try:
             expect(lambda: chord('C-x C-f', '-M','ctrl','-k','x','-k','f','-m','ctrl'),

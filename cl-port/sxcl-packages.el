@@ -108,7 +108,8 @@
   (sxcl--export-as sxcl--cl (symbol-name sym) sym))
 (dolist (sym '(sxcl-build-system sxcl-load-system sxcl-build-project sxcl-open-project
                sxcl-rebuild-project sxcl-save-and-rebuild-project sxcl-reload-project sxcl-project-status
-               sxcl-project-error sxcl-project-find-definition sxcl-project-run-command interactive while buffer marker extent with-current-buffer current-buffer buffer-name
+               sxcl-project-error sxcl-project-find-definition sxcl-project-run-command
+               sxcl-inspection-fields interactive while buffer marker extent with-current-buffer current-buffer buffer-name
                save-current-buffer save-excursion save-restriction save-window-excursion
                save-match-data with-temp-buffer widen narrow-to-region buffer-substring
                make-local-variable local-variable-p add-hook remove-hook copy-marker set-marker

@@ -1597,6 +1597,12 @@ Visit a buffer with star headings. =M-x outline-tools:demote= adds a
 star and =M-x outline-tools:promote= removes one. Use
 =outline-tools:next-heading= and =outline-tools:previous-heading= to move.
 
+The [[file:cl-port/examples/outline/inspection.sxcl][outline inspector method]] specializes =editor:sxcl-inspection-fields=
+on the project's heading class. It reads the current title and level
+through the marker each time the inspector refreshes. Calling
+=call-next-method= keeps the standard editable slot rows. A removed
+heading shows =:removed= and a dead buffer shows =:detached=.
+
 Try changing a class while a command still holds one of its instances.
 
 1. Run =M-x outline-tools:remember-heading= on a heading. Insert a few
@@ -3281,10 +3287,16 @@ and [[*Upstream tests and a second library][parse-float plus both upstream test 
 [[*Work on a live project][Project builds]] track compile-time calls, constants, macro uses and
 generic dispatch across output directories. [[file:cl-port/system-tests.el][The project tests]] keep
 an outline heading live across edits, inspect the method behind a
-command and exercise failed class changes. Next use a multi-file CL
-extension in a Wayland session, rebuild it from the inspector and
-repeat from a fresh process with cached artifacts. Exercise the same
-edit against a package that contributes its own methods to the editor.
+command and exercise failed class changes.
+
+=cl-port/check --wayland --project --compiled= runs the five-unit
+outline project on a private Sway display. It remembers a level-two
+heading, demotes it and saves the file. From the inspector it rebuilds
+a changed class and checks that the same instance shows its new slot,
+the original level and the live level supplied by the package method.
+A second Wayland process loads all five cached units and repeats the
+heading commands with a new instance. Both sessions follow the marker
+back to the document.
 
 The rows have different dependencies. Run editor and package checks
 during language changes. Track compile-time dependencies before caching
