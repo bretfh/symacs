@@ -18,6 +18,11 @@ mkdir -p "$home"
     cd /tmp
     installed() { env -i PATH="$pkg/bin" HOME="$home" sxcl "$@"; }
     installed --version
+    # The shell execs env, which execs the image. No waiting parent.
+    env -i PATH="$pkg/bin" HOME="$home" sxcl --batch -eval '(princ (emacs-pid))' > "$home/editor.pid" &
+    editor=$!
+    wait "$editor"
+    [[ $(< "$home/editor.pid") == "$editor" ]]
     installed --batch -l "$tests"
     installed --batch -eval '
       (let ((dir (expand-file-name "gnu-dired/" (getenv "SXCL_BUILD_ROOT"))))

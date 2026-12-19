@@ -2462,8 +2462,16 @@ main(int argc, char **argv, char **envp)
 
 	int restarted = 0;
 
+	/* The native image uses an ET_EXEC editor and a relocatable heap.
+	   It can retain ASLR without forking a waiting parent. */
+	if (sxcl_start(&argc, &argv)) {
+		extern char **environ;
+		vol_argc = argc;
+		vol_argv = argv;
+		vol_envp = environ;
+	}
 #ifdef HAVE_SYS_PERSONALITY_H
-	{
+	else {
 		int pers = personality(0xffffffff);
 		if (0 == (pers & ADDR_NO_RANDOMIZE)) {
 			personality(pers | ADDR_NO_RANDOMIZE);
@@ -2488,13 +2496,6 @@ main(int argc, char **argv, char **envp)
 		}
 	}
 #endif
-	/* Translate only after the optional re-exec. setenv may move environ. */
-	if (sxcl_start(&argc, &argv)) {
-		extern char **environ;
-		vol_argc = argc;
-		vol_argv = argv;
-		vol_envp = environ;
-	}
 	int arg;
 	assert(vol_argv[0] != NULL || vol_argv[0][0] != '\0');
 	assert(argc >= 1);

@@ -89,6 +89,8 @@ static int image(void)
 		}
 	}
 	if (settings || sxcl_image) {
+		if (header->e_type != ET_EXEC)
+			fail("the portable dump requires a fixed-address editor");
 		if (!settings || !sxcl_image)
 			fail("incomplete image");
 		port = field(&settings, &size);
