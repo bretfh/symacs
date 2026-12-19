@@ -3,6 +3,10 @@
 (require 'timer)
 
 (defun sxcl-test-timer ()
+  (dolist (stamp '((0 9) (0 9 12345) (0 9 12345 654321)
+                   (0 9 0 -1) (0 9 -1 0) (0 9 1000123 999999)))
+    (princ (format-time-string "%s.%3N/%6N/%9N/%12N/%N/%%3N" stamp))
+    (terpri))
   (dolist (time '(0 -1 -1.25 (0 2) (0 2 1000) (27430 11891 40516 1)
                   (-3 . 2) (5 . 3) (0 0 -1 0)))
     (prin1 (mapcar (lambda (form) (time-convert time form))

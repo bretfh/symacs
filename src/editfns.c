@@ -1249,7 +1249,7 @@ Lisp_Object time_to_lisp(time_t the_time)
 }
 
 size_t emacs_strftime(char *string, size_t max, const char *format,
-		      const struct tm * tm);
+		      const struct tm *tm, const char *fraction);
 static long difftm(const struct tm *a, const struct tm *b);
 
 DEFUN("format-time-string", Fformat_time_string, 1, 2, 0,	/*
@@ -1281,6 +1281,8 @@ FORMAT-STRING may contain %-sequences to substitute parts of the time.
 %m is replaced by the month (01-12).
 %M is replaced by the minute (00-59).
 %n is a synonym for "\\n".
+%N is the fractional second, with nine digits by default. Use %3N
+for milliseconds or %6N for microseconds. Extra digits are zero-filled.
 %p is replaced by AM or PM, as appropriate.
 %r is a synonym for "%I:%M:%S %p".
 %R is a synonym for "%H:%M".
@@ -1308,11 +1310,48 @@ characters appearing in the day and month names may be incorrect.
 	time_t value;
 	size_t size;
 	struct tm *tm;
+	EMACS_INT usec = 0, psec = 0;
+	char fraction[10];
 
 	CHECK_STRING(format_string);
 
-	if (!lisp_to_time(time_, &value) || !(tm = localtime(&value)))
+	if (NILP(time_)) {
+		EMACS_TIME now;
+		EMACS_GET_TIME(now);
+		value = EMACS_SECS(now);
+		usec = EMACS_USECS(now);
+	} else {
+		if (!lisp_to_time(time_, &value))
+			error("Invalid time specification");
+		if (CONSP(time_) && CONSP(XCDR(time_))) {
+			Lisp_Object rest = XCDR(XCDR(time_));
+			if (CONSP(rest) && INTP(XCAR(rest))) {
+				usec = XINT(XCAR(rest));
+				rest = XCDR(rest);
+				if (CONSP(rest) && INTP(XCAR(rest)))
+					psec = XINT(XCAR(rest));
+			}
+		}
+	}
+	/* Normalize the signed components separately, without multiplying
+	   a potentially large Lisp integer. GNU formats nanoseconds and
+	   pads wider requests with zeroes. */
+	usec += psec / 1000000;
+	psec %= 1000000;
+	if (psec < 0) {
+		psec += 1000000;
+		--usec;
+	}
+	value += usec / 1000000;
+	usec %= 1000000;
+	if (usec < 0) {
+		usec += 1000000;
+		--value;
+	}
+	if (!(tm = localtime(&value)))
 		error("Invalid time specification");
+	snprintf(fraction, sizeof(fraction), "%09u",
+		 (unsigned int)(usec * 1000 + psec / 1000));
 
 	/* This is probably enough.  */
 	size = XSTRING_LENGTH(format_string) * 6 + 50;
@@ -1322,7 +1361,7 @@ characters appearing in the day and month names may be incorrect.
 		*buf = 1;
 		if (emacs_strftime(buf, size,
 				   (const char *)XSTRING_DATA(format_string),
-				   tm)
+				   tm, fraction)
 		    || !*buf)
 			return build_ext_string(buf, Qbinary);
 		/* If buffer was too small, make it bigger.  */

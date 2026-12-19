@@ -99,9 +99,6 @@ time_t mktime();
 extern char *tzname[2];
 #endif
 
-#ifdef emacs
-#define strftime emacs_strftime
-#endif
 
 /* Types of padding for numbers in date and time. */
 enum padding {
@@ -241,11 +238,12 @@ char *zone_name(const struct tm *tp)
    that were put into STRING, or 0 if the length would have
    exceeded MAX. */
 
-size_t strftime(char *string, size_t max, const char *format,
-		const struct tm * tm);
+size_t emacs_strftime(char *string, size_t max, const char *format,
+		const struct tm * tm, const char *fraction);
 
 size_t
-strftime(char *string, size_t max, const char *format, const struct tm *tm)
+emacs_strftime(char *string, size_t max, const char *format,
+               const struct tm *tm, const char *fraction)
 {
 	enum padding pad;	/* Type of padding to apply. */
 	size_t length = 0;	/* Characters put in STRING so far. */
@@ -265,6 +263,22 @@ strftime(char *string, size_t max, const char *format, const struct tm *tm)
 			} else
 				pad = zero;
 
+			/* Keep width parsing local to %N, preserving %% and
+			   the existing behavior of other directives. */
+			if (*format == 'N' || (*format >= '0' && *format <= '9')) {
+				const char *end = format;
+				unsigned int width = 0;
+				while (*end >= '0' && *end <= '9' && width <= 18)
+					width = width * 10 + (*end++ - '0');
+				if (*end == 'N' && width <= 18) {
+					if (!width)
+						width = 9;
+					for (unsigned int i = 0; i < width; ++i)
+						add_char(i < 9 ? fraction[i] : '0');
+					format = end;
+					continue;
+				}
+			}
 			switch (*format) {
 				/* Literal character fields: */
 			case 0:
@@ -321,13 +335,13 @@ strftime(char *string, size_t max, const char *format, const struct tm *tm)
 				break;
 			case 'r':
 				length +=
-				    strftime(&string[length], max - length,
-					     "%I:%M:%S %p", tm);
+				    emacs_strftime(&string[length], max - length,
+					     "%I:%M:%S %p", tm, fraction);
 				break;
 			case 'R':
 				length +=
-				    strftime(&string[length], max - length,
-					     "%H:%M", tm);
+				    emacs_strftime(&string[length], max - length,
+					     "%H:%M", tm, fraction);
 				break;
 
 			case 's':
@@ -349,13 +363,13 @@ strftime(char *string, size_t max, const char *format, const struct tm *tm)
 				break;
 			case 'T':
 				length +=
-				    strftime(&string[length], max - length,
-					     "%H:%M:%S", tm);
+				    emacs_strftime(&string[length], max - length,
+					     "%H:%M:%S", tm, fraction);
 				break;
 			case 'X':
 				length +=
-				    strftime(&string[length], max - length,
-					     "%H:%M:%S", tm);
+				    emacs_strftime(&string[length], max - length,
+					     "%H:%M:%S", tm, fraction);
 				break;
 			case 'Z':
 #ifdef HAVE_TM_ZONE
@@ -404,8 +418,8 @@ strftime(char *string, size_t max, const char *format, const struct tm *tm)
 				break;
 			case 'c':
 				length +=
-				    strftime(&string[length], max - length,
-					     "%a %b %d %H:%M:%S %Z %Y", tm);
+				    emacs_strftime(&string[length], max - length,
+					     "%a %b %d %H:%M:%S %Z %Y", tm, fraction);
 				break;
 			case 'C':
 				length +=
@@ -425,8 +439,8 @@ strftime(char *string, size_t max, const char *format, const struct tm *tm)
 				break;
 			case 'D':
 				length +=
-				    strftime(&string[length], max - length,
-					     "%m/%d/%y", tm);
+				    emacs_strftime(&string[length], max - length,
+					     "%m/%d/%y", tm, fraction);
 				break;
 			case 'j':
 				length +=
@@ -453,8 +467,8 @@ strftime(char *string, size_t max, const char *format, const struct tm *tm)
 				break;
 			case 'x':
 				length +=
-				    strftime(&string[length], max - length,
-					     "%m/%d/%y", tm);
+				    emacs_strftime(&string[length], max - length,
+					     "%m/%d/%y", tm, fraction);
 				break;
 			case 'y':
 				length +=
