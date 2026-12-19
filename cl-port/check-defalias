@@ -7,6 +7,11 @@ gnu=(guix shell emacs-minimal -- emacs)
 if [[ -n ${GNU_EMACS:-} ]]; then gnu=("$GNU_EMACS"); fi
 check=$(cat <<'ELISP'
 (progn
+  (let ((name (make-symbol "absent")))
+    (prin1 (list (symbol-function name)
+                 (funcall (byte-compile '(lambda (x) (symbol-function x))) name)
+                 (condition-case nil (funcall name) (void-function 'void))))
+    (terpri))
   (defun sxcl-alias-target (x) "Target documentation." (1+ x))
   (defalias 'sxcl-alias-inherit 'sxcl-alias-target)
   (set-advertised-calling-convention 'sxcl-alias-inherit '(number &optional base) "1.0")

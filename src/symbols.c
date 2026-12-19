@@ -893,13 +893,14 @@ Make SYMBOL's function definition be void.
 }
 
 DEFUN("symbol-function", Fsymbol_function, 1, 1, 0,	/*
-Return SYMBOL's function definition.  Error if that is void.
+Return SYMBOL's function definition, or nil if it is void.
+Calling an undefined function still signals void-function.
 */
       (symbol))
 {
 	CHECK_SYMBOL(symbol);
 	if (UNBOUNDP(XSYMBOL(symbol)->function))
-		signal_void_function_error(symbol);
+		return Qnil;
 	return XSYMBOL(symbol)->function;
 }
 
