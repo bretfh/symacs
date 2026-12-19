@@ -2,18 +2,19 @@
 ;;; SPDX-License-Identifier: GPL-3.0-or-later
 (use-modules (guix packages) (guix gexp) (guix git-download)
              (guix build-system gnu) (gnu packages)
-             ((guix licenses) #:prefix license:) (srfi srfi-1))
+             ((guix licenses) #:prefix license:))
 
 (define root (dirname (current-filename)))
 (define harbor
+  ;; Import only the sources read by cl-port/harbor/import.el. Edits
+  ;; elsewhere in the desktop checkout need not invalidate this package.
   (let ((path (or (getenv "SXCL_HARBOR") (string-append root "/../../cl/harbor"))))
-    (local-file (canonicalize-path path) "harbor-pane-sources"
-                #:recursive? #t
-                #:select? (lambda (file stat)
-                            (or (eq? (stat:type stat) 'directory)
-                                (any (lambda (suffix) (string-suffix? suffix file))
-                                     '("/src/ui/layout.lisp" "/src/ui/widget.lisp"
-                                       "/src/menu/menu.lisp" "/src/wayland/pane.lisp")))))))
+    (file-union "harbor-pane-sources"
+                (map (lambda (name)
+                       (list name (local-file (canonicalize-path
+                                               (string-append path "/" name)))))
+                     '("src/ui/layout.lisp" "src/ui/widget.lisp"
+                       "src/menu/menu.lisp" "src/wayland/pane.lisp")))))
 
 (package
   (name "sxcl")
