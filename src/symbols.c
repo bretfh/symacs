@@ -178,6 +178,34 @@ check_obarray(Lisp_Object obarray)
 	return obarray;
 }
 
+static Lisp_Object Vread_symbol_shorthands;
+
+/* Expand the first matching prefix exactly once. Native C symbols,
+   literal #_ names and the SXCL reader use intern_literal directly. */
+static Lisp_Object expand_shorthand(Lisp_Object name)
+{
+	EXTERNAL_LIST_LOOP_2(entry, Vread_symbol_shorthands) {
+		Lisp_Object from, to, result;
+		Bytecount n, m, rest;
+		if (!CONSP(entry))
+			continue;
+		from = XCAR(entry);
+		to = XCDR(entry);
+		if (!STRINGP(from) || !STRINGP(to))
+			continue;
+		n = XSTRING_LENGTH(from);
+		m = XSTRING_LENGTH(to);
+		rest = XSTRING_LENGTH(name) - n;
+		if (rest < 0 || memcmp(XSTRING_DATA(name), XSTRING_DATA(from), n))
+			continue;
+		result = make_uninit_string(m + rest);
+		memcpy(XSTRING_DATA(result), XSTRING_DATA(to), m);
+		memcpy(XSTRING_DATA(result) + m, XSTRING_DATA(name) + n, rest);
+		return result;
+	}
+	return name;
+}
+
 Lisp_Object intern(const char *str)
 {
 	Bytecount len = strlen(str);
@@ -193,7 +221,7 @@ Lisp_Object intern(const char *str)
 			return tem;
 	}
 
-	return Fintern(make_string(buf, len), obarray);
+	return intern_literal(make_string(buf, len), obarray);
 }
 
 DEFUN("intern", Fintern, 1, 2, 0,	/*
@@ -203,6 +231,13 @@ Optional second argument OBARRAY specifies the obarray to use;
 it defaults to the value of the variable `obarray'.
 */
       (string, obarray))
+{
+	CHECK_STRING(string);
+	return intern_literal(CONSP(Vread_symbol_shorthands)
+			      ? expand_shorthand(string) : string, obarray);
+}
+
+Lisp_Object intern_literal(Lisp_Object string, Lisp_Object obarray)
 {
 	Lisp_Object object, *ptr;
 	Lisp_Symbol *symbol;
@@ -262,6 +297,8 @@ it defaults to the value of the variable `obarray'.
 
 	if (!SYMBOLP(name)) {
 		CHECK_STRING(name);
+		if (CONSP(Vread_symbol_shorthands))
+			name = expand_shorthand(name);
 		string = XSTRING(name);
 	} else
 		string = symbol_name(XSYMBOL(name));
@@ -3731,6 +3768,7 @@ void init_symbols_once_early(void)
 	}
 
 	XSYMBOL(Qnil)->function = Qunbound;
+	Vread_symbol_shorthands = Qnil;
 
 	defsymbol(&Qt, "t");
 	XSYMBOL(Qt)->value = Qt;	/* Veritas aeterna */
@@ -3781,7 +3819,7 @@ defsymbol_massage_name_1(Lisp_Object * location, const char *name, int dump_p,
 	for (i = 0; i < len; i++)
 		if (temp[i] == '_')
 			temp[i] = '-';
-	*location = Fintern(make_string((const Bufbyte *)temp, len), Qnil);
+	*location = intern_literal(make_string((const Bufbyte *)temp, len), Qnil);
 	if (dump_p)
 		staticpro(location);
 	else
@@ -3813,14 +3851,14 @@ defsymbol_massage_multiword_predicate(Lisp_Object * location, const char *name)
 
 void defsymbol_nodump(Lisp_Object * location, char *name)
 {
-	*location = Fintern(make_string_nocopy(
+	*location = intern_literal(make_string_nocopy(
 				    (Bufbyte *)name, strlen(name)), Qnil);
 	staticpro_nodump(location);
 }
 
 void defsymbol(Lisp_Object * location, char *name)
 {
-	*location = Fintern(make_string_nocopy(
+	*location = intern_literal(make_string_nocopy(
 				    (Bufbyte*)name, strlen(name)), Qnil);
 	staticpro(location);
 }
@@ -4057,10 +4095,10 @@ defvar_magic(char *symbol_name, const struct symbol_value_forward *magic)
 	 * we can't use purespace. Take that into account.
 	 */
 	if (initialized)
-		sym = Fintern(build_string(symbol_name), Qnil);
+		sym = intern_literal(build_string(symbol_name), Qnil);
 	else
 #endif
-		sym = Fintern(make_string_nocopy((Bufbyte *)symbol_name,
+		sym = intern_literal(make_string_nocopy((Bufbyte *)symbol_name,
 						 strlen(symbol_name)), Qnil);
 	XSYMBOL(sym)->value = (Lisp_Object)(const void*)magic;
 	return;
@@ -4068,6 +4106,12 @@ defvar_magic(char *symbol_name, const struct symbol_value_forward *magic)
 
 void vars_of_symbols(void)
 {
+	DEFVAR_LISP("read-symbol-shorthands", &Vread_symbol_shorthands /*
+Alist of symbol name prefixes and their expansions for the Lisp reader.
+The first match wins. Prefix a literal symbol with #_ to bypass expansion.
+*/ );
+	Vread_symbol_shorthands = Qnil;
+
 	DEFVAR_LISP("obarray", &Vobarray	/*
 Symbol table for use by `intern' and `read'.
 It is a vector whose length ought to be prime for best results.

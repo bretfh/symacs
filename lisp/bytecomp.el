@@ -1696,6 +1696,9 @@ With argument, insert value in current buffer after the form."
 (defun byte-compile-from-buffer (byte-compile-inbuffer filename &optional eval)
   ;; buffer --> output-buffer, or buffer --> eval form, return nil
   (let (byte-compile-outbuffer
+        (byte-compile--source-shorthands
+         (when (fboundp 'lexical--shorthands)
+           (lexical--shorthands byte-compile-inbuffer)))
         (lexical-binding (and (fboundp 'lexical--buffer-p)
                               (lexical--buffer-p byte-compile-inbuffer (not eval))))
         (macroexp--dynvars nil)
@@ -1748,7 +1751,11 @@ With argument, insert value in current buffer after the form."
 			       (looking-at ";"))
 		   (forward-line 1))
 		 (not (eobp)))
-	  (let ((source (read byte-compile-inbuffer)))
+	  ;; Compiled constants are already expanded, including literal
+          ;; symbols escaped with #_. Never apply the source prefixes again.
+	  (let ((source (let ((read-symbol-shorthands byte-compile--source-shorthands))
+                          (read byte-compile-inbuffer)))
+                (read-symbol-shorthands nil))
             (if lexical-binding
                 (let ((lexical--macros byte-compile-macro-environment))
                   (lexical--top source 'byte-compile-lexical-form))
@@ -1766,7 +1773,7 @@ With argument, insert value in current buffer after the form."
        (goto-char (point-min))))
     (if (not eval)
 	byte-compile-outbuffer
-      (let (form)
+      (let (form (read-symbol-shorthands nil))
 	(while (condition-case nil
 		   (progn (setq form (read byte-compile-outbuffer))
 			  t)

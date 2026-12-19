@@ -98,6 +98,35 @@ for the shared final pass, including pending reads and writes."
   "Return t for a variable declared dynamically scoped."
   (and (or (get name 'special-variable) (built-in-variable-type name)) t))
 
+(defun lexical--shorthands (source)
+  "Extract symbol prefixes from the Local Variables footer of SOURCE.
+SOURCE is a buffer or its final text. Only read pairs of string
+literals here. Loading Lisp must not run file-local variable hooks."
+  (let ((tail (if (stringp source) source
+                (with-current-buffer source
+                  (save-restriction
+                    (widen)
+                    (buffer-substring (max (point-min) (- (point-max) 4096))
+                                      (point-max))))))
+        (case-fold-search nil)
+        (read-symbol-shorthands nil))
+    (save-match-data
+      (when (and (string-match "^;+[ \t]*Local Variables:[ \t\r]*$" tail)
+                 (string-match "^;+[ \t]*read-symbol-shorthands:[ \t]*("
+                               tail (match-end 0)))
+        (let ((i (match-end 0)) pairs)
+          (while (and (string-match "[ \t\r\n;]*(\\(\"[^\"\n]*\"\\)[ \t]*\\.[ \t]*\\(\"[^\"\n]*\"\\)[ \t]*)" tail i)
+                      (= (match-beginning 0) i))
+            (setq i (match-end 0))
+            (push (cons (read (match-string 1 tail)) (read (match-string 2 tail)))
+                  pairs))
+          (when (and (string-match "[ \t\r\n;]*)[ \t\r]*$" tail i)
+                     (= (match-beginning 0) i)
+                     (string-match "^;+[ \t]*End:[ \t\r]*$" tail (match-end 0)))
+            ;; The file-local form resolves the longest prefix first.
+            (sort (nreverse pairs)
+                  (lambda (a b) (> (length (car a)) (length (car b)))))))))))
+
 (defun lexical--header (line &optional default)
   "Read the lexical-binding cookie in LINE without evaluating local variables."
   (save-match-data

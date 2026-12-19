@@ -13,6 +13,8 @@
 (defun pcase--template (template)
   (cond ((eq (car-safe template) '\,) (cadr template))
         ((eq (car-safe template) '\,@) (error "Unsupported splice in pcase pattern"))
+        ((vectorp template)
+         (cons 'pcase--vector (mapcar #'pcase--template template)))
         ((consp template)
          (list 'pcase--cons (pcase--template (car template))
                (pcase--template (cdr template))))
@@ -72,6 +74,16 @@
           (dolist (element (reverse (cdr pattern)))
             (setq tail (list 'pcase--cons element tail)))
           (push (cons tail input) rest)))
+       ((eq op 'pcase--vector)
+        (let ((i (length (cdr pattern))))
+          (setq test (list 'and (list 'vectorp input)
+                           (list '= (list 'length input) i)))
+          (dolist (part (reverse (cdr pattern)))
+            (setq i (1- i))
+            (unless (memq part '(_ t))
+              (let ((slot (make-symbol "element")))
+                (push (list slot (list 'aref input i)) bindings)
+                (push (cons part slot) rest))))))
        ((eq op 'pcase--cons)
         (let ((head (make-symbol "head")) (tail (make-symbol "tail")))
           (setq test (list 'consp input))
@@ -127,7 +139,7 @@
 ;;;###autoload
 (defmacro pcase (expression &rest cases)
   "Evaluate EXPRESSION once and run the first matching clause in CASES.
-Supports literals, bindings, backquoted conses, and, or, guard, let, pred and app."
+Supports literals, bindings, backquoted conses and vectors, and, or, guard, let, pred and app."
   (let ((input (make-symbol "input")) (done (make-symbol "matched")) clauses)
     (dolist (clause cases)
       (push (pcase--compile (list (cons (car clause) input)) nil

@@ -19,14 +19,33 @@ cat > "$out/second.el" <<'EOF'
 (provide 'sxcl-inner)
 (push 'nested sxcl-events)
 EOF
+cat > "$out/plain.el" <<'EOF'
+(push 'abc-nested sxcl-events)
+EOF
 cat > "$out/defs.el" <<'EOF'
 (defmacro sxcl-autoloaded (x) (list 'quote x))
 (defun sxcl-loaded-function (x) (1+ x))
 (function-put 'sxcl-loaded-function 'test-data 'loaded)
 EOF
+cat > "$out/abbreviated.el" <<'EOF'
+;;; -*- lexical-binding: t; -*-
+(push 'abc-one sxcl-events)
+(load "plain" nil t)
+(push (list 'abc-two '#_abc-literal (intern "abc-interned")
+            (intern-soft "abc-interned") "abc-text"
+            (symbol-name '#:abc-fresh)) sxcl-events)
+;; Local Variables:
+;; read-symbol-shorthands: (
+;;   ("abc-" . "expanded-")
+;;   ("abc-t" . "ignored-"))
+;; End:
+EOF
 cat > "$out/watch.el" <<'EOF'
 ;;; watch.el -*- lexical-binding: t; -*-
+(require 'cl-lib)
 (defvar sxcl-events nil)
+(defun sxcl-shorthand-literal ()
+  (list 'abc-compiled '#_abc-literal (cl-typecase 42 (integer 'int))))
 (push (file-name-directory load-file-name) load-path)
 (autoload 'sxcl-loaded-function "defs")
 (autoload 'sxcl-autoloaded "defs" nil nil 'macro)
@@ -35,6 +54,9 @@ cat > "$out/watch.el" <<'EOF'
   (with-eval-after-load 'sxcl-outer (push value sxcl-events))
   (with-eval-after-load 'sxcl-inner (push 'inner sxcl-events)))
 (defun sxcl-check-load ()
+  (push (sxcl-shorthand-literal) sxcl-events)
+  (load "abbreviated" nil t)
+  (push (intern "abc-after") sxcl-events)
   (sxcl-register-watchers 42)
   (garbage-collect)
   (load "first" nil t)
@@ -60,6 +82,9 @@ cat > "$out/watch.el" <<'EOF'
                  (funcall 'sxcl-loaded-function 6)
                  (autoload-do-load 'ignore))))
   (terpri))
+;; Local Variables:
+;; read-symbol-shorthands: (("abc-" . "outer-"))
+;; End:
 EOF
 # A neighboring foreign .elc must not decide the source file's coding.
 cat > "$out/sxcl-utf-source.el" <<'EOF'

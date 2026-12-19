@@ -418,6 +418,34 @@ work with structures.  The underlying representation is SXEmacs's."
              'byte-code-function 'interpreted-function))
         (t (type-of object))))
 
+(defmacro cl-labels (bindings &rest body)
+  "Bind local functions recursively within all definitions and BODY."
+  (cons 'labels (cons bindings body)))
+(defun cl-coerce (object type)
+  "Convert OBJECT to TYPE using the native sequence conversions."
+  (coerce object type))
+(defun cl-substitute (new old sequence &rest keywords)
+  "Return a copy of SEQUENCE with matching elements replaced by NEW."
+  (apply #'substitute new old sequence keywords))
+
+(defmacro cl-typecase (expression &rest clauses)
+  "Evaluate EXPRESSION once and run the first matching type clause."
+  (let ((value (make-symbol "value")))
+    `(let ((,value ,expression))
+       (cond ,@(mapcar
+                (lambda (clause)
+                  (cons (if (memq (car clause) '(otherwise t)) t
+                          (list 'cl-typep value (list 'quote (car clause))))
+                        (or (cdr clause) '(nil))))
+                clauses)))))
+
+(defmacro cl-etypecase (expression &rest clauses)
+  "Like cl-typecase, signaling an error if no type matches."
+  (let ((value (make-symbol "value")))
+    `(let ((,value ,expression))
+       (cl-typecase ,value ,@clauses
+         (t (error "cl-etypecase failed: %S, %S" ,value ',(mapcar #'car clauses)))))))
+
 (defun cl-typep (object type)
   "Return non-nil when OBJECT satisfies TYPE."
   (cond ((eq type 'record) (recordp object))

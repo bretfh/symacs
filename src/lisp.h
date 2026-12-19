@@ -3372,6 +3372,7 @@ Lisp_Object specifier_instance_no_quit(Lisp_Object, Lisp_Object, Lisp_Object,
 /* Defined in symbols.c */
 long unsigned int hash_string(const Bufbyte*, Bytecount);
 Lisp_Object intern(const char *);
+Lisp_Object intern_literal(Lisp_Object, Lisp_Object);
 Lisp_Object oblookup(Lisp_Object, const Bufbyte *, Bytecount);
 void map_obarray(Lisp_Object, int (*)(Lisp_Object, void *), void *);
 Lisp_Object indirect_function(Lisp_Object, int);
@@ -3592,7 +3593,7 @@ EXFUN(Fold_equal, 2);
 EXFUN(Fold_member, 2);
 EXFUN(Fold_memq, 2);
 EXFUN(Fplist_get, 3);
-EXFUN(Fplist_member, 2);
+EXFUN(Fplist_member, 3);
 EXFUN(Fplist_put, 3);
 EXFUN(Fpoint, 1);
 EXFUN(Fpoint_marker, 2);

@@ -9,6 +9,13 @@
     (prin1 (list plist (plist-get plist 'a) (plist-get plist 'b)
                  (plist-get plist :feature) (plist-get plist 'missing)))
     (terpri))
+  (let* ((props (list 'a 1 'b nil 'c 3))
+         (tail (plist-member props 'b)))
+    (prin1 (list (eq tail (cddr props)) (plist-member props 'missing)
+                 (plist-member '((x) 1 (y) 2) '(y) #'equal)))
+    (setcar (cdr tail) 42)
+    (prin1 props)
+    (terpri))
   (let ((calls nil))
     (prin1 (list (plist-get '((a) 1 (b) 2 (c) 3) (list 'b) 'equal)
                  (plist-get '(a 1 b 2 c 3) 'target

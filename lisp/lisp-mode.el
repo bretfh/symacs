@@ -295,6 +295,9 @@ All commands in `shared-lisp-mode-map' are inherited by this map.")
 	(load-file compiled-file-name)
       (byte-compile-file buffer-file-name t))))
 
+(defconst lisp-mode-symbol-regexp "\\(?:\\w\\|\\s_\\|\\\\.\\)+"
+  "Regexp matching an unquoted Lisp symbol, including escaped characters.")
+
 (defun emacs-lisp-mode ()
   "Major mode for editing Lisp code to run in Emacs.
 Commands:

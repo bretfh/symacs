@@ -60,6 +60,7 @@ Lisp_Object Qvariable_domain;	/* I18N3 */
 Lisp_Object Vvalues, Vstandard_input, Vafter_load_alist;
 Lisp_Object Qcurrent_load_list;
 Lisp_Object Qload, Qload_file_name;
+static Lisp_Object Qread_symbol_shorthands, Qlexical_shorthands;
 static Lisp_Object Qlexical_binding, Qlexical_header, Qlexical_buffer_p;
 static Lisp_Object Qmacroexp_dynvars, Qlexical_eval_top;
 Lisp_Object Qfset;
@@ -371,6 +372,8 @@ static Lisp_Object load_descriptor_unwind(Lisp_Object oldlist)
 	Vload_descriptor_list = oldlist;
 	return Qnil;
 }
+
+static Lisp_Object source_shorthands(int fd);
 
 static Lisp_Object load_file_name_internal_unwind(Lisp_Object oldval)
 {
@@ -797,6 +800,9 @@ encoding detection or end-of-line detection.
 			/* no Ebolification needed */
 			load_byte_code_version = 100;
 		}
+		specbind(Qread_symbol_shorthands,
+			 !reading_elc && !NILP(Ffboundp(Qlexical_shorthands))
+			 ? source_shorthands(fd) : Qnil);
 		readevalloop(lstrm, absfile, reading_elc, 0);
 #ifdef FILE_CODING
 		if (!NILP(used_codesys)) {
@@ -1415,6 +1421,28 @@ Lisp_Object unreadpure(void)
 }
 #endif				/* 0 */
 
+/* Inspect the ASCII footer without moving the decoder's file offset. */
+static Lisp_Object source_shorthands(int fd)
+{
+	struct stat st;
+	char tail[4097];
+	ssize_t len, i;
+	if (fstat(fd, &st) || !S_ISREG(st.st_mode))
+		return Qnil;
+	len = pread(fd, tail, sizeof(tail) - 1,
+		    st.st_size > 4096 ? st.st_size - 4096 : 0);
+	if (len <= 0)
+		return Qnil;
+	tail[len] = 0;
+	if (!strstr(tail, "read-symbol-shorthands:"))
+		return Qnil;
+	/* Do not feed a partial multibyte sequence to the internal reader. */
+	for (i = 0; i < len; i++)
+		if ((unsigned char)tail[i] >= 128)
+			tail[i] = ' ';
+	return call1(Qlexical_shorthands, build_string(tail));
+}
+
 /* Inspect the decoded comment without reopening the file or changing
    the stream seen by a custom load-read-function. */
 static Lisp_Object lexical_file_p(Lisp_Object stream)
@@ -1488,6 +1516,8 @@ readevalloop(Lisp_Object readcharfun,
 			(b ? call1(Qlexical_buffer_p, readcharfun)
 			   : lexical_file_p(readcharfun));
 		lexical = !NILP(mode);
+		if (b && BUFFERP(readcharfun) && !NILP(Ffboundp(Qlexical_shorthands)))
+			specbind(Qread_symbol_shorthands, call1(Qlexical_shorthands, readcharfun));
 		specbind(Qlexical_binding, mode);
 		specbind(Qmacroexp_dynvars, Qnil);
 		if (b && BUF_PT(b) == BUF_BEG(b) && BUF_ZV(b) - BUF_PT(b) >= 2
@@ -2115,6 +2145,8 @@ read_atom_0(Lisp_Object readcharfun, Emchar firstchar, int *saw_a_backslash)
 
 static Lisp_Object parse_integer(const Bufbyte * buf, Bytecount len, int base);
 
+static int sxcl_source_p(Lisp_Object stream);
+
 static Lisp_Object
 read_atom(Lisp_Object readcharfun, Emchar firstchar, int uninterned_symbol)
 {
@@ -2199,14 +2231,15 @@ read_atom(Lisp_Object readcharfun, Emchar firstchar, int uninterned_symbol)
 
 	{
 		Lisp_Object sym;
-		if (uninterned_symbol)
+		if (uninterned_symbol == 1)
 			sym =
 			    Fmake_symbol(make_string
 					 ((Bufbyte *) read_ptr, len));
 		else {
 			Lisp_Object name =
 			    make_string((Bufbyte *) read_ptr, len);
-			sym = Fintern(name, Qnil);
+			sym = uninterned_symbol == 2 || sxcl_source_p(readcharfun)
+				? intern_literal(name, Qnil) : Fintern(name, Qnil);
 		}
 		return sym;
 	}
@@ -2848,6 +2881,8 @@ retry:
 #if 0				/* FSFmacs silly char-table syntax */
 		case '^':
 #endif
+		case '_':
+			return read_atom(readcharfun, -1, 2);
 		case '#':
 			/* GNU's empty symbol, also used as the llama macro. */
 			return intern("");
@@ -3815,6 +3850,8 @@ void syms_of_lread(void)
 	defsymbol(&Qafter_load_pending, "after-load--pending");
 	/* Built-in features can be provided before vars_of_lread. */
 	Vafter_load_alist = Qnil;
+	defsymbol(&Qread_symbol_shorthands, "read-symbol-shorthands");
+	defsymbol(&Qlexical_shorthands, "lexical--shorthands");
 	defsymbol(&Qlexical_binding, "lexical-binding");
 	defsymbol(&Qlexical_header, "lexical--header");
 	defsymbol(&Qlexical_buffer_p, "lexical--buffer-p");

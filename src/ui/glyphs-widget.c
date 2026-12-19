@@ -286,7 +286,7 @@ static Lisp_Object widget_property(Lisp_Object image_instance, Lisp_Object prop)
 	struct image_instantiator_methods *meths;
 #if 0				/* The usefulness of this is dubious. */
 	/* first see if its a general property ... */
-	if (!NILP(Fplist_member(IMAGE_INSTANCE_WIDGET_PROPS(ii), prop)))
+	if (!NILP(Fplist_member(IMAGE_INSTANCE_WIDGET_PROPS(ii), prop, Qnil)))
 		return Fplist_get(IMAGE_INSTANCE_WIDGET_PROPS(ii), prop, Qnil);
 #endif
 	/* .. then try device specific methods ... */

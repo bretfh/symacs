@@ -2361,13 +2361,8 @@ or DEFAULT if PROPERTY is not one of the properties on the list.
 	return UNBOUNDP(value) ? default_ : value;
 }
 
-DEFUN("plist-get", Fgnu_plist_get, 2, 3, 0,	/*
-Return the first value of PROPERTY in PLIST, or nil if absent.
-PREDICATE compares each key with PROPERTY, defaulting to `eq'.
-Ignore incomplete pairs and improper tails.  For strict checking and
-a default value instead of a predicate, see `plist-get-default'.
-*/
-      (plist, property, predicate))
+static Lisp_Object plist_find(Lisp_Object plist, Lisp_Object property,
+			     Lisp_Object predicate, int return_tail)
 {
 	struct gcpro gcpro1, gcpro2, gcpro3, gcpro4, gcpro5;
 	Lisp_Object slow = plist, cell = Qnil;
@@ -2380,7 +2375,7 @@ a default value instead of a predicate, see `plist-get-default'.
 		cell = XCDR(plist);
 		if (NILP(predicate) ? EQ(XCAR(plist), property)
 		    : !NILP(call2(predicate, XCAR(plist), property)))
-			RETURN_UNGCPRO(XCAR(cell));
+			RETURN_UNGCPRO(return_tail ? plist : XCAR(cell));
 		plist = XCDR(cell);
 		/* Move both cursors by whole pairs.  An odd-length cycle
 		   can put a value in the key position on the next lap. */
@@ -2395,6 +2390,17 @@ a default value instead of a predicate, see `plist-get-default'.
 		QUIT;
 	}
 	RETURN_UNGCPRO(Qnil);
+}
+
+DEFUN("plist-get", Fgnu_plist_get, 2, 3, 0,	/*
+Return the first value of PROPERTY in PLIST, or nil if absent.
+PREDICATE compares each key with PROPERTY, defaulting to `eq'.
+Ignore incomplete pairs and improper tails.  For strict checking and
+a default value instead of a predicate, see `plist-get-default'.
+*/
+      (plist, property, predicate))
+{
+	return plist_find(plist, property, predicate, 0);
 }
 
 DEFUN("plist-put", Fplist_put, 3, 3, 0,	/*
@@ -2427,13 +2433,13 @@ to be sure to use the new value.  PLIST is modified by side effect.
 	return plist;
 }
 
-DEFUN("plist-member", Fplist_member, 2, 2, 0,	/*
-Return t if PROPERTY has a value specified in PLIST.
+DEFUN("plist-member", Fplist_member, 2, 3, 0, /*
+Return the tail of PLIST starting with PROPERTY, or nil if absent.
+PREDICATE compares keys with PROPERTY and defaults to eq.
 */
-      (plist, property))
+      (plist, property, predicate))
 {
-	Lisp_Object value = Fplist_get(plist, property, Qunbound);
-	return UNBOUNDP(value) ? Qnil : Qt;
+	return plist_find(plist, property, predicate, 1);
 }
 
 DEFUN("check-valid-plist", Fcheck_valid_plist, 1, 1, 0,	/*
