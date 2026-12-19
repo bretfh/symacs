@@ -2800,9 +2800,15 @@ retry:
 				return read_vector(readcharfun, ')');
 			if (c == '\\')
 				return sxcl_read_character(readcharfun);
+			if (c == 'X' || c == 'O' || c == 'B')
+				c += 'a' - 'A';
+		} else if (c == 'X' || c == 'O' || c == 'B') {
+			/* GNU xml.el uses #XF6. Keep the historical SXEmacs
+			   syntax outside lexical files and the SXCL reader. */
+			Lisp_Object lexical = find_symbol_value(Qlexical_binding);
+			if (!UNBOUNDP(lexical) && !NILP(lexical))
+				c += 'a' - 'A';
 		}
-		if (c == 'X' || c == 'O' || c == 'B')
-			c += 'a' - 'A';
 		switch (c) {
 #if 0				/* FSFmacs silly char-table syntax */
 		case '^':
