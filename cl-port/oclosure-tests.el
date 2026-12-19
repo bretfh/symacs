@@ -9,6 +9,25 @@
 
 (oclosure-define (sxcl-derived (:parent sxcl-count)) limit)
 (oclosure-define (sxcl-no-next))
+(cl-defstruct sxcl-test-base x)
+(cl-defstruct (sxcl-test-sub (:include sxcl-test-base)) y)
+
+(defun sxcl-test-class-registry ()
+  (let ((item (make-sxcl-test-sub :x 1 :y 2))
+        (first (cl--find-class 'sxcl-test-sub)))
+    (garbage-collect)
+    (unless (and first (eq first (cl--find-class 'sxcl-test-sub))
+                 (not (cl--find-class 'sxcl-no-such-class)))
+      (error "Invalid class identity"))
+    (prin1 (mapcar #'cl-type-of
+                   (list nil t 42 3.5 'x '(1) [1] "text" (current-buffer) item)))
+    (terpri)
+    (dolist (name '(t null boolean integer fixnum cons vector array string buffer
+                      sxcl-test-sub sxcl-count sxcl-derived))
+      (let ((class (cl--find-class name)))
+        (prin1 (list (type-of class) (cl--class-name class)
+                     (cl--class-allparents class)))
+        (terpri)))))
 
 (defun sxcl-make-count (initial step)
   (let ((order nil))
@@ -21,6 +40,7 @@
       (list f order))))
 
 (defun sxcl-test-oclosure ()
+  (sxcl-test-class-registry)
   (let* ((pair (sxcl-make-count 1 2))
          (a (car pair))
          (b (car (sxcl-make-count 5 4)))
@@ -31,6 +51,8 @@
                  (oclosure-type marker) (oclosure-type 'ignore)
                  (oclosure-type (lambda () 0)) (oclosure-type 12)
                  (and (sxcl-count-p a) t) (sxcl-count-p marker)
+                 (and (cl-typep a 'sxcl-count) t)
+                 (and (cl-typep (cl--find-class 'sxcl-derived) 'oclosure--class) t)
                  (sxcl-count--label a) (sxcl-derived--limit a)
                  (funcall read-a) (sxcl-derived--count a)
                  (funcall (funcall b)) (apply marker '(x y z))))

@@ -37,8 +37,12 @@ Support a :predicate, one :parent and slots with :mutable and :type."
              (setq parent (cadr option)))
             (t (error "Unsupported closure option: %S" option))))
     (when parent
-      (let ((base (get parent 'oclosure-layout)))
+      (let ((base (get parent 'oclosure-layout))
+            (ancestor parent))
         (unless base (error "Unknown closure type: %S" parent))
+        (while ancestor
+          (when (eq name ancestor) (error "Circular closure ancestry: %S" name))
+          (setq ancestor (car (get ancestor 'oclosure-layout))))
         (setq layout (copy-sequence (cdr base)))))
     (dolist (spec slots)
       (let* ((key (if (consp spec) (car spec) spec))

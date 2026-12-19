@@ -2764,6 +2764,11 @@ copier, a `NAME-p' predicate, and setf-able `NAME-SLOT' accessors."
 		    ;; suppressed the public predicate.
 		    (list 'put (list 'quote name) '(quote cl-struct-test)
 			  (list 'quote (and gnu pred-form)))
+		    ;; Included structures inherit the tag slot itself in
+		    ;; NAMED.  An explicit :type with :named uses t instead.
+		    (and gnu named (not (eq named t))
+			 (list 'put (list 'quote tag) '(quote cl--structure-name)
+			       (list 'quote name)))
 		    (mapcar #'(lambda (x)
 				(list 'put (list 'quote (car x))
 				      '(quote side-effect-free)

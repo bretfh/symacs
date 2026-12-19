@@ -995,6 +995,15 @@ DEFINE_LRECORD_IMPLEMENTATION("sxcl-closure", sxcl_closure,
 			      mark_sxcl_closure, 0, 0, 0, 0,
 			      sxcl_closure_description, struct sxcl_closure);
 
+DEFUN("sxcl--compiled-closure-p", Fsxcl_compiled_closure_p, 1, 1, 0, /*
+Return t when OBJECT is a lexical closure backed by bytecode.
+*/
+      (object))
+{
+	return SXCL_CLOSUREP(object) && COMPILED_FUNCTIONP(XSXCL_CLOSURE(object)->code)
+		? Qt : Qnil;
+}
+
 DEFUN("sxcl--closure-properties", Fsxcl_closure_properties, 1, 1, 0, /*
 Return FUNCTION's attached data, or nil for an ordinary function.
 The lexical environment itself remains private.
@@ -5337,6 +5346,7 @@ void syms_of_eval(void)
 	DEFSUBR(Fquote);
 	DEFSUBR(Fsxcl_make_closure);
 	DEFSUBR(Fsxcl_closure_properties);
+	DEFSUBR(Fsxcl_compiled_closure_p);
 	DEFSUBR(Fsxcl_invoke);
 	DEFSUBR(Fsxcl_values);
 	DEFSUBR(Fsxcl_capture);

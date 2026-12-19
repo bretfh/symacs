@@ -683,6 +683,62 @@ Replace the layout and slot bindings of OBJECT with STORAGE.
 	return XSXCL_INSTANCE(object)->storage = storage;
 }
 
+/* GNU generic dispatch asks type-of for the metaclass. Keep these
+   descriptors distinct from both structure vectors and SXCL instances.
+   Name and metaclass are immutable. Lisp resolves the current ancestry. */
+struct elisp_class {
+	struct lcrecord_header header;
+	Lisp_Object name, kind;
+};
+DECLARE_LRECORD(elisp_class, struct elisp_class);
+#define XELISP_CLASS(x) XRECORD(x, elisp_class, struct elisp_class)
+#define ELISP_CLASSP(x) RECORDP(x, elisp_class)
+
+static Lisp_Object mark_elisp_class(Lisp_Object object)
+{
+	mark_object(XELISP_CLASS(object)->name);
+	return XELISP_CLASS(object)->kind;
+}
+
+static const struct lrecord_description elisp_class_description[] = {
+	{XD_LISP_OBJECT, offsetof(struct elisp_class, name)},
+	{XD_LISP_OBJECT, offsetof(struct elisp_class, kind)},
+	{XD_END}
+};
+
+DEFINE_LRECORD_IMPLEMENTATION("elisp-class", elisp_class,
+			      mark_elisp_class, 0, 0, 0, 0,
+			      elisp_class_description, struct elisp_class);
+
+DEFUN("cl--make-class-descriptor", Fcl_make_class_descriptor, 2, 2, 0, /*
+Allocate a class descriptor for the Elisp type NAME with metaclass KIND.
+*/
+      (name, kind))
+{
+	struct elisp_class *c;
+	Lisp_Object result;
+	CHECK_SYMBOL(name);
+	if (!(EQ(kind, intern("built-in-class"))
+	      || EQ(kind, intern("cl-structure-class"))
+	      || EQ(kind, intern("oclosure--class"))))
+		error("Unknown Elisp metaclass");
+	c = alloc_lcrecord_type(struct elisp_class, &lrecord_elisp_class);
+	c->name = name;
+	c->kind = kind;
+	XSETRECORD(result, c, elisp_class);
+	return result;
+}
+
+DEFUN("cl--class-name", Fcl_class_name, 1, 1, 0, /*
+Return the name of an Elisp class descriptor.
+*/
+      (object))
+{
+	if (!ELISP_CLASSP(object))
+		error("Expected an Elisp class");
+	return XELISP_CLASS(object)->name;
+}
+
 DEFUN("type-of", Ftype_of, 1, 1, 0,	/*
 Return a symbol representing the type of OBJECT.
 */
@@ -690,6 +746,8 @@ Return a symbol representing the type of OBJECT.
 {
 	switch (XTYPE(object)) {
 	case Lisp_Type_Record:
+		if (ELISP_CLASSP(object))
+			return XELISP_CLASS(object)->kind;
 		if (XRECORD_LHEADER_IMPLEMENTATION(object)->
 		    lrecord_type_index != lrecord_type_dynacat)
 			return intern(
@@ -2969,6 +3027,7 @@ void syms_of_data(void)
 {
 	INIT_LRECORD_IMPLEMENTATION(weak_list);
 	INIT_LRECORD_IMPLEMENTATION(sxcl_instance);
+	INIT_LRECORD_IMPLEMENTATION(elisp_class);
 
 	DEFSYMBOL(Qquote);
 	DEFSYMBOL(Qlambda);
@@ -3052,6 +3111,8 @@ void syms_of_data(void)
 	DEFSUBR(Fsxcl_instance_storage);
 	DEFSUBR(Fsxcl_set_instance_storage);
 	DEFSUBR(Ftype_of);
+	DEFSUBR(Fcl_make_class_descriptor);
+	DEFSUBR(Fcl_class_name);
 	DEFSUBR(Fcar);
 	DEFSUBR(Fcdr);
 	DEFSUBR(Fcar_safe);
