@@ -3689,7 +3689,7 @@ It will read a directory name from the minibuffer when invoked."
    (completing-read (format "%s (default %s) " prompt value)
 		    (mapcar (lambda (sym)
 			      (list (symbol-name sym)))
-			    (coding-system-list)))))
+			    (coding-system-names)))))
 
 (defun widget-coding-system-action (widget &optional event)
   ;; Read a file name from the minibuffer.

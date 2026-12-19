@@ -181,16 +181,33 @@ Does not modify STR.  Returns the encoded string on successful conversion."
   (coding-system-property coding-system 'pre-write-conversion))
 
 (defun coding-system-base (coding-system)
-  "Return the base coding system of CODING-SYSTEM."
-  (if (not (coding-system-eol-type coding-system))
-      coding-system
-    (find-coding-system
-     (intern
-      (substring
-       (symbol-name (coding-system-name coding-system))
-       0
-       (string-match #r"-unix$\|-dos$\|-mac$"
-		     (symbol-name (coding-system-name coding-system))))))))
+  "Return the canonical base name of CODING-SYSTEM, following aliases."
+  (let* ((system (get-coding-system coding-system))
+         (name (coding-system-name system))
+         (text (symbol-name name))
+         (end (and (coding-system-eol-type system)
+                   (save-match-data
+                     (string-match #r"-\(unix\|dos\|mac\)\'" text))))
+         (prefix (and end (intern-soft (substring text 0 end))))
+         (base (and prefix (find-coding-system prefix))))
+    ;; A fixed-EOL coding can stand on its own. Only strip the suffix
+    ;; when there is an actual parent with a link to this variant.
+    (if (and base (or (eq system (coding-system-eol-lf base))
+                      (eq system (coding-system-eol-crlf base))
+                      (eq system (coding-system-eol-cr base))))
+        (coding-system-name base)
+      name)))
+
+(defun coding-system-list (&optional base-only)
+  "List coding systems, omitting subsidiary names for line endings.
+With BASE-ONLY, omit aliases too. For completion including all line
+endings use coding-system-names."
+  (let (result)
+    (dolist (name (coding-system-names))
+      (when (eq (if base-only name (coding-system-name name))
+                (coding-system-base name))
+        (push name result)))
+    (sort result #'string-lessp)))
 
 ;;;; Definitions of predefined coding systems
 

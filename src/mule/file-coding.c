@@ -604,8 +604,9 @@ add_coding_system_to_list_mapper(Lisp_Object key, Lisp_Object value,
 	return 0;
 }
 
-DEFUN("coding-system-list", Fcoding_system_list, 0, 0, 0,	/*
-Return a list of the names of all defined coding systems.
+DEFUN("coding-system-names", Fcoding_system_list, 0, 0, 0,	/*
+Return all coding system names, including aliases and EOL variants.
+Use coding-system-list to omit subsidiary names.
 */
       ())
 {

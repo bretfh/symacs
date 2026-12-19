@@ -286,22 +286,41 @@ when the language environment is made current."
 ;;; @ coding-system category
 ;;;
 
+(defconst coding-system--mime-names
+  '(utf-8 utf-16 utf-16le utf-16be
+    iso-8859-1 iso-8859-2 iso-8859-3 iso-8859-4 iso-8859-5 iso-8859-6
+    iso-8859-7 iso-8859-8 iso-8859-9 iso-8859-15
+    iso-2022-jp iso-2022-jp-2 iso-2022-kr euc-jp euc-kr shift_jis
+    big5 hz-gb-2312 koi8-r windows-1251 viscii)
+  "Native coding names which are also their MIME charset names.")
+
+(defun coding-system--property-name (prop)
+  (if (keywordp prop) (intern (substring (symbol-name prop) 1)) prop))
+
 (defun coding-system-get (coding-system prop)
-  "Extract a value from CODING-SYSTEM's property list for property PROP."
-  (or (plist-get
-       (get (coding-system-name coding-system) 'coding-system-property)
-       prop)
-      (condition-case nil
-	  (coding-system-property coding-system prop)
-	(error nil))))
+  "Get PROP of CODING-SYSTEM. Accept both :keyword and symbol spelling.
+Aliases and EOL variants share metadata on the canonical base. Native
+properties such as eol-type still describe the individual coding."
+  (let* ((base (coding-system-base coding-system))
+         (key (coding-system--property-name prop))
+         (properties (get base 'coding-system-property)))
+    (cond ((plist-member properties key) (plist-get properties key))
+          ((eq key 'mime-charset)
+           (cond ((memq base coding-system--mime-names) base)
+                 ((eq base 'cn-gb-2312) 'gb2312)
+                 ((eq base 'ctext) 'x-ctext)))
+          ((eq key 'name) base)
+          (t (condition-case nil
+                 (coding-system-property coding-system key)
+               (error nil))))))
 
 (defun coding-system-put (coding-system prop value)
-  "Change value in CODING-SYSTEM's property list PROP to VALUE."
-  (put (coding-system-name coding-system)
-       'coding-system-property
-       (plist-put (get (coding-system-name coding-system)
-		       'coding-system-property)
-		  prop value)))
+  "Set PROP on the base of CODING-SYSTEM to VALUE."
+  (let ((base (coding-system-base coding-system)))
+    (put base 'coding-system-property
+         (plist-put (get base 'coding-system-property)
+                    (coding-system--property-name prop) value)))
+  value)
 
 (defun coding-system-category (coding-system)
   "Return the coding category of CODING-SYSTEM."
@@ -337,5 +356,52 @@ when the language environment is made current."
 			      ((= dim 2) 'iso-8-2)
 			      (t 'iso-8-designate))
 			))))))))
+
+(defun coding-system-priority-list (&optional highestp)
+  "Return the active coding systems in native detection order.
+When HIGHESTP is non-nil, return only the highest priority name."
+  (let (systems)
+    (dolist (category (coding-priority-list))
+      (let ((system (coding-category-system category)))
+        (when system
+          (let ((base (coding-system-base system)))
+            (unless (memq base systems) (push base systems))))))
+    (setq systems (nreverse systems))
+    (if highestp (car systems) systems)))
+
+(defvar sort-coding-systems-predicate nil
+  "If non-nil, compare coding names using this two-argument predicate.")
+
+(defun coding-system--preference (name priorities language)
+  ;; Order first by the active preference, then MIME suitability,
+  ;; language, category membership and ISO designation requirements.
+  (let* ((base (coding-system-base name))
+         (mime (coding-system-get base :mime-charset))
+         (category (coding-system-category base)))
+    (+ (if (eq base (car priorities)) 128 0)
+       (cond ((not mime) 0)
+             ((string-match "utf-16" (symbol-name mime)) 64)
+             ((string-match "^x-" (symbol-name mime)) 32)
+             (t 96))
+       (if (memq base language) 16 0)
+       (if (memq base priorities) 8 0)
+       (if (string-match "-with-esc$" (symbol-name base)) 0 4)
+       (cond ((not (eq (coding-system-type base) 'iso2022)) 1)
+             ((memq category '(iso-8-1 iso-8-2)) 2)
+             ((eq category 'iso-7) 1)
+             (t 0)))))
+
+(defun sort-coding-systems (codings)
+  "Sort CODINGS by editor and language preferences, preserving ties.
+Use `sort-coding-systems-predicate' when set."
+  (if sort-coding-systems-predicate
+      (sort codings sort-coding-systems-predicate)
+    (save-match-data
+      (let ((priorities (coding-system-priority-list))
+            (language (get-language-info current-language-environment 'coding-system))
+            (rank (make-hash-table :test 'eq)))
+        (dolist (name codings)
+          (puthash name (coding-system--preference name priorities language) rank))
+        (sort codings (lambda (a b) (> (gethash a rank) (gethash b rank))))))))
 
 ;;; mule-misc.el ends here
