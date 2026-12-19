@@ -57,7 +57,9 @@
 (defun sxcl-harbor-view (pane)
   (third (harbor/ui:parts (harbor/wayland:tree pane))))
 
-(defun sxcl-harbor-resize (pane width height)
+(defun sxcl-harbor-resize (pane width height &optional (echo-height 30))
+  (setf (harbor/ui:min-height (car (last (harbor/ui:parts (harbor/wayland:tree pane)))))
+        echo-height)
   (harbor/wayland:%sized pane width height)
   (harbor/ui:with-pass
     (harbor/ui:lay (harbor/wayland:tree pane) sxcl-harbor-medium

@@ -11,6 +11,8 @@
 (defvar sxcl-view-hits nil "Text rectangles of the last painted frame.")
 (defvar sxcl-view-echo nil)
 (defvar sxcl-view-prompt nil)
+(defvar sxcl-view-mini nil "Count, inline suffix and styled rows from minibuffer overlays.")
+(defvar sxcl-view-echo-height 30)
 
 (defvar sxcl-view-scheme
   '((paper . #x020405) (silver . #xd9d9d9) (ink . #x171717) (cyan . #x28e4e5)
@@ -19,6 +21,7 @@
     (name . #x36eeee) (major . #x770000) (minor . #x085828)
     (raised . #xffffff) (shadow . #x828282) (button . #xcccccc)
     (rim . #xf5f5f5) (shade . #x7a7a7a) (trough . #xa9a9a9)
+    (selection . #x214d79) (match . #xffcf55) (annotation . #xa6b4bb)
     (zmacs-region . #x214d79) (highlight . #x154655) (isearch . #xffcc33)
     (font-lock-comment-face . #x45c6ca) (font-lock-doc-string-face . #xa7e8a1)
     (font-lock-string-face . #xa7e8a1) (font-lock-function-name-face . #xffcf55)
@@ -33,10 +36,83 @@
 (defun sxcl-view-write (x y text color &optional size)
   (sxview-text x y text (sxcl-view-color color) (or size 16)))
 
+(defun sxcl-view-mini-row (string start end)
+  "Snapshot a line and its face runs.  Face changes must invalidate the frame
+even if the characters have not changed."
+  (let ((pos start) runs selected)
+    (while (< pos end)
+      (let* ((next (next-single-property-change pos 'face string end))
+             (face (get-text-property pos 'face string))
+             (faces (if (listp face) face (list face)))
+             (color 'text))
+        (dolist (name faces)
+          (when (facep name) (setq name (face-name name)))
+          (cond ((memq name '(vertico-current highlight region)) (setq selected t))
+                ((memq name '(shadow completions-annotations marginalia-documentation))
+                 (setq color 'annotation))
+                ((memq name '(orderless-match-face-0 orderless-match-face-1
+                              orderless-match-face-2 orderless-match-face-3
+                              completions-common-part match))
+                 (setq color 'match))
+                ((memq name '(completions-first-difference font-lock-function-name-face))
+                 (setq color 'cyan))))
+        (push (cons color (substring-no-properties string pos next)) runs)
+        (setq pos next)))
+    (cons selected (nreverse runs))))
+
+(defun sxcl-view-mini-overlay-text (limit)
+  "Read display strings at the prompt boundaries without modifying input.
+An empty prompt can have both a count and a candidate overlay at point."
+  (let ((first (point-min)) (last (point-max)) prefix suffix rows)
+    (dolist (ov (overlays-in first last))
+      (when (or (= (overlay-start ov) first) (= (overlay-end ov) last))
+        (dolist (prop '(before-string after-string))
+          (let ((s (overlay-get ov prop)))
+            (when (and (stringp s) (> (length s) 0))
+              (let ((nl (string-match "\n" s)))
+                (cond (nl
+                       ;; The character before the newline can be a cursor
+                       ;; placeholder.  The prompt already draws point.
+                       (unless (get-text-property 0 'cursor s)
+                         (setq suffix (concat suffix (substring s 0 nl))))
+                       (let ((p (1+ nl)) (n (length s)))
+                         (while (< p n)
+                           (setq nl (or (string-match "\n" s p) n))
+                           (push (sxcl-view-mini-row s p nl) rows)
+                           (setq p (1+ nl)))))
+                      ((get-text-property 0 'cursor s) nil)
+                      ((and (eq prop 'before-string) (= (overlay-start ov) first))
+                       (setq prefix (concat prefix s)))
+                      (t (setq suffix (concat suffix s))))))))))
+    (when (or prefix suffix rows)
+      (setq rows (nreverse rows))
+      (when (> (length rows) limit)
+        ;; On a short surface keep the selected row in the visible slice.
+        (let* ((index (or (position-if #'car rows) 0))
+               (skip (min (- (length rows) limit) (max 0 (- index (/ limit 2))))))
+          (setq rows (subseq rows skip (+ skip limit)))))
+      (list prefix suffix rows))))
+
 (defun sxcl-view-message (width top hint)
-  (sxcl-view-box 0 top width 30 'paper)
-  (let ((s (or sxcl-view-prompt sxcl-view-echo)))
-    (sxcl-view-write 8 (+ top 20) (or s hint) (if s 'text 'silver) 14)))
+  (let* ((s (or sxcl-view-prompt sxcl-view-echo))
+         (prefix (car sxcl-view-mini))
+         (height sxcl-view-echo-height)
+         (y (+ top 28)))
+    (sxview-clip 0 top width height)
+    (sxcl-view-box 0 top width height 'paper)
+    (let ((x (if prefix (+ 8 (sxcl-view-write 8 (+ top 20) prefix 'cyan 14)) 8)))
+      (sxcl-view-write x (+ top 20) (concat (or s hint) (cadr sxcl-view-mini))
+                       (if s 'text 'silver) 14))
+    (dolist (row (nth 2 sxcl-view-mini))
+      (when (car row)
+        (sxcl-view-box 3 y (- width 6) sxcl-view-line-pitch 'selection)
+        (sxcl-view-box 3 y 3 sxcl-view-line-pitch 'cyan))
+      (let ((x 10))
+        (dolist (run (cdr row))
+          (when (< x width)
+            (setq x (+ x (sxcl-view-write x (+ y 15) (cdr run) (car run) 15))))))
+      (setq y (+ y sxcl-view-line-pitch)))
+    (sxview-clip 0 0 width (+ top height))))
 
 (defun sxcl-view-snapshot (window)
   (with-current-buffer (window-buffer window)
@@ -201,8 +277,11 @@ small child when resizing its parent."
                (y-extra (+ chrome sxcl-view-modeline-height (- sxcl-view-line-pitch)))
                (cols (sxcl-view-fit-axis edges 0 width sxcl-view-cell
                                          x-extra window-min-width))
-               (rows (1+ (sxcl-view-fit-axis edges 1 height sxcl-view-line-pitch
-                                             y-extra window-min-height))))
+               ;; The viewport already excludes the echo pane. A completion
+               ;; client can enlarge the native minibuffer above one row.
+               (rows (+ (max 1 (window-height (minibuffer-window)))
+                        (sxcl-view-fit-axis edges 1 height sxcl-view-line-pitch
+                                            y-extra window-min-height))))
           (unless (and (= cols (frame-width)) (= rows (frame-height)))
             (set-frame-size (selected-frame) cols rows)
             (setq edges (sxcl-view-window-edges)))

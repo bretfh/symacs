@@ -486,4 +486,6 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
     ;; during self-compilation. No bytecode file is needed for this step.
     (sxcl-load-file path (equal module "emit"))))
 (load (expand-file-name "sxcl-dired.el" sxcl-directory) nil t)
+(when (getenv "SXCL_COMPLETION_DIR")
+  (load (expand-file-name "sxcl-completion.el" sxcl-directory) nil t))
 (provide 'sxcl)

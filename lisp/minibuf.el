@@ -617,6 +617,9 @@ See also the variable `completion-highlight-first-word-only' for
       (set-buffer buffer)
       (buffer-disable-undo buffer)
       (setq buffer-read-only nil)
+      ;; Reuse the buffer, but leave no display strings or references
+      ;; behind. Erasing text alone preserves zero-length overlays.
+      (remove-overlays)
       (erase-buffer)
 
       ;; restore frame configurations
@@ -778,6 +781,18 @@ PRED sees the full input, while candidate lists omit PREFIX."
   "Complete the whole STRING by prefix, returning the new point too."
   (let ((answer (try-completion string table pred)))
     (if (stringp answer) (cons answer (length answer)) answer)))
+
+(defun completion-pcm--filename-try-filter (names)
+  "Prefer ordinary completions over ignored suffixes and dot directories.
+Keep the original candidates when every entry would be hidden."
+  (let (kept)
+    (dolist (name names)
+      (let ((extensions completion-ignored-extensions))
+        (while (and extensions (not (string-suffix-p (car extensions) name)))
+          (setq extensions (cdr extensions)))
+        (unless (or extensions (member name '("./" "../")))
+          (push name kept))))
+    (or (nreverse kept) names)))
 
 (defun completion--basic-matches (string table pred point)
   ;; Keep the original objects for PRED. Only split the resulting names.
@@ -1048,9 +1063,12 @@ Completion ignores case if the ambient value of
 	ret)
     (setq ret (read-from-minibuffer prompt
 				    initial-contents
-				    (if (not require-match)
-					minibuffer-local-completion-map
-				      minibuffer-local-must-match-map)
+				    (cond ((memq table '(read-file-name-internal
+                                                         read-directory-name-internal))
+                                           (if require-match read-file-name-must-match-map
+                                             read-file-name-map))
+                                          (require-match minibuffer-local-must-match-map)
+                                          (t minibuffer-local-completion-map))
 				    nil
 				    history
 				    nil
@@ -1840,48 +1858,9 @@ If DEFAULT-VALUE is non-nil, return that if user enters an empty
 			      (length dir)))
 		       (t
 			(un-substitute-in-file-name dir))))
-	 (val
-		;;  Hateful, broken, case-sensitive un*x
-;;;                 (completing-read prompt
-;;;                                  completer
-;;;                                  dir
-;;;                                  must-match
-;;;                                  insert
-;;;                                  history)
-	  ;; #### - this is essentially the guts of completing read.
-	  ;; There should be an elegant way to pass a pair of keymaps to
-	  ;; completing read, but this will do for now.  All sins are
-	  ;; relative.  --Stig
-	  (let ((minibuffer-completion-table completer)
-		(minibuffer-completion-predicate dir)
-		(minibuffer--require-match must-match)
-		(minibuffer-completion-confirm (if (eq must-match 't)
-						   nil t))
-		(last-exact-completion nil))
-	    (read-from-minibuffer prompt
-				  insert
-				  (if (not must-match)
-				      read-file-name-map
-				    read-file-name-must-match-map)
-				  nil
-				  history
-				  nil
-				  default))))
-;;;     ;; Kludge!  Put "/foo/bar" on history rather than "/default//foo/bar"
-;;;     (let ((hist (cond ((not history) 'minibuffer-history)
-;;;                       ((consp history) (car history))
-;;;                       (t history))))
-;;;       (if (and val
-;;;                hist
-;;;                (not (eq hist 't))
-;;;                (boundp hist)
-;;;                (equal (car-safe (symbol-value hist)) val))
-;;;           (let ((e (condition-case nil
-;;;                        (expand-file-name val)
-;;;                      (error nil))))
-;;;             (if (and e (not (equal e val)))
-;;;                 (set hist (cons e (cdr (symbol-value hist))))))))
-
+         ;; Use the same completion entry point as M-x so an advised
+         ;; completing-read-default sees file and directory tables too.
+         (val (completing-read prompt completer dir must-match insert history default)))
     (cond ((not val)
 	   (error "No file name specified"))
 	  ((and default

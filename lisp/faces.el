@@ -1450,6 +1450,14 @@ have the entries from the new plist and return the new spec."
 
 
 
+(defun defined-colors (&optional frame)
+  "Return the known color names for FRAME or the selected frame."
+  (let ((device (frame-device (or frame (selected-frame)))))
+    (case (device-type device)
+      (tty (tty-color-list))
+      (stream nil)
+      (t (x-color-list)))))
+
 (defun face-spec-set-match-display (display &optional frame)
   "Return non-nil if DISPLAY matches FRAME.
 DISPLAY is part of a spec such as can be used in `defface'.
@@ -1470,6 +1478,13 @@ If FRAME is nil or omitted, the selected frame is used."
 	      options (cdr entry)
 	      match (case req
 		      (type       (memq type options))
+                      (min-colors
+                       (let* ((device (frame-device (or frame (selected-frame))))
+                              (cells (if (eq (device-type device) 'wayland)
+                                         #x1000000
+                                       (device-color-cells device))))
+                         (and (integerp cells) (integerp (car options))
+                              (>= cells (car options)))))
 		      (class      (memq class options))
 		      (background (memq background options))
 		      (t (warn "Unknown req `%S' with options `%S'"

@@ -91,7 +91,6 @@
         (save-buffers-kill-emacs)))))
 
 (defun sxcl-view-draw ()
-  (sxcl-view-fit-frame)
   (let* ((active (selected-window))
          (mini (eq active (minibuffer-window)))
          (sxcl-view-prompt
@@ -107,14 +106,28 @@
                              (nth 3 (assoc sxcl-control-hover sxcl-tool-specs))
                              (let ((msg (current-message)))
                                (unless (and msg (string-match "^Loading " msg)) msg))))
-         (windows (sxcl-view-snapshots))
+         (sxcl-view-mini
+          (when sxcl-view-prompt
+            (with-current-buffer (window-buffer active)
+              (sxcl-view-mini-overlay-text
+               (max 0 (/ (- (cadr sxcl-view-size) 98) (* 2 sxcl-view-line-pitch)))))))
+         (height (+ 30 (* (length (nth 2 sxcl-view-mini)) sxcl-view-line-pitch)))
+         (windows (progn
+                    (unless (= height sxcl-view-echo-height)
+                      (setq sxcl-view-echo-height height
+                            sxcl-view-extent
+                            (sxcl-harbor-resize sxcl-harbor-pane (car sxcl-view-size)
+                                                (cadr sxcl-view-size) height)))
+                    (sxcl-view-fit-frame)
+                    (sxcl-view-snapshots)))
          (buffer (if (and mini (buffer-live-p sxcl-view-main))
                      sxcl-view-main (window-buffer active))))
     (setq sxcl-view-main buffer)
     (with-current-buffer buffer
       (let ((stamp (list sxcl-view-size active windows
                          sxcl-view-prompt sxcl-view-echo sxcl-menu-open
-                         sxcl-menu-index sxcl-control-down sxcl-control-hover)))
+                         sxcl-menu-index sxcl-control-down sxcl-control-hover
+                         sxcl-view-mini)))
         (when (and (not (equal sxcl-view-stamp stamp)) (sxview-begin))
           (unwind-protect
               (progn (sxcl-harbor-paint sxcl-harbor-pane buffer windows)
@@ -166,7 +179,8 @@
                      (unless (equal (cdr event) sxcl-view-size)
                        (setq sxcl-view-size (cdr event))
                        (setq sxcl-view-extent
-                             (apply 'sxcl-harbor-resize sxcl-harbor-pane sxcl-view-size))))
+                             (sxcl-harbor-resize sxcl-harbor-pane (car sxcl-view-size)
+                                                 (cadr sxcl-view-size) sxcl-view-echo-height))))
                     ((and (eq (car event) 'motion) (not sxcl-view-drag)
                           (not sxcl-view-selection))
                      (apply 'sxcl-control-move (cdr event)))

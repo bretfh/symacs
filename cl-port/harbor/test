@@ -6,21 +6,27 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
 os.chdir(root)
-if set(sys.argv[1:]) - {'--inside', '--compiled', '--wtype', '--clipboard', '--minibuffer', '--editing', '--geometry'}:
-    sys.exit('usage: cl-port/harbor/test [--compiled] [--wtype] [--clipboard] [--minibuffer] [--editing] [--geometry]')
+if set(sys.argv[1:]) - {'--inside', '--compiled', '--wtype', '--clipboard', '--minibuffer', '--editing', '--geometry', '--completion'}:
+    sys.exit('usage: cl-port/harbor/test [--compiled] [--wtype] [--clipboard] [--minibuffer] [--editing] [--geometry] [--completion]')
 mini_only = '--minibuffer' in sys.argv
 clipboard_only = '--clipboard' in sys.argv
 editing_only = '--editing' in sys.argv
 geometry_only = '--geometry' in sys.argv
-launcher = geometry_only or ((editing_only or clipboard_only or mini_only) and os.environ.get('SXCL_TEST_LAUNCHER') in ('1', '2'))
+completion_only = '--completion' in sys.argv
+launcher = geometry_only or completion_only or ((editing_only or clipboard_only or mini_only) and os.environ.get('SXCL_TEST_LAUNCHER') in ('1', '2'))
 no_tty = launcher and os.environ.get('SXCL_TEST_LAUNCHER') == '2'
 installed = launcher and os.environ.get('SXCL_TEST_EXECUTABLE')
 standalone = launcher or os.environ.get('SXCL_EXIT_ON_CLOSE') == '1'
-if sum((mini_only, clipboard_only, editing_only, geometry_only)) > 1:
+if sum((mini_only, clipboard_only, editing_only, geometry_only, completion_only)) > 1:
     sys.exit('Choose one scenario per run')
 compiled = '--compiled' in sys.argv
 use_wtype = '--wtype' in sys.argv
 if '--inside' not in sys.argv:
+    if completion_only:
+        staging = Path(os.environ.get('SXCL_BUILD_ROOT', root / 'cl-port/.build')) / 'wayland-completion'
+        subprocess.run(['cl-port/stage-completion', staging], check=True)
+        os.environ['SXCL_COMPLETION_DIR'] = str(staging.resolve())
+        os.environ['SXCL_PROBE_COMPLETION'] = '1'
     if not installed:
         subprocess.run(['cl-port/harbor/build', '--if-needed'], check=True)
     if compiled and not installed:
@@ -33,6 +39,8 @@ if '--inside' not in sys.argv:
                        __file__, '--inside', *sys.argv[1:]])
 
 profile = ('wtype' if use_wtype else 'us') + ('-compiled' if compiled else '')
+if completion_only:
+    profile += '-completion'
 if geometry_only:
     profile += '-geometry' + ('-no-tty' if no_tty else '')
 if clipboard_only:
@@ -124,6 +132,25 @@ def drag(x, y, to_x, to_y):
 
 def click(x, y):
     point_device(f'm {x} {y} + -')
+
+def completion_test():
+    expect(lambda: chord('M-x', '-M', 'alt', '-k', 'x', '-m', 'alt'), 'minibuffer')
+    expect(lambda: type_keys('rotate probe'), 'candidate sxcl-probe-rotate-beta',
+           'current sxcl-probe-rotate-alpha')
+    shot('first')
+    expect(lambda: type_keys('-k', 'Down'), 'current sxcl-probe-rotate-beta')
+    shot('second')
+    expect(lambda: type_keys('-k', 'Return'), 'ran beta', 'rows closed', 'prompt closed')
+    expect(lambda: chord('M-x', '-M', 'alt', '-k', 'x', '-m', 'alt'), 'minibuffer')
+    expect(lambda: type_keys('rotate probe'), 'rows 2', 'current sxcl-probe-rotate-alpha')
+    expect(lambda: chord('C-g', '-M','ctrl','-k','g','-m','ctrl'), 'prompt closed', 'rows closed')
+    assert not seen('ran alpha')
+    shot('restored')
+    expect(lambda: chord('C-x C-f', '-M','ctrl','-k','x','-k','f','-m','ctrl'),
+           'find-file prompt')
+    expect(lambda: type_keys('~/rot'), 'current rotate.txt')
+    shot('filename')
+    expect(lambda: type_keys('-k', 'Return'), 'selected rotate.txt', 'rows closed')
 
 def minibuffer_test():
     keys = input_device('minibuffer')
@@ -331,6 +358,8 @@ try:
     home = (out if editing_only or launcher else build) / 'home'
     home.mkdir(exist_ok=True)
     os.environ['HOME'] = str(home)
+    if completion_only:
+        (home / 'rotate.txt').write_text('Wayland file completion\n')
     if editing_only:
         os.environ['SXCL_EDITING'] = str(home / 'harbor.txt')
     probe = out / 'events'
@@ -392,6 +421,10 @@ try:
     else:
         assert seen('device tty tty tty tty'), 'expected a terminal mirror'
     snapshot('scratch')
+    if completion_only:
+        completion_test()
+        print('Wayland Vertico and Orderless passed rows, selection, execution and cancel', profile)
+        sys.exit(0)
     if geometry_only:
         geometry_test()
         print('Standalone Wayland geometry passed terminal isolation, split grids, clicks and resize', profile)
