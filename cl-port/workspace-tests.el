@@ -49,10 +49,15 @@
 
 (sxcl-check (equal (sxcl-format-values nil) "(no values)") 'no-values)
 (sxcl-check (equal (sxcl-format-values '(nil)) "nil") 'one-nil)
-(sxcl-check (condition-case nil
-                (progn (sxcl-eval-string "(defun sxcl-truncated () 1)\n(let (") nil)
-              (error (not (fboundp 'sxcl-truncated))))
-            'reader-before-evaluation)
+(with-temp-buffer
+  (sxcl-mode)
+  (insert "(defun sxcl-complete () 1)\n(defun sxcl-truncated (")
+  (sxcl-check (condition-case err
+                  (progn (sxcl-eval-string (buffer-string) nil (current-buffer)) nil)
+                (error (and (string-match "line 2" (error-message-string err))
+                            (= (sxcl-complete) 1) (not (fboundp 'sxcl-truncated))
+                            (not (memq 'sxcl--note-source-edit after-change-functions)))))
+              'stop-at-incomplete-form))
 (sxcl-check (equal (sxcl-eval-string " ; just comments\n  ") nil) 'no-forms)
 
 (save-window-excursion

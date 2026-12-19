@@ -140,17 +140,18 @@
   (unless (buffer-live-p sxcl-buffer) (error "The signalling buffer was killed"))
   (save-excursion
     (set-buffer sxcl-buffer)
-    (let ((*package* (aref sxcl-frame 2)) (sxcl--debug-build nil)
+    (let ((*package* (aref sxcl-frame 2)) (*readtable* *readtable*) (sxcl--debug-build nil)
           (sxcl--origin nil) (sxcl--class-source nil)
-          (sxcl-scope (aref sxcl-frame 6)) sxcl-results)
+          (sxcl-scope (aref sxcl-frame 6)))
       (dolist (sxcl-binding (aref sxcl-frame 5))
         (push (cons (car sxcl-binding)
                     (cons (cons 'captured t) (list 'quote (cdr sxcl-binding)))) sxcl-scope))
-      (dolist (sxcl-form (sxcl--read-forms sxcl-text))
-        (setq sxcl-results
-              (eval (lexical--finish
-                     (sxcl--collect (sxcl--resolve-form sxcl-form) sxcl-scope)))))
-      sxcl-results)))
+      (sxcl--map-source
+       sxcl-text
+       (lambda (entry)
+         (eval (lexical--finish
+                (sxcl--collect (sxcl--resolve-form (cdr entry) sxcl--read-resolved)
+                               sxcl-scope))))))))
 
 (defun sxcl--debug-session ()
   ;; Recursive editing, source visits and the inspector can all switch

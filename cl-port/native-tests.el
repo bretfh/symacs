@@ -129,6 +129,18 @@
     (with-current-buffer results
       (sxcl-values-repeat)
       (sxcl-native-check (equal sxcl-values-objects '(43)) 'custom-reader-repeat))
+    ;; A reader may hand back an existing object. Re-resolving its
+    ;; contents as tokens would lose its identity and package.
+    (sxcl-eval-string
+     "(defparameter *reader-token* (list :token))
+      (set-macro-character #\\@ (lambda (s c) (list 'quote *reader-token*)))")
+    (erase-buffer)
+    (insert "(eq @ *reader-token*)")
+    (sxcl-eval-other-window nil)
+    (with-current-buffer results
+      (sxcl-native-check (equal sxcl-values-objects '(t)) 'reader-object)
+      (sxcl-values-repeat)
+      (sxcl-native-check (equal sxcl-values-objects '(t)) 'reader-object-repeat))
     (with-temp-buffer
       (sxcl-mode)
       (sxcl-native-check (equal (sxcl-eval-string "(get-macro-character #\\@)") '(nil nil))

@@ -1508,12 +1508,43 @@ non-terminating. A [[https://www.lispworks.com/documentation/HyperSpec/Body/f_se
 its subcharacter without regard to case. Copying a readtable also
 copies its dispatch tables.
 
-SXCL reads the complete source before evaluating or compiling it.
-Install syntax before loading a file that uses it. A compiled client
-loads without the reader extension. The editor may read preceding
-forms again to find the active package, so keep reader macros free of
-unrelated effects. Native syntax is only partly exposed by the getter
-functions. =readtable-case= and =set-syntax-from-char= remain open.
+*** Defining syntax in the file that uses it
+
+Save this as =sum.sxcl=. Load the source, compile it or evaluate
+the entire buffer with =M-x sxcl-eval-buffer=.
+
+#+begin_src lisp
+(eval-when (:compile-toplevel :execute)
+  (setq *readtable* (copy-readtable))
+  (set-macro-character #\@
+    (lambda (in ch)
+      (declare (ignore ch))
+      (list '+ (read in t nil t) (read in t nil t)))))
+
+(defun add-tax (amount) @amount 2)
+(add-tax 40)
+#+end_src
+
+The last form returns 42. The body of =add-tax= compiles as
+=(+ amount 2)=. The reader macro only needs to be present when
+reading the source. A fresh editor can load the bytecode without it.
+
+=sxcl--map-source= snapshots the text once. It reads one top-level
+form, hands it to the evaluator or compiler in the calling buffer,
+then reads the next form with the current package and readtable.
+An entire =progn= is one form. Syntax installed inside it takes
+effect after the reader has consumed the closing parenthesis.
+If a later read fails, earlier effects remain. A failed read during
+compilation leaves the previous bytecode file alone.
+
+[[https://www.lispworks.com/documentation/HyperSpec/Body/f_load.htm][LOAD]] and [[https://www.lispworks.com/documentation/HyperSpec/Body/f_cmp_fi.htm][COMPILE-FILE]] bind =*readtable*= and =*package*= to their
+incoming values. The =setq= above is local to that operation.
+Copying first matters because =set-macro-character= mutates the table.
+Evaluating a buffer directly keeps the new table in that buffer.
+The editor may read preceding forms again to find the active package,
+so keep reader macros free of unrelated effects. Native syntax is
+only partly exposed by the getter functions. =readtable-case= and
+=set-syntax-from-char= remain open.
 
 *** Reading arrays and shared objects
 
@@ -1648,7 +1679,8 @@ or several bytecode records. Each retains the original form's location.
   also lets a nested =:execute= body run at compile time.
 - The implementation follows [[https://www.lispworks.com/documentation/HyperSpec/Body/03_bca.htm][CLHS 3.2.3.1]] for these cases. It supports
   the three keyword situations. Deprecated situation names remain open.
-  The reader takes a snapshot before the compiler processes any forms.
+  [[file:cl-port/phase-tests.sxcl][The phase test]] records a reader callback during compilation and source
+  loading. Loading compiled code skips that callback.
 
 ** Calls, expansion and recovery
 

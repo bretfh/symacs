@@ -24,7 +24,7 @@
            source))))
     out))
 
-(defparameter *readtable* (copy-readtable nil))
+(defvar *readtable*)
 
 (defun sxcl--reader-designator (fn)
   (unless (or (functionp fn) (and (symbolp fn) (fboundp fn)))

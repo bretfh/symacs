@@ -41,6 +41,17 @@ cat > 'first script.sxcl' <<'EOF'
 EOF
 [[ $(sxcl --script 'first script.sxcl' 'two words' --eval bad -q -- --source) = \
    '("two words" "--eval" "bad" "-q" "--" "--source")' ]]
+cat > reader.sxcl <<'EOF'
+#!/usr/bin/env -S sxcl --script
+(eval-when (:execute :compile-toplevel)
+  (setq *readtable* (copy-readtable))
+  (set-macro-character #\@ (lambda (s c) (list '+ (read s t nil t) (read s t nil t)))))
+(princ @19 23)
+EOF
+[[ $(sxcl --script reader.sxcl) = 42 ]]
+printf '%s\n' '#\Unknown' >> reader.sxcl
+if sxcl --script reader.sxcl > "$out/reader.log" 2>&1; then exit 1; fi
+grep -Eq 'reader.sxcl, line 6:' "$out/reader.log"
 printf '%s\n' '(princ (+ 1 41))' > compiled.sxcl
 sxcl --batch -eval '(sxcl-compile-file "compiled.sxcl" "compiled.sxclc")'
 [[ $(sxcl --script compiled.sxclc) = 42 ]]

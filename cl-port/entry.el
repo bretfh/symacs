@@ -23,13 +23,14 @@
     (setq command-line-args-left nil)
     (if (sxcl--compiled-file-p file)
         (sxcl-load-compiled-file file)
-      (let ((*package* *package*) text start)
-        (with-temp-buffer
-          (insert-file-contents file)
-          (goto-char (point-min))
-          (when (looking-at "#!") (forward-line 1))
-          (setq start (point)
-                text (buffer-substring start (point-max))))
-        (sxcl-eval-string text nil file start)))))
+      (let ((*package* *package*) (*readtable* *readtable*))
+        (sxcl-eval-string
+         (with-temp-buffer
+           (insert-file-contents file)
+           (goto-char (point-min))
+           ;; Keep the first newline and all source offsets for diagnostics.
+           (when (looking-at "#!") (replace-match ";;"))
+           (buffer-string))
+         nil file)))))
 
 (provide 'sxcl-entry)

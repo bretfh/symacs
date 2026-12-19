@@ -17,8 +17,6 @@
 (defconst sxcl--graph-version 7)
 (defvar sxcl--output-version nil)
 
-(defvar sxcl--graph-unit nil)
-
 (defun sxcl--split-constants (fn)
   ;; The host bytecode printer already labels uninterned symbols. Give
   ;; each repeated container and each indirect array such a name.
@@ -97,10 +95,7 @@ selected by EVAL-WHEN. Ordinary effects run at load time."
          (output (expand-file-name
                   (or output (if (string-match "\\.sxcl\\'" file)
                                  (concat file "c") (concat file ".sxclc")))))
-         (sxcl--graph-forms (make-hash-table :test 'eq))
-         (forms (sxcl--read-forms
-                 (with-temp-buffer (insert-file-contents file) (buffer-string)) t))
-         (*package* sxcl--user)
+         (*package* *package*) (*readtable* *readtable*)
          (sxcl--debug-build nil)
          (current-load-list (list file))
          (sxcl--output-version sxcl--file-version)
@@ -113,10 +108,12 @@ selected by EVAL-WHEN. Ordinary effects run at load time."
                          (equal (nthcdr 10 (file-attributes file))
                                 (nthcdr 10 (file-attributes output)))))
             (error "Refusing to overwrite SXCL source %s" file))
-          (dolist (entry forms)
-            (let ((sxcl--origin (list nil file (car entry))) (sxcl--class-source nil)
-                  (sxcl--graph-unit (gethash (cdr entry) sxcl--graph-forms)))
-              (sxcl--top-level (sxcl--resolve-form (cdr entry)) nil :file)))
+          (sxcl--map-source
+           (with-temp-buffer (insert-file-contents file) (buffer-string))
+           (lambda (entry)
+             (let ((sxcl--origin (list nil file (car entry))) (sxcl--class-source nil))
+               (sxcl--top-level (sxcl--resolve-form (cdr entry) sxcl--read-resolved) nil :file)))
+           file)
           (with-current-buffer sxcl--file-output
             (goto-char (point-min))
             (prin1 (list 'sxcl-bytecode sxcl--output-version emacs-version file sxcl--unit-count)
@@ -228,7 +225,7 @@ selected by EVAL-WHEN. Ordinary effects run at load time."
   "Load trusted SXCL bytecode FILE. Return the last form's values."
   (interactive "fLoad compiled SXCL file: ")
   (let ((sxcl-file-data (sxcl--read-compiled file))
-        (*package* sxcl--user) sxcl-results)
+        (*package* *package*) (*readtable* *readtable*) sxcl-results)
     (dolist (sxcl-unit (cdr sxcl-file-data))
       (let* ((sxcl-linked (sxcl--link-unit sxcl-unit))
              (sxcl--origin (list nil (car sxcl-file-data) (car sxcl-linked)))

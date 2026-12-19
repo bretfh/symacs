@@ -551,6 +551,9 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
     ;; arm of its COND on each recursive call exhausts the editor stack
     ;; during self-compilation. No bytecode file is needed for this step.
     (sxcl-load-file path (equal module "emit"))))
+;; LOAD binds *READTABLE* dynamically. Install the initial table in the
+;; caller once the library has defined its class and constructor.
+(unless *readtable* (setq *readtable* (sxcl (copy-readtable nil))))
 (load (expand-file-name "sxcl-dired.el" sxcl-directory) nil t)
 (when (getenv "SXCL_COMPLETION_DIR")
   (load (expand-file-name "sxcl-extensions.el" sxcl-directory) nil t)

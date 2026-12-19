@@ -214,7 +214,7 @@
          (line (line-number source))
          (text (buffer-substring-no-properties source (nth 2 entry)))
          (package *package*)
-         (result (sxcl-eval-values (cadr entry) compilep (car entry))))
+         (result (sxcl--eval-entry entry compilep)))
     (sxcl-values-render source name line text package compilep result)))
 
 (defun sxcl-eval-other-window (&optional compilep)
@@ -230,7 +230,8 @@
       (save-excursion
         (goto-char where)
         (sxcl--select-source-package (point))
-        (let ((raw (sxcl--read-next)))
+        (let* ((sxcl--read-resolved (when (sxcl--active-macros) (make-hash-table :test 'eq)))
+               (raw (sxcl--read-next)))
           (unless (eq (car raw) (marker-position where))
             (error "No SXCL form at the saved position"))
           (sxcl-values-run (sxcl--source-entry raw (point)) compiled))))))

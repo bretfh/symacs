@@ -379,8 +379,8 @@
            copy))
         (t object)))
 
-(defun sxcl--resolve-form (form)
-  (sxcl--map-symbols form 'sxcl--read-symbol (make-hash-table :test 'eq)))
+(defun sxcl--resolve-form (form &optional resolved-objects)
+  (sxcl--map-symbols form 'sxcl--read-symbol (or resolved-objects (make-hash-table :test 'eq))))
 
 (defun sxcl--print-symbol (sym)
   (let* ((pkg (sxcl-symbol-package sym))

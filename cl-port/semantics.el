@@ -105,9 +105,12 @@
   (sxcl-check-rejected (list 'sxcl bad)))
 
 (dolist (compilep '(nil t))
-  (sxcl-load-file (expand-file-name "phase-tests.sxcl" sxcl-directory) compilep)
-  (sxcl-check (equal (sxcl-eval-string "(values (phases:events) (phases:answer))" compilep)
-                     '((4 5 6 7 14 15 16 17 44 45 46 47) 42)) 'source-trace)
+  (let ((table *readtable*))
+    (sxcl-load-file (expand-file-name "phase-tests.sxcl" sxcl-directory) compilep)
+    (sxcl-check (eq *readtable* table) 'source-readtable-restored))
+  (sxcl-check (equal (sxcl-eval-string
+                      "(values (phases:events) (phases:answer) (phases:reader-answer))" compilep)
+                     '((4 5 6 7 14 15 16 17 44 45 46 47 50) 42 42)) 'source-trace)
   (sxcl-check
    (equal (sxcl-eval-string
            "(progn

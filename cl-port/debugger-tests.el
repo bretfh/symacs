@@ -55,6 +55,14 @@
      (sxcl-check (and sxcl--debug-paused (eq (key-binding "c") 'sxcl-debug-continue))
                  'paused)
      (sxcl-check (equal (sxcl--debug-values "(values x bonus)") '(21 1)) 'lexical-default)
+     (sxcl-check
+      (equal (sxcl--debug-values
+              "(setq *readtable* (copy-readtable nil))
+               (set-macro-character #\\@ (lambda (s ch) (list '* 2 (read s t nil t))))
+               @x") '(42))
+      'debugger-local-readtable)
+     (sxcl-check (equal (sxcl--debug-values "(get-macro-character #\\@)") '(nil nil))
+                 'debugger-readtable-restored)
      (sxcl-debug-eval "(incf x 21)")
      (garbage-collect)
      (sxcl-check (equal (sxcl--debug-values "(funcall get-x)") '(42)) 'live-cell))

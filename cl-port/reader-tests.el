@@ -60,8 +60,8 @@
 
 (dolist (source '("#| open" "#| #| open |#" "#\\" "#\\Unknown" "#(1" "#(1 . 2)"))
   (sxcl-check (condition-case nil
-                  (progn (sxcl-eval-string (concat "(defvar *reader-leak* t) " source)) nil)
-                (error (and (not (boundp '*reader-leak*)) (not sxcl--read-buffer))))
+                  (progn (sxcl-eval-string source) nil)
+                (error (and (not sxcl--read-buffer))))
               (list 'incomplete-reader-input source)))
 (dolist (source '("#(a)" "#\\Space" "#|comment|# 1" "#X2a"))
   (sxcl-check (condition-case nil (progn (read source) nil) (error t))
@@ -84,10 +84,10 @@
                       (reader-error () :syntax))" source)) '(:syntax))
    (list 'invalid-reader-dispatch source)))
 (dolist (source '("#1=(progn . #1#)" "#1=(+ 42 #1#)" "#1=(quote . #1#)"
-                  "#1=first #1#" "(#1=1 #1=2)"))
+                  "'#1=first #1#" "(#1=1 #1=2)"))
   (sxcl-check (condition-case nil
-                  (progn (sxcl-eval-string (concat "(defvar *reader-leak* t) " source)) nil)
-                (error (and (not (boundp '*reader-leak*)) (not sxcl--labels)
+                  (progn (sxcl-eval-string source) nil)
+                (error (and (not sxcl--labels)
                             (not sxcl--references) (not sxcl--read-buffer))))
               (list 'isolated-labels source)))
 (sxcl-check (equal (sxcl-eval-string
@@ -155,4 +155,56 @@
                        '((@x (1+ 4)) 8)) 'dynamic-table))
   (sxcl-check (equal (sxcl--read-forms "!  @1" t) '((4 1+ 1))) 'reader-macro-offset)
   (sxcl-check (eq (read "@42") (intern "@42")) 'elisp-macro-isolation))
+(dolist (compiled '(nil t))
+  (let ((*readtable* (car (sxcl-eval-string "(copy-readtable nil)"))))
+    (sxcl-check
+     (equal (sxcl-eval-string
+             "(defparameter *source-stream* nil)
+              (defparameter *source-calls* 0)
+              (set-macro-character #\\@
+                (lambda (s ch)
+                  (incf *source-calls*)
+                  (when (and *source-stream* (not (eq s *source-stream*)))
+                    (error \"Stream changed\"))
+                  (setq *source-stream* s)
+                  (list '1+ (read s t nil t))))
+              @12
+              (defparameter *earlier* @40)
+              (setq *readtable* (copy-readtable))
+              (defparameter *later* @*earlier*)
+              (copy-readtable nil *readtable*)
+              (values *later* *source-calls* (eq '@x (intern \"@x\")))" compiled)
+            '(42 3 t)) 'sequential-reader)
+    (sxcl-check
+     (condition-case err
+         (progn
+           (sxcl-eval-string
+            "(set-macro-character #\\@
+               (lambda (s c) (let ((x (list 'progn))) (setf (cdr x) x) x)))\n@" compiled)
+           nil)
+       (error (string-match "Circular executable form" (error-message-string err))))
+     'macro-created-cycle)
+    (sxcl-check
+     (condition-case err
+         (progn
+           (sxcl-eval-string
+            "(setq *earlier* 17)\n(set-macro-character #\\@ (lambda (s ch) (error \"broken\")))\n@\n(setq *earlier* 99)"
+            compiled) nil)
+       (error (and (string-match "line 3:.*broken" (error-message-string err))
+                   (equal (sxcl-eval-string "*earlier*") '(17))
+                   (not sxcl--read-buffer) (not sxcl--scan-stream))))
+     'reader-stops-on-error))
+  (with-temp-buffer
+    (sxcl-mode)
+    (insert "prefix\n")
+    (let ((start (point)))
+      (insert "(elisp:goto-char 1)\n(elisp:insert \"more text\")\n"
+              "(defun sxcl-moving-source () 42)\n(sxcl-moving-source)")
+      (sxcl-check
+       (and (equal (sxcl-eval-string (buffer-substring start (point-max)) compiled
+                                     (current-buffer) start) '(42))
+            (not (memq 'sxcl--note-source-edit after-change-functions))
+            (progn (goto-char (cadr (sxcl-definition 'sxcl-moving-source)))
+                   (looking-at "(defun sxcl-moving-source")))
+       'live-source-edits))))
 (message "SXCL source reader and destructuring checks passed")

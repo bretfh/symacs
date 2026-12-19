@@ -9,9 +9,11 @@
   (unless ok (error "SXCL file check failed: %s" name)))
 
 (defun sxcl-test-build-library ()
-  (sxcl-compile-file sxcl-test-phases sxcl-test-phase-output)
+  (let ((table *readtable*))
+    (sxcl-compile-file sxcl-test-phases sxcl-test-phase-output)
+    (sxcl-file-check (eq *readtable* table) 'compile-readtable-restored))
   (sxcl-file-check (equal (sxcl (phases:events))
-                          '(1 3 5 7 11 13 14 15 16 17 24 25 26 27 31 33 35 37))
+                          '(1 3 5 7 11 13 14 15 16 17 24 25 26 27 31 33 35 37 50))
                    'compile-trace)
   (sxcl-file-check (and (fboundp (sxcl--read-symbol 'phases::offset))
                         (not (fboundp (sxcl--read-symbol 'phases:answer)))) 'compile-only)
@@ -28,7 +30,25 @@
       (write-region (point-min) (point-max) syntax nil 'silent))
     (sxcl-eval-string
      "(set-macro-character #\\@ (lambda (in ch) (list '* 2 (read in t nil t))))")
-    (sxcl-compile-file syntax))
+    (sxcl-compile-file syntax)
+    ;; A later broken revision must not replace the good compiled client.
+    (with-temp-buffer
+      (insert "(in-package :phases)\n"
+              "(eval-when (:compile-toplevel :execute)\n"
+              "  (setq *readtable* (copy-readtable nil))\n"
+              "  (set-macro-character #\\@ (lambda (s ch) (error \"bad reader\"))))\n"
+              "(defun never-installed () @)\n")
+      (write-region (point-min) (point-max) syntax nil 'silent))
+    (let ((table *readtable*))
+      (dolist (op '(sxcl-load-file sxcl-compile-file))
+        (sxcl-file-check
+         (condition-case err (progn (funcall op syntax) nil)
+           (error (and (string-match "line 5:.*bad reader" (error-message-string err))
+                       (eq *package* sxcl--user) (eq *readtable* table)
+                       (not (get-buffer " *sxcl-input*"))
+                       (not (get-buffer " *sxcl-compile*"))
+                       (equal (sxcl-eval-string "@21") '(42)))))
+         (list op 'broken-reader)))))
   (let* ((plain (expand-file-name "short.sxcl" (getenv "SXCL_BUILD_ROOT")))
          (custom (concat plain ".bin")))
     (with-temp-buffer
@@ -82,12 +102,12 @@
    (not (sxcl (load (concat sxcl-test-output ".missing") :if-does-not-exist nil)))
    'missing-file)
   (let ((compiler (symbol-function 'byte-compile))
-        (reader (symbol-function 'sxcl--read-forms))
+        (reader (symbol-function 'sxcl--read-next))
         (*package* (sxcl-find-package :headings)))
     (unwind-protect
         (progn
           (fset 'byte-compile (lambda (&rest args) (error "Recompiled at load time")))
-          (fset 'sxcl--read-forms (lambda (&rest args) (error "Read source at load time")))
+          (fset 'sxcl--read-next (lambda (&rest args) (error "Read source at load time")))
           (sxcl-load-file (expand-file-name "reader-example.sxclc" (getenv "SXCL_BUILD_ROOT")))
           (sxcl-file-check (equal (sxcl-reader-example 20) 42) 'reader-free-load)
           (let ((result (sxcl-load-file sxcl-test-output)))
@@ -104,7 +124,7 @@
                                   (eq (cadr result) (sxcl--read-symbol 'tr::hidden))
                                   (not (eq (car result) (cadr result)))) 'two-packages)))
       (fset 'byte-compile compiler)
-      (fset 'sxcl--read-forms reader)))
+      (fset 'sxcl--read-next reader)))
   (sxcl-file-check (and (commandp 'trail:jump)
                         (eq (command-execute 'trail:jump) (current-buffer))
                         (not (fboundp 'trail:hidden))) 'command)
