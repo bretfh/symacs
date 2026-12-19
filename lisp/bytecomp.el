@@ -2791,14 +2791,15 @@ If FORM is a lambda or a macro, byte-compile it as a function."
 	 (byte-varbind "Attempt to let-bind %s %s"))
        (if (symbolp var) "constant symbol" "non-symbol")
        var)
-    (if (and (get var 'byte-obsolete-variable)
-             (not (byte-compile-suppressed-p 'obsolete var))
-	     (memq 'obsolete byte-compile-warnings))
-	(let ((ob (get var 'byte-obsolete-variable)))
-	  (byte-compile-warn "%s is an obsolete variable; %s" var
-			     (if (stringp ob)
-				 ob
-			       (format "use %s instead." ob)))))
+    (let* ((ob (get var 'byte-obsolete-variable))
+           (access (and (consp ob) (cadr ob))))
+      (when (and ob
+                 (or (null access)
+                     (eq access (if (eq base-op 'byte-varref) 'get 'set)))
+                 (not (byte-compile-suppressed-p 'obsolete var))
+                 (memq 'obsolete byte-compile-warnings))
+        (byte-compile-warn "%s is an obsolete variable; %s" var
+                           (byte-obsolete-variable-message ob))))
     (if (and (get var 'byte-compatible-variable)
 	     (memq 'pedantic byte-compile-warnings))
 	(let ((ob (get var 'byte-compatible-variable)))

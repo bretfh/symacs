@@ -840,11 +840,9 @@ See also `hyper-apropos' and `hyper-describe-function'."
 		 (setq beg (point))
 		 (if obsolete
 		     (hyper-apropos-insert-face
-		      (format "%s is an obsolete function; %s\n\n" symbol
-			      (if (stringp obsolete)
-				  obsolete
-				(format "use `%s' instead." obsolete)))
-		      'hyper-apropos-warning))
+		      (format "%s is an obsolete variable; %s\n\n" symbol
+                              (byte-obsolete-variable-message obsolete))
+                      'hyper-apropos-warning))
 		 ;; generally, the value of the variable is short and the
 		 ;; documentation of the variable long, so it's desirable
 		 ;; to see all of the value and the start of the

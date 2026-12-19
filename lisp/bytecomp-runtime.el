@@ -104,20 +104,28 @@ was first made obsolete, for example a date or a release number."
       (put fn 'byte-compile 'byte-compile-obsolete)))
   fn)
 
-(defun make-obsolete-variable (var new &optional when)
+(defun make-obsolete-variable (var new &optional when access-type)
   "Make the byte-compiler warn that variable VAR is obsolete,
 and NEW should be used instead.  If NEW is a string, then that is the
 `use instead' message.
 If provided, WHEN should be a string indicating when the variable
-was first made obsolete, for example a date or a release number."
+was first made obsolete, for example a date or a release number.
+ACCESS-TYPE limits warnings to reads (get) or writes (set)."
   (interactive
    (list
     (let ((str (completing-read "Make variable obsolete: " obarray 'boundp t)))
       (if (equal str "") (error ""))
       (intern str))
     (car (read-from-string (read-string "Obsoletion replacement: ")))))
-  (put var 'byte-obsolete-variable new)
+  (put var 'byte-obsolete-variable (list new access-type when))
   var)
+
+(defun byte-obsolete-variable-message (spec)
+  "Describe an obsolete variable, accepting old bare replacements too."
+  (let ((new (if (consp spec) (car spec) spec)))
+    (cond ((stringp new) new)
+          (new (format "use `%s' instead." new))
+          (t "there is no replacement."))))
 
 ;; By overwhelming demand, we separate out truly obsolete symbols from
 ;; those that are present for GNU Emacs compatibility.

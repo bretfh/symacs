@@ -1502,11 +1502,8 @@ there is no variable around that point, nil is returned."
 (defun variable-obsoleteness-doc (variable)
   "If VARIABLE is obsolete, return a string describing this."
   (let ((obsolete (get variable 'byte-obsolete-variable)))
-    (if obsolete
-	(format "Obsolete; %s"
-		(if (stringp obsolete)
-		    obsolete
-		  (format "use `%s' instead." obsolete))))))
+    (when obsolete
+      (format "Obsolete; %s" (byte-obsolete-variable-message obsolete)))))
 
 (defun variable-compatible-p (variable)
   "Return non-nil if VARIABLE is Emacs compatible."
