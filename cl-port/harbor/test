@@ -218,6 +218,14 @@ def expect_exit(status=0):
                       'editor exit')
     assert result.si_code == os.CLD_EXITED and result.si_status == status, result
 
+def close_editor():
+    run('swaymsg', '[app_id="sxemacs-cl"] kill')
+    try:
+        expect_exit()
+    except RuntimeError:
+        shot('exit-error')
+        raise
+
 def geometry_test():
     def check(width, height, count, across, down):
         def frame():
@@ -478,6 +486,7 @@ try:
         except RuntimeError:
             shot('error')
             raise
+        close_editor()
         print('Wayland Transient and Magit Section passed quit, C-g, compile, values, folding, fringe click and source jump', profile)
         sys.exit(0)
     if org_only:
@@ -503,6 +512,7 @@ try:
                'save-buffer')
         assert org_file.read_text() == original.replace('TODO', 'DONE')
         shot('saved')
+        close_editor()
         print('Wayland Org passed visit, fold, unfold, TODO and save', profile)
         sys.exit(0)
     if evil_only:
@@ -516,10 +526,12 @@ try:
             shot('warnings')
             raise AssertionError('warnings while executing Evil commands')
         snapshot('normal')
+        close_editor()
         print('Wayland Evil passed insert, Escape and normal movement', profile)
         sys.exit(0)
     if completion_only:
         completion_test()
+        close_editor()
         print('Wayland Vertico and Orderless passed rows, selection, execution and cancel', profile)
         sys.exit(0)
     if geometry_only:
@@ -553,6 +565,8 @@ try:
         expect(lambda: type_keys('-M','ctrl','-k','c','-k','s','-m','ctrl'),
                'windows (*SXCL Tower* classes.sxcl)')
         shot('source')
+        if launcher:
+            close_editor()
         sys.exit(0)
     shot('workspace')
     expect(lambda: click(20, 48), 'find-file prompt')
@@ -680,14 +694,15 @@ finally:
             try: os.write(master,b'\x18\x03')
             except OSError: pass
             thread.join(1)
-        if no_tty or thread.is_alive():
+        if not os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT | os.WNOHANG):
+            # Only failed tests and unclosed terminal mirrors reach here.
             # Both setsid and forkpty give this fixture its own group.
             # A launcher waiting in main() may have forked the editor.
             try:
-                os.killpg(pid, signal.SIGTERM)
+                os.killpg(pid, signal.SIGKILL)
             except ProcessLookupError:
                 # An early failure may precede the child's setsid().
-                try: os.kill(pid, signal.SIGTERM)
+                try: os.kill(pid, signal.SIGKILL)
                 except ProcessLookupError: pass
         os.waitpid(pid,0)
     if pointer:

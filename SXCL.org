@@ -1080,7 +1080,9 @@ compiler at the first heading in the test.
 The first value is the same live buffer that Elisp visited. The other
 two are =1= and ="DONE"=. The [[file:cl-port/harbor/test][Wayland check]] opens the outline with
 =C-x C-f=, folds it with =TAB=, uses =M-x org-fold-show-subtree= and
-=M-x org-todo=, then saves with =C-x C-s=.
+=M-x org-todo=, then saves with =C-x C-s=. The compositor requests a window close and
+the test checks the exit status. This runs Org's persistence and Babel
+exit hooks, including timestamp conversion and directory traversal.
 
 Org uses overlays backed by native extents. Optional modules and the
 element cache start disabled. Agenda, capture, Babel, export and large

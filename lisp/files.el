@@ -3757,6 +3757,33 @@ absolute one."
       (error "Apparently circular symlink path"))))
 
 ;; Suggested by Michael Kifer <kifer@CS.SunySB.EDU>
+(defconst directory-files-no-dot-files-regexp "[^.]\\|\\.\\.\\."
+  "Match directory entries other than . and .., including hidden files.")
+
+(defun directory-files-recursively (dir regexp &optional include-directories predicate follow-symlinks)
+  "Return absolute names matching REGEXP under DIR, children first.
+INCLUDE-DIRECTORIES also lists matching directories.  PREDICATE filters
+descent, or t skips unreadable subdirectories.  Directory symlinks are
+only traversed when FOLLOW-SYMLINKS is non-nil."
+  (let ((dir (file-name-as-directory (expand-file-name dir))) children files)
+    (dolist (name (directory-files dir))
+      (unless (member name '("." ".."))
+        (let ((path (concat dir name)))
+          (if (file-directory-p path)
+              (progn
+                (when (and (or follow-symlinks (not (file-symlink-p path)))
+                           (or (null predicate) (eq predicate t) (funcall predicate path)))
+                  (push (condition-case problem
+                            (directory-files-recursively path regexp include-directories
+                                                         predicate follow-symlinks)
+                          (file-error
+                           (unless (eq predicate t) (signal (car problem) (cdr problem)))))
+                        children))
+                (when (and include-directories (string-match regexp name))
+                  (push (list path) children)))
+            (when (string-match regexp name) (push path files))))))
+    (apply #'nconc (nreverse (cons (nreverse files) children)))))
+
 (defun file-remote-p (file-name &optional identification connected)
   "Ask the file handler whether FILE-NAME is remote.
 IDENTIFICATION asks for a component such as `localname'.  CONNECTED

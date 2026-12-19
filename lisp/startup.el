@@ -59,6 +59,9 @@ with the contents of the startup message.")
   "Default directory to use for command line arguments.
 This is normally copied from `default-directory' when SXEmacs starts.")
 
+(defvar before-init-time nil "Time the editor started initialization.")
+(defvar after-init-time nil "Time initialization finished, before running after-init-hook.")
+
 (defvar before-init-hook nil
   "Functions to call after handling urgent options but before init files.
 The frame system uses this to open frames to display messages while
@@ -420,7 +423,7 @@ the new file is missing.  Batch queries never create directories."
 (defun normal-top-level ()
   (if command-line-processed
       (message "Back to top level.")
-    (setq command-line-processed t)
+    (setq before-init-time (current-time) command-line-processed t)
     ;; Do this first for maximum likelihood of catching errors. The main
     ;; purpose of this is so that debug-on-error can be set to catch errors
     ;; during normal noninteractive running.
@@ -866,6 +869,7 @@ to SXEmacs to view a complete error backtrace."
 				    (or mail-host-address
 					(system-name)))))
 
+  (setq after-init-time (current-time))
   (run-hooks 'after-init-hook)
   nil)
 
