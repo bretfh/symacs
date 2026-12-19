@@ -2,7 +2,7 @@
 
 ;; Each strip is a Harbor row. Nil allocates the remaining width.
 (defvar sxcl-menu-specs
-  '(("File" 40 ["%_Open File..." find-file] ["List %_Directory..." list-directory]
+  '(("File" 40 ["%_Open File..." find-file] ["Open %_Directory..." dired]
      "---" ["%_Save" save-buffer] ["Save %_As..." write-file]
      ["Save Some Buffers" save-some-buffers] "---" ["%_Kill Buffer..." kill-buffer]
      ["Close Window" sxcl-harbor-request-close])
@@ -28,7 +28,7 @@
      ["Describe %_Function..." describe-function] ["%_Info" info])))
 
 (defvar sxcl-tool-specs
-  '(("file" 32 find-file "Open file") ("folder" 32 list-directory "List directory")
+  '(("file" 32 find-file "Open file") ("folder" 32 dired "Open directory")
     ("disk" 32 save-buffer "Save buffer") ("cut" 32 kill-region "Cut region")
     ("copy" 32 copy-region-as-kill "Copy region") ("paste" 32 yank "Paste")
     ("undo" 32 undo "Undo") ("replace" 32 query-replace "Query replace")

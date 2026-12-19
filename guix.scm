@@ -26,7 +26,7 @@
   (native-inputs
    (map specification->package
         '("autoconf" "automake" "libtool" "pkg-config" "texinfo@6.8"
-          "flex" "bison" "wayland-protocols" "perl" "util-linux")))
+          "emacs-minimal" "gzip" "flex" "bison" "wayland-protocols" "perl" "util-linux")))
   (inputs
    (map specification->package
         '("bash" "coreutils" "ncurses" "gmp" "zlib" "libunistring"
@@ -37,6 +37,10 @@
     #~(modify-phases %standard-phases
         (replace 'bootstrap
           (lambda _
+            ;; GNU Emacs locates source files only. Its site-start and
+            ;; libraries must stay out of the SXCL bootstrap and dump.
+            (unsetenv "EMACSLOADPATH")
+            (unsetenv "EMACSNATIVELOADPATH")
             (setenv "HOME" (getcwd))
             (setenv "GIT" "false")
             (setenv "CONFIG_SHELL" (which "bash"))
@@ -57,6 +61,9 @@
           (lambda _
             (invoke "make" "-C" (string-append (getenv "SXCL_BUILD_ROOT") "/tty")
                     "-j" (number->string (min 6 (parallel-job-count))))
+            (setenv "GNU_EMACS" (which "emacs"))
+            (invoke "bash" "cl-port/stage-dired"
+                    (string-append (getenv "SXCL_BUILD_ROOT") "/gnu-dired"))
             (invoke "bash" "cl-port/harbor/build" "--inside")))
         (replace 'check
           (lambda* (#:key tests? #:allow-other-keys)

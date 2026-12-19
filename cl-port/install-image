@@ -8,6 +8,8 @@ root=$prefix/libexec/sxcl
 port=$root/cl-port
 tty=$port/.build/tty
 mkdir -p "$prefix/bin" "$port/harbor" "$port/.build/harbor/wayland" "$tty"/{src,lib-src,modules}
+mkdir -p "$port/.build/gnu-dired"
+install -m644 "$build"/gnu-dired/*.el "$port/.build/gnu-dired/"
 install -m755 sxcl "$root/"
 basename "$prefix" > "$root/build-id"
 ln -s ../libexec/sxcl/sxcl "$prefix/bin/sxcl"

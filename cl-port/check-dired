@@ -34,4 +34,28 @@ diff -uB "$out/gnu.txt" "$out/sxcl.txt"
 test "$out/client.elc" -nt "$out/client.el"
 check_directory compiled elc "${sx[@]}"
 diff -uB "$out/gnu.txt" "$out/compiled.txt"
+# Test the SXCL command against the very same buffer, marks and kill ring.
+"${sx[@]}" -eval '
+  (let* ((dir (file-name-as-directory (getenv "SXCL_FIXTURE")))
+         (dired-listing-switches "-AFhlv --group-directories-first")
+         (first (expand-file-name "file 10" dir))
+         (second (expand-file-name ".hidden" dir)))
+    (dired dir)
+    (dolist (file (list second first))
+      (unless (dired-goto-file file) (error "Missing %s" file))
+      (dired-mark 1))
+    (let ((files (dired-get-marked-files)))
+      (unless (= (length files) 2) (error "Expected two marked files"))
+      (dolist (compiled (list nil t))
+        (when compiled
+          (sxcl-load-file (expand-file-name "directory.sxcl" sxcl-directory) t))
+        (garbage-collect)
+        (let ((expected (mapconcat (function identity) files "\n")))
+          (unless (equal (sxcl-eval-string "(directory:copy-paths)" compiled)
+                         (list expected 2))
+            (error "Lost Dired selection"))
+          (setq kill-ring nil)
+          (call-interactively (quote directory:copy-paths))
+          (unless (equal (car kill-ring) expected)
+            (error "Lost interactive Dired paths"))))))' </dev/null
 printf '\nGNU Dired and WDired match for directory visits, marks, refresh, copy, rename and abort\n'

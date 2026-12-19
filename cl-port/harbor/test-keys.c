@@ -51,6 +51,7 @@ static int shortcut(const char *name)
 {
 	static const struct { const char *name; int prefix, key; } commands[] = {
 		{"C-x C-e", KEY_X, KEY_E}, {"Caps-x Caps-e", KEY_X, KEY_E},
+		{"C-x C-j", KEY_X, KEY_J},
 		{"C-x C-f", KEY_X, KEY_F}, {"C-x C-s", KEY_X, KEY_S},
 		{"C-x u", KEY_X, KEY_U}, {"C-x k", KEY_X, KEY_K},
 		{"C-s", 0, KEY_S},

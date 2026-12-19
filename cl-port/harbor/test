@@ -237,6 +237,9 @@ def editing_test():
     chord('C-x k', *ctrl('x'), 'k')
     expect(lambda: type_keys('-k', 'Return'), 'selected *SXCL*')
     visit()
+    expect(lambda: chord('C-x C-j', *ctrl('x', 'j')), 'dired-jump', 'selected ' + str(target.parent) + '/')
+    expect(lambda: type_keys('-k', 'Return'), 'selected harbor.txt')
+    assert target.read_bytes() == edited.encode()
     if standalone and os.environ.get('SXCL_TEST_CLEAN_EXIT') == '1':
         run('swaymsg','[app_id="sxemacs-cl"] kill')
         expect_exit()
@@ -395,7 +398,7 @@ try:
         sys.exit(0)
     if editing_only:
         editing_test()
-        print('Wayland editing passed visit, undo, search, save, kill, reopen and close', profile)
+        print('Wayland editing passed visit, undo, search, save, kill, reopen, Dired jump, RET and close', profile)
         sys.exit(0)
     if clipboard_only:
         clipboard_test()

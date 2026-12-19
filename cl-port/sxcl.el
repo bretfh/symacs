@@ -485,4 +485,5 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
     ;; arm of its COND on each recursive call exhausts the editor stack
     ;; during self-compilation. No bytecode file is needed for this step.
     (sxcl-load-file path (equal module "emit"))))
+(load (expand-file-name "sxcl-dired.el" sxcl-directory) nil t)
 (provide 'sxcl)

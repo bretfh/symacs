@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Dired's source closure. SXCL uses its own reader and byte compiler.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+port=$(cd "$(dirname "$0")" && pwd)
+exec bash "$port/stage-gnu" "${1:?destination directory}" \
+    macroexp subr-x cl-generic filenotify rx autorevert dnd frameset desktop \
+    nadvice dired dired-aux wdired

@@ -87,6 +87,8 @@
   (eval-after-load "dired"
     '(progn
        (require 'dired-aux)
+       (sxcl-load-file (expand-file-name "directory.sxcl" sxcl-directory)
+                       sxcl-compiled-library)
        ;; SXEmacs binds C-x C-q to toggle-read-only.  GNU Dired remaps
        ;; read-only-mode, so give that command its usual Dired binding.
        (define-key dired-mode-map "\C-x\C-q" 'dired-toggle-read-only)))
