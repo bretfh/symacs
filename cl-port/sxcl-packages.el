@@ -90,7 +90,7 @@
                setf psetf rotatef shiftf defsetf define-setf-expander get-setf-expansion
                get make-hash-table remhash clrhash hash-table-count nthcdr elt
                list listp cons consp car cdr caar cadr caddr cddr first second third
-               rest nth nthcdr assoc member append length
+               rest nth nthcdr assoc member append nconc length
                gensym make-symbol symbol-name symbolp symbol-value set makunbound boundp fboundp
                keywordp numberp integerp stringp string= string< char= vector aref
                + - * = /= < > <= >= 1+ 1- min max mod zerop evenp oddp abs))
@@ -108,7 +108,7 @@
 ;; EIEIO installs definitions and compatibility aliases in the global
 ;; Elisp obarray.  CLOS functions and macros need independent function
 ;; cells, including the SETF names linked into compiled files.
-(dolist (name '("defclass" "defgeneric" "defmethod" "with-slots" "with-accessors"
+(dolist (name '("defclass" "defgeneric" "defmethod" "define-method-combination" "standard" "with-slots" "with-accessors"
                 "restart" "restart-bind" "with-simple-restart" "abort" "continue" "cerror"
                 "warn" "muffle-warning" "assert" "control-error" "style-warning"
                 "stream" "string-stream" "stream-error" "stream-error-stream" "end-of-file"

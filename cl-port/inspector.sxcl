@@ -42,7 +42,11 @@
 
 (defmethod sxcl-inspection-fields ((object generic-function))
   (let ((name (sxcl--generic-name object)))
-    (cons (list "Name" name) (sxcl--method-rows (get name 'sxcl-methods)))))
+    (let ((combination (get name 'sxcl-combination)))
+      (append (list (list "Name" name)
+                    (list "Combination" (or (car combination) 'standard)))
+              (when combination (list (list "Primary order" (cadr combination))))
+              (sxcl--method-rows (get name 'sxcl-methods))))))
 
 (defmethod sxcl-inspection-fields ((object method))
   (let ((name (aref object 5)) (policy (aref object 3)))

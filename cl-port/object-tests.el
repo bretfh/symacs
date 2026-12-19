@@ -380,4 +380,33 @@
 
 (sxcl-source-error "(deftype sxcl-cycle () 'sxcl-cycle) (subtypep 'sxcl-cycle t)")
 
+(sxcl-object-check
+ "(defgeneric sxcl-action (x) (:method-combination append :most-specific-last))
+  (defmethod sxcl-action append (x) (list :inspect))
+  (defmethod sxcl-action append ((x buffer)) (list :save))
+  (sxcl-action (current-buffer))"
+ '((:inspect :save)))
+(dolist (bad '("(defgeneric sxcl-action (x) (:method-combination standard))"
+               "(defmethod sxcl-action list (x) :wrong)"
+               "(defmethod sxcl-action :before (x) :wrong)"
+               "(defmethod sxcl-action (x) :wrong)"
+               "(defgeneric sxcl-action (x) (:method-combination append :first))"
+               "(defgeneric sxcl-action (x) (:method-combination standard :most-specific-first))"
+               "(defgeneric sxcl-action (x) (:method-combination unknown-combination))"
+               "(defgeneric sxcl-action (x) (:method-combination list) (:method-combination append))"
+               "(define-method-combination list :operator +)"))
+  (sxcl-source-error bad))
+(sxcl-object-check "(sxcl-action (current-buffer))" '((:inspect :save)))
+(sxcl-object-check
+ "(defgeneric sxcl-other-action (x) (:method-combination list))
+  (let* ((gf #'sxcl-action)
+         (method (find-method gf '(append) (list (find-class 'buffer)))))
+    (unwind-protect
+        (progn
+          (remove-method gf method)
+          (handler-case (add-method #'sxcl-other-action method)
+            (error () (values :rejected (sxcl-action (current-buffer))))))
+      (add-method gf method)))"
+ '(:rejected (:inspect)))
+
 (princ "SXCL place, instance, method and inspector checks passed\n")

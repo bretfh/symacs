@@ -22,7 +22,7 @@
      ("src/eval.c" "Fsxcl_capture" "DEFUN(\"sxcl--capture\",")
      ("src/eval.c" "Fsxcl_invoke" "DEFUN(\"sxcl--invoke\",")
      ("src/eval.c" "funcall_sxcl_closure" "funcall_sxcl_closure(")
-     ("cl-port/methods.sxcl" "sxcl--dispatch" "sxcl--applicable" "sxcl--run-chain")
+     ("cl-port/methods.sxcl" "sxcl--dispatch" "sxcl--applicable" "sxcl--run-chain" "sxcl--combine-primary")
      ("src/buffer.c" "Fbuffer_name" "DEFUN(\"buffer-name\", Fbuffer_name,")
      ("src/eval.c" "Fsxcl_values" "DEFUN(\"sxcl--values\",")
      ("cl-port/native.el" "sxcl-values-render"))

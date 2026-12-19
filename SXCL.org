@@ -1594,7 +1594,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 168 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 179 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.
@@ -1884,9 +1884,33 @@ in a scratch buffer.
 
 The protected call returns =:unknown=. The last call returns the
 buffer name. A detached method keeps its specializers and callable.
-The default combination, standard classes and these method operations
-are a subset of CLOS. Custom method combinations, user-defined
-metaclasses and a general metaobject protocol remain open.
+
+** Combining primary methods
+
+A generic can collect contributions from each applicable class. This
+example lists the general actions first and adds a buffer action last.
+
+#+begin_src lisp
+(defgeneric available-actions (object)
+  (:method-combination append :most-specific-last))
+(defmethod available-actions append (object) (list :inspect))
+(defmethod available-actions append ((object buffer)) (list :save))
+(available-actions (current-buffer))
+#+end_src
+
+The result is =(:inspect :save)=. Inspect the generic itself with
+=M-x sxcl-inspect-expression= and =#'available-actions= to see the
+combination, primary order and methods. Reversing primary order leaves
+the most specific =:around= method outermost.
+
+[[file:cl-port/methods.sxcl][Dispatch]] implements standard combination and the [[https://www.lispworks.com/documentation/HyperSpec/Body/07_ffd.htm][nine simple built-ins]].
+=and= and =or= short-circuit. =progn= preserves the last method's values.
+=list=, =append=, =nconc=, =+=, =max= and =min= combine results in order.
+The [[https://www.lispworks.com/documentation/HyperSpec/Body/m_defi_4.htm][short form of define-method-combination]] accepts a function operator,
+the built-in control operators above, documentation and
+=:identity-with-one-argument=. Arbitrary macro operators, long-form
+combinations, user-defined metaclasses and a general metaobject protocol
+remain open.
 
 ** How existing instances catch up
 
