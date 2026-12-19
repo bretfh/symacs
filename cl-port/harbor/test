@@ -495,10 +495,12 @@ try:
             expect(lambda: type_keys('-k', 'Tab'), 'magit toggle')
             type_keys('s')
             wait_for(lambda: git('show', ':sample.txt') == 'changed\n', 'stage')
+            wait_for(lambda: seen('magit magit-stage Staged changes (1)'), 'stage refresh')
             shot('staged')
             type_keys('u')
             wait_for(lambda: git('show', ':sample.txt') == 'original\n', 'unstage')
             assert sample.read_text() == 'changed\n'
+            wait_for(lambda: seen('magit magit-unstage Unstaged changes (1)'), 'unstage refresh')
             shot('unstaged')
         except RuntimeError:
             shot('error')

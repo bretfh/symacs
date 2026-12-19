@@ -26,10 +26,10 @@
   (native-inputs
    (map specification->package
         '("autoconf" "automake" "libtool" "pkg-config" "texinfo@6.8"
-          "emacs-minimal" "gzip" "flex" "bison" "wayland-protocols" "perl" "util-linux")))
+          "emacs-minimal" "git-minimal" "gzip" "flex" "bison" "wayland-protocols" "perl" "util-linux")))
   (inputs
    (map specification->package
-        '("bash" "coreutils" "git-minimal" "ncurses" "gmp" "zlib" "libunistring"
+        '("bash" "coreutils" "ncurses" "gmp" "zlib" "libunistring"
           "wayland" "libxkbcommon" "cairo")))
   (arguments
    (list
@@ -71,6 +71,8 @@
                                    "/share/emacs/site-lisp/org-9.8.3"))
             (invoke "bash" "cl-port/stage-org"
                     (string-append (getenv "SXCL_BUILD_ROOT") "/org-runtime"))
+            ;; Guix Magit already names its Git executable. git-minimal is
+            ;; used only to create fixtures during the check phase.
             (invoke "bash" "cl-port/stage-magit"
                     (string-append (getenv "SXCL_BUILD_ROOT") "/magit-runtime")
                     #$(specification->package "emacs-magit")
@@ -88,8 +90,7 @@
         (replace 'install
           (lambda* (#:key inputs #:allow-other-keys)
             (invoke "bash" "cl-port/install-image" #$output #$harbor
-                    (string-append (dirname (search-input-file inputs "/bin/realpath"))
-                                   ":" (dirname (search-input-file inputs "/bin/git"))))
+                    (dirname (search-input-file inputs "/bin/realpath")))
             (unsetenv "SXCL_BUILD_ROOT")
             (invoke (string-append #$output "/bin/sxcl") "--batch"
                     "-f" "sxcl-compile-library")))
