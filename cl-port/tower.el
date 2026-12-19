@@ -7,10 +7,12 @@
      ("cl-port/readtable.sxcl" "copy-readtable" "set-macro-character" "sxcl--reader-call")
      ("cl-port/sxcl-source.el" "sxcl--invoke-reader" "sxcl--next-item" "sxcl--read-next" "sxcl--map-source")
      ("cl-port/sxcl-source.el" "sxcl-eval-values" "sxcl--top-level")
-     ("cl-port/sxcl-packages.el" "sxcl--read-symbol"))
+     ("cl-port/sxcl-packages.el" "sxcl--read-symbol")
+     ("cl-port/packages.sxcl" "make-package" "use-package" "sxcl--change-symbols"))
     ("Expand the method"
      ("cl-port/expand.sxcl" "sxcl--expand" "sxcl--macro-function" "sxcl--symbol-macro")
      ("cl-port/sxcl.el" "sxcl--apply-expander")
+     ("cl-port/core.sxcl" "defconstant" "constantp")
      ("cl-port/methods.sxcl" "defmethod" "sxcl--generic-form" "sxcl--register-method"))
     ("Lower and compile"
      ("cl-port/sxcl.el" "sxcl--collect" "sxcl--emit" "sxcl--lambda")

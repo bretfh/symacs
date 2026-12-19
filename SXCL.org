@@ -1467,6 +1467,21 @@ same package declaration preserves symbol identity. Changing a live
 package declaration is currently rejected. File loads restore the
 caller's package. Source buffers have a local =*package*=.
 
+[[file:cl-port/packages.sxcl][Package operations]] apply to live user-defined packages. =make-package=
+defaults to using CL. Use =:use nil= for an empty package. =import=,
+=export=, =unexport=, =shadow=, =use-package= and =unuse-package= affect
+subsequent reads. A conflicting export signals =package-error= before
+publishing any part of the list. Exporting an interactive function in
+its home package publishes the qualified command. Unexporting withdraws
+that command while keeping the function. Built-in packages including
+CL-USER keep their fixed imports. Rename, deletion and uninterning
+remain open.
+
+[[file:cl-port/core.sxcl][DEFCONSTANT]] establishes the value during compilation and again at load.
+=constantp= recognizes literal atoms, keywords, quoted forms and declared
+constants. SXCL checks bindings and writes through CL operations. Elisp
+still has direct access to the underlying value cells.
+
 ** Reading SXCL source
 
 The [[file:src/lread.c][native reader]] recognizes these forms while [[file:cl-port/sxcl-source.el][reading an SXCL buffer]].
@@ -1492,7 +1507,7 @@ The resulting characters and vectors are native editor objects. Elisp
 =read= and the bytecode loader retain SXEmacs syntax. The Elisp macro
 entry points apply the package resolver to forms already read by Elisp.
 Ordinary symbol names fold to lowercase internally. Escaped case, full CL
-dispatch and package mutation remain open. Strings still use SXEmacs
+dispatch and package renaming remain open. Strings still use SXEmacs
 escapes.
 
 *** Reader macros in a live buffer

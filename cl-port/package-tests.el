@@ -14,6 +14,17 @@
   (sxcl-source-error form))
 (sxcl-check (equal (sxcl-eval-string "+sxcl-test+") '(42)) 'constant-still-bound)
 
+(sxcl-eval-string
+ "(defpackage :live (:use :cl :editor))
+  (defun live::visit () (interactive) (current-buffer))
+  (export 'live::visit :live)")
+(sxcl-check (and (commandp 'live:visit)
+                 (eq (command-execute 'live:visit) (current-buffer))) 'late-command)
+(sxcl-eval-string "(unexport 'live:visit :live)")
+(sxcl-check (not (fboundp 'live:visit)) 'withdraw-command)
+(sxcl-source-error "live:visit")
+(sxcl-check (equal (sxcl-eval-string "(live::visit)") (list (current-buffer))) 'still-private)
+
 (dolist (compiled '(nil t))
   (let ((*package* sxcl--user))
     (sxcl-eval-string

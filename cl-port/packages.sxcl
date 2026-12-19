@@ -1,0 +1,130 @@
+;;;; packages.sxcl --- Live namespaces and command visibility
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+
+(define-condition package-error (error)
+  ((package :initarg :package :reader package-error-package)
+   (detail :initarg :detail :initform "Package error" :reader sxcl--package-detail))
+  (:report (lambda (condition stream)
+             (write-string (sxcl--package-detail condition) stream))))
+
+(defun sxcl--package-failure (package text &rest args)
+  (error 'package-error :package package :detail (apply #'elisp:format text args)))
+
+(defun sxcl--require-package (name)
+  (or (find-package name) (sxcl--package-failure name "Unknown package %S" name)))
+
+(defun sxcl--mutable-package (name)
+  (let ((package (sxcl--require-package name)))
+    ;; The shared editor obarray and the compiler's own imports are fixed.
+    (when (eq (sxcl--namespace-definition (sxcl--namespace package)) 'builtin)
+      (sxcl--package-failure package "Cannot modify built-in package %S" name))
+    package))
+
+(defun list-all-packages ()
+  (let ((result nil))
+    (elisp:maphash (lambda (package ns) (declare (ignore ns)) (push package result))
+                   sxcl--namespaces)
+    result))
+
+(defun package-nicknames (name)
+  (copy-seq (cdr (sxcl--namespace-names (sxcl--namespace (sxcl--require-package name))))))
+
+(defun package-use-list (name)
+  (let ((package (sxcl--require-package name)))
+    (if (eq package sxcl--user) (list sxcl--cl sxcl--editor)
+      (copy-seq (sxcl--namespace-uses (sxcl--namespace package))))))
+
+(defun package-used-by-list (name)
+  (let ((package (sxcl--require-package name)))
+    (remove-if-not (lambda (other) (memq package (package-use-list other)))
+                   (list-all-packages))))
+
+(defun package-shadowing-symbols (name)
+  (copy-seq (sxcl--namespace-shadows (sxcl--namespace (sxcl--require-package name)))))
+
+(defun sxcl--package-items (items)
+  (if (listp items) items (list items)))
+
+(defun sxcl--check-visible (package name entry present)
+  (when (and present (not (eq (car entry) (car present)))
+             (not (and package (memq (car present) (package-shadowing-symbols package)))))
+    (sxcl--package-failure package "Conflicting symbols named %s in %s"
+                           name (if package (package-name package) "new package"))))
+
+(defun sxcl--checked-uses (package uses)
+  ;; Track pending imports as well. Two sources in the same USE-PACKAGE
+  ;; call can disagree even when the destination starts empty.
+  (let ((pending (make-hash-table :test 'equal))
+        (result (if package (package-use-list package) nil)))
+    (dolist (source (sxcl--package-items uses))
+      (let ((other (sxcl--require-package source)))
+        (when (memq other (list sxcl--keyword sxcl--elisp))
+          (sxcl--package-failure other "Cannot inherit from %S" source))
+        (unless (or (eq package other) (memq other result))
+          (elisp:maphash
+           (lambda (name entry)
+             (let ((present (or (gethash name pending)
+                                (and package (sxcl--lookup-symbol name package)))))
+               (sxcl--check-visible package name entry present)
+               (puthash name (or present entry) pending)))
+           (sxcl--namespace-exports (sxcl--namespace other)))
+          (push other result))))
+    result))
+
+(defun make-package (name &key nicknames (use '(:cl)))
+  (let ((names (mapcar #'sxcl--name (cons name nicknames))))
+    (dolist (alias names)
+      (when (find-package alias)
+        (sxcl--package-failure alias "Package name in use: %s" alias)))
+    (sxcl--register (sxcl--new-package names (sxcl--checked-uses nil use) :dynamic))))
+
+(defun use-package (packages &optional (target *package*))
+  (let ((package (sxcl--mutable-package target)))
+    (sxcl--set-uses package (sxcl--checked-uses package packages))
+    t))
+
+(defun unuse-package (packages &optional (target *package*))
+  (let ((package (sxcl--mutable-package target))
+        (remove (mapcar #'sxcl--require-package (sxcl--package-items packages))))
+    (sxcl--set-uses package (remove-if (lambda (other) (memq other remove))
+                                       (package-use-list package)))
+    t))
+
+(defun shadow (names &optional (target *package*))
+  (let ((package (sxcl--mutable-package target)))
+    (dolist (name (mapcar #'sxcl--designator (sxcl--package-items names)))
+      (sxcl--shadow-name package (downcase name)))
+    t))
+
+(defun sxcl--change-symbols (operation symbols target)
+  (let* ((package (sxcl--mutable-package target))
+         (users (when (eq operation :export) (package-used-by-list package)))
+         (pending nil))
+    ;; Validate the entire request before publishing any symbols to the
+    ;; reader, dependent packages or the editor command table.
+    (dolist (sym (sxcl--package-items symbols))
+      (let* ((name (downcase (sxcl--designator sym)))
+             (entry (sxcl--lookup-symbol name package))
+             (previous (assoc name pending)))
+        (unless (and (symbolp sym)
+                     (if entry (eq sym (car entry)) (eq operation :import))
+                     (or (null previous) (eq sym (cdr previous))))
+          (sxcl--package-failure package "Cannot %s %S in %s" operation sym (package-name package)))
+        (when (eq operation :export)
+          (dolist (user users)
+            (sxcl--check-visible user name (cons sym :external)
+                                 (sxcl--lookup-symbol name user)))
+          (sxcl--check-command-export package sym))
+        (unless previous (push (cons name sym) pending))))
+    (dolist (pair (nreverse pending))
+      (sxcl--update-symbol operation package (car pair) (cdr pair)))
+    t))
+
+(defun import (symbols &optional (package *package*))
+  (sxcl--change-symbols :import symbols package))
+
+(defun export (symbols &optional (package *package*))
+  (sxcl--change-symbols :export symbols package))
+
+(defun unexport (symbols &optional (package *package*))
+  (sxcl--change-symbols :unexport symbols package))

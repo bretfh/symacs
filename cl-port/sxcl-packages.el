@@ -4,7 +4,7 @@
 ;; Keep the token small enough to print in the editor. The registry maps
 ;; package names to tokens and tokens to their symbol tables.
 (defstruct sxcl--namespace
-  names table imports exports uses definition)
+  names table imports exports uses definition shadows)
 (defvar sxcl--packages (make-hash-table :test 'equal))
 (defvar sxcl--namespaces (make-hash-table :test 'eq))
 
@@ -154,7 +154,10 @@
                 "method" "standard-method" "generic-function" "standard-generic-function"
                 "method-qualifiers" "function-keywords" "find-method" "add-method" "remove-method"
                 "compute-applicable-methods" "no-applicable-method" "no-next-method"
-                "package" "class" "standard-class" "built-in-class" "allocate-instance"
+                "package" "make-package" "list-all-packages" "package-nicknames"
+                "package-use-list" "package-used-by-list" "package-shadowing-symbols"
+                "use-package" "unuse-package" "shadow" "import" "export" "unexport"
+                "package-error" "package-error-package" "class" "standard-class" "built-in-class" "allocate-instance"
                 "change-class" "update-instance-for-different-class"
                 "make-instance" "initialize-instance" "shared-initialize"
                 "reinitialize-instance" "update-instance-for-redefined-class"
@@ -275,6 +278,45 @@
   (funcall (if create 'sxcl--intern-entry 'sxcl--lookup-symbol)
            (downcase name) (sxcl--package package)))
 
+(defun sxcl--set-uses (package uses)
+  (setf (sxcl--namespace-uses (sxcl--namespace package)) uses))
+
+(defun sxcl--shadow-name (package name)
+  (let* ((ns (sxcl--namespace package))
+         (entry (sxcl--lookup-symbol name package))
+         (sym (if (memq (cdr entry) '(:internal :external))
+                  (car entry) (sxcl--own-symbol package name))))
+    (unless (memq sym (sxcl--namespace-shadows ns))
+      (push sym (sxcl--namespace-shadows ns)))))
+
+(defun sxcl--command-alias (package name)
+  (concat (downcase (sxcl-package-name package)) ":" (symbol-name name)))
+
+(defun sxcl--check-command-export (package name)
+  (when (and (eq package (get name 'sxcl-home)) (commandp name))
+    (let ((alias (intern-soft (sxcl--command-alias package name))))
+      (when (and alias (fboundp alias) (not (eq (symbol-function alias) name)))
+        (error "Command name in use: %S" alias)))))
+
+(defun sxcl--update-symbol (op package name sym)
+  (let* ((ns (sxcl--namespace package))
+         (entry (sxcl--lookup-symbol name package)))
+    ;; Exporting an inherited symbol also imports it. It must remain
+    ;; present even after UNEXPORT followed by UNUSE-PACKAGE.
+    (when (and (not (eq op :unexport))
+               (or (null entry) (eq (cdr entry) :inherited)))
+      (unless (sxcl-symbol-package sym) (put sym 'sxcl-home package))
+      (puthash name (cons sym :internal) (sxcl--namespace-imports ns)))
+    (cond ((eq op :export)
+           (sxcl--export-as package name sym)
+           (when (and (eq package (get sym 'sxcl-home)) (commandp sym))
+             (sxcl--publish-command sym (symbol-function sym))))
+          ((and (eq op :unexport) (eq (cdr entry) :external))
+           (remhash name (sxcl--namespace-exports ns))
+           (let ((alias (intern-soft (sxcl--command-alias package sym))))
+             (when (and alias (fboundp alias) (eq (symbol-function alias) sym))
+               (fmakunbound alias)))))))
+
 (defun sxcl--defpackage (name options)
   (let* ((primary (sxcl--name name)) (names (list primary))
          (spec (mapcar (lambda (option)
@@ -304,7 +346,8 @@
              (table (sxcl--namespace-imports ns)) registered)
         (unwind-protect
             (progn
-              (dolist (s shadows) (sxcl--own-symbol pkg (downcase s)))
+              (dolist (s shadows)
+                (push (sxcl--own-symbol pkg (downcase s)) (sxcl--namespace-shadows ns)))
               (dolist (item imports)
                 (let ((source (sxcl--package (car item))))
                   (dolist (key (cdr item))
@@ -317,11 +360,15 @@
                       (puthash s (cons (car entry) :internal) table)))))
               ;; Check the complete inherited set before publishing the package.
               (dolist (source uses)
-                (maphash (lambda (key entry) (sxcl--lookup-symbol key pkg))
+                (maphash (lambda (key entry)
+                           (let ((present (sxcl--lookup-symbol key pkg)))
+                             (unless (or (eq (car entry) (car present))
+                                         (memq (car present) (sxcl--namespace-shadows ns)))
+                               (error "Conflicting inherited symbol: %s" key))))
                          (sxcl--namespace-exports (sxcl--namespace source))))
               (dolist (key exports)
                 (let ((s (downcase key)))
-                  (sxcl--export-as pkg s (car (sxcl--intern-entry s pkg)))))
+                  (sxcl--update-symbol :export pkg s (car (sxcl--intern-entry s pkg)))))
               (setq registered (sxcl--register pkg)))
           (unless registered (remhash pkg sxcl--namespaces)))))))
 
@@ -418,8 +465,7 @@
   (let ((pkg (get name 'sxcl-home)))
     (when (and pkg (commandp function)
                (eq name (car (sxcl--exported pkg (symbol-name name)))))
-      (let ((alias (intern (concat (downcase (sxcl-package-name pkg))
-                                   ":" (symbol-name name)))))
+      (let ((alias (intern (sxcl--command-alias pkg name))))
         (when (and (fboundp alias) (not (eq (symbol-function alias) name)))
           (error "Command name in use: %S" alias))
         (defalias alias name)))))
