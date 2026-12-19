@@ -36,6 +36,7 @@ mkdir -p "$home"
           (error "Installed SXCL directory command failed")))'
 
     [[ $(installed --eval '(values 42 1/3)') == '42  1/3' ]]
+    [[ $(installed --eval '(values (length "λ") (char-code #\λ) "λ")') == '1  955  "λ"' ]]
     [[ $(installed --source --eval '(do ((n 4 (1- n))) ((zerop n) (1+ n)))') == 1 ]]
     installed --batch -eval '
       (progn

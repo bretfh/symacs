@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Optional trusted upstream client. No ASDF or external runtime is loaded.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+port=$(cd "$(dirname "$0")" && pwd)
+export ALEXANDRIA_SOURCE=${1:-${ALEXANDRIA_SOURCE:-}}
+if [[ ! -r "$ALEXANDRIA_SOURCE/alexandria-1/package.lisp" ]]; then
+    echo "usage: cl-port/check-alexandria /path/to/alexandria" >&2
+    exit 2
+fi
+export SXCL_ALEXANDRIA_OUTPUT=${SXCL_BUILD_ROOT:-$port/.build}/alexandria
+# Bytecode contains the native editor version. A packaged run should
+# leave the checkout's interactive example loadable.
+if [[ -n ${SXCL_TEST_EXECUTABLE:-} ]]; then
+    SXCL_ALEXANDRIA_OUTPUT+=-external
+fi
+export HOME=$SXCL_ALEXANDRIA_OUTPUT/home
+mkdir -p "$HOME"
+for mode in source compile reload; do
+    SXCL_ALEXANDRIA_MODE=$mode "${SXCL_TEST_EXECUTABLE:-$port/../sxcl}" -Q --batch \
+        -l "$port/alexandria-tests.el" </dev/null
+done

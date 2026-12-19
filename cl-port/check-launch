@@ -27,6 +27,12 @@ printf 'old\n' > "$HOME/legacy"
 [[ $(XDG_CONFIG_HOME=relative sxcl --batch -eval '(princ user-emacs-directory)') = "$HOME/.config/sxcl/" ]]
 export WAYLAND_DISPLAY=not-a-display
 [[ $(sxcl --eval '(values 42 7)') = '42  7' ]]
+[[ $(sxcl --eval '(values (length "λ") (char-code #\λ) "λ")') = '1  955  "λ"' ]]
+cat > unicode.sxcl <<'EOF'
+#!/usr/bin/env -S sxcl --script
+(format t "~D ~A ~D" (char-code #\λ) (first *script-args*) (length (first *script-args*)))
+EOF
+[[ $(sxcl --script unicode.sxcl 'λ😀') = '955 λ😀 2' ]]
 [[ $(sxcl --batch --eval '(+ 40 2)') = 42 ]]
 printf '%s\n' '(defvar sxcl-child-value 11)' > child.el
 [[ $(sxcl -Q --batch -L "$PWD" -l child.el --eval '(setq sxcl-child-value (+ 31 sxcl-child-value))' \

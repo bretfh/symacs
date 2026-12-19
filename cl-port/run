@@ -34,8 +34,7 @@ case ${1:-} in
     --sxcl-eval)
         [ "$#" = 2 ] || { echo 'usage: cl-port/run --sxcl-eval FORM' >&2; exit 2; }
         export SXCL_INPUT="$2"
-        exec "$exe" -vanilla -batch -l "$port/sxcl.el" -eval \
-            '(progn (princ (sxcl-format-values (sxcl-eval-string (getenv "SXCL_INPUT")))) (terpri))' ;;
+        exec "$exe" -vanilla -batch -l "$port/sxcl.el" -l "$port/entry.el" -f sxcl-run-expression ;;
     "") set -- -f sxcl-scratch ;;
 esac
 if [ -n "$view" ]; then

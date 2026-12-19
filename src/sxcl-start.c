@@ -256,8 +256,8 @@ int sxcl_start(int *argc, char ***argv)
 		out[n++] = "--";
 	} else if (form) {
 		env("SXCL_INPUT", form);
-		out[n++] = "-eval";
-		out[n++] = "(progn (princ (sxcl-format-values (sxcl-eval-string (getenv \"SXCL_INPUT\")))) (terpri))";
+		LOAD("/entry.el");
+		CALL("sxcl-run-expression");
 	}
 	for (i = 0; i < count; i++)
 		out[n++] = args[i];

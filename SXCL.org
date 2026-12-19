@@ -110,6 +110,10 @@ GNU Emacs init file nor its package directory is on the startup path.
 Elisp packages see that same SXCL directory in =user-emacs-directory=.
 =locate-user-emacs-file= accepts a fallback file under the home directory.
 
+CL =--eval= expressions, script text, script argument strings and
+standard output use UTF-8. For example, =./sxcl --eval '(length "λ")'=
+returns =1=.
+
 Use =sxcl --script FILE ARG...= for SXCL source or a compiled unit.
 The remaining arguments are strings in =*script-args*=, including
 arguments beginning with a dash. A source script may start with a
@@ -1468,6 +1472,35 @@ through the reader, printer and file compiler. Construction, type tests,
 coercion and component access work. General complex arithmetic remains
 open. Test those operations against SBCL before relying on this for
 numeric applications.
+
+** An editor command built with Alexandria
+
+Run =cl-port/check-alexandria /path/to/alexandria= with a trusted
+checkout. Tested with =20240503-8514d8e=. The [[file:cl-port/alexandria-tests.el][driver]] loads six unedited
+=alexandria-1= files in order, compiles each in a second process and
+loads the compiled units in a third. The input files are =package=,
+=definitions=, =binding=, =strings=, =conditions= and =arrays=. This
+exercises selected files directly. Loading the whole ASDF system is
+still open. The first =declaim (inline ...)= in =symbols.lisp= currently
+fails during evaluation.
+
+[[file:cl-port/trail-demo.lisp][The example]] uses =define-constant=, =string-designator=, =required-argument=,
+=copy-array=, =if-let= and =when-let*=. Its commands appear in =M-x=
+after loading the client. The test invokes them through Elisp, edits a
+buffer, redefines a command just before a deliberate error, then reloads
+the original file. The saved vector survives because =defvar= leaves the
+live binding alone. After GC the command visits the moved marker.
+
+To try it in a running development editor after the check, evaluate
+this in an SXCL buffer from the root of the checkout. Use =M-x
+trail-demo:remember=, enter a label, edit before the saved point and
+switch buffers. =M-x trail-demo:visit= returns to the location.
+
+#+begin_src lisp
+(dolist (name '("package" "definitions" "binding" "strings"
+                "conditions" "arrays" "trail-demo"))
+  (load (format nil "cl-port/.build/alexandria/~A.sxclc" name)))
+#+end_src
 
 * Lexical functions in the running editor
 
@@ -2994,11 +3027,12 @@ the reference checkouts. Each migration needs a runnable client.
 | Use the GNU ecosystem | GNU cl-lib, Elpaca, Org, Dired, Magit and completion | Resolve a real dependency from a fresh local checkout, restart from cache and exercise the command in a Wayland frame. Check overlays, marks, undo and process output |
 | Ship the daily driver | Guix image, native Wayland and TTY | Repeat the full edit session from the standalone executable. Check fractional scaling, small splits, IME, primary selection and mouse coordinates alongside startup, RSS and input latency |
 
-The IR client, structure literals, and the first [[*Running Miser's library tests][16 library groups]] run
-today. Take a multi-file client next. Trace its reader and package
-requirements in load order, then rebuild dependents after a macro edit.
-Keep a compiled command from that client live in an editor buffer across
-a redefinition. Exercise the same command after a fresh start.
+The IR client, structure literals, the first [[*Running Miser's library tests][16 library groups]] and
+[[*An editor command built with Alexandria][a multi-file Alexandria client]] run today. Extend the client in declared
+dependency order. Handle global declarations starting with =symbols.lisp=,
+then record which units depend on each macro. Edit a macro and rebuild
+the dependent command, checking that saved locations survive and that
+the newly compiled command also works from a fresh start.
 
 The rows have different dependencies. Run editor and package checks
 during language changes. Track compile-time dependencies before caching
