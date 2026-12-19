@@ -28,6 +28,9 @@ printf 'old\n' > "$HOME/legacy"
 export WAYLAND_DISPLAY=not-a-display
 [[ $(sxcl --eval '(values 42 7)') = '42  7' ]]
 [[ $(sxcl --batch --eval '(+ 40 2)') = 42 ]]
+printf '%s\n' '(defvar sxcl-child-value 11)' > child.el
+[[ $(sxcl -Q --batch -L "$PWD" -l child.el --eval '(setq sxcl-child-value (+ 31 sxcl-child-value))' \
+          --eval '(princ sxcl-child-value)') = 42 ]]
 timer='(let ((cell (list 1)))
           (run-with-timer 0 nil (lambda (n) (setf (car cell) (+ (car cell) n))) 41)
           (sleep-for 0.05)

@@ -1007,10 +1007,29 @@ a fresh process, then compares the bundled packages with GNU Emacs.
 
 - [[file:lisp/process.el][Process filters and sentinels]] use the editor event loop. Tests
   include separate stderr, a 64 KiB write, process properties and
-  a compiled SXCL callback across GC. These are prerequisites for
-  Elpaca. Running its queue against a temporary package tree remains
-  an open test. Idle timers and mixed pipe and PTY connections are
-  also open.
+  a compiled SXCL callback across GC. Idle timers and mixed pipe and
+  PTY connections remain open.
+
+*** Elpaca on a local package
+
+=cl-port/check-elpaca /path/to/elpaca= copies the upstream Lisp sources
+into a fresh HOME under the test build. This keeps GNU bytecode out of
+the editor. The test runs offline with Elpaca 0.1.3 at =abda553=.
+The [[file:cl-port/elpaca-tests.el][order]] uses the file backend and the default build steps. Elpaca
+links the source, starts SXCL subprocesses to generate autoloads and
+compile it, and runs the deferred configuration. The command must be
+discoverable before loading the package. SXCL calls its compiled Elisp
+closure after a garbage collection.
+
+The launcher accepts =-L= and sequences of =--eval= actions in batch
+mode as Elisp. A single =--eval= remains an SXCL expression. Use
+=-eval= for a single Elisp action. The reader distinguishes a backtick
+from an explicit call to =backquote= inside a template. Elpaca uses
+this distinction to construct the forms it sends to subprocesses.
+
+Elpaca itself is an optional source checkout. This test does not cover
+network recipes, external dependency resolution or the manager UI.
+The built-in GNU package version list starts empty.
 
 **** The compiler index
 

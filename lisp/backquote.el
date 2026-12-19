@@ -90,13 +90,14 @@
 
 ;;; Code:
 
-(defconst bq-backquote-marker 'backquote)
+(defvar bq-backquote-marker nil
+  "Additional marker used when expanding an SXCL template.")
 (defconst bq-backtick-marker '\`)	; remnant of the old lossage
 (defconst bq-comma-marker '\,)
 (defconst bq-at-marker '\,@)
 
 ;; Let printers use the same symbols as this editor's reader.
-(defconst backquote-backquote-symbol bq-backquote-marker)
+(defconst backquote-backquote-symbol bq-backtick-marker)
 (defconst backquote-unquote-symbol bq-comma-marker)
 (defconst backquote-splice-symbol bq-at-marker)
 (defconst bq-dot-marker '\,\.)
@@ -123,11 +124,11 @@ Here is how to use backquotes:
   `(a . b)      -> (a . b)
   `(a . ,p)     -> (a . b)
 
-The XEmacs lisp reader expands lisp backquotes as it reads them.
+The Elisp reader marks a backquoted template with the backtick symbol.
 Examples:
-  `atom             is read as (backquote atom)
-  `(a ,b ,@(c d e)) is read as (backquote (a (\\, b) (\\,\\@ (c d e))))
-  `(a . ,p)         is read as (backquote (a \\, p))
+  `atom             is read as (\\` atom)
+  `(a ,b ,@(c d e)) is read as (\\` (a (\\, b) (\\,\\@ (c d e))))
+  `(a . ,p)         is read as (\\` (a \\, p))
 
 \(backquote TEMPLATE) is a macro that produces code to construct TEMPLATE.
 Note that this is very slow in interpreted code, but fast if you compile.
@@ -212,7 +213,7 @@ This is an extremely rare thing to need to do in lisp."
 	 (cons bq-dot-flag (nth 1 code)))
 	((eq (car code) bq-comma-marker)
 	 (bq-comma (nth 1 code)))
-	((or (eq (car code) bq-backquote-marker)
+	((or (and bq-backquote-marker (eq (car code) bq-backquote-marker))
 	     (eq (car code) bq-backtick-marker))	; old lossage
 	 (bq-process-2 (bq-process (nth 1 code))))
 	(t (let* ((aflag-a (bq-process-2 (car code)))

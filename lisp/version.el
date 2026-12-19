@@ -67,7 +67,7 @@ Warning, this variable did not exist in XEmacs versions prior to 20.3")
 (if (featurep 'infodock)
     (require 'id-vers))
 
-(defconst emacs-build-time (current-time-string)
+(defconst emacs-build-time (current-time)
   "Time at which Emacs was dumped out.")
 
 (defconst emacs-build-system (system-name))
@@ -83,7 +83,7 @@ to the system configuration; look at `system-configuration' instead."
 	   (format
 	    "SXEmacs: %s, built %s on %s"
 	    sxemacs-git-version
-	    emacs-build-time
+	    (current-time-string emacs-build-time)
 	    emacs-build-system)))
       (cond
        ((null arg) version-string)

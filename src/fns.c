@@ -1422,16 +1422,28 @@ Lisp_Object memq_no_quit(Lisp_Object elt, Lisp_Object list)
 	return Qnil;
 }
 
-DEFUN("assoc", Fassoc, 2, 2, 0,	/*
-Return non-nil if KEY is `equal' to the car of an element of ALIST.
-The value is actually the element of ALIST whose car equals KEY.
+DEFUN("assoc", Fassoc, 2, 3, 0,	/*
+Return the first pair in ALIST with a car matching KEY.
+With TESTFN call it with the stored key and KEY, in that order.
+Otherwise compare with `equal'.  Ignore non-pairs.
 */
-      (key, alist))
+      (key, alist, testfn))
 {
-	/* This function can GC. */
-	EXTERNAL_ALIST_LOOP_4(elt, elt_car, elt_cdr, alist) {
-		if (internal_equal(key, elt_car, 0))
-			return elt;
+	EXTERNAL_LIST_LOOP_3(pair, alist, tail) {
+		if (!CONSP(pair))
+			continue;
+		if (NILP(testfn)) {
+			if (internal_equal(key, XCAR(pair), 0))
+				return pair;
+		} else {
+			struct gcpro gcpro1, gcpro2, gcpro3;
+			Lisp_Object match;
+			GCPRO3(pair, tail, tortoise_pair);
+			match = call2(testfn, XCAR(pair), key);
+			UNGCPRO;
+			if (!NILP(match))
+				return pair;
+		}
 	}
 	return Qnil;
 }
@@ -1454,7 +1466,7 @@ Lisp_Object assoc_no_quit(Lisp_Object key, Lisp_Object alist)
 {
 	int speccount = specpdl_depth();
 	specbind(Qinhibit_quit, Qt);
-	return unbind_to(speccount, Fassoc(key, alist));
+	return unbind_to(speccount, Fassoc(key, alist, Qnil));
 }
 
 DEFUN("assq", Fassq, 2, 2, 0,	/*

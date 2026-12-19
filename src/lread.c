@@ -841,7 +841,7 @@ encoding detection or end-of-line detection.
 			struct gcpro ngcpro1;
 
 			NGCPRO1(name);
-			tem = Fassoc(name, Vafter_load_alist);
+			tem = Fassoc(name, Vafter_load_alist, Qnil);
 			NUNGCPRO;
 		}
 		if (!NILP(tem)) {
@@ -1755,7 +1755,7 @@ they default to 0 and (length STRING) respectively.
 static Lisp_Object
 ureader_find(Lisp_Object name)
 {
-	return Fcdr(Fassoc(name, Vureaders));
+	return Fcdr(Fassoc(name, Vureaders, Qnil));
 }
 
 /*
@@ -3233,7 +3233,9 @@ bad_intervals:
 				      (&new_backquote_flag));
 		tem = read0(readcharfun);
 		unbind_to(speccount, Qnil);
-		return list2(Qbackquote, tem);
+		/* GNU macros distinguish the reader marker from an
+		   explicit (backquote ...) call in a template. */
+		return list2(sxcl_source_p(readcharfun) ? Qbackquote : Qbacktick, tem);
 	}
 
 	case ',': {

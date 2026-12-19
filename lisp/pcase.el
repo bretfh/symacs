@@ -67,7 +67,7 @@
             (setq test (list 'equal pattern input))
           (push pattern names)
           (push (list pattern input) bindings)))
-       ((eq op 'backquote)
+       ((memq op '(backquote \`))
         (push (cons (pcase--template (cadr pattern)) input) rest))
        ((eq op 'list)
         (let ((tail '(quote nil)))

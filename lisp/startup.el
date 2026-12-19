@@ -211,6 +211,8 @@ after, and will not be true at any time before.")
     ("-eval"	. command-line-do-eval)
     ("-load"	. command-line-do-load)
     ("-l"	. command-line-do-load)
+    ("-L"       . command-line-do-directory)
+    ("-directory" . command-line-do-directory)
     ("-insert"	. command-line-do-insert)
     ("-i"	. command-line-do-insert)
     ("-kill"	. command-line-do-kill)
@@ -328,6 +330,12 @@ Type ^H^H^H (Control-h Control-h Control-h) to get more help options.\n")
 <form>"
   (eval (read (pop command-line-args-left))))
 
+(defun command-line-do-directory (arg)
+  "Prepend a directory to load-path.
+<directory>"
+  (unless command-line-args-left (error "%s needs a directory" arg))
+  (push (expand-file-name (pop command-line-args-left)) load-path))
+
 (defun command-line-do-load (arg)
   "Load the named file of Lisp code into SXEmacs.
 <file>"
@@ -419,6 +427,33 @@ the new file is missing.  Batch queries never create directories."
 
 (defvar temporary-file-directory nil
   "Directory for temporary files, with a trailing slash.")
+
+(defvaralias 'real-this-command 'this-original-command)
+
+(defvar package--builtin-versions nil
+  "Package versions explicitly provided by this editor distribution.")
+
+(defun normal-top-level-add-subdirs-to-load-path ()
+  "Add eligible subdirectories below default-directory to load-path.
+Keep their parent first. Skip hidden, version control and .nosearch trees."
+  (let* ((root (file-name-as-directory (expand-file-name default-directory)))
+         (queue (list root)) visited children)
+    (while queue
+      (let* ((dir (pop queue)) (real (file-truename dir)))
+        (unless (member real visited)
+          (push real visited)
+          (unless (equal dir root) (push (directory-file-name dir) children))
+          (dolist (path (directory-files dir t "^[[:alnum:]]"))
+            (when (and (file-directory-p path)
+                       (not (member (file-name-nondirectory path) '("RCS" "CVS")))
+                       (not (file-exists-p (expand-file-name ".nosearch" path))))
+              (setq queue (nconc queue (list path))))))))
+    (let ((tail (or (member (directory-file-name root) load-path)
+                    (member root load-path))))
+      (when tail
+        (setcdr tail (append (delq nil (mapcar (lambda (p) (unless (member p load-path) p))
+                                               (nreverse children)))
+                             (cdr tail)))))))
 
 (defun normal-top-level ()
   (if command-line-processed

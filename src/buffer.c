@@ -330,7 +330,7 @@ Lisp_Object emacs_get_buffer(Lisp_Object name,
 		CHECK_STRING(name);
 		name = LISP_GETTEXT(name);	/* I18N3 */
 		GCPRO1(name);
-		buf = Fcdr(Fassoc(name, Vbuffer_alist));
+		buf = Fcdr(Fassoc(name, Vbuffer_alist, Qnil));
 		UNGCPRO;
 		if (NILP(buf) && error_if_deleted_or_does_not_exist)
 			nsberror(name);

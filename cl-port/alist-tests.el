@@ -3,6 +3,10 @@
 (require 'cl-lib)
 
 (defun sxcl-test-alist ()
+  (let* ((cell (cons 1 'hit)) (items (list nil 'skip cell '(4 . miss))))
+    (prin1 (list (eq (assoc 2 items (lambda (a b) (garbage-collect) (< a b))) cell)
+                 (assoc 4 items nil) (assoc 9 items) (assoc 1 items #'eq)))
+    (terpri))
   (let ((tree (list nil 'skip (cons 'a nil) (cons (list 'b) 'bee))))
     (prin1 (list (alist-get 'a tree 'missing)
                  (alist-get 'absent tree 'missing)

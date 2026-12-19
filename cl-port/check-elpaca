@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Exercise upstream Elpaca's local-file backend without using the user's queues.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+port=$(cd "$(dirname "$0")" && pwd)
+source=${SXCL_ELPACA_SOURCE:-${1:-}}
+test -f "$source/elpaca.el" || { echo "usage: cl-port/check-elpaca PATH-TO-ELPACA" >&2; exit 2; }
+out=${SXCL_BUILD_ROOT:-$port/.build}/elpaca
+mkdir -p "$out"
+HOME=$(mktemp -d "$out/run.XXXXXXXX")
+export HOME
+export XDG_CONFIG_HOME=$HOME/.config
+src=$HOME/elpaca/sources/elpaca
+mkdir -p "$src" "$HOME/local"
+# Keep GNU Emacs bytecode out of the SXCL process and its children.
+cp "$source"/elpaca*.el "$src/"
+cat > "$HOME/local/sxcl-sample.el" <<'EOF'
+;;; sxcl-sample.el --- Local package fixture -*- lexical-binding: t; -*-
+;; Version: 1.0
+;;; Code:
+;;;###autoload
+(defun sxcl-sample (n)
+  "Exercise package autoloads and lexical closures."
+  (interactive "p")
+  (lambda (m) (+ m n)))
+(provide 'sxcl-sample)
+;;; sxcl-sample.el ends here
+EOF
+export SXCL_ELPACA_MAIN=$HOME/local/sxcl-sample.el
+cd "$HOME"
+timeout 30 "${SXCL_TEST_EXECUTABLE:-$port/../sxcl}" -Q --batch -L "$src" \
+    -l "$port/elpaca-tests.el" </dev/null

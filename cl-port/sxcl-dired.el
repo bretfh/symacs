@@ -69,6 +69,7 @@
   ;; Keep the host's own libraries first.  Only selected GNU source files
   ;; live here.  Never add the user's GNU bytecode tree to load-path.
   (add-to-list 'load-path sxcl-dired-directory t)
+  (eval-after-load "cl-lib" '(require 'macroexp))
   (eval-after-load "rx" '(require 'macroexp))
   (autoload 'rx "rx" nil nil 'macro)
   (autoload 'rx-define "rx" nil nil 'macro)

@@ -3425,7 +3425,7 @@ EXFUN(Fappend, MANY);
 EXFUN(Fapply, MANY);
 EXFUN(Faref, 2);
 EXFUN(Faset, 3);
-EXFUN(Fassoc, 2);
+EXFUN(Fassoc, 3);
 EXFUN(Fassq, 2);
 EXFUN(Fbacktrace, 2);
 EXFUN(Fbeginning_of_line, 2);

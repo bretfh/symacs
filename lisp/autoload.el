@@ -144,7 +144,7 @@ Use `generated-autoload-file' (q.v.) to change its installation location.")
 ;; character.
 
 (defvar generated-autoload-file
-  (expand-file-name autoload-file-name lisp-directory)
+  (unless (featurep 'sxcl) (expand-file-name autoload-file-name lisp-directory))
   "*File `update-file-autoloads' puts autoloads into.
 A .el file can set this in its local variables section to make its
 autoloads go somewhere else.
@@ -358,6 +358,18 @@ Returns nil if the DEFUN is malformed."
 ;; Generating autoloads for a single file
 
 ;;;###autoload
+(defun make-directory-autoloads (dir output)
+  "Write autoload declarations for the Lisp sources in DIR to OUTPUT."
+  (let ((output (expand-file-name output))
+        (default-directory (file-name-as-directory (expand-file-name dir))))
+    (with-temp-buffer
+      (insert ";;; Generated autoloads  -*- lexical-binding: t; -*-\n")
+      (dolist (file (directory-files default-directory t "\\.el\\'"))
+        (unless (or (equal file output) (file-directory-p file)
+                    (string-match "-autoloads\\.el\\'" file))
+          (generate-file-autoloads file)))
+      (write-region (point-min) (point-max) output nil 'silent))))
+
 (defun generate-file-autoloads (file)
   "Insert at point an autoload section for FILE.
 autoloads are generated for defuns and defmacros in FILE

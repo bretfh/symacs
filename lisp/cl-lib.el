@@ -122,6 +122,10 @@
   "Remove duplicates from SEQ, reusing its storage where possible."
   (cl-lib--result cl-seq (apply 'delete-duplicates (cl-lib--input cl-seq) cl-keys)))
 
+(defun cl-nset-difference (list1 list2 &rest keys)
+  "Return LIST1 without members of LIST2. The result may share LIST1."
+  (apply 'cl-set-difference list1 list2 keys))
+
 (defun cl-set-difference (list1 list2 &rest keys)
   "Return the elements of LIST1 absent from LIST2, in their original order.
 KEYS may include :test, :test-not and :key."

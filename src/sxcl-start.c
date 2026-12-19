@@ -126,7 +126,7 @@ static void help(void)
 	puts("Usage: sxcl [OPTIONS] [[+LINE] FILE]...\n"
 	     "       sxcl --eval FORM\n"
 	     "       sxcl --script FILE [ARG...]\n"
-	     "       sxcl --batch [-l FILE] [-eval ELISP]\n\n"
+	     "       sxcl --batch [-L DIR] [-l FILE] [-eval ELISP]\n\n"
 	     "  --wayland       Open Harbor (default on Wayland)\n"
 	     "  --tty, -nw      Edit in a terminal\n"
 	     "  --tower         Explore the running compiler\n"
@@ -183,6 +183,13 @@ int sxcl_start(int *argc, char ***argv)
 			script = batch = 1;
 			while (++i < *argc)
 				args[count++] = original[i];
+		} else if (batch && IS("--eval") && (count || i + 2 < *argc)) {
+			/* A sequence of batch actions is GNU Elisp. A single
+			   --eval retains the public SXCL expression interface. */
+			if (++i == *argc)
+				fail("--eval needs an argument");
+			args[count++] = "-eval";
+			args[count++] = original[i];
 		} else if (IS("--eval") || IS("--sxcl-eval")) {
 			if (count || i + 2 != *argc)
 				fail("usage: sxcl --eval FORM");
@@ -192,7 +199,7 @@ int sxcl_start(int *argc, char ***argv)
 			while (++i < *argc)
 				args[count++] = original[i][0] == '/' ? original[i] :
 					join("./", original[i]);
-		} else if (IS("-l") || IS("-f") || IS("-eval") ||
+		} else if (IS("-L") || IS("--directory") || IS("-l") || IS("-f") || IS("-eval") ||
 			   IS("--load") || IS("--funcall")) {
 			if (++i == *argc)
 				fail(join(arg, " needs an argument"));

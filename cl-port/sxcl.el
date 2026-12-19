@@ -420,7 +420,7 @@ Top-level and ordinary evaluation must see the same symbol macros."
 
 (defun sxcl--expand-backquote (form)
   ;; Backquote comes from the editor reader and uses its macro expander.
-  (macroexpand form))
+  (let ((bq-backquote-marker 'backquote)) (macroexpand form)))
 
 (load (expand-file-name "emit.sxcl" sxcl-directory) nil t t)
 
@@ -554,6 +554,7 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
 ;; LOAD binds *READTABLE* dynamically. Install the initial table in the
 ;; caller once the library has defined its class and constructor.
 (unless *readtable* (setq *readtable* (sxcl (copy-readtable nil))))
+(load (expand-file-name "elisp-version.el" sxcl-directory) nil t)
 (load (expand-file-name "sxcl-dired.el" sxcl-directory) nil t)
 (when (getenv "SXCL_COMPLETION_DIR")
   (load (expand-file-name "sxcl-extensions.el" sxcl-directory) nil t)

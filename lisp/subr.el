@@ -142,18 +142,21 @@ Used for compatibility among different emacs variants."
      (define-function ,@args)))
 
 
+(defun flatten-tree (tree)
+  "Return the non-nil leaves of TREE in order, including dotted tails."
+  (let ((pending (list tree)) leaves)
+    (while pending
+      (let ((node (car pending)))
+        (setq pending (cdr pending))
+        (cond ((consp node)
+               (setq pending (cons (car node) (cons (cdr node) pending))))
+              (node (setq leaves (cons node leaves))))))
+    (nreverse leaves)))
+
 (defun alist-get--cell (key alist testfn)
-  ;; SXEmacs assoc takes two arguments. A custom test is called with
-  ;; the stored key first, as in GNU Emacs assoc.
-  (cond ((or (null testfn) (eq testfn 'eq)) (assq key alist))
-        ((eq testfn 'equal) (assoc key alist))
-        (t (let (pair)
-             (while (and alist (not pair))
-               (when (and (consp (car alist))
-                          (funcall testfn (caar alist) key))
-                 (setq pair (car alist)))
-               (setq alist (cdr alist)))
-             pair))))
+  (if (or (null testfn) (eq testfn 'eq))
+      (assq key alist)
+    (assoc key alist testfn)))
 
 (defun alist-get (key alist &optional default remove testfn)
   "Return the first value for KEY in ALIST, or DEFAULT when absent.
