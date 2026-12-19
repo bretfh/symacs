@@ -4,7 +4,7 @@
 set -euo pipefail
 port=$(cd "$(dirname "$0")" && pwd)
 source=${SXCL_ELPACA_SOURCE:-${1:-}}
-test -f "$source/elpaca.el" || { echo "usage: cl-port/check-elpaca PATH-TO-ELPACA" >&2; exit 2; }
+test -f "$source/elpaca.el" || { echo "usage: cl-port/check-elpaca PATH-TO-ELPACA [PATH-TO-DASH.EL]" >&2; exit 2; }
 out=${SXCL_BUILD_ROOT:-$port/.build}/elpaca
 mkdir -p "$out"
 HOME=$(mktemp -d "$out/run.XXXXXXXX")
@@ -36,6 +36,9 @@ cat > "$HOME/local/sxcl-sample.el" <<'EOF'
 (provide 'sxcl-sample)
 ;;; sxcl-sample.el ends here
 EOF
+if [[ -n ${2:-} ]]; then
+    cp "$2" "$HOME/local/dash.el"
+fi
 export SXCL_ELPACA_MAIN=$HOME/local/sxcl-sample.el
 cd "$HOME"
 timeout 30 "${SXCL_TEST_EXECUTABLE:-$port/../sxcl}" -Q --batch -L "$src" \

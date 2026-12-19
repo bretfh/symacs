@@ -1024,6 +1024,12 @@ discoverable before loading the package. SXCL calls its compiled Elisp
 closure after a garbage collection. The CL client writes the result as
 a Lisp form, reopens the file and reads back =(:answer 42)=.
 
+Pass a second argument pointing to =dash.el= to exercise an upstream
+package. With Dash 2.20.0, Elpaca builds the unmodified source. The
+test enables and disables =dash-fontify-mode= through its autoload,
+checks the loaded library path and calls compiled =-map= with an SXCL
+closure. Only this test run ignores the GNU Emacs version dependency.
+
 The launcher accepts =-L= and sequences of =--eval= actions in batch
 mode as Elisp. A single =--eval= remains an SXCL expression. Use
 =-eval= for a single Elisp action. The reader distinguishes a backtick
