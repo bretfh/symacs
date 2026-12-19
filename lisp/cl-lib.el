@@ -77,6 +77,19 @@
   "Return elements of SEQ satisfying PRED, preserving the input."
   (cl-lib--filtered cl-seq (apply 'remove-if-not cl-pred (cl-lib--input cl-seq) cl-keys)))
 
+(defun cl-delete (cl-item cl-seq &rest cl-keys)
+  "Delete matches of ITEM, reusing list cells in SEQ where possible."
+  (cl-lib--filtered cl-seq (apply 'delete* (cl-lib--item cl-item cl-seq)
+                                  (cl-lib--input cl-seq) cl-keys)))
+
+(defun cl-delete-if (cl-pred cl-seq &rest cl-keys)
+  "Delete elements satisfying PRED.  Use the returned sequence."
+  (cl-lib--filtered cl-seq (apply 'delete-if cl-pred (cl-lib--input cl-seq) cl-keys)))
+
+(defun cl-delete-if-not (cl-pred cl-seq &rest cl-keys)
+  "Keep elements satisfying PRED.  Use the returned sequence."
+  (cl-lib--filtered cl-seq (apply 'delete-if-not cl-pred (cl-lib--input cl-seq) cl-keys)))
+
 (defun cl-remove-duplicates (cl-seq &rest cl-keys)
   "Return SEQ without duplicates, preserving the input."
   (cl-lib--result cl-seq (apply 'remove-duplicates (cl-lib--input cl-seq) cl-keys)))
