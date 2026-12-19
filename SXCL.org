@@ -966,12 +966,17 @@ Orderless 1.6, Vertico 2.8 and Dirvish 2.3.0. For other locations set
   timer keeps the last request, and a child process returns output
   and metadata. Widgets, background metadata, image previews and
   the full layout still need interactive tests.
-- [[file:cl-port/check-completion][Vertico and Orderless]] agree with GNU on candidate lists. In SXCL's
-  batch minibuffer, =vertico-mode= advises =completing-read=. For
-  =file find= it arranges =find-file= and =file-find=. Moving once
-  and calling =vertico-directory-enter= returns =file-find=. Next
-  verify the rows, point and resizing in a live Wayland minibuffer.
-  File categories work, but partial completion is incomplete.
+- [[file:cl-port/check-completion][Vertico and Orderless]] agree with GNU on candidate lists. Harbor
+  paints the minibuffer overlays. The Wayland test selects a command
+  by two out-of-order words, moves down, executes it, cancels a second
+  prompt and visits a file through =C-x C-f=. Partial completion is
+  incomplete. To opt in from the checkout, run
+
+  #+begin_src sh
+  cl-port/stage-completion "$PWD/cl-port/.build/completion"
+  SXCL_COMPLETION_DIR="$PWD/cl-port/.build/completion" ./sxcl cl-port/
+  SXCL_TEST_LAUNCHER=2 cl-port/check --wayland --completion
+  #+end_src
 - [[file:lisp/process.el][Process filters and sentinels]] use the editor event loop. Tests
   include separate stderr, a 64 KiB write, process properties and
   a compiled SXCL callback across GC. These are prerequisites for
@@ -1042,11 +1047,22 @@ The following results use Compat 30.1.0.1.
 
 | Unmodified entry | First remaining failure | Useful end-to-end check |
 |------------------+-------------------------+-------------------------|
-| Org 9.8.3 | Two-argument make-char-table in XML syntax setup | Visit this document, fold a subtree, change a TODO, save and reopen a copy |
+| Org 9.8.3 | Missing mm-url in the staged load path | Visit this document, fold a subtree, change a TODO, save and reopen a copy |
 | Transient 0.13.1 | Lisp evaluation depth during load | Open a prefix, change an infix, invoke a suffix, cancel and restore the old maps |
 | Magit 4.5.0 | define-fringe-bitmap | Show status in a disposable repository, stage one hunk, refresh and unstage |
-| Evil 1.15.0 | ad-Advice-evil-mode during activation of legacy advice | Use SPC F, mark names and enter WDired with R |
+| Evil 1.15.0 | Missing shell in the minimal probe. See check-evil below | Use SPC F, mark names and enter WDired with R |
 | Dirvish 2.3.0 | Loads and visits a directory in one pane | Test the side window and preview layout |
+
+[[file:cl-port/check-xml][check-xml]] now exercises GNU XML parsing and sparse Unicode syntax
+ranges across garbage collection. Org still needs additional libraries.
+
+[[file:cl-port/check-evil][check-evil]] stages additional GNU sources, including =shell=, and
+loads unmodified Evil. Starting with =alpha beta= at point 1, =llh=
+lands on 2. After =iX= and Escape both editors report normal state,
+point 2 and =aXlpha beta=. SXCL runs the client from source and bytecode.
+This uses decoded events with =evil-intercept-esc= disabled. Three
+=evil-define-key= calls still warn about malformed keymaps. Interactive
+terminal Escape handling and the user's leader maps remain unverified.
 
 Consult 3.6 separately reaches missing fringe support through Bookmark.
 It also uses supplementary character codes to distinguish duplicate
@@ -1435,7 +1451,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control tests]] compare 55 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 63 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.
@@ -1460,11 +1476,11 @@ or several bytecode records. Each retains the original form's location.
 =loop=. A simple loop runs its forms until a nonlocal exit. The extended
 form accepts keywords or ordinary symbols. It supports list elements
 and tails, vectors, numeric ranges, stepping expressions, =repeat=,
-=while=, =until=, =initially=, =finally=, =do=, single-action =when= and
-=unless=, collection, summation, counting and early returns. LOOP list
-patterns can skip fields with nil. Parallel stepping groups, type
-declarations, named loops, =into= and general conditional clauses remain
-open.
+=while=, =until=, =initially=, =finally=, =do=, nested conditionals, and early returns.
+List patterns can skip fields with nil. Use =and= to step variables
+in parallel, =into= for separate accumulators and =named= to target a
+nonlocal exit. [[file:cl-port/check-loop][check-loop]] compares 35 examples with SBCL in source,
+in memory and after reloading bytecode. Typed iteration remains open.
 
 #+begin_src lisp
 (loop for (label amount) in '((a 17) (b 25) (c -1))
@@ -1518,7 +1534,9 @@ The original Elisp functions remain available through =elisp:=.
   Redefinition preserves class identity. Generated accessor methods
   are tracked individually so removing an accessor preserves unrelated
   methods on the same generic.
-- [[file:cl-port/methods.sxcl][Generic functions]] dispatch on required arguments from left to right.
+- [[file:cl-port/methods.sxcl][Generic functions]] dispatch on required arguments.
+  The default order is left to right. Use =:argument-precedence-order=
+  to change which argument breaks a tie first.
   Methods can specialize on classes, including =buffer=, =marker= and
   =extent=, or individual objects with =eql=. Around methods wrap the
   before, primary and after methods. =call-next-method= can replace
@@ -1531,8 +1549,10 @@ The original Elisp functions remain available through =elisp:=.
   recognizes definitions inside top-level grouping forms. It does not
   predict which method will run from the runtime argument types.
 - This is a CLOS subset. Generic functions accept required arguments and
-  =&rest= or =&key= tails with basic arity checks. Optional generic
-  arguments, full keyword congruence, class-allocated slots, =change-class=,
+  =&optional= parameters with method-specific defaults and supplied-p
+  variables. A bare =call-next-method= forwards the original arguments,
+  so each method computes its own defaults. The =&rest= and =&key=
+  tails have basic arity checks. Full keyword congruence, class-allocated slots, =change-class=,
   custom method combinations and a metaobject protocol remain open.
   Initarg validation currently uses slot declarations.
 
