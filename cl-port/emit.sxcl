@@ -130,6 +130,14 @@
        (list 'call-with-condition-handler
              (list 'sxcl--handlers (cons 'list (nreverse handlers)))
              (list 'function (list 'lambda nil (sxcl--body (cddr form) slot scope))))))
+    ((eq (car form) 'progv)
+     (unless (cddr form) (error "Expected symbols and values for PROGV"))
+     ;; Only the dynamic environment changes. Keep the caller's lexical
+     ;; scope and value destination in the synchronous body.
+     (list 'call-with-dynamic-bindings
+           (sxcl--emit (cadr form) nil scope)
+           (sxcl--emit (nth 2 form) nil scope)
+           (list 'function (list 'lambda nil (sxcl--body (nthcdr 3 form) slot scope)))))
     ((eq (car form) 'catch)
      (unless (cdr form) (error "Missing catch tag"))
      (list 'sxcl--catch (sxcl--emit (cadr form) nil scope) slot

@@ -73,7 +73,7 @@
                *package* defpackage in-package defun defvar defparameter defmacro
                lambda function quote let let* flet labels macrolet symbol-macrolet locally declare special ignore ignorable
                if progn eval-when when unless cond and or not null eq eql equal atom
-               block return return-from catch throw unwind-protect setq psetq tagbody go
+               block return return-from catch throw unwind-protect progv setq psetq tagbody go
                handler-bind handler-case restart-case restart-name compute-restarts
                invoke-restart find-restart error condition
                multiple-value-bind multiple-value-list multiple-value-setq nth-value
@@ -95,7 +95,7 @@
                get make-hash-table remhash clrhash hash-table-count nthcdr elt
                list listp cons consp car cdr caar cadr caddr cddr first second third
                rest nth nthcdr assoc member append length
-               gensym make-symbol symbol-name symbolp symbol-value boundp fboundp
+               gensym make-symbol symbol-name symbolp symbol-value set makunbound boundp fboundp
                keywordp numberp integerp stringp string= string< char= vector aref
                + - * = /= < > <= >= 1+ 1- min max mod zerop evenp oddp abs))
   (sxcl--export-as sxcl--cl (symbol-name sym) sym))
