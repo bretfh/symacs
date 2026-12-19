@@ -3326,7 +3326,7 @@ the reference checkouts. Each migration needs a runnable client.
 | Use the GNU ecosystem | GNU cl-lib, Elpaca, Org, Dired, Magit and completion | Resolve a real dependency from a fresh local checkout, restart from cache and exercise the command in a Wayland frame. Check overlays, marks, undo and process output |
 | Ship the daily driver | Guix image, native Wayland and TTY | Repeat the full edit session from the standalone executable. Check fractional scaling, small splits, IME, primary selection and mouse coordinates alongside startup, RSS and input latency |
 
-The IR client, structure literals, [[*Running Miser's library tests][22 Miser groups]], [[*An editor command built with Alexandria][both Alexandria modules]]
+The IR client, structure literals, [[*Running Miser's library tests][the selected Miser groups]], [[*An editor command built with Alexandria][both Alexandria modules]]
 and [[*Upstream tests and a second library][parse-float plus both upstream test suites]] run today.
 [[*Work on a live project][Project builds]] track compile-time calls, constants, macro uses and
 generic dispatch across output directories. [[file:cl-port/system-tests.el][The project tests]] keep
