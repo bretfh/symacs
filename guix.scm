@@ -71,8 +71,8 @@
                                    "/share/emacs/site-lisp/org-9.8.3"))
             (invoke "bash" "cl-port/stage-org"
                     (string-append (getenv "SXCL_BUILD_ROOT") "/org-runtime"))
-            ;; Guix Magit already names its Git executable. git-minimal is
-            ;; used only to create fixtures during the check phase.
+            ;; Guix Magit names its Git executable. GNU VC also runs
+            ;; git by name when the commit message buffer is saved.
             (invoke "bash" "cl-port/stage-magit"
                     (string-append (getenv "SXCL_BUILD_ROOT") "/magit-runtime")
                     #$(specification->package "emacs-magit")
@@ -90,9 +90,10 @@
         (replace 'install
           (lambda* (#:key inputs #:allow-other-keys)
             (invoke "bash" "cl-port/install-image" #$output #$harbor
-                    ;; With-Editor needs sh, sleep and kill even with an empty profile.
+                    ;; Support With-Editor and GNU VC with an empty profile.
                     (string-append (dirname (search-input-file inputs "/bin/realpath"))
-                                   ":" (dirname (search-input-file inputs "/bin/sh"))))
+                                   ":" (dirname (search-input-file inputs "/bin/sh"))
+                                   ":" #$(specification->package "git") "/bin"))
             (unsetenv "SXCL_BUILD_ROOT")
             (invoke (string-append #$output "/bin/sxcl") "--batch"
                     "-f" "sxcl-compile-library")))

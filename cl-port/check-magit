@@ -29,7 +29,10 @@ tree=$(git write-tree)
 git diff > "$HOME/before.patch"
 if [[ -n ${SXCL_TEST_EXECUTABLE:-} ]]; then
     env -i PATH="$(dirname "$SXCL_TEST_EXECUTABLE")" HOME="$HOME" TMPDIR="$HOME" \
-        GIT_CONFIG_NOSYSTEM=1 SXCL_MAGIT_FIXTURE="$fixture" sxcl --batch -l "$port/magit-tests.el" </dev/null
+        GIT_CONFIG_NOSYSTEM=1 SXCL_MAGIT_FIXTURE="$fixture" sxcl --batch -l "$port/magit-tests.el" \
+        </dev/null 2>&1 | tee "$HOME/magit.log"
+    # Errors from VC hooks can be caught and logged while Git still succeeds.
+    if grep -q '^Error:' "$HOME/magit.log"; then exit 1; fi
 else
     bash "$port/run" -batch -l "$port/magit-tests.el" </dev/null
 fi
