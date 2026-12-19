@@ -43,6 +43,28 @@
 
 (defun sxcl-test-editor-api ()
   (sxcl-test-loading-primitives)
+  ;; Opening a minibuffer makes inhibit-read-only local there. A
+  ;; synchronous process still writes to another buffer under the
+  ;; caller's dynamic binding, unless the target has its own binding.
+  (let ((target (generate-new-buffer " *process target*")))
+    (unwind-protect
+        (progn
+          (with-temp-buffer
+            (make-local-variable 'inhibit-read-only)
+            (setq inhibit-read-only t))
+          (with-current-buffer target (setq buffer-read-only t))
+          (let ((inhibit-read-only t))
+            (prin1 (list (call-process "printf" nil target nil "output")
+                         (buffer-local-value 'inhibit-read-only target)
+                         (with-current-buffer target (buffer-string)))))
+          (prin1 (buffer-local-value 'inhibit-read-only target))
+          (with-current-buffer target
+            (make-local-variable 'inhibit-read-only)
+            (setq inhibit-read-only nil))
+          (let ((inhibit-read-only t))
+            (prin1 (buffer-local-value 'inhibit-read-only target)))
+          (terpri))
+      (kill-buffer target)))
   (let ((feature (make-symbol "test-package")))
     (provide feature '(one (two three)))
     (prin1 (list (featurep feature 'one)

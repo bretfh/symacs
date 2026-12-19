@@ -1884,11 +1884,15 @@ find_symbol_value_1(Lisp_Object sym, struct buffer *buf,
 						    assq_no_quit(sym,
 								 buf->
 								 local_var_alist);
-					if (NILP(valcontents))
-						valcontents =
-						    bfwd->default_value;
-					else
+					/* As in default_value, an active shared
+					   binding can be newer than the saved
+					   default. Don't swap buffers to read it. */
+					if (!NILP(valcontents))
 						valcontents = XCDR(valcontents);
+					else if (NILP(bfwd->current_alist_element))
+						valcontents = bfwd->current_value;
+					else
+						valcontents = bfwd->default_value;
 				} else
 					valcontents = XCDR(symcons);
 			}
