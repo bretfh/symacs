@@ -7,6 +7,14 @@ gnu=(guix shell emacs-minimal -- emacs)
 if [[ -n ${GNU_EMACS:-} ]]; then gnu=("$GNU_EMACS"); fi
 check=$(cat <<'ELISP'
 (progn
+  ;; Read in the modern lexical dialect. SXEmacs keeps plain characters
+  ;; distinct from key event integers.
+  (let ((lexical-binding t))
+    (dolist (key '("A-\\0" "C-\\0" "H-\\0" "M-\\0" "s-\\0" "S-\\0"
+                   "C-?" "C-1" "C-a" "C-@" "C-\\M-a" "M-\\C-a" "S-a" "s"))
+      (let ((code (read (concat "?\\" key))))
+        (prin1 (if (integerp code) code (char-int code))))))
+  (terpri)
   (defun sxcl-test-insert () (interactive) (insert "ok"))
   (defvar-keymap sxcl-test-base
     :doc "Parent documentation."

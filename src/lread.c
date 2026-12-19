@@ -71,11 +71,6 @@ Lisp_Object Qexists, Qreadable, Qwritable, Qexecutable;
 
 Lisp_Object Vureaders;
 
-/* See read_escape() for an explanation of this.  */
-#if 0
-int fail_on_bucky_bit_character_escapes;
-#endif
-
 /* This symbol is also used in fns.c */
 #define FEATUREP_SYNTAX
 
@@ -1802,6 +1797,13 @@ static Lisp_Object read0(Lisp_Object readcharfun)
 	return val;
 }
 
+/* Modifier bits are part of a GNU key event integer.  They must
+   never reach make_char or the string reader as character data. */
+enum key_modifier {
+	key_alt = 1 << 22, key_super = 1 << 23, key_hyper = 1 << 24,
+	key_shift = 1 << 25, key_ctrl = 1 << 26, key_meta = 1 << 27
+};
+
 static Emchar read_escape(Lisp_Object readcharfun, int character_literal)
 {
 	/* This function can GC */
@@ -1848,57 +1850,6 @@ static Emchar read_escape(Lisp_Object readcharfun, int character_literal)
 			c = read_escape(readcharfun, character_literal);
 		return c | 0200;
 
-		/* Originally, FSF_KEYS provided a degree of FSF Emacs
-		   compatibility by defining character "modifiers" alt, super,
-		   hyper and shift to infest the characters (i.e. integers).
-
-		   However, this doesn't cut it for XEmacs 20, which
-		   distinguishes characters from integers.  Without Mule, ?\H-a
-		   simply returns ?a because every character is clipped into
-		   0-255.  Under Mule it is much worse -- ?\H-a with FSF_KEYS
-		   produces an illegal character, and moves us to crash-land.
-
-		   For these reasons, FSF_KEYS hack is useless and without hope
-		   of ever working under XEmacs 20.  */
-#undef FSF_KEYS
-
-#ifdef FSF_KEYS
-#define alt_modifier   (0x040000)
-#define super_modifier (0x080000)
-#define hyper_modifier (0x100000)
-#define shift_modifier (0x200000)
-/* fsf uses a different modifiers for meta and control.  Possibly
-   byte_compiled code will still work fsfmacs, though... --Stig
-
-   #define ctl_modifier   (0x400000)
-   #define meta_modifier  (0x800000)
-*/
-#define FSF_LOSSAGE(mask)							\
-      if (fail_on_bucky_bit_character_escapes ||				\
-	  ((c = readchar (readcharfun)) != '-'))				\
-	error ("Invalid escape character syntax");				\
-      c = readchar (readcharfun);						\
-      if (c < 0)								\
-	signal_error (Qend_of_file, list1 (READCHARFUN_MAYBE (readcharfun)));	\
-      if (c == '\\')								\
-	c = read_escape (readcharfun, character_literal);			\
-      return c | mask
-
-	case 'S':
-		FSF_LOSSAGE(shift_modifier);
-	case 'H':
-		FSF_LOSSAGE(hyper_modifier);
-	case 'A':
-		FSF_LOSSAGE(alt_modifier);
-	case 's':
-		FSF_LOSSAGE(super_modifier);
-#undef alt_modifier
-#undef super_modifier
-#undef hyper_modifier
-#undef shift_modifier
-#undef FSF_LOSSAGE
-
-#else
 	case 's':
 		/* GNU ?\s denotes a space.  Leave strings and the s- prefix
 		   alone.  Super keys use event descriptors in SXEmacs. */
@@ -1908,7 +1859,6 @@ static Emchar read_escape(Lisp_Object readcharfun, int character_literal)
 			return c == '-' ? 's' : ' ';
 		}
 		return 's';
-#endif				/* FSF_KEYS */
 
 	case 'C':
 		c = readchar(readcharfun);
@@ -1990,6 +1940,55 @@ static Emchar read_escape(Lisp_Object readcharfun, int character_literal)
 	}
 }
 
+static Lisp_Object read_lexical_key(Lisp_Object stream)
+{
+	int bits = 0;
+	Emchar c;
+
+	for (;;) {
+		c = readchar(stream);
+		switch (c) {
+		case 'A': bits |= key_alt; break;
+		case 'H': bits |= key_hyper; break;
+		case 'M': bits |= key_meta; break;
+		case 'S': bits |= key_shift; break;
+		case 's': break;
+		case 'C': case '^': bits |= key_ctrl; break;
+		default:
+			if (c < 0)
+				signal_error(Qend_of_file, Qnil);
+			unreadchar(stream, c);
+			c = read_escape(stream, 1);
+			goto done;
+		}
+		if (c != '^') {
+			Emchar dash = readchar(stream);
+			if (c == 's' && dash != '-') {
+				if (dash >= 0)
+					unreadchar(stream, dash);
+				c = ' ';
+				break;
+			}
+			if (dash != '-')
+				error("Invalid key modifier syntax");
+			if (c == 's')
+				bits |= key_super;
+		}
+		c = readchar(stream);
+		if (c < 0)
+			signal_error(Qend_of_file, Qnil);
+		if (c != '\\')
+			break;
+	}
+done:
+	if ((bits & key_ctrl) && (c == '?' || (c >= '@' && c <= '_')
+				 || (c >= 'a' && c <= 'z'))) {
+		bits &= ~key_ctrl;
+		c = c == '?' ? 127 : (c & 31);
+	}
+	return bits ? make_int(bits | c) : make_char(c);
+}
+
 /* read symbol-constituent stuff into `Vread_buffer_stream'. */
 static Bytecount
 read_atom_0(Lisp_Object readcharfun, Emchar firstchar, int *saw_a_backslash)
@@ -3068,8 +3067,12 @@ retry:
 				       list1(READCHARFUN_MAYBE
 					     (readcharfun)));
 
-		if (c == '\\')
+		if (c == '\\') {
+			Lisp_Object lexical = find_symbol_value(Qlexical_binding);
+			if (!UNBOUNDP(lexical) && !NILP(lexical))
+				return read_lexical_key(readcharfun);
 			c = read_escape(readcharfun, 1);
+		}
 		return make_char(c);
 	}
 
@@ -3865,16 +3868,6 @@ Non-nil means `load' should force-load all dynamic doc strings.
 This is useful when the file being loaded is a temporary copy.
 									 */ );
 	load_force_doc_strings = 0;
-
-	/* See read_escape().  */
-#if 0
-	/* Used to be named `puke-on-fsf-keys' */
-	DEFVAR_BOOL("fail-on-bucky-bit-character-escapes", &fail_on_bucky_bit_character_escapes	/*
-Whether `read' should signal an error when it encounters unsupported
-character escape syntaxes or just read them incorrectly.
-												 */ );
-	fail_on_bucky_bit_character_escapes = 0;
-#endif
 
 	/* This must be initialized in init_lread otherwise it may start out
 	   with values saved when the image is dumped. */
