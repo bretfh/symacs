@@ -56,6 +56,32 @@
     (error "Expected a variable name: %S" name))
   name)
 
+(defun sxcl--writable (name)
+  (when (and (symbolp name) (get name 'sxcl-constant))
+    (error "Cannot bind or assign constant %S" name))
+  name)
+
+(defun sxcl--cl-set (name value) (set (sxcl--writable name) value))
+(defun sxcl--cl-makunbound (name) (makunbound (sxcl--writable name)))
+
+(defun sxcl--dynamic-bindings (names values body)
+  ;; Leave list and symbol validation to the primitive.
+  (let ((tail names))
+    (while (consp tail)
+      (sxcl--writable (car tail))
+      (setq tail (cdr tail))))
+  (call-with-dynamic-bindings names values body))
+
+(defun sxcl--define-constant (name value doc)
+  (when (or (get name 'sxcl-special)
+            (and (boundp name)
+                 (not (and (get name 'sxcl-constant) (eql (symbol-value name) value)))))
+    (error "Conflicting definition of constant %S" name))
+  (set name value)
+  (put name 'sxcl-constant t)
+  (when doc (put name 'variable-documentation doc))
+  name)
+
 (defun sxcl--args (forms scope)
   (mapcar (lambda (arg) (sxcl--emit arg nil scope)) forms))
 
@@ -82,7 +108,7 @@
       (when (symbolp binding) (setq binding (list binding)))
       (unless (memq (length binding) '(1 2))
         (error "Invalid binding: %S" binding))
-      (let* ((name (sxcl--variable (car binding)))
+      (let* ((name (sxcl--writable (sxcl--variable (car binding))))
              (init (if emitted-inits (cadr binding)
                      (sxcl--emit (cadr binding) nil (if sequential scope outer))))
              (var (unless (or (memq name specials) (get name 'sxcl-special))
@@ -149,7 +175,7 @@
   (let (steps)
     (while pairs
       (unless (cdr pairs) (error "Missing value in SETQ"))
-      (let ((name (sxcl--variable (pop pairs))) (form (pop pairs)))
+      (let ((name (sxcl--writable (sxcl--variable (pop pairs)))) (form (pop pairs)))
         (if (sxcl--symbol-macro name scope)
             (push (sxcl--emit (list 'setf name form) nil scope) steps)
           ;; Elisp owns any surrounding symbol macro and its SETF method.
@@ -282,7 +308,7 @@
   name)
 
 (defun sxcl--defvar (form scope)
-  (let ((name (sxcl--variable (cadr form))))
+  (let ((name (sxcl--writable (sxcl--variable (cadr form)))))
     (when (or (> (length form) 4) (and (eq (car form) 'defparameter) (not (cddr form))))
       (error "Invalid variable definition: %S" form))
     (let ((quoted (list 'quote name)))
@@ -328,7 +354,7 @@ Top-level and ordinary evaluation must see the same symbol macros."
       (dolist (spec (pop body))
         (unless (and (consp spec) (= (length spec) 2))
           (error "Invalid symbol macro: %S" spec))
-        (let ((name (sxcl--variable (car spec))))
+        (let ((name (sxcl--writable (sxcl--variable (car spec)))))
           (when (or (memq name seen) (get name 'sxcl-special))
             (error "Duplicate or special symbol macro: %S" name))
           (push name seen)

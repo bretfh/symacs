@@ -5,6 +5,15 @@
                 (error t))
               (list 'reader-must-reject text)))
 
+(sxcl-eval-string "(defconstant +sxcl-test+ 42)")
+(sxcl-eval-string "(defconstant +sxcl-test+ 42)")
+(dolist (form '("(setq +sxcl-test+ 3)" "(let ((+sxcl-test+ 9)) +sxcl-test+)"
+                "(set '+sxcl-test+ 4)" "(makunbound '+sxcl-test+)"
+                "(setf (symbol-value '+sxcl-test+) 5)" "(defconstant +sxcl-test+ 1)"
+                "(progv '(+sxcl-test+) '(1) +sxcl-test+)"))
+  (sxcl-source-error form))
+(sxcl-check (equal (sxcl-eval-string "+sxcl-test+") '(42)) 'constant-still-bound)
+
 (dolist (compiled '(nil t))
   (let ((*package* sxcl--user))
     (sxcl-eval-string

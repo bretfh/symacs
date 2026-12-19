@@ -29,6 +29,20 @@
 (defmacro destructuring-bind (pattern expression &body forms)
   `(let* ,(sxcl--destructure pattern expression) ,@forms))
 
+(defmacro defconstant (name value &optional doc)
+  (sxcl--variable name)
+  (unless (or (null doc) (stringp doc)) (error "Expected a documentation string"))
+  `(eval-when (:compile-toplevel :load-toplevel :execute)
+     (sxcl--define-constant ',name ,value ,doc)))
+
+(defun constantp (form &optional environment)
+  ;; Recognize the portable minimum without running arbitrary code.
+  (declare (ignore environment))
+  (cond ((symbolp form) (or (null form) (eq form t) (keywordp form)
+                            (get form 'sxcl-constant)))
+        ((consp form) (and (eq (car form) 'quote) (consp (cdr form)) (null (cddr form))))
+        (t t)))
+
 (defun sxcl--split-declarations (body)
   ;; Declarations belong to the bindings outside the implicit TAGBODY.
   (let ((decls nil))

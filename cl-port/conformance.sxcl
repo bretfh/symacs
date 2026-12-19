@@ -6,6 +6,19 @@
 (defmacro sxcl-expect-values (id expected form)
   `(sxcl-record-result ,id ',expected (multiple-value-list ,form)))
 
+;; The macro must see a constant in the compilation environment, and
+;; loading the compiled file in another process must install it again.
+(defconstant +sxcl-answer+ (+ 40 2) "A constant used at both phases.")
+(defmacro sxcl-constant-answer ()
+  (unless (constantp '+sxcl-answer+) (error "Missing compile-time constant"))
+  +sxcl-answer+)
+(sxcl-expect-values :constant-phases (42 42 42 t)
+  (values (sxcl-constant-answer) +sxcl-answer+ (symbol-value '+sxcl-answer+)
+          (constantp '+sxcl-answer+)))
+(sxcl-expect-values :constant-forms (t t t t t nil)
+  (values (constantp nil) (constantp t) (constantp :foo) (constantp 7)
+          (constantp '(quote (foo))) (constantp 'sxcl-unbound-variable)))
+
 ;; Assignment and generalized references.
 (sxcl-expect-values :psetq-empty (nil) (psetq))
 (sxcl-expect-values :psetq-swap (nil 2 1)

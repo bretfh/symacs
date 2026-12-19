@@ -88,7 +88,7 @@
                get make-hash-table remhash clrhash hash-table-count nthcdr
                list listp cons consp car cdr caar cadr caddr cddr first second third
                rest nth nthcdr assoc member append nconc
-               gensym make-symbol symbol-name symbolp symbol-value set makunbound boundp fboundp
+               gensym make-symbol symbol-name symbolp symbol-value boundp fboundp
                keywordp numberp integerp characterp string< char= vector
                + - * = /= < > <= >= 1+ 1- min max zerop evenp oddp abs))
   (sxcl--export-as sxcl--cl (symbol-name sym) sym))
@@ -105,7 +105,7 @@
 ;; EIEIO installs definitions and compatibility aliases in the global
 ;; Elisp obarray.  CLOS functions and macros need independent function
 ;; cells, including the SETF names linked into compiled files.
-(dolist (name '("defclass" "defgeneric" "defmethod" "define-method-combination" "standard" "with-slots" "with-accessors"
+(dolist (name '("defconstant" "constantp" "defclass" "defgeneric" "defmethod" "define-method-combination" "standard" "with-slots" "with-accessors"
                 "restart" "restart-bind" "with-simple-restart" "abort" "continue" "cerror"
                 "warn" "muffle-warning" "assert" "control-error" "style-warning"
                 "mod" "rem" "ffloor" "fceiling" "fround" "ftruncate"
@@ -166,6 +166,8 @@
 ;; Adapt CL functions whose Elisp counterparts have different contracts.
 ;; A separate symbol preserves direct access to elisp:intern and friends.
 (dolist (binding '((/ . sxcl--divide)
+                   (set . sxcl--cl-set)
+                   (makunbound . sxcl--cl-makunbound)
                    (round . sxcl--cl-round)
                    (floor . sxcl--cl-floor)
                    (ceiling . sxcl--cl-ceiling)
