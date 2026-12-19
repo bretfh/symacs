@@ -1050,19 +1050,28 @@ The following results use Compat 30.1.0.1.
 | Org 9.8.3 | Missing mm-url in the staged load path | Visit this document, fold a subtree, change a TODO, save and reopen a copy |
 | Transient 0.13.1 | Lisp evaluation depth during load | Open a prefix, change an infix, invoke a suffix, cancel and restore the old maps |
 | Magit 4.5.0 | define-fringe-bitmap | Show status in a disposable repository, stage one hunk, refresh and unstage |
-| Evil 1.15.0 | Missing shell in the minimal probe. See check-evil below | Use SPC F, mark names and enter WDired with R |
+| Evil 1.15.0 | Minimal probe lacks shell. Staged Evil passes Wayland input tests | Use SPC F, mark names and enter WDired with R |
 | Dirvish 2.3.0 | Loads and visits a directory in one pane | Test the side window and preview layout |
 
 [[file:cl-port/check-xml][check-xml]] now exercises GNU XML parsing and sparse Unicode syntax
 ranges across garbage collection. Org still needs additional libraries.
 
-[[file:cl-port/check-evil][check-evil]] stages additional GNU sources, including =shell=, and
-loads unmodified Evil. Starting with =alpha beta= at point 1, =llh=
-lands on 2. After =iX= and Escape both editors report normal state,
-point 2 and =aXlpha beta=. SXCL runs the client from source and bytecode.
-This uses decoded events with =evil-intercept-esc= disabled. Three
-=evil-define-key= calls still warn about malformed keymaps. Interactive
-terminal Escape handling and the user's leader maps remain unverified.
+[[file:cl-port/check-evil][check-evil]] compares upstream Evil in GNU Emacs and SXCL. Evil's
+prompt setter edits a list. [[file:cl-port/sxcl-evil.el][The adapter]] directs that operation
+to =set-keymap-prompt= on native maps. The test creates and clears
+an auxiliary prompt and checks that the binding survives both changes.
+Harbor sends decoded Escape events, so the adapter disables Evil's
+terminal interceptor. Terminal sequences and leader maps remain open.
+
+#+begin_src sh
+cl-port/stage-evil "$PWD/cl-port/.build/evil/gnu"
+SXCL_EVIL_DIR="$PWD/cl-port/.build/evil/gnu" ./sxcl cl-port/classes.sxcl
+SXCL_TEST_LAUNCHER=2 cl-port/check --wayland --evil
+#+end_src
+
+The Wayland test types =ialpha beta=, Escape, =0llh=, =iX= and Escape
+in an empty buffer. The editor must finish in normal state at point 2
+with =aXlpha beta= and no warnings window.
 
 Consult 3.6 separately reaches missing fringe support through Bookmark.
 It also uses supplementary character codes to distinguish duplicate
@@ -1451,7 +1460,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 63 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 67 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.
@@ -1548,11 +1557,21 @@ The original Elisp functions remain available through =elisp:=.
   changes. It skips definitions inside comments and quoted data, and
   recognizes definitions inside top-level grouping forms. It does not
   predict which method will run from the runtime argument types.
+- =:allocation :class= gives a slot one binding in its defining class.
+  Subclasses share that cell until they declare their own slot. Changing
+  to =:instance= copies the current value as existing instances migrate.
+  Switching back discards their individual values. See the
+  [[file:cl-port/migration-tests.el][live redefinition tests]].
+  After =slot-makunbound=, making another instance without a matching
+  initarg leaves the shared cell unbound in SXCL. Compiled SBCL agreed
+  in the probe. Interpreted SBCL ran the initializer again. The shared
+  suite checks unbinding across two existing instances and rebinding
+  through the writer. The new-instance case runs separately in SXCL.
 - This is a CLOS subset. Generic functions accept required arguments and
   =&optional= parameters with method-specific defaults and supplied-p
   variables. A bare =call-next-method= forwards the original arguments,
   so each method computes its own defaults. The =&rest= and =&key=
-  tails have basic arity checks. Full keyword congruence, class-allocated slots, =change-class=,
+  tails have basic arity checks. Full keyword congruence, =change-class=,
   custom method combinations and a metaobject protocol remain open.
   Initarg validation currently uses slot declarations.
 
