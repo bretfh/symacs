@@ -1029,6 +1029,17 @@ simply returns the length of the string."
 ;; leaks into Lisp.  In XEmacs/Mule they are trivial and unnecessary.
 ;; We provide them for compatibility reasons solely.
 
+(defun unibyte-char-to-multibyte (byte)
+  "Return the GNU Elisp character code corresponding to BYTE.
+Non-ASCII bytes map to the raw-byte interval at the top of the GNU
+character range.  These are integer codes, not Mule character objects."
+  (when (characterp byte) (setq byte (char-int byte)))
+  (unless (and (integerp byte) (>= byte 0) (< byte #x400000))
+    (signal 'wrong-type-argument (list 'characterp byte)))
+  (cond ((< byte 128) byte)
+        ((< byte 256) (+ #x3fff00 byte))
+        (t (error "Not a unibyte character: %s" byte))))
+
 (defun string-to-sequence (string type)
   "Convert STRING to a sequence of TYPE which contains characters in STRING.
 TYPE should be `list' or `vector'."

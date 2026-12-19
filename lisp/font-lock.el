@@ -2303,6 +2303,12 @@ Each keyword has the form (MATCHER HIGHLIGHT ...).  See `font-lock-keywords'."
 (defvar lisp-font-lock-keywords lisp-font-lock-keywords-1
   "Default expressions to highlight in Lisp modes.")
 
+;; Backtrace buffers contain Lisp expressions interspersed with frames.
+;; Keep the same levels that a Lisp buffer uses on this device.
+(defconst lisp-el-font-lock-keywords-for-backtraces lisp-font-lock-keywords)
+(defconst lisp-el-font-lock-keywords-for-backtraces-1 lisp-font-lock-keywords-1)
+(defconst lisp-el-font-lock-keywords-for-backtraces-2 lisp-font-lock-keywords-2)
+
 ;; The previous version, before replacing it with the FSF version.
 ;(defconst lisp-font-lock-keywords-1 (purecopy
 ; '(;;

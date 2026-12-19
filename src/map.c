@@ -3906,9 +3906,9 @@ requires a `different separator'.
 	return Qnil;
 }
 
-DEFUN("mapconcat", Fmapconcat, 3, 3, 0,	/*
+DEFUN("mapconcat", Fmapconcat, 2, 3, 0,	/*
 Apply FUNCTION to each element of SEQUENCE, and concat the results to a string.
-Between each pair of results, insert SEPARATOR.
+Between each pair of results, insert optional SEPARATOR (default empty).
 
 Each result, and SEPARATOR, should be strings.  Thus, using " " as SEPARATOR
 results in spaces between the values returned by FUNCTION.  SEQUENCE itself

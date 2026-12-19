@@ -308,6 +308,17 @@ Return t if OBJECT is a string.
 	return STRINGP(object) ? Qt : Qnil;
 }
 
+DEFUN("multibyte-string-p", Fmultibyte_string_p, 1, 1, 0,	/*
+Return t if OBJECT is a string containing a multibyte character.
+Mule has a single internal string representation.  An ASCII-only
+string carries no separate multibyte flag.
+*/
+      (object))
+{
+	return STRINGP(object) && XSTRING_LENGTH(object) != XSTRING_CHAR_LENGTH(object)
+	    ? Qt : Qnil;
+}
+
 DEFUN("arrayp", Farrayp, 1, 1, 0,	/*
 Return t if OBJECT is an array (string, vector, or bit vector).
 */
@@ -3107,6 +3118,7 @@ void syms_of_data(void)
 	DEFSUBR(Fsymbolp);
 	DEFSUBR(Fkeywordp);
 	DEFSUBR(Fstringp);
+	DEFSUBR(Fmultibyte_string_p);
 	DEFSUBR(Fvectorp);
 	DEFSUBR(Fbitp);
 	DEFSUBR(Fbit_vector_p);

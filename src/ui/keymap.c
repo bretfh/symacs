@@ -149,6 +149,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
 
 struct Lisp_Keymap {
 	struct lcrecord_header header;
+	/* The first N parents are component maps.  Only components are
+	   copied recursively, and definitions go to the first one. */
+	int components;
 	Lisp_Object parents;	/* Keymaps to be searched after this one.
 				   An ordered list */
 	Lisp_Object prompt;	/* Qnil or a string to print in the minibuffer
@@ -778,6 +781,7 @@ static Lisp_Object make_keymap(size_t size)
 
 	XSETKEYMAP(result, keymap);
 
+	keymap->components = 0;
 	keymap->parents = Qnil;
 	keymap->prompt = Qnil;
 	keymap->table = Qnil;
@@ -887,8 +891,40 @@ of all keymaps.
 	traverse_keymaps(keymap, parents, traverse_keymaps_noop, 0);
 	keymap_tick++;
 	XKEYMAP(keymap)->parents = Fcopy_sequence(parents);
+	XKEYMAP(keymap)->components = 0;
 	UNGCPRO;
 	return parents;
+}
+
+DEFUN("make-composed-keymap", Fmake_composed_keymap, 1, 2, 0, /*
+Look up keys in MAPS in order, then in optional PARENT.
+MAPS is a single keymap or a list of keymaps.  Each remains live.
+Defining a key in the composition changes the first component.
+*/
+      (maps, parent))
+{
+	Lisp_Object map = Fmake_sparse_keymap(Qnil);
+	struct gcpro gcpro1, gcpro2;
+	GCPRO2(map, maps);
+	if (KEYMAPP(maps))
+		maps = list1(maps);
+	CHECK_TRUE_LIST(maps);
+	if (!NILP(parent)) {
+		Lisp_Object args[2] = {maps, list1(parent)};
+		Fset_keymap_parents(map, Fappend(2, args));
+	} else
+		Fset_keymap_parents(map, maps);
+	XKEYMAP(map)->components = XINT(Flength(maps));
+	UNGCPRO;
+	return map;
+}
+
+static Lisp_Object keymap_for_definition(Lisp_Object map)
+{
+	map = get_keymap(map, 1, 1);
+	while (XKEYMAP(map)->components)
+		map = XCAR(XKEYMAP(map)->parents);
+	return map;
 }
 
 DEFUN("set-keymap-name", Fset_keymap_name, 2, 2, 0,	/*
@@ -1146,6 +1182,7 @@ static Lisp_Object copy_keymap_internal(Lisp_Keymap * keymap)
 	copy_keymap_inverse_closure.inverse_table = keymap->inverse_table;
 
 	new_keymap->parents = Fcopy_sequence(keymap->parents);
+	new_keymap->components = keymap->components;
 	new_keymap->sub_maps_cache = Qnil;	/* No submaps */
 	new_keymap->table = Fcopy_hash_table(keymap->table);
 	new_keymap->order = Fcopy_sequence(keymap->order);
@@ -1189,10 +1226,18 @@ static Lisp_Object copy_keymap(Lisp_Object keymap)
 	/* This function can GC */
 	struct copy_keymap_closure copy_keymap_closure;
 
+	struct gcpro gcpro1;
+	GCPRO1(keymap);
 	keymap = copy_keymap_internal(XKEYMAP(keymap));
+	Lisp_Object tail = XKEYMAP(keymap)->parents;
+	for (int i = 0; i < XKEYMAP(keymap)->components; i++) {
+		XCAR(tail) = copy_keymap(XCAR(tail));
+		tail = XCDR(tail);
+	}
 	copy_keymap_closure.self = XKEYMAP(keymap);
 	elisp_maphash(copy_keymap_mapper,
 		      XKEYMAP(keymap)->table, &copy_keymap_closure);
+	UNGCPRO;
 	return keymap;
 }
 
@@ -1968,7 +2013,7 @@ Use t to append.  Each modifier combination has its own order.
 	struct gcpro gcpro1, gcpro2, gcpro3, gcpro4;
 
 	GCPRO4(keymap, event, definition, after);
-	keymap = get_keymap(keymap, 1, 1);
+	keymap = keymap_for_definition(keymap);
 	define_key_parser(event, &key);
 	if (!EQ(after, Qt)) {
 		define_key_parser(after, &anchor);
@@ -2132,7 +2177,7 @@ these features.
 	 */
 	ascii_hack = (STRINGP(keys));
 
-	keymap = get_keymap(keymap, 1, 1);
+	keymap = keymap_for_definition(keymap);
 
 	idx = 0;
 	while (1) {
@@ -4467,6 +4512,7 @@ void syms_of_keymap(void)
 
 	DEFSUBR(Fkeymap_parents);
 	DEFSUBR(Fset_keymap_parents);
+	DEFSUBR(Fmake_composed_keymap);
 	DEFSUBR(Fkeymap_name);
 	DEFSUBR(Fset_keymap_name);
 	DEFSUBR(Fkeymap_prompt);

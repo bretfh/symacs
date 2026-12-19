@@ -101,6 +101,9 @@
                     (sxcl-read-error 'read))
                   (condition-case nil (signal 'sxcl-incomplete nil)
                     (sxcl-parse-error 'parse))))
+          (list 'join (mapconcat #'symbol-name '(a b c))
+                (mapconcat #'identity ["ab" "cd"] nil)
+                (mapconcat #'identity nil))
           (list 'guard
                 (pcase 'word ((pred (not numberp)) 'word) (_ 'bad))
                 (pcase 1 ((pred (not numberp)) 'bad) (_ 'number))

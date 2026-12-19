@@ -5,6 +5,12 @@
 (require 'time-date)
 
 (defun sxcl-check-coding ()
+  (prin1 (list (multibyte-string-p nil)
+               (multibyte-string-p "plain")
+               (multibyte-string-p (string 233))
+               (mapcar #'unibyte-char-to-multibyte '(0 97 127 128 255))
+               (condition-case nil (unibyte-char-to-multibyte 256) (error 'invalid))))
+  (terpri)
   ;; RFC 2047 builds a private syntax table this way. The representation
   ;; of each entry differs, so compare the character classes it produces.
   (let* ((table (make-syntax-table))
