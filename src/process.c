@@ -51,6 +51,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
 #endif
 
 #include "sysfile.h"
+#include "sysdep.h"
 #include "sysproc.h"
 #include "systime.h"
 #include "syssignal.h"		/* Always include before systty.h */
@@ -126,6 +127,8 @@ static Lisp_Object mark_process(Lisp_Object object)
 	mark_object(process->command);
 	mark_object(process->filter);
 	mark_object(process->sentinel);
+	mark_object(process->plist);
+	mark_object(process->stderr_process);
 	mark_object(process->buffer);
 	mark_object(process->mark);
 	mark_object(process->pid);
@@ -271,12 +274,12 @@ int connected_via_filedesc_p(Lisp_Process * p)
 	return 0;
 }
 
-#ifdef HAVE_SOCKETS
+/* Descriptor-only processes have no child to signal or reap, including
+   anonymous pipes on builds without sockets. */
 int network_connection_p(Lisp_Object process)
 {
 	return CONSP(XPROCESS(process)->pid);
 }
-#endif
 
 DEFUN("processp", Fprocessp, 1, 1, 0,	/*
 Return t if OBJECT is a process.
@@ -429,12 +432,44 @@ For a network connection, this value is a cons of
 	Lisp_Object pid;
 	CHECK_PROCESS(process);
 
+	if (XPROCESS(process)->process_type == PROCESS_TYPE_PIPE)
+		return Qnil;
 	pid = XPROCESS(process)->pid;
 	if (network_connection_p(process))
 		/* return Qnil; */
 		return Fcons(Fcar(pid), Fcdr(pid));
 	else
 		return pid;
+}
+
+DEFUN("process-plist", Fprocess_plist, 1, 1, 0, /*
+Return the property list associated with PROCESS.
+*/
+      (process))
+{
+	CHECK_PROCESS(process);
+	return XPROCESS(process)->plist;
+}
+
+DEFUN("set-process-plist", Fset_process_plist, 2, 2, 0, /*
+Replace the properties of PROCESS with PLIST and return PLIST.
+*/
+      (process, plist))
+{
+	CHECK_PROCESS(process);
+	CHECK_LIST(plist);
+	return XPROCESS(process)->plist = plist;
+}
+
+DEFUN("process-type", Fprocess_type, 1, 1, 0, /*
+Return the kind of PROCESS as a symbol: real, pipe or network.
+*/
+      (process))
+{
+	CHECK_PROCESS(process);
+	if (XPROCESS(process)->process_type == PROCESS_TYPE_PIPE)
+		return intern("pipe");
+	return intern(network_connection_p(process) ? "network" : "real");
 }
 
 DEFUN("process-name", Fprocess_name, 1, 1, 0,	/*
@@ -487,6 +522,8 @@ Lisp_Object make_process_internal(Lisp_Object name)
 	p->command = Qnil;
 	p->filter = Qnil;
 	p->sentinel = Qnil;
+	p->plist = Qnil;
+	p->stderr_process = Qnil;
 	p->buffer = Qnil;
 	p->mark = Fmake_marker();
 	p->pid = Qnil;
@@ -581,6 +618,57 @@ static Lisp_Object start_process_unwind(Lisp_Object process)
 	return Qnil;
 }
 
+static Lisp_Object
+start_program(int nargs, Lisp_Object *args, Lisp_Object errpipe);
+
+DEFUN("make-pipe-process-internal", Fmake_pipe_process_internal, 2, 2, 0, /*
+Create a local pipe with NAME and output BUFFER, for 'make-pipe-process'.
+*/
+      (name, buffer))
+{
+	int fds[2];
+	Lisp_Object process;
+	int depth = specpdl_depth();
+	struct gcpro gcpro1;
+
+	CHECK_STRING(name);
+	if (!NILP(buffer))
+		buffer = Fget_buffer_create(buffer);
+	GCPRO1(buffer);
+	process = make_process_internal(name);
+	record_unwind_protect(start_process_unwind, process);
+	Lisp_Process *p = XPROCESS(process);
+	p->process_type = PROCESS_TYPE_PIPE;
+	p->buffer = buffer;
+	if (!NILP(buffer))
+		Fset_marker(p->mark, make_int(BUF_ZV(XBUFFER(buffer))), buffer);
+	if (pipe(fds) < 0)
+		report_file_error("Creating process pipe", Qnil);
+	set_descriptor_non_blocking(fds[0]);
+	set_descriptor_non_blocking(fds[1]);
+	init_process_io_handles(p, (void *)(EMACS_INT)fds[0],
+				   (void *)(EMACS_INT)fds[1], 0);
+	/* A descriptor-only connection is reaped on EOF, never via SIGCHLD. */
+	p->pid = Fcons(Qnil, name);
+	event_stream_select_process(p);
+	UNGCPRO;
+	return unbind_to(depth, process);
+}
+
+DEFUN("start-process-with-stderr-internal", Fstart_process_with_stderr_internal,
+      4, MANY, 0, /*
+Like 'start-process-internal' with an initial argument for the stderr pipe.
+*/
+      (int nargs, Lisp_Object *args))
+{
+	Lisp_Object errpipe = args[0];
+	CHECK_LIVE_PROCESS(errpipe);
+	if (XPROCESS(errpipe)->process_type != PROCESS_TYPE_PIPE ||
+	    NILP(XPROCESS(errpipe)->pipe_outstream))
+		invalid_operation("Expected a writable pipe process", errpipe);
+	return start_program(nargs - 1, args + 1, errpipe);
+}
+
 DEFUN("start-process-internal", Fstart_process_internal, 3, MANY, 0,	/*
 Start a program in a subprocess.  Return the process object for it.
 Args are NAME BUFFER PROGRAM &rest PROGRAM-ARGS
@@ -596,6 +684,12 @@ If bound, `coding-system-for-read' and `coding-system-for-write' specify
 the coding-system objects used in input from and output to the process.
 */
       (int nargs, Lisp_Object * args))
+{
+	return start_program(nargs, args, Qnil);
+}
+
+static Lisp_Object
+start_program(int nargs, Lisp_Object *args, Lisp_Object errpipe)
 {
 	/* This function can call lisp */
 	/* !!#### This function has not been Mule-ized */
@@ -680,6 +774,7 @@ the coding-system objects used in input from and output to the process.
 
 	XPROCESS(process)->buffer = buffer;
 	XPROCESS(process)->command = Flist(nargs - 2, args + 2);
+	XPROCESS(process)->stderr_process = errpipe;
 
 	/* Make the process marker point into the process buffer (if any).  */
 	if (!NILP(buffer))
@@ -1396,6 +1491,8 @@ Return PROCESS's output coding system.
 {
 	process = get_process(process);
 	CHECK_LIVE_PROCESS(process);
+	if (NILP(XPROCESS(process)->coding_outstream))
+		return Qnil;
 	return
 	    encoding_stream_coding_system(XLSTREAM
 					  (XPROCESS(process)->
@@ -1411,6 +1508,7 @@ Return a pair of coding-system for decoding and encoding of PROCESS.
 	CHECK_READABLE_PROCESS(process);
 	return Fcons(decoding_stream_coding_system
 		     (XLSTREAM(XPROCESS(process)->coding_instream)),
+		     NILP(XPROCESS(process)->coding_outstream) ? Qnil :
 		     encoding_stream_coding_system
 		     (XLSTREAM(XPROCESS(process)->coding_outstream)));
 }
@@ -1438,6 +1536,8 @@ Set PROCESS's output coding system to CODESYS.
 	codesys = Fget_coding_system(codesys);
 	process = get_process(process);
 	CHECK_LIVE_PROCESS(process);
+	if (NILP(XPROCESS(process)->coding_outstream))
+		signal_simple_error("Process not open for writing", process);
 
 	set_encoding_stream_coding_system
 	    (XLSTREAM(XPROCESS(process)->coding_outstream), codesys);
@@ -1545,7 +1645,9 @@ update_process_status(Lisp_Object p,
 	XPROCESS(p)->tick++;
 	process_tick++;
 	XPROCESS(p)->status_symbol = status_symbol;
-	XPROCESS(p)->exit_code = exit_code;
+	/* A pipe sees EOF rather than a child exit code. */
+	XPROCESS(p)->exit_code = XPROCESS(p)->process_type == PROCESS_TYPE_PIPE
+		? 0 : exit_code;
 	XPROCESS(p)->core_dumped = core_dumped;
 }
 
@@ -1646,6 +1748,15 @@ void status_notify(void)
 			/* If process is still active, read any output that remains.  */
 			while (!EQ(p->filter, Qt)
 			       && read_process_output(process) > 0) ;
+
+			/* The child can exit before the event loop observes its
+			   second descriptor.  A sentinel inspecting the error buffer
+			   must see any output already queued there. */
+			if (!NILP(p->stderr_process)) {
+				Lisp_Object ep = p->stderr_process;
+				while (!EQ(XPROCESS(ep)->filter, Qt)
+				       && read_process_output(ep) > 0) ;
+			}
 
 			/* Get the text to use for the message.  */
 			msg = status_message(p);
@@ -2291,6 +2402,11 @@ void syms_of_process(void)
 	DEFSUBR(Fprocess_exit_status);
 	DEFSUBR(Fprocess_id);
 	DEFSUBR(Fprocess_name);
+	DEFSUBR(Fprocess_plist);
+	DEFSUBR(Fset_process_plist);
+	DEFSUBR(Fprocess_type);
+	DEFSUBR(Fmake_pipe_process_internal);
+	DEFSUBR(Fstart_process_with_stderr_internal);
 	DEFSUBR(Fprocess_tty_name);
 	DEFSUBR(Fprocess_command);
 	DEFSUBR(Fset_process_buffer);

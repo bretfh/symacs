@@ -51,6 +51,50 @@
   "Executing external commands."
   :group 'processes)
 
+(defun substitute-env-vars (string)
+  "Expand $VAR, ${VAR} and $$ in STRING without file name processing."
+  (save-match-data
+    (let ((case-fold-search nil) (start 0) parts)
+      (while (string-match "\\$\\(\\$\\|[A-Za-z_0-9]+\\|{\\([^}]+\\)}\\)" string start)
+        (let ((key (or (match-string 2 string) (match-string 1 string))))
+          (push (substring string start (match-beginning 0)) parts)
+          (push (if (equal key "$") "$" (or (getenv key) "")) parts)
+          (setq start (match-end 0))))
+      (push (substring string start) parts)
+      (apply #'concat (nreverse parts)))))
+
+(defun setenv (variable &optional value substitute)
+  "Set VARIABLE to VALUE in the environment inherited by subprocesses.
+A nil VALUE removes VARIABLE.  If SUBSTITUTE is non-nil, expand
+environment references in VALUE.  Return the resulting value."
+  (interactive (list (read-string "Variable: ")
+                     (unless current-prefix-arg (read-string "Value: ")) t))
+  (when (string-match-p "[=\000]" variable)
+    (error "Invalid environment variable name %S" variable))
+  (when (and value (not (stringp value)))
+    (signal 'wrong-type-argument (list 'stringp value)))
+  (when (and value substitute)
+    (setq value (substitute-env-vars value)))
+  (when (and value (string-match-p "\000" value))
+    (error "Invalid environment variable value"))
+  (when (equal variable "TZ") (set-time-zone-rule value))
+  ;; The list may be shared with a different buffer.  Rebuild its spine
+  ;; without modifying either the old cells or their strings.
+  (let ((key (concat "\\`" (regexp-quote variable) "\\(?:=\\|\\'\\)"))
+        (case-fold-search nil) rest)
+    (dolist (entry process-environment)
+      (unless (and (stringp entry) (string-match-p key entry))
+        (push entry rest)))
+    (setq process-environment (nreverse rest))
+    (when value (push (concat variable "=" value) process-environment)))
+  value)
+
+(defconst shell-command-buffer-name "*Shell Command Output*"
+  "Default output buffer for synchronous shell commands.")
+
+(defconst shell-command-buffer-name-async "*Async Shell Command*"
+  "Default output buffer for asynchronous shell commands.")
+
 (defvar shell-command-switch "-c"
   "Switch used to have the shell execute its command line argument.")
 
@@ -276,9 +320,12 @@ In either case, the output is inserted after point (leaving mark after it)."
 	    (if-fboundp 'background
 		(background (substring command 0 (match-beginning 0))
 			    output-buffer)
-	      (error
-	       'unimplemented
-	       "backgrounding a shell command requires package `background'")))
+	      (let* ((name (or output-buffer shell-command-buffer-name-async))
+		     (proc (start-process-shell-command
+			    "Shell" name (substring command 0 (match-beginning 0)))))
+		(set-process-sentinel proc #'shell-command-sentinel)
+		(display-buffer (process-buffer proc))
+		proc)))
 
 	(shell-command-on-region (point) (point) command output-buffer)))))
 
@@ -333,7 +380,7 @@ In either case, the output is inserted after point (leaving mark after it)."
 	(and replace (push-mark))
 	(call-process-region start end shell-file-name t t nil
 			     shell-command-switch command)
-	(let ((shell-buffer (get-buffer "*Shell Command Output*")))
+	(let ((shell-buffer (get-buffer shell-command-buffer-name)))
 	  (and shell-buffer (not (eq shell-buffer (current-buffer)))
 	       (kill-buffer shell-buffer)))
 	;; Don't muck with mark unless REPLACE says we should.
@@ -341,7 +388,7 @@ In either case, the output is inserted after point (leaving mark after it)."
       ;; No prefix argument: put the output in a temp buffer,
       ;; replacing its entire contents.
     (let ((buffer (get-buffer-create
-		   (or output-buffer "*Shell Command Output*")))
+		   (or output-buffer shell-command-buffer-name)))
 	  (success nil)
 	  (exit-status nil)
 	  (directory default-directory))
@@ -397,6 +444,123 @@ In either case, the output is inserted after point (leaving mark after it)."
 		 (set-window-start (display-buffer buffer) 1))))))))
 
 
+(defun process-get (process key)
+  "Return the value of KEY on PROCESS, or nil if absent."
+  (plist-get (process-plist process) key))
+
+(defun process-put (process key value)
+  "Store VALUE under KEY on PROCESS and return the updated property list."
+  (let ((properties (process-plist process)))
+    ;; GNU plist-put appends new properties.  The SXEmacs primitive
+    ;; prepends them, which would detach holders of the original head.
+    (set-process-plist process
+                       (if (plist-member properties key)
+                           (plist-put properties key value)
+                         (nconc properties (list key value))))))
+
+(defun process-query-on-exit-flag (process)
+  "Return non-nil if a running PROCESS requires confirmation at exit."
+  (not (process-kill-without-query-p process)))
+
+(defun set-process-query-on-exit-flag (process flag)
+  "Set PROCESS's exit confirmation to FLAG and return FLAG."
+  (process-kill-without-query process flag)
+  flag)
+
+(defun process--configure (process options)
+  ;; Callbacks are installed before returning to the event loop.
+  (set-process-query-on-exit-flag process (not (plist-get options :noquery)))
+  (let ((filter (plist-get options :filter))
+        (sentinel (plist-get options :sentinel)))
+    (when filter (set-process-filter process filter))
+    (when sentinel (set-process-sentinel process sentinel)))
+  process)
+
+(defun process--connection-type (type)
+  (cond ((null type) process-connection-type)
+        ((eq type 'pipe) nil)
+        ((eq type 'pty) t)
+        ((consp type)
+         (let ((input (process--connection-type (car type)))
+               (output (process--connection-type (cdr type))))
+           (unless (eq (not input) (not output))
+             (error "Mixed pipe and pty connections are unsupported"))
+           input))
+        (t (error "Unknown connection type %S" type))))
+
+(defun process--make-local (options pipe-only)
+  (check-valid-plist options)
+  (let* ((name (plist-get options :name))
+         (buffer (plist-get options :buffer))
+         (command (plist-get options :command))
+         (stderr (plist-get options :stderr))
+         (coding (plist-get options :coding))
+         (coding-system-for-read
+          (or (if (consp coding) (car coding) coding) coding-system-for-read))
+         (coding-system-for-write
+          (or (if (consp coding) (cdr coding) coding) coding-system-for-write))
+         (process-connection-type
+          (process--connection-type (plist-get options :connection-type))))
+    (unless (stringp name) (error "Expected a string for :name"))
+    (when (plist-get options :stop)
+      (signal 'wrong-type-argument (list 'null (plist-get options :stop))))
+    ;; A coding error must not leave a half-created process or open pipe.
+    (when (featurep 'file-coding)
+      (check-coding-system coding-system-for-read)
+      (check-coding-system coding-system-for-write))
+    (if pipe-only
+        (let ((props (copy-sequence (plist-get options :plist))))
+          (unless (listp props) (signal 'wrong-type-argument (list 'listp props)))
+          (let ((pipe (make-pipe-process-internal name buffer)))
+            (set-process-plist pipe props)
+            (process--configure pipe options)))
+      (unless (and (consp command) (stringp (car command)) (not (equal (car command) "")))
+        (error "Expected a program and arguments for :command"))
+      (let (process errpipe)
+        (unwind-protect
+            (progn
+              (when stderr
+                (setq errpipe
+                      (if (processp stderr) stderr
+                        (make-pipe-process :name (concat name " stderr")
+                                           :buffer stderr
+                                           :noquery (plist-get options :noquery)))))
+              (setq process (process--start errpipe name buffer (car command)
+                                            (cdr command)))
+              ;; Only the child now owns the write side.  This lets EOF
+              ;; on stderr wake its own sentinel independent of stdout.
+              (when errpipe (process-send-eof errpipe))
+              (process--configure process options))
+          (when (and errpipe (not process) (not (processp stderr)))
+            (delete-process errpipe)))))))
+
+(defun make-pipe-process (&rest options)
+  "Create a pipe process with :name, :buffer, :filter and :sentinel.
+Additional options include :coding, :plist and :noquery.  The pipe
+can receive data from `process-send-string' or a child's :stderr."
+  (when options (process--make-local options t)))
+
+(defun make-process (&rest options)
+  "Start a subprocess from keyword OPTIONS.
+Supply :name and :command, a list of a program name and its arguments.
+:buffer receives output unless :filter is supplied.  :sentinel receives
+status changes.  :stderr may specify a buffer or writable pipe process.
+:noquery disables exit confirmation.  :connection-type accepts pipe,
+pty or nil for the default.  :coding accepts a coding system or a
+\(decoding . encoding) pair.  A non-nil :file-handler enables dispatch
+through `default-directory'."
+  (when options
+    (let ((handler (and (plist-get options :file-handler)
+                        (find-file-name-handler default-directory 'make-process))))
+      (if handler (apply handler 'make-process options)
+        (process--make-local options nil)))))
+
+(defun process--start (errpipe name buffer program program-args)
+  ;; The file-coding build adds automatic coding selection in code-process.
+  (if errpipe
+      (apply 'start-process-with-stderr-internal errpipe name buffer program program-args)
+    (apply 'start-process-internal name buffer program program-args)))
+
 (defun start-process (name buffer program &rest program-args)
   "Start a program in a subprocess.  Return the process object for it.
 Args are NAME BUFFER PROGRAM &rest PROGRAM-ARGS
@@ -408,7 +572,7 @@ BUFFER is the buffer or (buffer-name) to associate with the process.
  with any buffer
 Third arg is program file name.  It is searched for as in the shell.
 Remaining arguments are strings to give program as arguments."
-  (apply 'start-process-internal name buffer program program-args))
+  (process--start nil name buffer program program-args))
 
 (defun open-network-stream (name buffer host service &optional protocol)
   "Open a TCP connection for a service to a host.

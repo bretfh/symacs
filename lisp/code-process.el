@@ -151,23 +151,8 @@ found, they default to `nil' for both input and output."
 	    (apply #'call-process program temp buffer displayp args)))
       (ignore-file-errors (delete-file temp)))))
 
-(defun start-process (name buffer program &rest program-args)
-  "Start a program in a subprocess.  Return the process object for it.
-Args are NAME BUFFER PROGRAM &rest PROGRAM-ARGS
-NAME is name for process.  It is modified if necessary to make it unique.
-BUFFER is the buffer or (buffer-name) to associate with the process.
- Process output goes at end of that buffer, unless you specify
- an output stream or filter function to handle the output.
- BUFFER may be also nil, meaning that this process is not associated
- with any buffer
-Third arg is program file name.  It is searched for as in the shell.
-Remaining arguments are strings to give program as arguments.
-
-Coding systems are taken from `coding-system-for-read' for input and
-`coding-system-for-write' for output if those variables are bound.
-Otherwise they are looked up in `process-coding-system-alist'.  If not
-found, they default to `undecided' for input and `nil' (binary) for
-output."
+(defun process--start (errpipe name buffer program program-args)
+  "Start a process, selecting coding systems from `process-coding-system-alist'."
   (let (cs-r cs-w)
     (let (ret)
       (catch 'found
@@ -190,8 +175,9 @@ output."
 	   (or coding-system-for-read cs-r 'undecided))
 	  (coding-system-for-write
 	   (or coding-system-for-write cs-w)))
-      (apply 'start-process-internal name buffer program program-args)
-      )))
+      (if errpipe
+          (apply 'start-process-with-stderr-internal errpipe name buffer program program-args)
+        (apply 'start-process-internal name buffer program program-args)))))
 
 (defvar network-coding-system-alist nil
   "Alist to decide a coding system to use for a network I/O operation.

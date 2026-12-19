@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Exercise Elisp callbacks from source and bytecode and SXCL callbacks together.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+port=$(cd "$(dirname "$0")" && pwd)
+out=${SXCL_BUILD_ROOT:-$port/.build}/process
+mkdir -p "$out"
+gnu=(guix shell emacs-minimal -- emacs)
+if [[ -n ${GNU_EMACS:-} ]]; then gnu=("$GNU_EMACS"); fi
+cp "$port/process-tests.el" "$out/test.el"
+"${gnu[@]}" -Q --batch -l "$out/test.el" -f sxcl-check-process > "$out/gnu.txt"
+test -s "$out/gnu.txt"
+editor=("$port/run" -batch -l "$port/native.el")
+for ext in el elc; do
+    if [[ $ext == elc ]]; then
+        "${editor[@]}" -f batch-byte-compile "$out/test.el" </dev/null
+        test "$out/test.elc" -nt "$out/test.el"
+    fi
+    "${editor[@]}" -l "$out/test.$ext" -f sxcl-check-process </dev/null > "$out/$ext.txt"
+    diff -u "$out/gnu.txt" "$out/$ext.txt"
+done
+"${editor[@]}" -eval '
+  (progn
+    (let ((before (length (process-list))))
+      (with-temp-buffer
+        (when (ignore-errors
+                (make-process :name "bad" :command (list "/no/such/sxcl-program")
+                              :stderr (current-buffer)))
+          (error "Missing program started unexpectedly")))
+      (unless (= before (length (process-list)))
+        (error "Failed start leaked a child or stderr pipe")))
+    (sxcl-eval-string
+     "(defun elisp:attach-client (job state)
+        (elisp:process-put job :state state)
+        (elisp:set-process-filter job
+          (lambda (proc chunk)
+            (setf (aref state 0) (elisp:concat (aref state 0) chunk))))
+        (elisp:set-process-sentinel job
+          (lambda (proc why)
+            (setf (aref state 1) (elisp:process-exit-status proc))
+            (setf (aref state 2) (eq state (elisp:process-get proc :state))))))" t)
+    (let* ((state (vector "" nil nil))
+           (job (make-process :name "sxcl" :command
+                              (list "sh" "-c" "printf hello; sleep 0.02; printf world; exit 7")
+                              :connection-type (quote pipe) :noquery t))
+           (tries 100))
+      (attach-client job state)
+      (garbage-collect)
+      (while (and (> tries 0) (null (aref state 1)))
+        (accept-process-output nil 0.05)
+        (setq tries (1- tries)))
+      (unless (equal state ["helloworld" 7 t]) (error "SXCL callback failed %S" state))))' </dev/null
+echo 'GNU process transcripts agree, SXCL callbacks survived collection.'

@@ -45,6 +45,7 @@ enum PROCESS_TYPES {
 	PROCESS_TYPE_MULTICAST,
 	PROCESS_TYPE_SSL,
 	PROCESS_TYPE_NETWORK_SERVER_LISTEN,
+	PROCESS_TYPE_PIPE,
 	/* last entry holds the number of process types */
 	PROCESS_TYPES_COUNT
 };
@@ -106,11 +107,7 @@ void set_process_selected_p(Lisp_Process * p, int selected_p);
 
 Lisp_Process *get_process_from_usid(USID usid);
 
-#ifdef HAVE_SOCKETS
 int network_connection_p(Lisp_Object process);
-#else
-#define network_connection_p(x) 0
-#endif
 
 extern Lisp_Object Qclosed, Qmulticast, Qopen, Qrun, Qstop, Qtcp, Qudp;
 extern Lisp_Object Vprocess_connection_type, Vprocess_list;

@@ -840,12 +840,19 @@ unix_create_process(Lisp_Process * p,
 		    Lisp_Object program, Lisp_Object cur_dir)
 {
 	int pid;
+	int errfd = -1;
 	long int inchannel = -1;
 	long int outchannel = -1;
 	/* Use volatile to protect variables from being clobbered by longjmp.  */
 	volatile int forkin = -1;
 	volatile int forkout = -1;
 	volatile int pty_flag = 0;
+
+	if (!NILP(p->stderr_process)) {
+		Lisp_Object out = XPROCESS(p->stderr_process)->pipe_outstream;
+		if (NILP(out) || (errfd = Lstream_get_fd(XLSTREAM(out))) < 0)
+			invalid_operation("Closed stderr pipe", p->stderr_process);
+	}
 
 #ifdef HAVE_PTYS
 	if (!NILP(Vprocess_connection_type)) {
@@ -1071,7 +1078,17 @@ unix_create_process(Lisp_Process * p,
 				LISP_STRING_TO_EXTERNAL(cur_dir, current_dir,
 							Qfile_name);
 
-				child_setup(xforkin, xforkout, xforkout,
+				int xforkerr = xforkout;
+				if (errfd >= 0) {
+					/* child_setup closes every editor stream before
+					   assigning fd 2. Keep a blocking duplicate for
+					   the child, which now owns the write end. */
+					xforkerr = dup(errfd);
+					if (xforkerr < 0 ||
+					    fcntl(xforkerr, F_SETFL, 0) < 0)
+						_exit(1);
+				}
+				child_setup(xforkin, xforkout, xforkerr,
 					    new_argv, current_dir);
 			}
 

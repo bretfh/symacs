@@ -102,6 +102,10 @@ struct Lisp_Process {
 	Lisp_Object filter;
 	/* (funcall SENTINEL PROCESS) when process state changes */
 	Lisp_Object sentinel;
+	/* Elisp state belongs to this object even after its child exits. */
+	Lisp_Object plist;
+	/* Separate reader for a subprocess's diagnostic stream, if any. */
+	Lisp_Object stderr_process;
 	/* Buffer that output is going to */
 	Lisp_Object buffer;
 	/* Marker set to end of last buffer-inserted output from this process */
