@@ -165,6 +165,16 @@
                     (sxcl-replace 4)")
 (sxcl-source-error "(sxcl-replace 'no-method)")
 (sxcl-source-error "(defmethod sxcl-order ((x sxcl-base) y) y)")
+(sxcl-source-error "(defgeneric sxcl-bad (a b) (:argument-precedence-order a a))")
+(sxcl-source-error "(defgeneric sxcl-bad (a b) (:argument-precedence-order b))")
+(sxcl-source-error "(defgeneric sxcl-bad (a &optional b) (:argument-precedence-order a b))")
+(sxcl-source-error "(defgeneric sxcl-bad (a &optional (b 3)))")
+(sxcl-object-check "(defmethod sxcl-optional (x &optional (y x)) y)
+                    (sxcl-optional 42)" '(42))
+(sxcl-source-error "(sxcl-optional 1 2 3)")
+(sxcl-source-error "(defmethod sxcl-optional (x &rest tail) tail)")
+(sxcl-source-error "(defmethod sxcl-optional (x &optional a b) a)")
+(sxcl-object-check "(sxcl-optional 4 5)" '(5))
 
 (sxcl-object-check
  "(defgeneric sxcl-inline (object)

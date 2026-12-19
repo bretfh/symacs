@@ -44,7 +44,7 @@
       (let* ((op (sxcl--function-name (cadr method)))
              (arity (length (nth 2 method))))
         (when (assq op checks) (error "Duplicate accessor %S" op))
-        (push (list op arity) checks)
+        (push (list op arity 0 nil) checks)
         (push `(cons ',op ,method) accessors)))
     `(progn
        (dolist (spec ',checks)

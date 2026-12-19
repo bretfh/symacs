@@ -2,7 +2,8 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;; A method carries its qualifier, specializers and callable. Order
-;; applicable methods by the first differing specializer, left to right.
+;; applicable methods by the first differing specializer in the
+;; generic function's argument precedence order (normally left to right).
 (defun sxcl--rank (spec arg)
   (if (consp spec)
       (when (eql (cadr spec) arg) -1)
@@ -22,10 +23,15 @@
     nil))
 
 (defun sxcl--applicable (name args)
-  (let ((matches nil))
+  (let ((matches nil) (order (get name 'sxcl-precedence)))
     (dolist (method (get name 'sxcl-methods))
       (let ((ranks (mapcar #'sxcl--rank (aref method 1) args)))
-        (unless (memq nil ranks) (push (cons ranks method) matches))))
+        (unless (memq nil ranks)
+          ;; Only comparisons are reordered. A method always sees the
+          ;; original arguments, including its unspecialized tail.
+          (when order
+            (setq ranks (mapcar (lambda (index) (nth index ranks)) order)))
+          (push (cons ranks method) matches))))
     (mapcar #'cdr (sort matches #'sxcl--more-specific))))
 
 (defun sxcl--qualified (methods qualifier)
@@ -46,11 +52,13 @@
     (funcall fallback args)))
 
 (defun sxcl--check-call (name args)
-  (let ((shape (get name 'sxcl-method-shape)))
-    (unless (if (cdr shape) (>= (length args) (car shape)) (= (length args) (car shape)))
+  (let* ((shape (get name 'sxcl-method-shape))
+         (extra (- (length args) (car shape))))
+    (unless (and (>= extra 0) (or (caddr shape) (<= extra (cadr shape))))
       (error "Wrong argument count for %S" name))))
 
 (defun sxcl--dispatch (name args)
+  (sxcl--check-call name args)
   (let* ((all (sxcl--applicable name args))
          (primary (sxcl--qualified all :primary))
          (around (sxcl--qualified all :around))
@@ -79,6 +87,7 @@
       (progn
         (sxcl--define-function name fn params)
         (put name 'sxcl-methods nil)
+        (put name 'sxcl-precedence nil)
         (put name 'sxcl-method-shape shape)
         (put name 'sxcl-generic fn))))
 
@@ -102,12 +111,27 @@
 
 ;; Produce an ordinary lexical closure with the generic's public arity.
 ;; Optional and keyword policies remain the responsibility of the methods.
-(defun sxcl--generic-form (name vars tail doc)
+(defun sxcl--generic-shape (vars tail genericp)
+  "Count required and optional arguments and record whether a tail is allowed."
+  (let ((optional 0))
+    (when (eq (car tail) '&optional)
+      (pop tail)
+      (while (and tail (not (sxcl--method-keyword (car tail))))
+        (let ((var (pop tail)))
+          ;; Only methods may supply initforms or supplied-p parameters.
+          (when genericp (sxcl--variable var)))
+        (incf optional)))
+    (when (and tail (not (memq (car tail) '(&rest &key))))
+      (error "Unexpected generic parameter %S" (car tail)))
+    (list (length vars) optional (if tail t nil))))
+
+(defun sxcl--generic-form (name vars tail doc &optional genericp)
+  ;; Preserve the exact argument list. Each applicable method must bind
+  ;; its own optional defaults and supplied-p flags, including after NEXT.
   (let* ((rest (gensym))
-         (more (if tail t nil))
-         (shape (cons (length vars) more))
-         (params (if more (append vars (list '&rest rest)) vars))
-         (args (if more `(append (list ,@vars) ,rest) `(list ,@vars))))
+         (shape (sxcl--generic-shape vars tail genericp))
+         (params (if tail (append vars (list '&rest rest)) vars))
+         (args (if tail `(append (list ,@vars) ,rest) `(list ,@vars))))
     `(sxcl--ensure-generic ',name ',shape ',(append vars tail)
        (lambda ,params ,@(if doc (list doc) nil) (sxcl--dispatch ',name ,args)))))
 
@@ -122,19 +146,35 @@
   (put name 'sxcl-inline-methods methods)
   (get name 'sxcl-generic))
 
+(defun sxcl--argument-precedence (vars order)
+  "Check a permutation of required arguments and lower it to positions."
+  (let ((remaining (copy-sequence vars)) (indices nil))
+    (dolist (var order)
+      (unless (memq var remaining)
+        (error "Duplicate or unknown generic argument %S" var))
+      (push (- (length vars) (length (memq var vars))) indices)
+      (setq remaining (delq var remaining)))
+    (when remaining (error "Missing generic arguments %S" remaining))
+    (unless (equal order vars) (nreverse indices))))
+
 (defmacro defgeneric (function params &rest options)
-  (let ((name (sxcl--function-name function)) (vars nil) (doc nil) (methods nil))
+  (let ((name (sxcl--function-name function)) (vars nil) (doc nil) (methods nil) (order nil))
     (while (and params (not (sxcl--method-keyword (car params))))
       (push (sxcl--variable (pop params)) vars))
-    (when (and params (not (memq (car params) '(&rest &key))))
-      (error "Expected &rest or &key on generic function %S" name))
+    (setq vars (nreverse vars))
     (dolist (option options)
       (cond ((eq (car option) :documentation) (setq doc (cadr option)))
+            ((eq (car option) :argument-precedence-order)
+             (when order (error "Duplicate :argument-precedence-order for %S" name))
+             (setq order option))
             ((eq (car option) :method)
              (push `(defmethod ,function ,@(cdr option)) methods))
             (t (error "Unsupported generic function option %S" option))))
     `(progn
-       ,(sxcl--generic-form name (nreverse vars) params doc)
+       ,(sxcl--generic-form name vars params doc t)
+       ;; An explicit defgeneric resets an omitted order to left-to-right.
+       ;; Later defmethod forms must keep the order chosen here.
+       (put ',name 'sxcl-precedence ',(when order (sxcl--argument-precedence vars (cdr order))))
        (sxcl--inline-methods ',name (list ,@(nreverse methods))))))
 
 (defmacro defmethod (function &rest forms)
@@ -155,8 +195,6 @@
               ((and (eq (car spec) 'eql) (= (length spec) 2))
                (push `(list 'eql ,(cadr spec)) specs))
               (t (error "Bad specializer %S" spec)))))
-    (when (and params (not (memq (car params) '(&rest &key))))
-      (error "Expected &rest or &key on method %S" name))
     (while (eq (and (consp (car forms)) (car (car forms))) 'declare)
       (push (pop forms) declarations))
     (setq vars (nreverse vars))
