@@ -50,6 +50,7 @@
     ["Evaluate %_Region" sxcl-eval-region :active (region-exists-p)]
     ["Evaluate %_Buffer" sxcl-eval-buffer]
     ["Evaluate %_Expression..." sxcl-eval-expression]
+    ["Evaluation Menu..." sxcl-dispatch]
     "---"
     ["Compile Definition" sxcl-compile-defun]
     ["Compile Buffer" sxcl-compile-buffer]

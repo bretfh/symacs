@@ -9,6 +9,8 @@ case ${1:-} in
     --wayland) shift; exec "$port/harbor/test" "$@" ;;
     --packages)
         (unset SXCL_EVIL_DIR SXCL_COMPLETION_DIR
+         export HOME="$out/package-test/home" XDG_CONFIG_HOME="$out/package-test/home/.config"
+         mkdir -p "$HOME"
          "$port/run" -batch -l "$port/extension-tests.el" </dev/null)
         "$port/check-org"
         "$port/check-completion"

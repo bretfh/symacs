@@ -10,6 +10,21 @@
   (when (featurep 'evil) (error "Expected a fresh editor"))
   (switch-to-buffer "Evil fixture"))
 (defun sxcl-probe-command ()
+  (when (and (getenv "SXCL_PROBE_TRANSIENT") (featurep 'transient)
+             (not (active-minibuffer-window)))
+    (cond ((and (window-live-p transient--window)
+                (eq (key-binding "e") 'sxcl-dispatch-values))
+           (sxcl-probe-log "dispatch active")
+           (when (with-current-buffer transient--buffer
+                   (save-match-data (string-match "--compile is enabled" (buffer-string))))
+             (sxcl-probe-log "compile enabled"))
+           (when (eq this-command 'transient-undefined)
+             (sxcl-probe-log (format "dispatch invalid %s"
+                                     (key-description (this-single-command-keys))))))
+          ((and (not transient--prefix) (null overriding-terminal-local-map)
+                (eq (key-binding "e") 'self-insert-command)
+                (not (window-live-p transient--window)))
+           (sxcl-probe-log "dispatch restored"))))
   (when (and (getenv "SXCL_ORG_FIXTURE") (eq major-mode 'org-mode))
     (sxcl-probe-log (format "org %s %s"
                             (cond ((invisible-p 38) "overfolded")
@@ -99,6 +114,7 @@
                      (t "horizontal"))))
       (when (and (boundp 'sxcl-values-buffer) (buffer-live-p sxcl-values-buffer))
         (with-current-buffer sxcl-values-buffer
+          (when sxcl-values-compiled (sxcl-probe-log "compiled values"))
           (sxcl-probe-log (format "values %s %s %s" (car sxcl-values-objects)
                                   (cadr sxcl-values-objects)
                                   (eq (nth 2 sxcl-values-objects) (get-buffer "*SXCL*")))))))))

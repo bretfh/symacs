@@ -58,6 +58,7 @@ SXCL_TEST_EXECUTABLE=$pkg/bin/sxcl cl-port/check-org
 if [[ ${1:-} == --wayland ]]; then
     export SXCL_TEST_EXECUTABLE=$pkg/bin/sxcl SXCL_TEST_LAUNCHER=2
     export XDG_CONFIG_HOME=$home/.config
+    cl-port/check --wayland --transient
     cl-port/check --wayland --org
     cl-port/check --wayland --evil
     cl-port/check --wayland --completion

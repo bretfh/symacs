@@ -962,6 +962,7 @@ The checkout and Guix package include the same [[file:cl-port/vendor/README.org]
 | =dirvish= | Browse a directory in one pane. Ordinary Dired stays independent. |
 | =dirvish-override-dired-mode= | Toggle Dirvish for subsequent Dired visits. |
 | =sxcl-tower= | Inspect the compiler and follow links into the running sources. |
+| =sxcl-dispatch= | Open the Transient menu for evaluation, compilation and the compiler tour. |
 
 For example, use =M-x vertico-mode= and then type =M-x tower sxcl=.
 To repeat the checks from the source tree, run
@@ -994,6 +995,33 @@ a fresh process, then compares the bundled packages with GNU Emacs.
   Elpaca. Running its queue against a temporary package tree remains
   an open test. Idle timers and mixed pipe and PTY connections are
   also open.
+
+**** Transient and the compiler
+
+In the SXCL scratch buffer, leave point after the last form. Choose
+=SXCL > Evaluation Menu...= or =M-x sxcl-dispatch=. Type =-c= to switch
+compilation on. The switch says whether it is enabled, so its state is
+readable even on a terminal without colors. Type =e= for the values
+window. The scratch example returns =42=, =3/2= and its own live buffer.
+The same prefix offers =d= for the current definition, =b= for the
+buffer and =t= for the compiler tower. Quit with =q= or =C-g=.
+
+[[file:cl-port/sxcl-transient.el][The prefix]] is defined with upstream Transient 0.13.1 and Cond-let
+1.1.2. It uses the existing SXCL evaluator commands. A file-local
+=read-symbol-shorthands= declaration lets Transient write =and$= for
+=cond-let--and$=. The [[file:src/lread.c][reader]] expands the prefixes during loading.
+[[file:cl-port/check-load][The nested load test]] checks that another file can bring its own
+prefixes, that =#_= escapes them, and that bytecode preserves the
+literal symbols. The file loader checks the last 4096 bytes for the
+ASCII declaration. It accepts pairs of string literals.
+
+Harbor sends new keystrokes through the editor event queue. This lets
+Transient see the same key sequence as the command loop, including
+invalid suffixes. Temporary maps override the local maps until the
+prefix exits. [[file:cl-port/harbor/test][The Wayland test]] checks both ways of quitting, an unbound
+key, the compile switch and the values window after a successful exit.
+The supported menu layout uses a dedicated window below the source.
+Other side placements, nested prefixes and help still need testing.
 
 **** Org on the shared heap
 
@@ -1091,8 +1119,8 @@ The following results use Compat 30.1.0.1.
 | Unmodified entry | First remaining failure | Useful end-to-end check |
 |------------------+-------------------------+-------------------------|
 | Org 9.8.3 | The minimal probe lacks mm-url. The shipped editor includes it. | Both the notebook round trip and the Wayland task edit pass |
-| Transient 0.13.1 | Lisp evaluation depth during load | Open a prefix, change an infix, invoke a suffix, cancel and restore the old maps |
-| Magit 4.5.0 | define-fringe-bitmap | Show status in a disposable repository, stage one hunk, refresh and unstage |
+| Transient 0.13.1 | The shipped editor runs the SXCL prefix | Toggle compilation, execute a suffix and restore the old maps on exit and cancel |
+| Magit 4.5.0 | With cursor-sensor staged, magit-section needs define-fringe-bitmap | Show status in a disposable repository, stage one hunk, refresh and unstage |
 | Evil 1.15.0 | Minimal probe lacks shell. Staged Evil passes Wayland input tests | Use SPC F, mark names and enter WDired with R |
 | Dirvish 2.3.0 | Loads and visits a directory in one pane | Test the side window and preview layout |
 

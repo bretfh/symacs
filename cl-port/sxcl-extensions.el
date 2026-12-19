@@ -59,6 +59,9 @@
   (autoload 'sxcl-tower (expand-file-name "tower" sxcl-directory)
     "Visit the running compiler and follow its source links." t))
 
+(autoload 'sxcl-dispatch (expand-file-name "sxcl-transient" sxcl-directory)
+  "Open the SXCL evaluation and compiler menu." t)
+
 (autoload 'org-mode (expand-file-name "sxcl-org" sxcl-directory)
   "Edit outlines and TODO headings in Org." t)
 (add-to-list 'auto-mode-alist '("\\.org\\'" . org-mode))
