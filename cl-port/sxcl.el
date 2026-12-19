@@ -471,6 +471,7 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
 (lexical-register-emitter 'sxcl-defun 'sxcl--embedded)
 
 (load (expand-file-name "sxcl-source.el" sxcl-directory) nil t)
+(load (expand-file-name "sxcl-files.el" sxcl-directory) nil t)
 (load (expand-file-name "sxcl-compile.el" sxcl-directory) nil t)
 (sxcl-defun sxcl--apply-expander (expander form env)
   ;; Preserve all five results when called by GET-SETF-EXPANSION.
@@ -505,7 +506,7 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
 
 (defconst sxcl-library
   '("core" "sequences" "places" "lambda" "expand" "emit" "control" "arithmetic" "recovery" "classes"
-    "methods" "class-syntax" "types" "subtype" "arrays" "conditions" "streams" "readtable" "printer" "restarts" "editor" "workspace" "headings" "inspector" "debugger"))
+    "methods" "class-syntax" "types" "subtype" "arrays" "conditions" "streams" "files" "readtable" "printer" "restarts" "editor" "workspace" "headings" "inspector" "debugger"))
 
 (defun sxcl--library-file (name compiled)
   (if compiled

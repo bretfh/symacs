@@ -1950,7 +1950,10 @@ This is what happens in interactive use with M-x.
    that because sysfile.h defines sys_link depending on ENCAPSULATE_LINK.
    Reverted to previous behavior pending a working fix. (jhar) */
 
-	unlink((char *)XSTRING_DATA(newname));
+	/* With no overwrite permission link(2) must decide atomically.
+	   Never remove a name that appeared after the existence check. */
+	if (!NILP(ok_if_already_exists))
+		unlink((char *)XSTRING_DATA(newname));
 	if (0 > link((char *)XSTRING_DATA(filename),
 		     (char *)XSTRING_DATA(newname))) {
 		report_file_error("Adding new name", list2(filename, newname));

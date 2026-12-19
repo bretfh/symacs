@@ -1,6 +1,7 @@
 ;;;; conformance.lisp --- Independently check the corpus under SBCL
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 (defvar *checks* nil)
+(defvar *sxcl-test-directory* (sb-ext:posix-getenv "SXCL_FILE_CASES"))
 (defun sxcl-record-result (id expected actual)
   (unless (and (keywordp id) (not (member id *checks*)))
     (error "Bad or repeated case ID ~S" id))

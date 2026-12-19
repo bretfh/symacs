@@ -9,13 +9,20 @@ mkdir -p "$out/home"
 unset EMACSLOADPATH EMACSNATIVELOADPATH SXCL_COMPILED_LIBRARY
 sbcl=(guix shell sbcl -- sbcl)
 if [[ -n ${SBCL:-} ]]; then sbcl=("$SBCL"); fi
+new_files() {
+    SXCL_FILE_CASES=$(mktemp -d "$out/files.XXXXXXXX")/
+    export SXCL_FILE_CASES
+}
+new_files
 ref=("${sbcl[@]}" --noinform --script "$port/conformance.lisp" "$port/conformance.sxcl")
 "${ref[@]}" - "$out/sbcl.txt"
+new_files
 "${ref[@]}" "$out/conformance.fasl" "$out/sbcl-compiled.txt"
 diff -u "$out/sbcl.txt" "$out/sbcl-compiled.txt"
 export SXCL_BUILD_ROOT=$out HOME=$out/home
 editor=("$root/tty/src/sxemacs" -vanilla -batch -l "$port/sxcl.el")
 for mode in source memory compile disk; do
+    new_files
     echo "Checking SXCL $mode"
     SXCL_CONFORMANCE_MODE=$mode "${editor[@]}" -l "$port/conformance.el" </dev/null
     if [[ $mode != compile ]]; then

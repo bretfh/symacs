@@ -23,6 +23,10 @@
   (let ((fn (sxcl-sample 20)))
     (garbage-collect)
     (unless (and (compiled-function-p (symbol-function 'sxcl-sample))
-                 (equal (sxcl (funcall fn 22)) 42))
+                 (equal (sxcl
+                         (with-open-file (out "result.sexp" :direction :output)
+                           (prin1 (list :answer (funcall fn 22)) out))
+                         (with-open-file (in "result.sexp") (read in)))
+                        '(:answer 42)))
       (error "Elpaca package failed the compiled SXCL callback"))))
 (princ "Elpaca queued, generated autoloads, compiled and activated a local package. SXCL called its closure after GC.\n")

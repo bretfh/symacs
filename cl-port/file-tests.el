@@ -1,0 +1,75 @@
+;;; file-tests.el --- File publication, cleanup and reader integration
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+(let ((out (expand-file-name "file-test" (getenv "SXCL_BUILD_ROOT"))))
+  (unless (file-directory-p out) (make-directory out))
+  (dolist (compiled '(nil t))
+    (let ((default-directory
+           (file-name-as-directory (make-temp-file (expand-file-name "run-" out) t))))
+      (sxcl-check
+       (equal
+        (sxcl-eval-string
+         "(let ((path (pathname \"live.txt\")))
+            (with-open-file (s path :direction :output :if-exists :supersede)
+              (write-string \"original\" s))
+            (catch 'quit
+              (with-open-file (s path :direction :output :if-exists :supersede)
+                (write-string \"incomplete\" s)
+                (elisp:garbage-collect)
+                (throw 'quit nil)))
+            (with-open-file (s path) (read-line s)))" compiled)
+        '("original" t))
+       'aborted-replacement)
+      (sxcl-check
+       (equal
+        (sxcl-eval-string
+         "(let ((a (open \"collision.txt\" :direction :output :if-exists :error)))
+            (write-string \"late\" a)
+            (with-open-file (b \"collision.txt\" :direction :output :if-exists :error)
+              (write-string \"first\" b))
+            (values (handler-case (close a) (file-error () :exists))
+                    (open-stream-p a)
+                    (with-open-file (in \"collision.txt\") (read-line in))))" compiled)
+        '(:exists nil "first"))
+       'exclusive-create)
+      (sxcl-check
+       (equal
+        (sxcl-eval-string
+         "(let ((p (pathname \"data.txt\")) (*readtable* (copy-readtable)))
+            (set-macro-character #\\@ (lambda (s ch) (1+ (read s t nil t))))
+            (with-open-file (s p :direction :output)
+              (write-line \"discard\" s)
+              (clear-output s)
+              (write-string \"@41 \" s)
+              (force-output s)
+              (write-string \"#1=(a . #1#)\" s))
+            (with-open-file (s p)
+              (let ((answer (read s)) (cycle (read s)))
+                (values answer (eq cycle (cdr cycle)) (read s nil :done)))))" compiled)
+        '(42 t :done))
+       'file-reader)
+      (sxcl-check
+       (equal (sxcl-eval-string
+               "(let ((p (pathname \"client.sxcl\")) (unit (pathname \"client.sxclc\")))
+                  (with-open-file (s p :direction :output)
+                    (write-line \"(defun sxcl-file-client () 42)\" s))
+                  (compile-file p :output-file unit)
+                  (load unit)
+                  (sxcl-file-client))" compiled)
+              '(42)) 'pathname-compiler)
+      (let ((bytes (apply 'string (mapcar 'int-to-char '(99 97 102 195 169 32 206 187 10)))))
+        (let ((coding-system-for-write 'binary))
+          (with-temp-buffer
+            (insert bytes)
+            (write-region (point-min) (point-max) "unicode-in" nil 'silent)))
+        (sxcl-check (equal (sxcl-eval-string
+                            "(with-open-file (in \"unicode-in\")
+                               (with-open-file (out \"unicode-out\" :direction :output)
+                                 (write-line (read-line in) out))
+                               (file-length in))" compiled)
+                           '(7)) 'character-length)
+        (sxcl-check (equal bytes (with-temp-buffer
+                                   (insert-file-contents-literally "unicode-out")
+                                   (buffer-string))) 'file-utf8))
+      (sxcl-check (not (directory-files default-directory nil "\\.sxcl-")) 'no-staging-files))))
+(message "SXCL file creation, abort, reader and bytecode checks passed")

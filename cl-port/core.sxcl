@@ -72,9 +72,9 @@
   (elisp:macroexpand (cons 'save-match-data forms)))
 
 (defun sxcl--cl-compile-file (file &key output-file)
-  (sxcl-compile-file file output-file))
+  (sxcl-compile-file (namestring file) (when output-file (namestring output-file))))
 
 (defun sxcl--cl-load (file &key (if-does-not-exist t))
-  (when (or if-does-not-exist (file-exists-p file))
-    (sxcl-load-file file)
+  (when (or if-does-not-exist (file-exists-p (namestring file)))
+    (sxcl-load-file (namestring file))
     t))

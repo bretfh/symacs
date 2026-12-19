@@ -1,6 +1,7 @@
 ;;; conformance.el --- Verify value lists and every case ID under SXCL
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (defvar sxcl-conformance-ids nil)
+(defvar *sxcl-test-directory* (getenv "SXCL_FILE_CASES"))
 
 (defun sxcl-record-result (id expected actual)
   (unless (and (keywordp id) (not (memq id sxcl-conformance-ids)))

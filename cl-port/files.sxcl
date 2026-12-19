@@ -1,0 +1,191 @@
+;;;; files.sxcl --- Unix pathnames and buffered character files
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+
+(defclass pathname ()
+  ((text :initarg :text :reader sxcl--path-text)))
+
+(defclass file-stream (stream)
+  ((path :initarg :path :reader sxcl--stream-path)))
+
+(defclass sxcl-file-input (file-stream sxcl-text-input) ())
+(defclass sxcl-file-output (file-stream sxcl-chunk-output)
+  ((mode :initarg :mode :accessor sxcl--file-mode)
+   (offset :initarg :offset :accessor sxcl--file-offset)
+   (original :initarg :original :accessor sxcl--file-original)))
+
+(define-condition file-error (error)
+  ((path :initarg :pathname :reader file-error-pathname)
+   (reason :initarg :reason :initform "File operation failed" :reader sxcl--file-reason))
+  (:report (lambda (c s)
+             (format s "~A: ~A" (sxcl--file-reason c) (namestring (file-error-pathname c))))))
+
+(defun pathnamep (object) (typep object 'pathname))
+
+(defun pathname (designator)
+  (cond ((pathnamep designator) designator)
+        ((typep designator 'file-stream) (sxcl--stream-path designator))
+        ((stringp designator)
+         (make-instance 'pathname :text (copy-seq (sxcl--sequence-value designator))))
+        (t (error 'type-error :datum designator :expected-type '(or pathname string file-stream)))))
+
+(defun namestring (path) (copy-seq (sxcl--path-text (pathname path))))
+(defun file-namestring (path) (elisp:file-name-nondirectory (namestring path)))
+(defun directory-namestring (path) (or (elisp:file-name-directory (namestring path)) ""))
+
+(defun sxcl--type-dot (name)
+  (let ((i (position #\. name :from-end t)))
+    (and i (plusp i) (not (string= name "..")) i)))
+
+(defun pathname-name (path)
+  (let ((file (file-namestring path)))
+    (unless (zerop (length file)) (subseq file 0 (sxcl--type-dot file)))))
+
+(defun pathname-type (path)
+  (let* ((file (file-namestring path)) (dot (sxcl--type-dot file)))
+    (when dot (subseq file (1+ dot)))))
+
+(defun pathname-directory (path)
+  (let ((dir (directory-namestring path)))
+    (unless (zerop (length dir))
+      (let ((parts (list (if (char= (aref dir 0) #\/) :absolute :relative))))
+        (dolist (part (elisp:split-string dir "/"))
+          (unless (or (string= part "") (string= part "."))
+            (push (if (string= part "..") :up part) parts)))
+        (nreverse parts)))))
+
+;; Resolve an empty default against the caller's buffer directory at use time.
+(defparameter *default-pathname-defaults* (pathname ""))
+
+(defun merge-pathnames (path &optional (defaults *default-pathname-defaults*) version)
+  (declare (ignore version))
+  (let* ((dir (directory-namestring defaults))
+         (base (if (zerop (length dir)) elisp:default-directory
+                 (elisp:expand-file-name dir)))
+         (name (or (pathname-name path) (pathname-name defaults)))
+         (type (or (pathname-type path) (pathname-type defaults))))
+    (pathname (elisp:expand-file-name
+               (concat (directory-namestring path)
+                       (if name
+                           (concat name (if type (concat "." type) "")) ""))
+               base))))
+
+(defun sxcl--file-fail (path reason)
+  (error 'file-error :pathname path :reason reason))
+
+(defun probe-file (path)
+  (let* ((full (merge-pathnames path)) (file (namestring full)))
+    (when (elisp:file-exists-p file)
+      (pathname (elisp:file-truename file)))))
+
+(defun truename (path)
+  (or (probe-file path) (sxcl--file-fail (pathname path) "No such file")))
+
+(defun open (filespec &key (direction :input) (element-type 'character)
+                       (if-exists :error)
+                       (if-does-not-exist
+                         (cond ((eq direction :probe) nil)
+                               ((or (eq direction :input) (memq if-exists '(:append :overwrite)))
+                                :error)
+                               (t :create)))
+                       (external-format :default))
+  (let* ((path (merge-pathnames filespec))
+         (name (namestring path))
+         (exists (elisp:file-exists-p name)))
+    (unless (and (memq direction '(:input :output :probe))
+                 (memq element-type '(character :default))
+                 (memq external-format '(:default :utf-8))
+                 (memq if-does-not-exist '(nil :error :create)))
+      (sxcl--file-fail path "Expected a UTF-8 character input, output or probe stream"))
+    (when (and exists (not (elisp:file-regular-p name)))
+      (sxcl--file-fail path "Expected a regular file"))
+    (when (eq direction :output)
+      (unless (memq if-exists '(nil :error :supersede :new-version :rename-and-delete :append :overwrite))
+        (sxcl--file-fail path "Unsupported existing file policy"))
+      (when exists
+        (unless if-exists (return-from open nil))
+        (when (eq if-exists :error) (sxcl--file-fail path "File exists"))))
+    (unless exists
+      (case if-does-not-exist
+        ((nil) (return-from open nil))
+        (:error (sxcl--file-fail path "No such file"))))
+    (handler-case
+        (cond
+         ((eq direction :output)
+          (unless (elisp:file-writable-p name)
+            (sxcl--file-fail path "Cannot write file"))
+          (let* ((mode (if exists if-exists :create))
+                 (original (when (memq mode '(:append :overwrite)) (sxcl--file-input name))))
+            (make-instance 'sxcl-file-output :path (if exists (truename path) path)
+                           :direction :output :mode mode
+                           :offset (if (eq mode :append) (length original) 0)
+                           :original (when (eq mode :overwrite) original))))
+         (t
+          (unless exists (sxcl--file-output name "" :create))
+          (if (eq direction :probe)
+              (let ((s (make-instance 'file-stream :path path :direction :probe)))
+                (close s) s)
+            (let ((text (sxcl--file-input name)))
+              (make-instance 'sxcl-file-input :path path :direction :input
+                             :text text :start 0 :end (length text))))))
+      (elisp:file-error (e) (sxcl--file-fail path (princ-to-string e))))))
+
+(defmacro with-open-file ((name path &rest options) &body body)
+  (list* 'with-open-stream (list name (list* 'open path options)) body))
+
+(defun sxcl--pending-count (stream)
+  (let ((n 0))
+    (dolist (chunk (sxcl--output-chunks stream) n) (incf n (length chunk)))))
+
+(defun file-position (stream &optional (where nil supplied))
+  (unless (and (streamp stream) (open-stream-p stream))
+    (error 'stream-error :stream stream))
+  (cond
+   ((typep stream 'sxcl-text-input)
+    (if (not supplied) (sxcl--input-position stream)
+      (let* ((start (sxcl--input-start stream)) (end (sxcl--input-end stream))
+             (pos (case where (:start start) (:end end) (otherwise where))))
+        (when (and (integerp pos) (<= start pos) (<= pos end))
+          (setf (sxcl--input-position stream) pos (sxcl--input-previous stream) nil)
+          t))))
+   ((typep stream 'sxcl-file-output)
+    (unless supplied (+ (sxcl--file-offset stream) (sxcl--pending-count stream))))
+   ((typep stream 'sxcl-string-output)
+    (unless supplied (sxcl--pending-count stream)))))
+
+(defun file-length (stream)
+  (check-type stream file-stream)
+  (unless (open-stream-p stream) (error 'stream-error :stream stream))
+  (if (input-stream-p stream) (sxcl--input-end stream)
+    (max (file-position stream) (length (sxcl--file-original stream)))))
+
+(defun finish-output (&optional stream)
+  (let ((out (sxcl--output stream)))
+    (when (typep out 'sxcl-file-output)
+      (let* ((path (pathname out)) (mode (sxcl--file-mode out))
+             (original (sxcl--file-original out))
+             (offset (sxcl--file-offset out))
+             (chunks (sxcl--output-chunks out)))
+        ;; A fresh superseding stream must truncate even without a write.
+        ;; For :OVERWRITE retain any suffix beyond this batch of output.
+        (when (or chunks (not (memq mode '(:append :overwrite))))
+          (let* ((text (mapconcat #'identity (reverse chunks) ""))
+                 (stop (+ offset (length text)))
+                 (suffix (and original (< stop (length original))))
+                 (contents (if original
+                               (concat (subseq original 0 offset) text
+                                       (if suffix (subseq original stop) ""))
+                             text)))
+            (handler-case (sxcl--file-output (namestring path) contents mode)
+              (elisp:file-error (e) (sxcl--file-fail path (princ-to-string e))))
+            (setf (sxcl--file-original out) (when suffix contents)
+                  (sxcl--file-offset out) stop (sxcl--output-chunks out) nil
+                  (sxcl--file-mode out) (if suffix :overwrite :append)))))))
+  nil)
+
+(defun force-output (&optional stream) (finish-output stream))
+
+(defun clear-output (&optional stream)
+  (let ((out (sxcl--output stream)))
+    (when (typep out 'sxcl-chunk-output)
+      (setf (sxcl--output-chunks out) nil (sxcl--fresh-line-p out) t)))
+  nil)

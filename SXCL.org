@@ -651,7 +651,7 @@ For A and B the only observed difference is the number in private
 symbol names. The interpreted seeds allocate extra temporaries.
 The comparison removes only the decimal suffix in a printed definition
 like ~#8=#:G1655~. Reader labels, references and instructions must still
-match. B and C must agree byte for byte across all 17 units. A fourth
+match. B and C must agree byte for byte across all 26 units. A fourth
 editor starts from C and exercises functions, workspace commands,
 packages, objects and method dispatch. Every startup still needs the
 host bootstrap.
@@ -1019,7 +1019,8 @@ The [[file:cl-port/elpaca-tests.el][order]] uses the file backend and the defaul
 links the source, starts SXCL subprocesses to generate autoloads and
 compile it, and runs the deferred configuration. The command must be
 discoverable before loading the package. SXCL calls its compiled Elisp
-closure after a garbage collection.
+closure after a garbage collection. The CL client writes the result as
+a Lisp form, reopens the file and reads back =(:answer 42)=.
 
 The launcher accepts =-L= and sequences of =--eval= actions in batch
 mode as Elisp. A single =--eval= remains an SXCL expression. Use
@@ -1731,7 +1732,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 247 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 258 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.
@@ -1836,8 +1837,51 @@ output streams. It handles simple object, character and integer
 directives, padding, line breaks, indirection and list iteration.
 =elisp:format= keeps the editor's percent syntax. The default output
 streams write to the editor. Bind =*standard-input*= or pass a string
-stream explicitly for input. Terminal input, file streams, a full
-CL printer and the rest of FORMAT remain open.
+stream explicitly for input. Terminal input, a full CL printer
+and the rest of FORMAT remain open.
+
+*** Local text files
+
+The [[file:cl-port/files.sxcl][file module]] shares reader state and sequence operations with
+[[file:cl-port/streams.sxcl][string streams]]. The file and string classes are distinct. A callback
+receives the actual file stream, so it can ask for its pathname.
+Try this in an SXCL buffer. The example uses a fresh temporary file.
+
+#+begin_src lisp
+(let ((p (pathname (elisp:make-temp-file "sxcl-notes-"))))
+  (with-open-file (out p :direction :output :if-exists :supersede)
+    (prin1 (list :answer (+ 19 23)) out))
+  (with-open-file (in p)
+    (values (namestring in) (read in))))
+#+end_src
+
+This returns the filename and =(:answer 42)=. Both =load= and
+=compile-file= accept these pathname objects. An empty
+=*default-pathname-defaults*= resolves relative names against the
+editor buffer's directory. =merge-pathnames= handles Unix directories
+and inherited file names and types. Logical hosts, wildcards and
+versioned filesystems are outside this subset.
+
+- Input is a UTF-8 text snapshot. =file-position= and =file-length=
+  count characters. Input can seek to a position, =:start= or =:end=.
+  =read-sequence= returns the index of the first untouched element.
+- Output accumulates copied text until =finish-output=, =force-output=
+  or a normal close. =clear-output= drops pending writes. A nonlocal
+  exit from =with-open-file= discards unflushed text. Earlier flushes
+  remain visible.
+- New files are published at flush time using an exclusive hard link.
+  A competing creator wins. Replacement uses a temporary file in the
+  same directory and a rename. This changes inode identity. Unix
+  permission bits are preserved on replacement, other metadata and
+  links to the old inode are not. Append writes to the existing file.
+- The default output policy rejects an existing name. =:supersede=,
+  =:new-version= and =:rename-and-delete= replace the file. =:overwrite=
+  retains the untouched suffix. The implementation supports =:probe=,
+  =:input= and =:output=. Bidirectional streams, binary elements,
+  output seeking and backup renaming remain open.
+- [[file:cl-port/file-tests.el][Editor tests]] cover aborted replacement, competing writers, UTF-8 bytes,
+  reader macros, cycles and compiling a generated source file. The
+  [[file:cl-port/conformance.sxcl][portable cases]] run in fresh directories with SBCL and SXCL.
 
 *** Printing live objects
 

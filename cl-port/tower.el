@@ -2,6 +2,8 @@
 (defconst sxcl-tower-stages
   '(("Read and resolve"
      ("src/lread.c" "Fread" "DEFUN(\"read\", Fread,")
+     ("cl-port/files.sxcl" "open" "with-open-file" "finish-output")
+     ("cl-port/streams.sxcl" "read-sequence" "sxcl--read-stream")
      ("cl-port/readtable.sxcl" "copy-readtable" "set-macro-character" "sxcl--reader-call")
      ("cl-port/sxcl-source.el" "sxcl--invoke-reader" "sxcl--next-item" "sxcl--read-next" "sxcl--map-source")
      ("cl-port/sxcl-source.el" "sxcl-eval-values" "sxcl--top-level")
