@@ -75,9 +75,15 @@ Return a vector even for character keys if NEED-VECTOR is non-nil."
       (let (events)
         (dolist (word (split-string keys "[ \t\n]+"))
           (dolist (key (kbd-parse-word word))
-            (push (character-to-event key) events)))
-        (let ((result (events-to-keys (vconcat (nreverse events)))))
-          (if need-vector (vconcat result) result))))))
+            (push key events)))
+        (setq events (nreverse events))
+        ;; Mouse buttons are valid key descriptors but cannot be
+        ;; converted to keystrokes in a saved keyboard macro.
+        (if (string-match "<\\([^>]*mouse-[0-9]+\\|button[0-9]+\\(up\\)?\\)>" keys)
+            (vconcat events)
+          (let ((result (events-to-keys
+                         (vconcat (mapcar #'character-to-event events)))))
+            (if need-vector (vconcat result) result)))))))
 
 (defmacro kbd (keys)
   "Convert KEYS to the internal Emacs key representation.
@@ -87,6 +93,101 @@ KEYS should be a string in the format used for saving keyboard macros
 	  (vectorp keys))
       (read-kbd-macro keys)
     `(read-kbd-macro ,keys)))
+
+(defun key-valid-p (keys)
+  "Return t for a space-separated sequence of key descriptions.
+Modifiers must appear in A-C-H-M-S-s order."
+  (let ((case-fold-search nil))
+    (save-match-data
+      (and (stringp keys)
+           (string-match "\\`[^ ]+\\( [^ ]+\\)*\\'" keys)
+           (catch 'invalid
+             (dolist (word (split-string keys " "))
+               (dolist (mod '("A-" "C-" "H-" "M-" "S-" "s-"))
+                 (when (and (>= (length word) 2)
+                            (string= mod (substring word 0 2)))
+                   (setq word (substring word 2))))
+               (unless (or (and (= (length word) 1)
+                                (>= (char-int (aref word 0)) 32))
+                           (member word '("SPC" "RET" "TAB" "ESC" "NUL" "LFD" "DEL"))
+                           (and (string-match "\\`<[-_A-Za-z0-9]+>\\'" word)
+                                (not (string-match "\\`<[ACHMSs]-" word))))
+                 (throw 'invalid nil)))
+             t)))))
+
+(defun keymap--parse (keys)
+  (unless (key-valid-p keys) (error "Invalid key description %S" keys))
+  (read-kbd-macro keys))
+
+(defun keymap-set (map key definition)
+  "Bind KEY in MAP.  A string DEFINITION describes another key sequence."
+  (define-key map (keymap--parse key)
+    (if (stringp definition) (keymap--parse definition) definition)))
+
+(defun define-keymap (&rest definitions)
+  "Create a native keymap from options followed by key and binding pairs.
+Options are :parent, :full, :suppress, :prefix, :name and :keymap.
+With :keymap, modify that map.  With :prefix, return the prefix symbol.
+A :menu binding supplies an Easy Menu definition."
+  (let (full parent suppress prefix name existing map)
+    (while (and (keywordp (car definitions)) (not (eq (car definitions) :menu)))
+      (let ((option (pop definitions)))
+        (unless definitions (error "Missing value for %s" option))
+        (let ((value (pop definitions)))
+          (cond ((eq option :parent) (setq parent value))
+                ((eq option :full) (setq full value))
+                ((eq option :suppress) (setq suppress value))
+                ((eq option :name) (setq name value))
+                ((eq option :prefix) (setq prefix value))
+                ((eq option :keymap) (setq existing value))
+                (t (error "Unknown keymap option %s" option))))))
+    (when (or (and prefix (or parent full suppress existing))
+              (and full existing))
+      (error "Conflicting keymap options"))
+    (setq map (cond (existing existing)
+                    (prefix (define-prefix-command prefix))
+                    (full (make-keymap name))
+                    (t (make-sparse-keymap name))))
+    (when (and name (not existing)) (set-keymap-prompt map name))
+    (when suppress (suppress-keymap map (eq suppress 'nodigits)))
+    (when parent (set-keymap-parents map (list parent)))
+    (while definitions
+      (let ((key (pop definitions)))
+        (unless definitions (error "Missing binding for %s" key))
+        (if (eq key :menu)
+            (easy-menu-define nil map "" (pop definitions))
+          (keymap-set map key (pop definitions)))))
+    map))
+
+(defmacro defvar-keymap (name &rest definitions)
+  "Declare NAME using `define-keymap', with optional :doc and :repeat.
+The :repeat option accepts t or a plist of :enter, :exit and :hints."
+  (let (options doc repeat seen properties)
+    (while (and (keywordp (car definitions)) (not (eq (car definitions) :menu)))
+      (let ((option (pop definitions)))
+        (unless definitions (error "Missing value for %s" option))
+        (cond ((eq option :doc) (setq doc (pop definitions)))
+              ((eq option :repeat) (setq repeat (pop definitions)))
+              (t (push option options) (push (pop definitions) options)))))
+    (dolist (command (plist-get repeat :enter))
+      (push `(put ',command 'repeat-map ',name) properties))
+    (let ((pairs definitions))
+      (while pairs
+        (let ((key (pop pairs)))
+          (unless pairs (error "Missing binding for %s" key))
+          (let ((binding (pop pairs)))
+            (unless (eq key :menu)
+              (when (member key seen) (error "Duplicate key %s in %s" key name))
+              (push key seen)
+              (when (and repeat (memq (car-safe binding) '(function quote))
+                         (symbolp (cadr binding))
+                         (not (memq (cadr binding) (plist-get repeat :exit))))
+                (push `(put ,binding 'repeat-map ',name) properties)))))))
+    (dolist (hint (plist-get repeat :hints))
+      (push `(put ',(car hint) 'repeat-hint ',(cdr hint)) properties))
+    (let ((form `(defvar ,name (define-keymap ,@(nreverse options) ,@definitions)
+                   ,@(and doc (list doc)))))
+      (if properties `(progn ,form ,@(nreverse properties)) form))))
 
 (defun suppress-keymap (map &optional nodigits)
   "Make MAP override all normally self-inserting keys to be undefined.

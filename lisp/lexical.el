@@ -53,7 +53,8 @@
 
 (defvar lexical-binding nil
   "Non-nil enables lexical binding for Elisp in this buffer or source file.")
-(defvar lexical--specials nil)
+(defvar macroexp--dynvars nil
+  "Variables declared dynamic in the lexical scope being expanded.")
 (defvar lexical--macros nil)
 (defvar lexical--operators nil)
 (defvar lexical--symbol-macros nil)
@@ -112,12 +113,12 @@ for the shared final pass, including pending reads and writes."
     (error "Invalid variable name %S" name))
   ;; A parameter can shadow a special variable. A let of that name
   ;; binds the dynamic value.
-  (if (and (not parameter) (or (memq name lexical--specials) (special-variable-p name)))
+  (if (and (not parameter) (or (memq name macroexp--dynvars) (special-variable-p name)))
       (list name)
     (cons name (cons (cons nil nil) (make-symbol (symbol-name name))))))
 
 (defun lexical--body (forms scope)
-  (let ((lexical--specials lexical--specials) code)
+  (let ((macroexp--dynvars macroexp--dynvars) code)
     (dolist (form forms)
       (push (lexical--emit form scope) code))
     (nreverse code)))
@@ -243,14 +244,14 @@ for the shared final pass, including pending reads and writes."
      ((memq op '(let let*)) (lexical--let form scope))
      ((memq op '(setq setq-default)) (lexical--assign form scope))
      ((memq op '(defvar defconst defregexp))
-      (push (cadr form) lexical--specials)
+      (push (cadr form) macroexp--dynvars)
       (if (cddr form)
           (cons op (cons (cadr form) (cons (lexical--emit (nth 2 form) scope)
                                           (nthcdr 3 form))))
         form))
      ((eq op 'custom-declare-variable)
       (when (eq (car-safe (cadr form)) 'quote)
-        (push (cadr (cadr form)) lexical--specials))
+        (push (cadr (cadr form)) macroexp--dynvars))
       (cons op (lexical--body (cdr form) scope)))
      ((eq op 'condition-case) (lexical--condition-case form scope))
      ((eq op 'cond)
@@ -264,10 +265,10 @@ for the shared final pass, including pending reads and writes."
             (lexical--emit expanded scope)))))))
 
 (defun lexical--prepare-eval (form environment)
-  (let ((lexical--specials nil) (lexical--macros nil) (lexical-binding t) scope)
+  (let ((macroexp--dynvars nil) (lexical--macros nil) (lexical-binding t) scope)
     (when (consp environment)
       (dolist (item environment)
-        (cond ((symbolp item) (push item lexical--specials))
+        (cond ((symbolp item) (push item macroexp--dynvars))
               ((and (consp item) (symbolp (car item)))
                (push (cons (car item) (cons (cons 'captured 'external)
                                             (list 'quote item))) scope))
@@ -277,6 +278,21 @@ for the shared final pass, including pending reads and writes."
 (defun lexical--top (lexical--form lexical--consumer)
   ;; Install a macro or require a library before expanding its next use.
   (setq lexical--form (lexical--expand lexical--form))
+  (when (eq (car-safe lexical--form) 'defun)
+    ;; A setter declaration belongs to the definition, not a call of
+    ;; the function. Make it visible to subsequent forms in this file
+    ;; as well as users loading the resulting bytecode.
+    (let ((body (nthcdr 3 lexical--form)))
+      (when (stringp (car body)) (setq body (cdr body)))
+      (while (eq (car-safe (car body)) 'declare)
+        (let ((setter (assq 'gv-setter (cdar body))))
+          (when setter
+            (unless (and (symbolp (cadr setter)) (cadr setter) (null (cddr setter)))
+              (error "Unsupported gv-setter: %S" setter))
+            (funcall lexical--consumer
+                     (list 'eval-and-compile
+                           (list 'defsetf (cadr lexical--form) (cadr setter))))))
+        (setq body (cdr body)))))
   (if (eq (car-safe lexical--form) 'progn)
       (let (lexical--result)
         (dolist (lexical--part (cdr lexical--form))

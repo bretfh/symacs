@@ -7,6 +7,15 @@ gnu=(guix shell emacs-minimal -- emacs)
 if [[ -n ${GNU_EMACS:-} ]]; then gnu=("$GNU_EMACS"); fi
 check=$(cat <<'ELISP'
 (progn
+  (defvar sxcl-option-writes nil)
+  (defun sxcl-record-option (name value)
+    (push value sxcl-option-writes)
+    (set-default name value))
+  (defcustom sxcl-late-option (+ 17 25) "Initialize after startup."
+    :type 'integer :group 'emacs :initialize #'custom-initialize-delay
+    :set #'sxcl-record-option)
+  (prin1 (list sxcl-late-option sxcl-option-writes))
+  (terpri)
   (let ((definition-prefixes (make-hash-table :test 'equal)))
     (register-definition-prefixes "org" '("org-" "org-list-"))
     (register-definition-prefixes "org-list" '("org-list-"))
@@ -44,4 +53,14 @@ ELISP
 expected=$("${gnu[@]}" -Q --batch --eval "$check")
 actual=$(cl-port/run -batch -eval "$check")
 diff -u <(printf '%s\n' "$expected") <(printf '%s\n' "$actual")
+cl-port/run -batch -eval '
+  (let ((custom-delayed-init-variables nil))
+    (defcustom sxcl-preloaded-option (if (boundp (quote sxcl-ready)) 42 (error "too early"))
+      "Evaluate once after startup." :type (quote integer)
+      :initialize (function custom-initialize-delay))
+    (when (boundp (quote sxcl-preloaded-option)) (error "Option bound too early"))
+    (setq sxcl-ready t)
+    (custom--finish-initialization)
+    (custom--finish-initialization)
+    (unless (= sxcl-preloaded-option 42) (error "Wrong option value")))'
 echo "Custom group and option metadata agree with GNU Emacs."

@@ -1034,6 +1034,59 @@ When run interactively, it defaults to any function found by
 ;(gettext "an autoloaded Lisp macro")
 ;(gettext "an interactive autoloaded Lisp macro")
 
+;; GNU Elisp libraries keep a calling convention at the end of a
+;; docstring.  It survives function wrapping and lambda-list rewriting.
+(defconst help--fundoc-trailer "\n\n(fn\\( .*\\)?)\\'")
+
+(defun help--fundoc-argument (arg)
+  (cond ((symbolp arg)
+         (let ((name (symbol-name arg)))
+           (cond ((string-match "\\`&" name) arg)
+                 ((string-match "\\`_." name)
+                  (make-symbol (upcase (substring name 1))))
+                 (t (make-symbol (upcase name))))))
+        ((and (consp arg) (symbolp (car arg)))
+         (cons (make-symbol (upcase (symbol-name (car arg)))) (cdr arg)))
+        (t arg)))
+
+(defun help--fundoc-print (object)
+  (let ((print-gensym nil) (print-escape-newlines t))
+    (replace-regexp-in-string "['`]" "\\\\=\\&" (prin1-to-string object))))
+
+(defun help-add-fundoc-usage (docstring arglist)
+  "Append a usage line to DOCSTRING unless it already has one.
+ARGLIST is a parameter list, a printed call, or t for unknown arguments.
+An absent DOCSTRING counts as the empty string."
+  (let ((doc (if (stringp docstring) docstring "")))
+    (if (or (eq arglist t) (string-match help--fundoc-trailer doc))
+        doc
+      (concat doc
+              (cond ((string-match "\n\n\\'" doc) "")
+                    ((string-match "\n\\'" doc) "\n")
+                    (t "\n\n"))
+              (cond ((not (stringp arglist))
+                     (help--fundoc-print
+                      (cons 'fn (mapcar 'help--fundoc-argument arglist))))
+                    ((string-match "\\`[^ ]+\\(.*)\\)\\'" arglist)
+                     (concat "(fn" (match-string 1 arglist)))
+                    (t (error "Unrecognized usage format")))))))
+
+(defun help-split-fundoc (docstring def &optional section)
+  "Separate a final usage line from DOCSTRING and name its function DEF.
+Return (USAGE . DOC), or nil when no usage is present.  SECTION t requests
+the pair even without usage.  The symbols usage and doc select one part."
+  (let* ((start (and docstring (string-match help--fundoc-trailer docstring)))
+         (doc (cond ((not start) docstring)
+                    ((> start 0) (substring docstring 0 start))))
+         (usage (and start
+                     (concat "(" (if (and def (symbolp def))
+                                     (help--fundoc-print def)
+                                   "anonymous")
+                             (substring docstring (+ start 5))))))
+    (cond ((eq section 'doc) doc)
+          ((eq section 'usage) usage)
+          ((or (eq section t) (and (null section) start)) (cons usage doc)))))
+
 ;; taken out of `describe-function-1'
 (defun function-arglist (function)
   "Return a string giving the argument list of FUNCTION.

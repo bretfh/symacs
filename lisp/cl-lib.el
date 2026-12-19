@@ -131,6 +131,31 @@
   "Exit the enclosing unnamed block with RESULT."
   (list 'return result))
 
+(defmacro cl-function (function)
+  "Quote FUNCTION with the editor's extended lambda-list parser."
+  (require 'cl-macs)
+  (list 'function* function))
+
+(defmacro cl-flet (bindings &rest body)
+  "Bind names in function position in BODY, including #'NAME.
+Each definition sees the outer scope.  A binding (NAME VARIABLE)
+calls the function held in VARIABLE without evaluating it on entry."
+  (require 'cl-macs)
+  (let ((outer cl-macro-environment) vars env)
+    (dolist (binding bindings)
+      (let* ((name (car binding)) (args (cadr binding))
+             (direct (and args (symbolp args) (null (cddr binding))))
+             (var (if direct args (make-symbol (symbol-name name)))))
+        (unless direct
+          (push (list var (list 'cl-function (cons 'lambda (cdr binding)))) vars))
+        ;; Use the same environment convention as labels for #'NAME.
+        (push (list name 'lambda '(&rest cl-labels-args)
+                    (list 'list* '(quote funcall) (list 'quote var) 'cl-labels-args))
+              env)))
+    (let* ((cl-macro-environment (append env outer))
+           (code (cl-macroexpand-all (cons 'progn body) cl-macro-environment)))
+      (if vars (list 'let (nreverse vars) code) code))))
+
 (defmacro cl-defun (name args &rest body)
   "Define NAME with an extended argument list and an implicit named block."
   (cons 'defun* (cons name (cons args body))))

@@ -14,11 +14,23 @@
 (cl-defmacro sxcl-test-cl-pair ((x y) &body body)
   (list 'let (list (list x y)) (cons 'progn body)))
 
+(defun sxcl-test-outer (x) (+ x 10))
+
 (defun sxcl-test-cl-lib ()
   ;; Each result is plain data, printable by both editors.
   (dolist
       (result
        (list
+        (let ((other (lambda (x) (+ x 2))))
+          (cl-flet ((sxcl-test-outer (x) (1+ (sxcl-test-outer x)))
+                    (delegated other))
+            (list 'local-functions (sxcl-test-outer 1)
+                  (funcall #'sxcl-test-outer 2) (delegated 3)
+                  (cl-flet ((delegated (x) (1+ (delegated x)))) (delegated 4))
+                  'sxcl-test-outer)))
+        (cl-flet ((unused sxcl-test-unbound)) 'unused-ok)
+        (let ((f (cl-function (lambda (x &key (n 2)) (+ x n)))))
+          (list 'lambda (funcall f 1) (funcall f 1 :n 5)))
         (let ((outer 4))
           (list 'inline (sxcl-test-cl-local outer) outer (sxcl-test-cl-local 6)))
         (list 'position (cl-position 2 [1 2 3 2] :from-end t)

@@ -28,7 +28,7 @@ SXCL_EXTRA+="$out"
 # Avoid exposing the host editor's entire load path or its bytecode.
 gnu=(guix shell emacs-minimal -- emacs)
 if [[ -n ${GNU_EMACS:-} ]]; then gnu=("$GNU_EMACS"); fi
-for lib in format-spec subr-x map seq cl-generic; do
+for lib in format-spec subr-x macroexp map seq cl-generic image; do
     dir=$("${gnu[@]}" -Q --batch --eval "(princ (file-name-directory (locate-library \"$lib\")))")
     if [[ -f $dir/$lib.el.gz ]]; then
         gzip -cd "$dir/$lib.el.gz" > "$out/$lib.el"
@@ -46,13 +46,15 @@ for entry in "${entries[@]}"; do
                               (append (split-string (getenv "SXCL_EXTRA") ":") load-path))))
         (condition-case problem
             (progn
-                   (when (and (equal "yes" (getenv "SXCL_LOADDEFS")) (file-exists-p defs))
-                     (princ (format "Loading %s\n" (file-name-nondirectory defs)))
-                     (load defs nil t t))
-                   (load file nil t t)
-                   (unless (featurep (intern (file-name-sans-extension (file-name-nondirectory file))))
-                     (error "Source did not provide its feature"))
-                   (princ "Loaded\n"))
+              ;; cl-generic expects the host macro expander to be preloaded.
+              (require (quote macroexp))
+              (when (and (equal "yes" (getenv "SXCL_LOADDEFS")) (file-exists-p defs))
+                (princ (format "Loading %s\n" (file-name-nondirectory defs)))
+                (load defs nil t t))
+              (load file nil t t)
+              (unless (featurep (intern (file-name-sans-extension (file-name-nondirectory file))))
+                (error "Source did not provide its feature"))
+              (princ "Loaded\n"))
           (error (princ (format "Stopped at %S\n" problem)) (kill-emacs 1))))' </dev/null || status=1
 done
 exit "$status"

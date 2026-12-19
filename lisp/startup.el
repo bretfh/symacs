@@ -766,6 +766,7 @@ If this is nil, no message will be displayed.")
 
   (require 'const-aliases)
 
+  (custom--finish-initialization)
   (run-hooks 'before-init-hook)
 
   ;; Run the site-start library if it exists.  The point of this file is

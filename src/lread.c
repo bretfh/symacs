@@ -60,7 +60,7 @@ Lisp_Object Vvalues, Vstandard_input, Vafter_load_alist;
 Lisp_Object Qcurrent_load_list;
 Lisp_Object Qload, Qload_file_name;
 static Lisp_Object Qlexical_binding, Qlexical_header, Qlexical_buffer_p;
-static Lisp_Object Qlexical_specials, Qlexical_eval_top;
+static Lisp_Object Qmacroexp_dynvars, Qlexical_eval_top;
 Lisp_Object Qfset;
 Lisp_Object Vload_suppress_alist;
 
@@ -1467,7 +1467,7 @@ readevalloop(Lisp_Object readcharfun,
 			   : lexical_file_p(readcharfun));
 		lexical = !NILP(mode);
 		specbind(Qlexical_binding, mode);
-		specbind(Qlexical_specials, Qnil);
+		specbind(Qmacroexp_dynvars, Qnil);
 		if (b && BUF_PT(b) == BUF_BEG(b) && BUF_ZV(b) - BUF_PT(b) >= 2
 		    && BUF_FETCH_CHAR(b, BUF_PT(b)) == '#'
 		    && BUF_FETCH_CHAR(b, BUF_PT(b) + 1) == '!') {
@@ -3684,7 +3684,7 @@ void syms_of_lread(void)
 	defsymbol(&Qlexical_binding, "lexical-binding");
 	defsymbol(&Qlexical_header, "lexical--header");
 	defsymbol(&Qlexical_buffer_p, "lexical--buffer-p");
-	defsymbol(&Qlexical_specials, "lexical--specials");
+	defsymbol(&Qmacroexp_dynvars, "macroexp--dynvars");
 	defsymbol(&Qlexical_eval_top, "lexical--eval-top");
 	defsymbol(&Qfset, "fset");
 

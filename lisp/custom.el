@@ -119,6 +119,25 @@ Like `custom-initialize-set', but use the function specified by
 
 ;; XEmacs change; move to defsubst, since this is only called in one place
 ;; and usage of it clusters.
+(defvar custom-delayed-init-variables nil
+  "Option names awaiting startup, or t after startup has begun.")
+
+(defun custom-initialize-delay (symbol value)
+  "Use the runtime environment to initialize SYMBOL from VALUE.
+Queue preloaded options until startup and initialize later ones immediately."
+  (if (eq t custom-delayed-init-variables)
+      (custom-initialize-reset symbol value)
+    (push symbol custom-delayed-init-variables)))
+
+(defun custom--finish-initialization ()
+  ;; An initializer can load other options.  Switch to immediate
+  ;; initialization before invoking the first setter.
+  (unless (eq t custom-delayed-init-variables)
+    (let ((pending custom-delayed-init-variables))
+      (setq custom-delayed-init-variables t)
+      (dolist (symbol (nreverse pending))
+        (custom-initialize-reset symbol (car (get symbol 'standard-value)))))))
+
 (defsubst custom-initialize-changed (symbol value)
   "Initialize SYMBOL with VALUE.
 Like `custom-initialize-reset', but only use the `:set' function if

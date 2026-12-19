@@ -9,6 +9,12 @@
 (defvar sxcl-lex-special 11)
 (defvar sxcl-lex-file-only)
 
+(defun sxcl-lex-cell (cell)
+  "Read the cell."
+  (declare (gv-setter sxcl-lex-store))
+  (car cell))
+(defun sxcl-lex-store (cell value) (setcar cell value))
+
 (defun sxcl-lex-read-special () sxcl-lex-special)
 (defun sxcl-lex-parameter (sxcl-lex-special)
   (list sxcl-lex-special (sxcl-lex-read-special)))
@@ -68,6 +74,9 @@
         (answer
          (list
           (list 'file sxcl-lex-mode-ok (special-variable-p 'sxcl-lex-special))
+          (let ((cell (list 10)) (calls 0))
+            (setf (sxcl-lex-cell (progn (setq calls (1+ calls)) cell)) 42)
+            (list 'setter calls cell (sxcl-lex-cell cell)))
           (list 'progn (funcall (sxcl-lex-in-progn-reader 23)))
           (list 'counter (funcall (car pair)) (funcall (cadr pair))
                 (funcall (cadr pair) 5 'x 'y) (funcall (car pair))

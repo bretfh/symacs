@@ -1665,7 +1665,7 @@ With argument, insert value in current buffer after the form."
 (defvar byte-compile-inbuffer)
 (defvar byte-compile-outbuffer)
 (defvar lexical-binding)
-(defvar lexical--specials)
+(defvar macroexp--dynvars)
 (defvar lexical--macros)
 
 (defun byte-compile-lexical-form (form)
@@ -1679,7 +1679,7 @@ With argument, insert value in current buffer after the form."
   (let (byte-compile-outbuffer
         (lexical-binding (and (fboundp 'lexical--buffer-p)
                               (lexical--buffer-p byte-compile-inbuffer (not eval))))
-        (lexical--specials nil)
+        (macroexp--dynvars nil)
 	;; Prevent truncation of flonums and lists as we read and print them
 	(float-output-format nil)
 	(case-fold-search nil)
