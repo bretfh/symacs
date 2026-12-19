@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Optional upstream client. No Miser image or second heap.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+port=$(cd "$(dirname "$0")" && pwd)
+export MISER_SOURCE=${1:-$port/../../../cl/miser}
+out=${SXCL_BUILD_ROOT:-$port/.build}/miser-ir
+mkdir -p "$out/home"
+export HOME=$out/home SXCL_MISSING=$out/missing.txt SXCL_IR_OUTPUT=$out
+test -r "$MISER_SOURCE/src/compiler/ir.lisp" || { echo "usage: cl-port/check-miser [miser-checkout]" >&2; exit 2; }
+editor=("${SXCL_TEST_EXECUTABLE:-$port/../sxcl}" -Q --batch)
+"${editor[@]}" -l "$port/miser-surface.el"
+for mode in source compile reload; do
+    SXCL_IR_MODE=$mode "${editor[@]}" -l "$port/miser-tests.el"
+done

@@ -1404,6 +1404,37 @@ multiple-value state. Only =multiple-value-list= builds a result list.
 directly and reads any remaining values from the secondary vector.
 A binding with zero or one name requires no slot.
 
+** Running three stages of Miser's compiler
+
+Run [[file:cl-port/check-miser][cl-port/check-miser]] with the sibling checkout at
+=~/git/cl/miser= or pass another checkout as the first argument. This
+optional check reads trusted local Lisp source. It never starts Miser.
+The default SXCL installation has no dependency on that checkout.
+
+At =bd780c8= the [[file:cl-port/miser-surface.el][inventory]] reads the 978 external names in
+=src/kernel/common-lisp.lisp= as data and asks the running CL package
+which it exports. This pass went from 487 to 496 names. The remaining
+482 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
+options in an exported operation need independent behavioral tests.
+
+The [[file:cl-port/miser-tests.el][client]] loads the original files from Miser's =src/compiler/= directory.
+A second process compiles them and a third loads only the bytecode.
+The harness provides the initialize-once behavior of =miser-ext:defglobal=
+using =defvar= for one table. It does not implement Miser's global
+declaration or thread semantics.
+
+| File | Work performed inside SXCL |
+|------+----------------------------|
+| =ir.lisp= | Walk a conditional in order. Copy a lambda for inlining and rebind debug references. Retain a live buffer marker across insertion and GC. |
+| =contify.lisp= | Group a local function called in tail position with its caller's frame. |
+| =analyze.lisp= | Detect a captured, assigned lexical and verify the inner function's free variable and the outer variable's use count. |
+
+These are clients of the SXCL compiler. The editor still runs the
+[[file:cl-port/emit.sxcl][SXCL emitter]] and SXEmacs bytecode engine. The next compiler experiment
+should compare capture decisions on the same lexical programs before
+changing how SXCL allocates closure cells. Keep the existing checker
+independent of Miser's instruction set and register allocator.
+
 * Lexical functions in the running editor
 
 A source =defun= or embedded =sxcl-defun= installs a function with =defalias=.
@@ -1482,7 +1513,23 @@ remain open.
 constants. SXCL checks bindings and writes through CL operations. Elisp
 still has direct access to the underlying value cells.
 
+Package definitions accept =:documentation= and =:local-nicknames=.
+Two clients can refer to different packages by the same local name.
+The bytecode linker always resolves canonical package names.
+
 ** Reading SXCL source
+
+=#+= and =#-= test the dynamically bound =*features*= list. It starts
+with =:sxcl=, =:common-lisp= and =:unix=. Skipped forms bind
+=*read-suppress*=, discard their labels and bypass package resolution.
+The native reader still requires valid token and delimiter syntax.
+Elisp keeps its existing =featurep= behavior.
+
+During a file load, =(load (merge-pathnames "child.sxcl" *load-truename*))=
+finds a sibling of the current source or bytecode file. Nested loads
+restore =*load-pathname*= and =*load-truename*=. During compilation,
+=*compile-file-pathname*= and =*compile-file-truename*= refer to the
+source. See [[file:cl-port/file-tests.el][the two-module test]].
 
 The [[file:src/lread.c][native reader]] recognizes these forms while [[file:cl-port/sxcl-source.el][reading an SXCL buffer]].
 Try them in =*SXCL*= or pass a source string to =sxcl-eval-string=.
@@ -1614,6 +1661,13 @@ argument lists are rejected before evaluation. Quoted data can be
 circular.
 
 ** Compiling an SXCL library
+
+Format 8 adds named structure literals to the constant graph. The file
+stores the class name, slot names and slot values. Linking allocates the
+instances before joining the edges, preserving cycles and shared values
+without rerunning slot initializers. A changed slot list fails the load.
+The compiled test checks this with both source reading and compilation
+disabled during reload.
 
 Format 7 adds a table for array literals and shared constants. The
 [[file:cl-port/sxcl-compile.el][file compiler]] assigns private names to repeated containers and indirect
@@ -1755,7 +1809,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 272 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 281 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.
@@ -2077,9 +2131,12 @@ The original Elisp functions remain available through =elisp:=.
   Keyword constructors run defaults per instance. =copy-structure= and the
   named copier share slot values without rerunning initializers.
   =:conc-name=, =:constructor=, =:predicate= and =:copier= accept a name
-  or nil. Positional constructors, =:include=, typed slots, alternate
-  representations and =#S= readback remain open. The printer signals
-  =print-not-readable= if readable output is required.
+  or nil. =:include= preserves slot identity, supports overrides and
+  keeps read-only slots protected. Positional constructors use the
+  ordinary lambda-list compiler and support optional arguments, keyword
+  aliases, supplied flags and auxiliary bindings. Named structures with
+  a keyword constructor print and read as =#S=. Typed slots and alternate
+  representations remain open.
 - [[file:cl-port/class-syntax.sxcl][defclass]] generates methods for readers, writers and accessors.
   [[file:cl-port/classes.sxcl][Class layout]] supports multiple inheritance, per-instance slots,
   =:initarg= aliases and lexical =:initform= thunks. Reading an unbound
@@ -2874,31 +2931,38 @@ and by menu.
 
 * Where to go next
 
-The language work starts at [[*Where GNU cl-lib belongs][the Elisp compatibility plan]].
-The [[*Where a form goes][execution paths]] describe what the editor runs today.
+** A working path from Miser to an editor extension
 
-Keep the editor core small enough to understand. For each inherited
-subsystem, identify its callers, the builds that use it and the behavior
-we intend to preserve. Remove redundant paths once the replacement passes
-the same editing tests. The editor owns
-window geometry, keymaps, faces and text layout. A package owns a
-function's calling convention.
+Start from [[*Where a form goes][the running compiler]] and [[*Where GNU cl-lib belongs][the Elisp boundary]]. The target is a
+standalone editor in which a CL extension and a GNU package can edit the
+same live buffer. Keep the SXEmacs collector, event loop, native markers
+and bytecode loader. Use Miser's build order to identify portable groups
+of definitions and their prerequisites. Keep the runtime independent of
+the reference checkouts. Each migration needs a runnable client.
 
-1. Extend the iteration and sequence tests using more real editor code.
-   Move more editor commands into packages as they become expressible in
-   the language.
-2. Extend the reader and compiler. Check escaped symbols, reader
-   dispatch and read-time package handling. Track macro dependencies so a
-   change can invalidate the compiled files that used the old expansion.
-3. Extend the condition model and debugger with conditional breakpoints
-   and lexical block targets. Test saving an image that contains closures.
-4. Extend the editing comparisons to real package workflows. Test
-   overlays, text properties and undo across multiple commands. Match
-   data and inactive marks deserve explicit coverage before assuming
-   GNU package compatibility.
-5. Move Wayland painting closer to redisplay. Exercise very small splits,
-   fractional scaling, primary selection and input methods.
-   Check cursor position against mouse hit testing across fonts.
+| Stage | Local source to study | Test that closes the stage |
+|-------+-----------------------+----------------------------|
+| [[*Running three stages of Miser's compiler][Measure the language]] | Miser kernel/common-lisp.lisp and tests/lisp | Compare all external CL names, list omissions, and track behavior separately against SBCL |
+| Compile a real library | Miser kernel/defstruct.lisp, reader/reader.lisp and compiler/ir.lisp | Load the unedited IR file, traverse a branch in order and inspect a live marker before and after collection in another process loading bytecode |
+| Preserve literal objects | SXCL source reader, printer, graph linker | Read and print named structures, compile a shared literal, reload without rerunning slot defaults |
+| Load a multi-file CL system | Miser kernel/packages.lisp, reader, pathnames, streams and build-order.lisp | Handle feature expressions, escaped names, local nicknames, load-relative paths, source locations and changed macro dependencies. Rebuild a small dependency graph from a clean image |
+| Grow the library | Miser kernel lists, symbols, strings, numbers, sequences, types, format and conditions | Run selected upstream test groups unchanged, publish failures by form, exercise a portable library such as Alexandria |
+| Develop the editor in CL | SXCL workspace, inspector, debugger, Harbor | Edit, compile, redefine and inspect a packaged command on a live buffer. Keep source jumps and recovery working after GC, reload and an error partway through a file |
+| Use the GNU ecosystem | GNU cl-lib, Elpaca, Org, Dired, Magit and completion | Resolve a real dependency from a fresh local checkout, restart from cache and exercise the command in a Wayland frame. Check overlays, marks, undo and process output |
+| Ship the daily driver | Guix image, native Wayland and TTY | Repeat the full edit session from the standalone executable. Check fractional scaling, small splits, IME, primary selection and mouse coordinates alongside startup, RSS and input latency |
+
+The rows have different dependencies. Run editor and package checks
+during language changes. Track compile-time dependencies before caching
+macro expansions. Use a fresh process for compiled clients so definitions
+left over from compilation cannot satisfy the tests. Count exported names
+as a search aid only. A name may denote a partial implementation, a type,
+a special operator or an editor primitive with different semantics.
+
+Keep [[file:cl-port/check-chain][the self-build]] reproducible and [[file:cl-port/check-conformance][the portable cases]] independent
+of any Miser installation. Use [[file:cl-port/check-package][the packaged editor]] to test actual input.
+Record which callers and configurations still rely on an inherited path
+before removing it. Revisit the evaluator or redisplay machinery when a
+specific client exposes a limit.
 
 ** Harbor on the native Wayland device
 
