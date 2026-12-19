@@ -33,8 +33,16 @@ build_stage b c
 cmp "$out/a.list" "$out/b.list"
 cmp "$out/b.list" "$out/c.list"
 while read -r module; do
+    # The interpreted seeds allocate extra temporary symbols. Only ignore
+    # the decimal suffix in the reader's definition of a private #:G symbol.
+    # Keep every #N= identity, #N# reference and instruction byte intact.
+    for stage in a b; do
+        LC_ALL=C sed -E 's/(#[0-9]+=#:G)[0-9]+\b/\1/g' "$out/$stage/$module.sxclc" \
+            > "$out/$stage/$module.normalized"
+    done
+    cmp "$out/a/$module.normalized" "$out/b/$module.normalized"
     cmp "$out/b/$module.sxclc" "$out/c/$module.sxclc"
 done <"$out/c.list"
 SXCL_BUILD_ROOT=$out/c "${editor[@]}" -l "$port/check.el" -l "$port/semantics.el" \
     -l "$port/workspace-tests.el" -l "$port/package-tests.el" -l "$port/object-tests.el" </dev/null
-echo "All $(wc -l < "$out/c.list") library units matched across fresh SXCL builds."
+echo "All $(wc -l < "$out/c.list") units match the seed modulo gensym suffixes and match byte for byte across fresh SXCL builds."
