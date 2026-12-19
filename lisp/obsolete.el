@@ -275,6 +275,11 @@ set Info-directory-list.")
 
 (make-obsolete-variable 'executing-macro 'executing-kbd-macro)
 
+(defun interpreted-function-p (function)
+  "Return non-nil for a lexical closure with an interpreted body."
+  (let ((code (sxcl--function-code function)))
+    (and (not (eq code function)) (eq (car-safe code) 'lambda))))
+
 (defun interactive-form (function)
   "Return FUNCTION's interactive specification, or nil if absent.
 Advice can query a command before it has a definition."
@@ -283,7 +288,9 @@ Advice can query a command before it has a definition."
          (code (sxcl--function-code definition)))
     (cond ((and (fboundp 'oclosure-interactive-form)
                 (sxcl--closure-properties definition))
-           (oclosure-interactive-form definition))
+           (condition-case nil
+               (oclosure-interactive-form definition)
+             (cl-no-applicable-method (function-interactive code))))
           ((or (subrp code) (compiled-function-p code)
                (eq (car-safe code) 'lambda))
            (function-interactive code)))))

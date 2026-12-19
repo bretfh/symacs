@@ -167,4 +167,28 @@ If DEVICE is not provided then the selected device is used."
   "Return the device displaying FRAME, defaulting to the selected frame."
   (frame-device (or frame (selected-frame))))
 
+(defun terminal-live-p (terminal)
+  "Return t for a live text terminal or the graphical device type."
+  (and (devicep terminal) (device-live-p terminal)
+       (let ((type (device-type terminal)))
+         (if (memq type '(tty stream)) t type))))
+
+(defvar sxcl-terminal-parameters (make-hash-table :test 'eq :weakness 'key)
+  "Terminal parameters indexed by the owning device.")
+
+(defun terminal-parameter (terminal parameter)
+  "Return TERMINAL's value for PARAMETER. Nil means the selected device."
+  (cdr (assq parameter (gethash (or terminal (frame-terminal))
+                                sxcl-terminal-parameters))))
+
+(defun set-terminal-parameter (terminal parameter value)
+  "Set PARAMETER on TERMINAL to VALUE and return VALUE."
+  (let* ((device (or terminal (frame-terminal)))
+         (params (gethash device sxcl-terminal-parameters))
+         (entry (assq parameter params)))
+    (unless (terminal-live-p device) (error "Not a live terminal: %S" device))
+    (if entry (setcdr entry value)
+      (puthash device (cons (cons parameter value) params) sxcl-terminal-parameters))
+    value))
+
 ;;; device.el ends here

@@ -236,7 +236,7 @@ when reading the arguments.
 	int speccount = specpdl_depth();
 	Lisp_Object prefix;
 
-	Lisp_Object fun, code;
+	Lisp_Object fun, code, form;
 	Lisp_Object specs = Qnil;
 #ifdef IT_SEEMS_THAT_MLY_DOESNT_LIKE_THIS
 	Lisp_Object enable;
@@ -276,7 +276,15 @@ when reading the arguments.
 	   or go to `lose' if not interactive, or go to `retry'
 	   to specify a different function, or set either PROMPT_DATA or SPECS. */
 
-	if (SUBRP(code)) {
+	{
+		struct gcpro gcpro1, gcpro2;
+		GCPRO2(prefix, fun);
+		form = sxcl_closure_interactive_form(fun);
+		UNGCPRO;
+	}
+	if (!NILP(form)) {
+		specs = Fcar(Fcdr(form));
+	} else if (SUBRP(code)) {
 		prompt_data = XSUBR(code)->prompt;
 		if (!prompt_data) {
 		      lose:

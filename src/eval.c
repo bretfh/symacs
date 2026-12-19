@@ -77,6 +77,7 @@ struct catchtag *catchlist;
 Lisp_Object Qautoload, Qmacro, Qexit;
 static Lisp_Object Q_success;
 Lisp_Object Qinteractive, Qcommandp, Qdefun, Qprogn, Qvalues;
+static Lisp_Object Qinteractive_form;
 Lisp_Object Vquit_flag, Vinhibit_quit;
 Lisp_Object Qand_rest, Qand_optional;
 Lisp_Object Qdebug_on_error, Qstack_trace_on_error;
@@ -978,6 +979,16 @@ DECLARE_LRECORD(sxcl_closure, struct sxcl_closure);
 Lisp_Object sxcl_function_code(Lisp_Object fun)
 {
 	return SXCL_CLOSUREP(fun) ? XSXCL_CLOSURE(fun)->code : fun;
+}
+
+/* Typed closures can inherit a command specification from a wrapped
+   function. Ask the same question during completion and dispatch. */
+Lisp_Object sxcl_closure_interactive_form(Lisp_Object fun)
+{
+	if (SXCL_CLOSUREP(fun) && !NILP(XSXCL_CLOSURE(fun)->properties)
+	    && !NILP(Ffboundp(Qinteractive_form)))
+		return call1(Qinteractive_form, fun);
+	return Qnil;
 }
 
 /* A computed docstring belongs to the closure, not its shared code. */
@@ -3029,7 +3040,10 @@ Also, a symbol satisfies `commandp' if its function definition does so.
 */
       (function))
 {
-	Lisp_Object fun = sxcl_function_code(indirect_function(function, 0));
+	Lisp_Object definition = indirect_function(function, 0);
+	Lisp_Object fun = sxcl_function_code(definition);
+	if (!NILP(sxcl_closure_interactive_form(definition)))
+		return Qt;
 
 	if (COMPILED_FUNCTIONP(fun))
 		return XCOMPILED_FUNCTION(fun)->flags.interactivep ? Qt : Qnil;
@@ -5410,6 +5424,7 @@ void syms_of_eval(void)
 	defsymbol(&Qsetq, "setq");
 	defkeyword(&Q_success, ":success");
 	defsymbol(&Qinteractive, "interactive");
+	defsymbol(&Qinteractive_form, "interactive-form");
 	defsymbol(&Qcommandp, "commandp");
 	defsymbol(&Qspecial_variable, "special-variable");
 	defsymbol(&Qlexical_prepare_eval, "lexical--prepare-eval");
