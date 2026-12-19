@@ -37,6 +37,8 @@ SXCL_EXTRA+="$out"
     rfc6068 ietf-drums rfc2045 rfc2231 rfc2047 mm-bodies mm-decode mm-encode mml-sec \
     puny rmc yank-media mailcap sendmail text-property-search ert-x ert backtrace ewoc \
     debug find-func help-mode calendar thingatpt eieio tool-bar \
+    gnus-cloud parse-time color iso8601 edmacro nnimap kmacro utf7 mail-source imap rfc2104 \
+    tabulated-list crm cursor-sensor benchmark calc calc-macs calc-loaddefs browse-url advice gnus-dbus dbus xml \
     nadvice dired dired-aux wdired autorevert filenotify dnd desktop frameset
 status=0
 for entry in "${entries[@]}"; do
@@ -50,6 +52,11 @@ for entry in "${entries[@]}"; do
             (progn
               ;; cl-generic expects the host macro expander to be preloaded.
               (require (quote macroexp))
+              (require (quote cl-generic))
+              (require (quote button))
+              (require (quote ring))
+              (require (quote tabulated-list))
+              (autoload (quote defadvice) "advice" nil nil (quote macro))
               (autoload (quote define-inline) "inline" nil nil (quote macro))
               (autoload (quote define-button-type) "button")
               (autoload (quote rx-define) "rx" nil nil (quote macro))

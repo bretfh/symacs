@@ -7,16 +7,20 @@ out=${SXCL_BUILD_ROOT:-$port/.build}
 unset EMACSLOADPATH EMACSNATIVELOADPATH
 case ${1:-} in
     --wayland) shift; exec "$port/harbor/test" "$@" ;;
+    --packages)
+        "$port/check-completion"
+        "$port/check-dirvish"
+        exit ;;
     --compat)
         for suite in cl-lib lexical-cl-lib lexical alist lexical-alist fundoc \
-                     libraries properties editing face menu-keys identity-hash struct-slots timer; do
+                     libraries properties editing face menu-keys identity-hash struct-slots timer editor-api; do
             "$port/check" "--$suite"
         done
-        for suite in load keymaps oclosure plist gv versions custom defalias generic class-interop eieio coding; do
+        for suite in load keymaps oclosure plist gv versions custom defalias generic class-interop eieio coding dired process; do
             "$port/check-$suite"
         done
         exit ;;
-    --editing|--face|--menu-keys|--identity-hash|--struct-slots|--timer|--cl-lib|--lexical|--lexical-cl-lib|--alist|--lexical-alist|--fundoc|--libraries|--properties)
+    --editor-api|--editing|--face|--menu-keys|--identity-hash|--struct-slots|--timer|--cl-lib|--lexical|--lexical-cl-lib|--alist|--lexical-alist|--fundoc|--libraries|--properties)
         if [[ -n ${GNU_EMACS:-} ]]; then
             gnu=("$GNU_EMACS")
         else
@@ -124,7 +128,7 @@ case ${1:-} in
         echo "SXCL and SBCL agree on the reader, destructuring and EVAL-WHEN at compile time, compiled load and source load."
         exit ;;
     ""|--all) ;;
-    *) echo "usage: cl-port/check [--wayland|--all|--compat|--reference|--editing|--face|--menu-keys|--identity-hash|--struct-slots|--timer|--cl-lib|--lexical|--lexical-cl-lib|--alist|--lexical-alist|--fundoc|--libraries|--properties]" >&2; exit 2 ;;
+    *) echo "usage: cl-port/check [--wayland|--all|--compat|--packages|--reference|--editor-api|--editing|--face|--menu-keys|--identity-hash|--struct-slots|--timer|--cl-lib|--lexical|--lexical-cl-lib|--alist|--lexical-alist|--fundoc|--libraries|--properties]" >&2; exit 2 ;;
 esac
 mkdir -p "$out/home"
 export HOME="$out/home"
