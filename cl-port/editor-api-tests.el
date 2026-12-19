@@ -43,6 +43,18 @@
 
 (defun sxcl-test-editor-api ()
   (sxcl-test-loading-primitives)
+  (with-temp-buffer
+    (insert "abcd")
+    (let ((left (make-overlay 1 3 nil nil t))
+          (right (make-overlay 3 5 nil t nil)))
+      (overlay-put left 'probe 'left)
+      (overlay-put right 'probe 'right)
+      (prin1 (mapcar (lambda (pos) (get-pos-property pos 'probe)) '(1 2 3 4 5)))
+      (terpri)))
+  (prin1 (list (substring [one two three] 0 -1)
+               (substring [one two three] -2)
+               (substring [] nil) (window-system)))
+  (terpri)
   (prin1 (mapcar #'mouse-movement-p
                  '(nil 97 mouse-movement (mouse-movement 1) (mouse-1 3)
                    (scroll-bar-movement 4) (drag-mouse-1 3))))

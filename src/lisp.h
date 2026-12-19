@@ -3647,6 +3647,7 @@ EXFUN(Fsubsidiary_coding_system, 2);
 EXFUN(Fsubstitute_command_keys, 3);
 EXFUN(Fsubstitute_in_file_name, 1);
 EXFUN(Fsubstring, 3);
+EXFUN(Fsubseq, 3);
 EXFUN(Fsymbol_function, 1);
 EXFUN(Fsymbol_name, 1);
 EXFUN(Fsymbol_plist, 1);

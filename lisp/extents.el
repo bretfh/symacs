@@ -200,6 +200,34 @@ EXTENT, until no more children can be found."
           (push ov found))))
     found))
 
+(defun get-pos-property (position prop &optional object)
+  "Return PROP inherited by an insertion at POSITION in OBJECT."
+  (let* ((source (if (windowp object) (window-buffer object) object))
+         (string (stringp source))
+         (begin (if string 0 (with-current-buffer (or source (current-buffer)) (point-min))))
+         (end (if string (length source)
+                (with-current-buffer (or source (current-buffer)) (point-max))))
+         best value)
+    (unless string
+      (dolist (ov (extent-list source position position
+                               '(all-extents-closed end-closed) 'sxcl-overlay))
+        (let ((priority (or (overlay-get ov 'priority) 0)))
+          (when (and (or (not best) (> priority best))
+                     (or (not (extent-property ov 'start-open)) (< (overlay-start ov) position))
+                     (or (not (extent-property ov 'end-open)) (> (overlay-end ov) position))
+                     (or (null (overlay-get ov 'window)) (eq (overlay-get ov 'window) object))
+                     (overlay-get ov prop))
+            (setq best priority value (overlay-get ov prop))))))
+    (or value
+        (and (> position begin)
+             (let ((skip (get-text-property (1- position) 'rear-nonsticky source)))
+               (unless (or (eq skip t) (and (listp skip) (memq prop skip)))
+                 (get-text-property (1- position) prop source))))
+        (and (< position end)
+             (let ((front (get-text-property position 'front-sticky source)))
+               (when (or (eq front t) (and (listp front) (memq prop front)))
+                 (get-text-property position prop source)))))))
+
 (defun get-char-property-and-overlay (position prop &optional object)
   "Return (VALUE . OVERLAY) for PROP at POSITION in OBJECT."
   (let* ((source (if (windowp object) (window-buffer object) object))

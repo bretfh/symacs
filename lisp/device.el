@@ -57,6 +57,11 @@ Value is `tty' for a tty device (a character-only terminal),
   (if (not (device-live-p device)) 'dead
     (console-type (device-console device))))
 
+(defun window-system (&optional frame)
+  "Return the graphical backend of FRAME, or nil on a text terminal."
+  (let ((type (frame-type frame)))
+    (unless (memq type '(tty stream dead)) type)))
+
 (defun display-mouse-p (&optional display)
   "Return non-nil for a graphical view or a device reporting mouse buttons."
   (or (display-graphic-p display)
