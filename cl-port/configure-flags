@@ -1,0 +1,9 @@
+--with-image=none
+--with-tty
+--without-ffi
+--with-modules=none
+--without-openssl
+--without-postgresql
+--without-ldap
+--with-sound=none
+--with-media=none

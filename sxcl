@@ -34,7 +34,11 @@ Use -- before filenames that look like options.
 HELP
             exit ;;
         --version)
-            rev=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo development)
+            if [[ -f $root/build-id ]]; then
+                rev=$(< "$root/build-id")
+            else
+                rev=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo development)
+            fi
             printf 'SXCL %s\n' "$rev"
             exec "$SXCL_BUILD_ROOT/tty/src/sxemacs" -vanilla -batch -version ;;
         --compiled|--source) library=$1 ;;

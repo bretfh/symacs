@@ -1,0 +1,86 @@
+;;; Build the working tree with "guix build -f guix.scm".
+;;; SPDX-License-Identifier: GPL-3.0-or-later
+(use-modules (guix packages) (guix gexp) (guix git-download)
+             (guix build-system gnu) (gnu packages)
+             ((guix licenses) #:prefix license:) (srfi srfi-1))
+
+(define root (dirname (current-filename)))
+(define harbor
+  (let ((path (or (getenv "SXCL_HARBOR") (string-append root "/../../cl/harbor"))))
+    (local-file (canonicalize-path path) "harbor-pane-sources"
+                #:recursive? #t
+                #:select? (lambda (file stat)
+                            (or (eq? (stat:type stat) 'directory)
+                                (any (lambda (suffix) (string-suffix? suffix file))
+                                     '("/src/ui/layout.lisp" "/src/ui/widget.lisp"
+                                       "/src/menu/menu.lisp" "/src/wayland/pane.lisp")))))))
+
+(package
+  (name "sxcl")
+  (version "22.1.17-sxcl")
+  (source (local-file root "sxcl-source" #:recursive? #t
+                      #:select? (or (git-predicate root)
+                                    (error "Build SXCL from a Git checkout"))))
+  (build-system gnu-build-system)
+  (native-inputs
+   (map specification->package
+        '("autoconf" "automake" "libtool" "pkg-config" "texinfo@6.8"
+          "flex" "bison" "wayland-protocols" "perl")))
+  (inputs
+   (map specification->package
+        '("bash" "coreutils" "util-linux" "ncurses" "gmp" "zlib" "libunistring"
+          "wayland" "libxkbcommon" "cairo")))
+  (arguments
+   (list
+    #:phases
+    #~(modify-phases %standard-phases
+        (replace 'bootstrap
+          (lambda _
+            (setenv "HOME" (getcwd))
+            (setenv "GIT" "false")
+            (setenv "CONFIG_SHELL" (which "bash"))
+            (setenv "SHELL" (which "bash"))
+            (invoke "bash" "autogen.sh")))
+        (replace 'configure
+          (lambda _
+            (setenv "SXCL_BUILD_ROOT" (string-append (dirname (getcwd)) "/build"))
+            (let ((build (getenv "SXCL_BUILD_ROOT")))
+              (mkdir-p (string-append build "/tty"))
+              (symlink (getcwd) (string-append build "/source"))
+              (with-directory-excursion (string-append build "/tty")
+                (invoke "bash" "-ec"
+                        "mapfile -t flags < ../source/cl-port/configure-flags
+                         exec bash ../source/configure --prefix=$1 \"${flags[@]}\""
+                        "configure" #$output)))))
+        (replace 'build
+          (lambda _
+            (invoke "make" "-C" (string-append (getenv "SXCL_BUILD_ROOT") "/tty")
+                    "-j" (number->string (min 6 (parallel-job-count))))
+            (invoke "bash" "cl-port/harbor/build" "--inside")))
+        (replace 'check
+          (lambda* (#:key tests? #:allow-other-keys)
+            (when tests?
+              (invoke "bash" "cl-port/check"))))
+        (replace 'install
+          (lambda* (#:key inputs #:allow-other-keys)
+            (invoke "bash" "cl-port/install-image" #$output)
+            (let ((launcher (string-append #$output "/bin/sxcl")))
+              (wrap-program launcher
+                `("PATH" prefix
+                  (,(dirname (search-input-file inputs "/bin/realpath"))
+                   ,(dirname (search-input-file inputs "/bin/script"))))
+                `("SXCL_BUILD_ROOT" = (,(string-append #$output "/libexec/sxcl/cl-port/.build")))
+                `("SXCL_HARBOR" = (,#$harbor))))
+            (unsetenv "SXCL_BUILD_ROOT")
+            (invoke (string-append #$output "/bin/sxcl") "--batch"
+                    "-f" "sxcl-compile-library")))
+        (add-after 'install 'test-installed-editor
+          (lambda _
+            (with-directory-excursion "/tmp"
+              (invoke (string-append #$output "/bin/sxcl") "--compiled" "--batch"
+                      "-eval" "(progn (require 'timer) (load (expand-file-name \"harbor/import.el\" sxcl-directory) nil t) (unless (equal (sxcl-eval-string \"(+ 40 2)\") '(42)) (error \"SXCL startup failed\")))")))))))
+  (synopsis "SXCL programmable editor with a shared Lisp runtime")
+  (description "SXCL runs Common Lisp and Emacs Lisp code against the same
+editor objects, with a terminal frontend and a Wayland view using Harbor.")
+  (home-page "https://www.sxemacs.org/")
+  (license license:gpl3+))

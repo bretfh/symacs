@@ -15,6 +15,7 @@ if [ "${1:-}" != --inside ]; then
         texinfo@6.8 ncurses bison flex gmp -- bash cl-port/build --inside
 fi
 out=${SXCL_BUILD_ROOT:-$PWD/cl-port/.build}
+mapfile -t options < cl-port/configure-flags
 mkdir -p "$out/source" "$out/tty"
 out=$(cd "$out" && pwd)
 exec 9<"$out/source"
@@ -39,8 +40,6 @@ if [[ ! -x configure || ! -f .bootstrap-key || $(<.bootstrap-key) != "$bootstrap
     echo "$bootstrap" > .bootstrap-key
 fi
 cd "$out/tty"
-options=(--with-image=none --with-tty --without-ffi --with-modules=none --without-openssl
-          --without-postgresql --without-ldap --with-sound=none --with-media=none)
 config=$(printf '%s\0' "$bootstrap" "$GUIX_ENVIRONMENT" "${options[@]}" \
     "${CC:-}" "${CFLAGS:-}" "${CPPFLAGS:-}" "${LDFLAGS:-}" | sha256sum)
 if [[ ! -f Makefile || ! -f config.status || ! -f src/config.h || ! -f .configure-key ||

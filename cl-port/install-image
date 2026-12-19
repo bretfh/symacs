@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Private runtime layout for the Guix package. Build from the source root.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+prefix=${1:?expected output prefix}
+build=${SXCL_BUILD_ROOT:?expected build tree}
+root=$prefix/libexec/sxcl
+port=$root/cl-port
+tty=$port/.build/tty
+mkdir -p "$prefix/bin" "$port/harbor" "$port/.build/harbor/wayland" "$tty"/{src,lib-src,modules}
+install -m755 sxcl "$root/"
+basename "$prefix" > "$root/build-id"
+ln -s ../libexec/sxcl/sxcl "$prefix/bin/sxcl"
+install -m755 cl-port/run "$port/"
+install -m644 cl-port/{sxcl*.el,*.sxcl,native.el,entry.el,unicode.el,elisp-version.el,tour.el,tower.el} "$port/"
+install -m644 cl-port/harbor/*.{sxcl,el} "$port/harbor/"
+install -m755 "$build/harbor/wayland/sxview.so" "$port/.build/harbor/wayland/"
+install -m755 "$build/tty/src/sxemacs" "$tty/src/"
+install -m644 "$build"/tty/src/{DOC,config.values,sxemacs.dmp} "$tty/src/"
+install -m644 "$build"/tty/modules/auto-autoloads.el{,c} "$tty/modules/"
+install -m755 "$build"/tty/lib-src/{etags,hexl,movemail,gnuserv,gnuclient,wakeup} "$tty/lib-src/"
+cp -R etc "$tty/"
+# Merge shipped source with the bytecode for this exact executable.
+mkdir -p "$tty/lisp"
+(cd lisp && find . -type f -name '*.el' -exec cp --parents -t "$tty/lisp/" {} +)
+(cd "$build/tty/lisp" && find . -type f \( -name '*.elc' -o -name '*.el' \) -exec cp --parents -t "$tty/lisp/" {} +)
+ln -s cl-port/.build/tty/lisp "$root/lisp"
+# Keep compiler source navigation working in the installed tower.
+mkdir -p "$root/src"
+install -m644 src/{lread,eval,bytecode,buffer}.c "$root/src/"
+install -m644 SXCL.org COPYING "$root/"
