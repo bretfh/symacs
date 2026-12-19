@@ -55,6 +55,12 @@
     (push (condition-case nil
               (define-key-after 42 [item] 'ignore)
             (wrong-type-argument 'wrong-map)) results)
+    (let ((toolbar (make-sparse-keymap)))
+      (define-key-after toolbar [quit] '(menu-item "Quit" quit-window))
+      (define-key-after toolbar [separator-1] menu-bar-separator)
+      (define-key-after toolbar [search] '(menu-item "Search" isearch-forward))
+      (push (list (sxcl-test-menu-entries toolbar)
+                  (lookup-key toolbar [separator-1])) results))
     (let ((large (make-sparse-keymap)))
       (dotimes (i 80)
         (define-key-after large (vector (intern (format "entry-%d" i))) 'ignore))

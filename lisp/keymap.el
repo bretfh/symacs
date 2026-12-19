@@ -124,6 +124,9 @@ Modifiers must appear in A-C-H-M-S-s order."
   (define-key map (keymap--parse key)
     (if (stringp definition) (keymap--parse definition) definition)))
 
+(defconst menu-bar-separator '("--")
+  "A separator in a menu keymap, with a label and no command.")
+
 (defun define-key-after (keymap key definition &optional after)
   "Bind KEY in KEYMAP to DEFINITION immediately after the event AFTER.
 If AFTER is nil, t or absent from the local map, append the binding.
