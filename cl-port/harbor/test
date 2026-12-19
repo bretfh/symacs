@@ -6,22 +6,28 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
 os.chdir(root)
-if set(sys.argv[1:]) - {'--inside', '--compiled', '--wtype', '--clipboard', '--minibuffer', '--editing', '--geometry', '--completion'}:
-    sys.exit('usage: cl-port/harbor/test [--compiled] [--wtype] [--clipboard] [--minibuffer] [--editing] [--geometry] [--completion]')
+if set(sys.argv[1:]) - {'--inside', '--compiled', '--wtype', '--clipboard', '--minibuffer', '--editing', '--geometry', '--completion', '--evil'}:
+    sys.exit('usage: cl-port/harbor/test [--compiled] [--wtype] [--clipboard] [--minibuffer] [--editing] [--geometry] [--completion] [--evil]')
 mini_only = '--minibuffer' in sys.argv
 clipboard_only = '--clipboard' in sys.argv
 editing_only = '--editing' in sys.argv
 geometry_only = '--geometry' in sys.argv
 completion_only = '--completion' in sys.argv
-launcher = geometry_only or completion_only or ((editing_only or clipboard_only or mini_only) and os.environ.get('SXCL_TEST_LAUNCHER') in ('1', '2'))
+evil_only = '--evil' in sys.argv
+launcher = evil_only or geometry_only or completion_only or ((editing_only or clipboard_only or mini_only) and os.environ.get('SXCL_TEST_LAUNCHER') in ('1', '2'))
 no_tty = launcher and os.environ.get('SXCL_TEST_LAUNCHER') == '2'
 installed = launcher and os.environ.get('SXCL_TEST_EXECUTABLE')
 standalone = launcher or os.environ.get('SXCL_EXIT_ON_CLOSE') == '1'
-if sum((mini_only, clipboard_only, editing_only, geometry_only, completion_only)) > 1:
+if sum((mini_only, clipboard_only, editing_only, geometry_only, completion_only, evil_only)) > 1:
     sys.exit('Choose one scenario per run')
 compiled = '--compiled' in sys.argv
 use_wtype = '--wtype' in sys.argv
 if '--inside' not in sys.argv:
+    if evil_only:
+        staging = Path(os.environ.get('SXCL_BUILD_ROOT', root / 'cl-port/.build')) / 'wayland-evil'
+        subprocess.run(['cl-port/stage-evil', staging], check=True)
+        os.environ['SXCL_EVIL_DIR'] = str(staging.resolve())
+        os.environ['SXCL_PROBE_EVIL'] = '1'
     if completion_only:
         staging = Path(os.environ.get('SXCL_BUILD_ROOT', root / 'cl-port/.build')) / 'wayland-completion'
         subprocess.run(['cl-port/stage-completion', staging], check=True)
@@ -39,6 +45,8 @@ if '--inside' not in sys.argv:
                        __file__, '--inside', *sys.argv[1:]])
 
 profile = ('wtype' if use_wtype else 'us') + ('-compiled' if compiled else '')
+if evil_only:
+    profile += '-evil'
 if completion_only:
     profile += '-completion'
 if geometry_only:
@@ -421,6 +429,16 @@ try:
     else:
         assert seen('device tty tty tty tty'), 'expected a terminal mirror'
     snapshot('scratch')
+    if evil_only:
+        expect(lambda: type_keys('ialpha beta'), 'evil insert 11 alpha beta')
+        expect(lambda: type_keys('-k', 'Escape'), 'evil normal 10 alpha beta')
+        expect(lambda: type_keys('0llh'), 'evil normal 2 alpha beta')
+        expect(lambda: type_keys('iX'), 'evil insert 3 aXlpha beta')
+        expect(lambda: type_keys('-k', 'Escape'), 'evil normal 2 aXlpha beta')
+        assert not seen('*Warnings*'), 'warnings while executing Evil commands'
+        snapshot('normal')
+        print('Wayland Evil passed insert, Escape and normal movement', profile)
+        sys.exit(0)
     if completion_only:
         completion_test()
         print('Wayland Vertico and Orderless passed rows, selection, execution and cancel', profile)

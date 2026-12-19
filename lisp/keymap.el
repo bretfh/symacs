@@ -664,6 +664,14 @@ The characters must be from the [-_a-zA-Z0-9].  Reading is terminated
      (define-key function-key-map [?\C-x ?@ ?a] 'event-apply-alt-modifier)
      (define-key function-key-map [?\C-x ?@ ?k] 'synthesize-keysym))))
 
+(defun this-single-command-keys ()
+  "Return the current key sequence as a vector, excluding prefix arguments."
+  (vconcat (events-to-keys (this-command-keys t))))
+
+(defun listify-key-sequence (keys)
+  "Return a list of the events in string or vector KEYS."
+  (append keys nil))
+
 (provide 'keymap)
 
 ;;; keymap.el ends here

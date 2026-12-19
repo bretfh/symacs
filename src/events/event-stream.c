@@ -231,6 +231,8 @@ Lisp_Object Vcontrolling_terminal;
 /* An event (actually an event chain linked through event_next) or Qnil.
  */
 Lisp_Object Vthis_command_keys;
+/* Events preceding the most recent key sequence, e.g. C-u. */
+static int command_prefix_length;
 Lisp_Object Vthis_command_keys_tail;
 
 /* #### kludge! */
@@ -3718,6 +3720,7 @@ reset_this_command_keys(Lisp_Object console, int clear_echo_area_p)
 		reset_key_echo(0, clear_echo_area_p);
 	}
 
+	command_prefix_length = 0;
 	deallocate_event_chain(Vthis_command_keys);
 	Vthis_command_keys = Qnil;
 	Vthis_command_keys_tail = Qnil;
@@ -4155,6 +4158,7 @@ execute_command_event(struct command_builder *cmd_builder, Lisp_Object event)
 			   another command.  Also don't quit here.  */
 			int speccount = specpdl_depth();
 			specbind(Qinhibit_quit, Qt);
+			command_prefix_length = event_chain_count(Vthis_command_keys);
 			maybe_echo_keys(cmd_builder, 0);
 			unbind_to(speccount, Qnil);
 
@@ -4623,6 +4627,8 @@ See `function-key-map' for more details.
 
 	if (NILP(continue_echo)) {
 		reset_this_command_keys(make_console(con), 1);
+	} else {
+		command_prefix_length = event_chain_count(Vthis_command_keys);
 	}
 
 	specbind(Qinhibit_quit, Qt);
@@ -4662,26 +4668,44 @@ See `function-key-map' for more details.
 	RETURN_UNGCPRO(unbind_to(speccount, result));
 }
 
-DEFUN("this-command-keys", Fthis_command_keys, 0, 0, 0,	/*
+DEFUN("clear-this-command-keys", Fclear_this_command_keys, 0, 1, 0, /*
+Forget the events recorded for this command.
+Also clear recent keys unless KEEP-RECORD is non-nil.
+*/
+      (keep_record))
+{
+	reset_this_command_keys(Vselected_console, 0);
+	if (NILP(keep_record)) {
+		Vrecent_keys_ring = Qnil;
+		recent_keys_ring_index = 0;
+	}
+	return Qnil;
+}
+
+DEFUN("this-command-keys", Fthis_command_keys, 0, 1, 0,	/*
 Return a vector of the keyboard or mouse button events that were used
 to invoke this command.  This copies the vector and the events; it is safe
-to keep and modify them.
+to keep and modify them. With SINGLE non-nil, omit prefix arguments.
 */
-      ())
+      (single))
 {
 	Lisp_Object event;
 	Lisp_Object result;
-	int len;
+	int len, skip = NILP(single) ? 0 : command_prefix_length;
 
 	if (NILP(Vthis_command_keys)) {
 		return make_vector(0, Qnil);
 	}
 
 	len = event_chain_count(Vthis_command_keys);
-
-	result = make_vector(len, Qnil);
+	if (skip > len) skip = len;
+	result = make_vector(len - skip, Qnil);
 	len = 0;
 	EVENT_CHAIN_LOOP(event, Vthis_command_keys) {
+		if (skip > 0) {
+			skip--;
+			continue;
+		}
 		XVECTOR_DATA(result)[len++] = Fcopy_event(event, Qnil);
 	}
 	return result;
@@ -4855,6 +4879,7 @@ void syms_of_event_stream(void)
 	DEFSUBR(Fdispatch_non_command_events);
 	DEFSUBR(Fread_key_sequence);
 	DEFSUBR(Fthis_command_keys);
+	DEFSUBR(Fclear_this_command_keys);
 	DEFSUBR(Freset_this_command_lengths);
 	DEFSUBR(Fopen_dribble_file);
 	DEFSUBR(Fcurrent_event_timestamp);

@@ -10,6 +10,7 @@ case ${1:-} in
     --packages)
         "$port/check-completion"
         "$port/check-dirvish"
+        "$port/check-evil"
         exit ;;
     --compat)
         "$port/check-xml"

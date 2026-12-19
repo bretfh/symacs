@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Stage Evil and its source dependencies for the native editor.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+port=$(cd "$(dirname "$0")" && pwd)
+out=${1:?usage: stage-evil DIRECTORY}
+dirs=(/gnu/store/*-emacs-evil-1.15.0-*/share/emacs/site-lisp/evil-1.15.0-*)
+evil=${SXCL_EVIL_SOURCE:-${dirs[0]}}
+if [[ ! -f $evil/evil.el ]]; then
+    echo 'Set SXCL_EVIL_SOURCE to a trusted Evil 1.15.0 source directory.' >&2
+    exit 1
+fi
+"$port/stage-packages" "$out" windmove files-x flyspell ispell shell reveal ffap comint ansi-color ansi-osc pcomplete
+if [[ ! $evil -ef $out ]]; then
+    install -m 644 "$evil"/evil*.el "$out/"
+fi

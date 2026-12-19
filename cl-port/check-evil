@@ -7,41 +7,27 @@ root=${SXCL_BUILD_ROOT:-$port/.build}
 out=$root/evil
 gnu=(guix shell emacs-minimal -- emacs)
 if [[ -n ${GNU_EMACS:-} ]]; then gnu=("$GNU_EMACS"); fi
-dirs=(/gnu/store/*-emacs-evil-1.15.0-*/share/emacs/site-lisp/evil-1.15.0-*)
-evil=${SXCL_EVIL_DIR:-${dirs[0]}}
-if [[ ! -f $evil/evil.el ]]; then
-    echo 'Set SXCL_EVIL_DIR to a trusted Evil 1.15.0 source directory.' >&2
-    exit 1
+if [[ -z ${SXCL_EVIL_SOURCE:-} && ${SXCL_EVIL_DIR:-} != "$out/gnu" ]]; then
+    export SXCL_EVIL_SOURCE=${SXCL_EVIL_DIR:-}
 fi
-"$port/stage-packages" "$out/gnu" windmove files-x flyspell ispell shell reveal ffap comint ansi-color ansi-osc pcomplete
-install -m 644 "$evil"/evil*.el "$out/gnu/"
+"$port/stage-evil" "$out/gnu"
 cp "$port/evil-tests.el" "$out/client.el"
-"${gnu[@]}" -Q --batch -L "$evil" -l "$evil/evil.el" -l "$out/client.el" \
+export SXCL_EVIL_DIR=$out/gnu
+"${gnu[@]}" -Q --batch --eval '(add-to-list (quote load-path) (getenv "SXCL_EVIL_DIR") t)' \
+    -l "$out/gnu/evil.el" -l "$out/client.el" \
     -f sxcl-test-evil > "$out/gnu.txt"
 test -s "$out/gnu.txt"
-export SXCL_EVIL_DIR=$out/gnu
-sx=("$port/run" -batch -l "$port/native.el" -eval '
-  (progn
-    (push (getenv "SXCL_EVIL_DIR") load-path)
-    (require (quote macroexp))
-    (require (quote cl-generic))
-    (require (quote button))
-    (require (quote ring))
-    (require (quote tabulated-list))
-    (autoload (quote defadvice) "advice" nil nil (quote macro))
-    (autoload (quote define-inline) "inline" nil nil (quote macro))
-    (autoload (quote define-button-type) "button")
-    (autoload (quote rx) "rx" nil nil (quote macro))
-    (autoload (quote rx-define) "rx" nil nil (quote macro))
-    (autoload (quote tool-bar-local-item) "tool-bar")
-    (autoload (quote tool-bar-local-item-from-menu) "tool-bar")
-    (require (quote evil)))')
+sx=("$port/run" -batch -l "$port/native.el")
 for ext in el elc; do
     if [[ $ext == elc ]]; then
         "${sx[@]}" -f batch-byte-compile "$out/client.el" </dev/null
         test "$out/client.elc" -nt "$out/client.el"
     fi
-    "${sx[@]}" -l "$out/client.$ext" -f sxcl-test-evil </dev/null > "$out/$ext.txt"
+    "${sx[@]}" -l "$out/client.$ext" -f sxcl-test-evil </dev/null > "$out/$ext.txt" 2> "$out/$ext.log" || {
+        cat "$out/$ext.log" >&2
+        exit 1
+    }
+    if grep -i 'error in evil-define-key' "$out/$ext.log"; then exit 1; fi
     diff -u -B "$out/gnu.txt" "$out/$ext.txt"
 done
 echo 'Evil key dispatch agrees with GNU Emacs.'

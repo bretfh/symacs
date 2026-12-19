@@ -1485,6 +1485,15 @@ If FRAME is nil or omitted, the selected frame is used."
                                        (device-color-cells device))))
                          (and (integerp cells) (integerp (car options))
                               (>= cells (car options)))))
+                      (supports
+                       ;; Match only attributes the display can render. In
+                       ;; particular Harbor has no slant or wave underline.
+                       (let ((attrs options))
+                         (while (and attrs (eq class 'color)
+                                     (memq (car attrs) '(:foreground :background))
+                                     (or (null (cdr attrs)) (stringp (cadr attrs))))
+                           (setq attrs (cddr attrs)))
+                         (null attrs)))
 		      (class      (memq class options))
 		      (background (memq background options))
 		      (t (warn "Unknown req `%S' with options `%S'"

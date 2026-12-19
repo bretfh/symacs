@@ -6,7 +6,11 @@
 
 (defvar sxcl-probe-saved nil)
 (defvar sxcl-probe-editing (getenv "SXCL_EDITING"))
+(when (getenv "SXCL_PROBE_EVIL")
+  (switch-to-buffer "Evil fixture"))
 (defun sxcl-probe-command ()
+  (when (and (getenv "SXCL_PROBE_EVIL") (equal (buffer-name) "Evil fixture"))
+    (sxcl-probe-log (format "evil %s %d %s" evil-state (point) (buffer-string))))
   (when (and sxcl-probe-editing (equal buffer-file-name sxcl-probe-editing))
     (sxcl-probe-log (format "edit %s %d %d"
                             (if (buffer-modified-p) "dirty" "clean")

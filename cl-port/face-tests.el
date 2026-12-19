@@ -18,6 +18,8 @@
                  (face-spec-choose '((t nil)) nil 'miss)
                  (face-spec-choose '((((type nonexistent)) :weight bold)) nil 'miss)
                  (face-spec-choose '((t :weight normal) (default :slant italic)))
+                 (face-spec-choose '((((supports :underline (:style wave))) :weight bold)
+                                     (t :weight normal)))
                  (face-attribute 'sxcl-test-modern :foreground)
                  (face-attribute 'sxcl-test-modern :background)
                  (face-attribute 'sxcl-test-color :foreground)

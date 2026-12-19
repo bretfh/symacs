@@ -234,5 +234,10 @@
     (sxcl-scratch)
     (when new (sxcl-eval-other-window))))
 
+(let ((dir (getenv "SXCL_EVIL_DIR")))
+  (when (and dir (not (equal dir "")))
+    (load (expand-file-name "sxcl-evil.el" sxcl-directory) nil t)
+    (sxcl-enable-evil dir)))
+
 (provide 'sxcl-native)
 ;;; native.el ends here
