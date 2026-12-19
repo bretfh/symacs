@@ -1468,7 +1468,9 @@ cyclic structures remain open. Strings still use SXEmacs escapes.
 
 ** Compiling an SXCL library
 
-Bytecode format 3 links CLOS functions through the Common Lisp package.
+Bytecode format 4 records the keyword policy of each method. It keeps
+the package-aware CLOS bindings from format 3. Recompile version 3
+units so the generated registration calls pass the new metadata.
 It keeps the whole form and lexical environment passed to macro expanders
 in format 2. Older =.sxclc= files could call Elisp definitions installed
 by EIEIO. The loader rejects them. Rebuild the editor modules with
@@ -1591,7 +1593,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 67 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 89 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.
@@ -1698,13 +1700,69 @@ The original Elisp functions remain available through =elisp:=.
   in the probe. Interpreted SBCL ran the initializer again. The shared
   suite checks unbinding across two existing instances and rebinding
   through the writer. The new-instance case runs separately in SXCL.
-- This is a CLOS subset. Generic functions accept required arguments and
-  =&optional= parameters with method-specific defaults and supplied-p
-  variables. A bare =call-next-method= forwards the original arguments,
-  so each method computes its own defaults. The =&rest= and =&key=
-  tails have basic arity checks. Full keyword congruence, =change-class=,
-  custom method combinations and a metaobject protocol remain open.
-  Initarg validation currently uses slot declarations.
+- Optional parameters have method-specific defaults and supplied-p
+  variables. A bare =call-next-method= forwards the original arguments.
+  The [[file:cl-port/lambda.sxcl][lambda-list parser]] records keyword aliases and =&allow-other-keys=.
+  [[file:cl-port/methods.sxcl][Dispatch]] checks the union of the generic's keys and those of the
+  applicable methods. Individual methods see the caller's original
+  =&rest= list, including repeated keys. See [[https://www.lispworks.com/documentation/HyperSpec/Body/07_fe.htm][CLHS 7.6.5]].
+- =allocate-instance= allocates storage. =make-instance= supplies
+  inherited =:default-initargs= in precedence order. Explicit nil
+  counts as supplied. The [[https://www.lispworks.com/documentation/HyperSpec/Body/07_ab.htm][valid initargs]] include those on slots
+  and on applicable initialization methods for that operation.
+- [[https://www.lispworks.com/documentation/HyperSpec/Body/f_chg_cl.htm][change-class]] keeps the object's identity. An existing local or
+  shared binding supplies the new local slot of the same name, even
+  when unbound. Destination class slots keep their own cells.
+  [[file:src/data.c][sxcl--swap-instance-state]] exchanges the class and storage of two
+  native records together. =update-instance-for-different-class=
+  receives the old view and the live object. Its default primary
+  uses =shared-initialize= for new local slots. A nonlocal exit swaps
+  the records back. Changes to shared data and editor side effects
+  remain. [[file:cl-port/migration-tests.el][The tests]] force a collection midway through the update.
+- =slot-missing= and =slot-unbound= are generics. A virtual slot can
+  support reads, writes, unbinding and bound checks while remaining
+  absent from the layout. =no-applicable-method= and =no-next-method=
+  have default error methods that a more specific method can override.
+
+** Inspect dispatch in the running editor
+
+Run =M-x sxcl-inspect-dispatch= and enter this call in CL-USER.
+
+#+begin_src lisp
+(sxcl-inspection-fields (current-buffer))
+#+end_src
+
+The [[file:cl-port/inspector.sxcl][inspector]] evaluates the arguments once. It asks
+=compute-applicable-methods= for the live method objects without
+calling the target. The buffer method precedes the general method.
+Press =RET= on the first method to inspect its specializers. Press
+=d= for its source and =M-,= to return. Use =b= to go back and =g=
+to recompute applicability with the saved arguments. This view shows
+specificity order. Method combination determines execution order.
+
+A named function reference captures the function object. An ordinary
+symbol passed to =funcall= still looks up the current definition.
+For an example of changing a live method table evaluate these forms
+in a scratch buffer.
+
+#+begin_src lisp
+(defgeneric display-name (object))
+(defmethod display-name (object) :unknown)
+(defmethod display-name ((object buffer)) (buffer-name object))
+(let* ((gf #'display-name)
+       (method (find-method gf nil (list (find-class 'buffer)))))
+  (unwind-protect
+      (progn (remove-method gf method)
+             (funcall gf (current-buffer)))
+    (add-method gf method)))
+(display-name (current-buffer))
+#+end_src
+
+The protected call returns =:unknown=. The last call returns the
+buffer name. A detached method keeps its specializers and callable.
+The default combination, standard classes and these method operations
+are a subset of CLOS. Custom method combinations, user-defined
+metaclasses and a general metaobject protocol remain open.
 
 ** How existing instances catch up
 

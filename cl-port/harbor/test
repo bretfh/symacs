@@ -524,6 +524,15 @@ try:
             expect(lambda: type_keys('e'), 'dispatch restored', 'compiled values',
                    'values 42 3/2 t')
             shot('values')
+            execute_extended('sxcl-inspect-dispatch', 'dispatch input')
+            expect(lambda: type_keys('(sxcl-inspection-fields (current-buffer))', '-k', 'Return'),
+                   'dispatch buffer first')
+            shot('methods')
+            expect(lambda: type_keys('-k', 'Down', '-k', 'Down', '-k', 'Return'),
+                   'method buffer class')
+            shot('method')
+            expect(lambda: type_keys('b'), 'dispatch buffer first')
+            type_keys('q')
             execute_extended('sxcl-compiler-index', 'index open bitmap')
             shot('index')
             expect(lambda: type_keys('-k', 'Tab'), 'index folded bitmap')

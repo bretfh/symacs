@@ -264,4 +264,75 @@
           (command-execute (key-binding "q"))
           (sxcl-check (not (buffer-live-p sxcl-inspector-buffer)) 'closed))
       (when (buffer-live-p target) (kill-buffer target)))))
+
+;; A method may require keys its siblings do not bind. Rejected methods
+;; must not evict the existing definition or change the generic's policy.
+(sxcl-object-check
+ "(defgeneric sxcl-columns (x &key width))
+  (defmethod sxcl-columns (x &key width) width)
+  (defmethod sxcl-columns ((x integer) &key width align)
+    (list align (call-next-method)))
+  (sxcl-columns 3 :width 9 :align :left)"
+ '((:left 9)))
+(dolist (bad '("(sxcl-columns 'word :align t)"
+               "(sxcl-columns 3 :width)"
+               "(sxcl-columns 'word :allow-other-keys nil :allow-other-keys t :bogus 4)"
+               "(defmethod sxcl-columns (x &key align) :wrong)"
+               "(defgeneric sxcl-columns (x &key width align))"
+               "(defgeneric sxcl-bad-key (x &key (n 42)))"
+               "(find-method #'sxcl-columns nil nil nil)"
+               "(add-method #'sxcl-columns (find-method #'sxcl-columns nil (list (find-class t))))"))
+  (sxcl-source-error bad))
+(sxcl-object-check "(sxcl-columns 'word :width 7)" '(7))
+(sxcl-object-check
+ "(defclass sxcl-init-test () (x))
+  (defmethod initialize-instance :after ((o sxcl-init-test) &key value)
+    (setf (slot-value o 'x) value))
+  (let ((o (make-instance 'sxcl-init-test :value 5)))
+    (values (handler-case (reinitialize-instance o :value 8)
+              (error (e) :rejected)) (slot-value o 'x)))"
+ '(:rejected 5))
+(sxcl-object-check
+ "(defun sxcl-snapshot-fn () :old)
+  (defparameter *snapshot* #'sxcl-snapshot-fn)
+  (defun sxcl-snapshot-fn () :new)
+  (values (funcall *snapshot*) (funcall 'sxcl-snapshot-fn))"
+ '(:old :new))
+
+;; Preview argument dispatch, retain the exact objects across GC and
+;; refresh after removing a method. None of the user methods may run.
+(save-window-excursion
+  (let ((source (generate-new-buffer " *sxcl dispatch source*"))
+        (sxcl-definition-history nil))
+    (unwind-protect
+        (progn
+          (switch-to-buffer source)
+          (sxcl-mode)
+          (insert "(defparameter *dispatch-count* 0)\n"
+                  "(defgeneric sxcl-proof-call (x))\n"
+                  "(defmethod sxcl-proof-call (x) (error \"ran the fallback\"))\n"
+                  "(defmethod sxcl-proof-call ((x integer)) (error \"ran the method\"))\n")
+          (sxcl-eval-buffer)
+          (sxcl-inspect-dispatch "(sxcl-proof-call (incf *dispatch-count*))")
+          (sxcl-check (search-forward "sxcl-proof-call (integer)" nil t) 'inspect-order)
+          (beginning-of-line)
+          (command-execute (key-binding "\r"))
+          (garbage-collect)
+          (sxcl-check (search-forward "#<class integer>" nil t) 'inspect-specializer)
+          (command-execute (key-binding "d"))
+          (sxcl-check (and (eq (current-buffer) source)
+                           (looking-at "(defmethod sxcl-proof-call ((x integer))"))
+                      'method-origin)
+          (command-execute (key-binding "\e,"))
+          (command-execute (key-binding "b"))
+          (sxcl-eval-string
+           "(remove-method #'sxcl-proof-call
+              (find-method #'sxcl-proof-call nil (list (find-class 'integer))))")
+          (command-execute (key-binding "g"))
+          (sxcl-check (and (not (string-match "sxcl-proof-call (integer)" (buffer-string)))
+                           (string-match "sxcl-proof-call (t)" (buffer-string))
+                           (equal '(1) (sxcl-eval-string "*dispatch-count*")))
+                      'inspect-dispatch-recompute)
+          (command-execute (key-binding "q")))
+      (when (buffer-live-p source) (kill-buffer source)))))
 (princ "SXCL place, instance, method and inspector checks passed\n")

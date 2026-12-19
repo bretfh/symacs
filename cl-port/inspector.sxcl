@@ -24,6 +24,58 @@
               (list (symbol-name key) (cdr (sxcl--slot object key)) key)))
           (sxcl--instance-slots object)))
 
+;; Keep the values themselves in the rows. RET follows the live method
+;; or class, and refresh recomputes the order without running user code.
+(defclass sxcl-dispatch-query ()
+  ((generic :initarg :generic :reader sxcl-query-generic)
+   (arguments :initarg :arguments :reader sxcl-query-arguments)))
+
+(defun sxcl--method-rows (methods)
+  (mapcar (lambda (m) (list (symbol-name (aref m 0)) m)) methods))
+
+(defmethod sxcl-inspection-fields ((query sxcl-dispatch-query))
+  (let* ((gf (sxcl-query-generic query)) (args (sxcl-query-arguments query))
+         (methods (compute-applicable-methods gf args)))
+    (append (list (list "Generic" gf) (list "Applicable" (length methods)))
+            (sxcl--method-rows methods)
+            (mapcar (lambda (arg) (list "Argument" arg)) args))))
+
+(defmethod sxcl-inspection-fields ((object generic-function))
+  (let ((name (sxcl--generic-name object)))
+    (cons (list "Name" name) (sxcl--method-rows (get name 'sxcl-methods)))))
+
+(defmethod sxcl-inspection-fields ((object method))
+  (let ((name (aref object 5)) (policy (aref object 3)))
+    (append (list (list "Generic" (and name (get name 'sxcl-generic)))
+                  (list "Qualifier" (aref object 0)))
+            (mapcar (lambda (spec)
+                      (if (consp spec) (list "EQL" (cadr spec))
+                        (list "Specializer" (find-class spec))))
+                    (aref object 1))
+            (mapcar (lambda (key) (list "Keyword" key)) (reverse (cdr policy)))
+            (when (car policy) (list (list "Allow other keys" t))))))
+
+(defmethod sxcl-inspection-fields ((object class))
+  (let ((name (class-name object)))
+    (append (list (list "Name" name))
+            (mapcar (lambda (base) (list "Precedence" (find-class base)))
+                    (cdr (get name 'sxcl-cpl)))
+            (mapcar (lambda (spec)
+                      (list (if (nth 3 spec) "Shared slot" "Local slot") (car spec)))
+                    (aref (get name 'sxcl-layout) 0)))))
+
+(defun sxcl-inspect-dispatch (text)
+  "Inspect applicable methods for (GENERIC ARG ...). Evaluate each argument once."
+  (interactive "sInspect dispatch (arguments will run): ")
+  (let* ((forms (sxcl--read-forms text)) (call (car forms)))
+    (unless (and (null (cdr forms)) (consp call) (symbolp (car call)))
+      (error "Enter one named generic call"))
+    (let ((gf (car (sxcl-eval-values (list 'function (car call))))))
+      (sxcl--generic-name gf)
+      (let ((args (car (sxcl-eval-values (cons 'list (cdr call))))))
+        (sxcl--check-call (sxcl--generic-name gf) args)
+        (inspect (make-instance 'sxcl-dispatch-query :generic gf :arguments args))))))
+
 (defmethod sxcl-inspection-fields ((object marker))
   (list (list "Buffer" (marker-buffer object))
         (list "Position" (marker-position object))))
@@ -57,6 +109,12 @@
     (cond ((eq object sxcl--unbound-slot) "#<unbound>")
           ((sxcl--instance-class object)
            (format "#<%s>" (sxcl-prin1-to-string (class-name (class-of object)))))
+          ((typep object 'class) (format "#<class %s>" (class-name object)))
+          ((typep object 'generic-function)
+           (format "#<generic %s>" (sxcl--generic-name object)))
+          ((typep object 'method)
+           (format "%s %s" (or (aref object 5) :detached)
+                   (sxcl-prin1-to-string (aref object 1))))
           ((consp object) "#<cons>")
           ((and (stringp object) (> (length object) 64))
            (concat (prin1-to-string (substring object 0 64)) "..."))
@@ -85,7 +143,7 @@
     (insert (format "SXCL    %s    %s\n"
                     (sxcl-prin1-to-string (class-name (class-of object)))
                     (sxcl--preview object)))
-    (insert "RET follow   b back   e edit slot   d class   g refresh   q close\n\n")
+    (insert "RET follow   b back   e edit slot   d definition   g refresh   q close\n\n")
     (dolist (entry fields)
       (insert (format "%s %-18s  %s\n" (if (nth 2 entry) "*" " ")
                       (car entry) (sxcl--preview (cadr entry)))))
@@ -131,10 +189,17 @@
         (with-current-buffer view (sxcl-inspector-refresh))))))
 
 (defun sxcl-inspector-definition ()
-  "Visit the class definition of the displayed object. M-, returns here."
+  "Visit the definition of a method, generic or class. M-, returns here."
   (interactive)
-  (let ((class (class-of (sxcl-inspected-object sxcl-inspection-state))))
-    (sxcl-find-definition (class-name class) class)))
+  (let ((object (sxcl-inspected-object sxcl-inspection-state)))
+    (cond ((typep object 'method)
+           (unless (aref object 5) (error "Detached method"))
+           (sxcl-find-definition (aref object 5) object))
+          ((typep object 'generic-function)
+           (sxcl-find-definition (sxcl--generic-name object) object))
+          ((typep object 'class) (sxcl-find-definition (class-name object) object))
+          (t (let ((class (class-of object)))
+               (sxcl-find-definition (class-name class) class))))))
 
 (defun sxcl-inspector-close ()
   "Close this inspection and release its object history."

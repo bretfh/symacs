@@ -60,6 +60,7 @@
     "---"
     ["Expand %_Macro" sxcl-macroexpand-last-sexp]
     ["Inspect Last Form" sxcl-inspect-last-sexp]
+    ["Inspect Dispatch..." sxcl-inspect-dispatch]
     ["Inspect Buffer" sxcl-inspect-buffer]
     ["Debug Definition" sxcl-debug-defun]
     ["Debug Buffer" sxcl-debug-buffer]

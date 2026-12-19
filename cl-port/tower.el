@@ -31,7 +31,10 @@
      ("src/data.c" "Ftype_of" "DEFUN(\"type-of\", Ftype_of,")
      ("lisp/cl-lib.el" "cl--find-class" "cl--class-allparents")
      ("src/data.c" "Fsxcl_allocate_instance" "DEFUN(\"sxcl--allocate-instance\",")
-     ("cl-port/classes.sxcl" "class-of" "sxcl--migrate"))))
+     ("src/data.c" "Fsxcl_swap_instance_state" "DEFUN(\"sxcl--swap-instance-state\",")
+     ("cl-port/classes.sxcl" "class-of" "sxcl--migrate" "sxcl--change-class")
+     ("cl-port/methods.sxcl" "sxcl--check-keywords" "sxcl--check-initargs")
+     ("cl-port/inspector.sxcl" "sxcl-inspect-dispatch"))))
 
 (defun sxcl-tower-location (file symbol)
   (with-current-buffer (find-file-noselect (expand-file-name file (concat sxcl-directory "../")))
