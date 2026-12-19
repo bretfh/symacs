@@ -1521,6 +1521,33 @@ internal_hash(const Lisp_Object obj, int depth)
 	return LISP_HASH(obj);
 }
 
+DEFUN("sxhash-eq", Fsxhash_eq, 1, 1, 0, /*
+Return an integer hash code for OBJECT suitable for `eq'.
+Changing the contents of OBJECT preserves this code during this session.
+*/
+      (object))
+{
+	return make_int(LISP_HASH(object));
+}
+
+DEFUN("sxhash-eql", Fsxhash_eql, 1, 1, 0, /*
+Return an integer hash code for OBJECT suitable for `eql'.
+Equal floating-point values have the same hash code.
+*/
+      (object))
+{
+	return make_int(lisp_object_eql_hash(object));
+}
+
+DEFUN("sxhash-equal", Fsxhash_equal, 1, 1, 0, /*
+Return an integer hash code for OBJECT suitable for `equal'.
+Hash codes need not be preserved across editor sessions.
+*/
+      (object))
+{
+	return make_int(lisp_object_equal_hash(object));
+}
+
 DEFUN("sxhash", Fsxhash, 1, 1, 0,	/*
 Return a hash value for OBJECT.
 \(equal obj1 obj2) implies (= (sxhash obj1) (sxhash obj2)).
@@ -1684,6 +1711,9 @@ void syms_of_elhash(void)
 	DEFSUBR(Fhash_table_weakness);
 	DEFSUBR(Fhash_table_type);	/* obsolete */
 	DEFSUBR(Fsxhash);
+	DEFSUBR(Fsxhash_eq);
+	DEFSUBR(Fsxhash_eql);
+	DEFSUBR(Fsxhash_equal);
 #if 0
 	DEFSUBR(Finternal_hash_value);
 #endif
