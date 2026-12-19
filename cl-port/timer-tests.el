@@ -3,6 +3,11 @@
 (require 'timer)
 
 (defun sxcl-test-timer ()
+  (dolist (time '(0 -1 -1.25 (0 2) (0 2 1000) (27430 11891 40516 1)
+                  (-3 . 2) (5 . 3) (0 0 -1 0)))
+    (prin1 (mapcar (lambda (form) (time-convert time form))
+                   '(integer list 100 1000000000)))
+    (terpri))
   (let* ((total 0) (ticks 0) repeating
          (one (run-at-time (current-time) nil (lambda (x) (setq total (+ total x))) 41))
          (two (run-with-timer 0 nil (lambda () (setq total (1+ total)))))

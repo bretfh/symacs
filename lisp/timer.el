@@ -20,6 +20,45 @@
               (/ (or (nth 2 time) 0) 1000000.0)
               (/ (or (nth 3 time) 0) 1000000000000.0)))))
 
+(defvar current-time-list t
+  "Use the four-element list form by default in `time-convert'.")
+
+;;;###autoload
+(defun time-convert (time &optional form)
+  "Convert TIME to integer seconds, a list, or a (TICKS . HZ) pair.
+FORM can be `integer', `list', t for a suitable frequency, or a
+positive integer frequency.  Round down, including before the epoch."
+  (setq time (or time (current-time)))
+  (let (ticks hz)
+    (cond
+     ((integerp time) (setq ticks time hz 1))
+     ((floatp time)
+      ;; A binary float has an exact integer numerator at a power of two.
+      (setq hz 1)
+      (while (/= time (truncate time))
+        (setq time (* time 2) hz (* hz 2)))
+      (setq ticks (truncate time)))
+     ((and (consp time) (integerp (car time))
+           (integerp (cdr time)) (> (cdr time) 0))
+      (setq ticks (car time) hz (cdr time)))
+     ((and (consp time) (consp (cdr time)) (memq (length time) '(2 3 4)))
+      (setq hz 1 ticks (+ (* 65536 (car time)) (cadr time)))
+      (dolist (fraction (cddr time))
+        (setq ticks (+ (* ticks 1000000) (or fraction 0))
+              hz (* hz 1000000))))
+     (t (error "Invalid time value %S" time)))
+    (unless form (setq form (if current-time-list 'list t)))
+    (cond
+     ((eq form t) (cons ticks hz))
+     ((eq form 'integer) (floor ticks hz))
+     ((eq form 'list)
+      (let* ((seconds (floor ticks hz))
+             (ps (floor (* (mod ticks hz) 1000000000000) hz)))
+        (list (floor seconds 65536) (mod seconds 65536)
+              (floor ps 1000000) (mod ps 1000000))))
+     ((and (integerp form) (> form 0)) (cons (floor (* ticks form) hz) form))
+     (t (error "Invalid time form %S" form)))))
+
 ;;;###autoload
 (defun timer-relative-time (time secs &optional usecs psecs)
   "Add SECS seconds, USECS microseconds and PSECS picoseconds to TIME.
