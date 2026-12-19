@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Exercise Elisp callbacks from source and bytecode and SXCL callbacks together.
+# Set SXCL_DIRVISH_SOURCE to an installed dirvish.el to exercise its helpers.
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
 port=$(cd "$(dirname "$0")" && pwd)
@@ -8,15 +9,25 @@ mkdir -p "$out"
 gnu=(guix shell emacs-minimal -- emacs)
 if [[ -n ${GNU_EMACS:-} ]]; then gnu=("$GNU_EMACS"); fi
 cp "$port/process-tests.el" "$out/test.el"
-"${gnu[@]}" -Q --batch -l "$out/test.el" -f sxcl-check-process > "$out/gnu.txt"
+cp "$port/timer-tests.el" "$out/timers.el"
+run_tests() {
+    local ext=$1
+    shift
+    "$@" -l "$out/test.$ext" -f sxcl-check-process \
+        -l "$out/timers.$ext" -f sxcl-test-timer -f sxcl-test-reusable-timer \
+        -eval '(when (getenv "SXCL_DIRVISH_SOURCE")
+                 (sxcl-test-dirvish-timer (getenv "SXCL_DIRVISH_SOURCE")))' </dev/null
+}
+run_tests el "${gnu[@]}" -Q --batch > "$out/gnu.txt"
 test -s "$out/gnu.txt"
 editor=("$port/run" -batch -l "$port/native.el")
 for ext in el elc; do
     if [[ $ext == elc ]]; then
-        "${editor[@]}" -f batch-byte-compile "$out/test.el" </dev/null
+        "${editor[@]}" -f batch-byte-compile "$out/test.el" "$out/timers.el" </dev/null
         test "$out/test.elc" -nt "$out/test.el"
+        test "$out/timers.elc" -nt "$out/timers.el"
     fi
-    "${editor[@]}" -l "$out/test.$ext" -f sxcl-check-process </dev/null > "$out/$ext.txt"
+    run_tests "$ext" "${editor[@]}" > "$out/$ext.txt"
     diff -u "$out/gnu.txt" "$out/$ext.txt"
 done
 "${editor[@]}" -eval '
@@ -50,4 +61,4 @@ done
         (accept-process-output nil 0.05)
         (setq tries (1- tries)))
       (unless (equal state ["helloworld" 7 t]) (error "SXCL callback failed %S" state))))' </dev/null
-echo 'GNU process transcripts agree, SXCL callbacks survived collection.'
+echo 'GNU process and timer transcripts agree, SXCL callbacks survived collection.'

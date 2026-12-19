@@ -3,22 +3,101 @@
 
 (require 'cl-lib)
 
+;;;###autoload (autoload 'timerp "timer")
 (cl-defstruct (timer (:constructor timer--create) (:conc-name timer--) (:predicate timerp))
-  id function args repeat-delay)
+  event time function args repeat-delay)
 
 (defvar timer-list nil "Timers currently scheduled on the command loop.")
 
-(defun timer--dispatch (timer)
-  ;; A queued event may outlive a cancellation. Retire a one-shot before
-  ;; entering Lisp, since the callback can itself wait for input.
-  (when (timer--id timer)
-    (unless (timer--repeat-delay timer)
-      (setf (timer--id timer) nil)
-      (setq timer-list (delq timer timer-list)))
-    (save-match-data
-      (condition-case problem
-          (apply (timer--function timer) (timer--args timer))
-        (error (message "Error in timer %S: %S" (timer--function timer) problem))))))
+;;;###autoload
+(defun float-time (&optional time)
+  "Convert TIME to seconds since the epoch, defaulting to the current time."
+  (setq time (or time (current-time)))
+  (cond ((numberp time) (float time))
+        ((and (consp time) (integerp (cdr time)))
+         (/ (float (car time)) (cdr time)))
+        (t (+ (* 65536.0 (car time)) (cadr time)
+              (/ (or (nth 2 time) 0) 1000000.0)
+              (/ (or (nth 3 time) 0) 1000000000000.0)))))
+
+;;;###autoload
+(defun timer-relative-time (time secs &optional usecs psecs)
+  "Add SECS seconds, USECS microseconds and PSECS picoseconds to TIME.
+TIME defaults to the current time.  Return (HIGH LOW USECS PSECS)."
+  ;; Keep the fractional fields separate from whole epoch seconds.
+  (setq time (or time (current-time)))
+  (when (or (numberp time) (integerp (cdr time)))
+    (setq time (timer-relative-time '(0 0) (float-time time))))
+  (let* ((whole (floor secs))
+         (ps (+ (or (nth 3 time) 0) (or psecs 0)
+                (round (* (- secs whole) 1000000000000.0))))
+         (us (+ (or (nth 2 time) 0) (or usecs 0) (floor ps 1000000)))
+         (low (+ (cadr time) whole (floor us 1000000))))
+    (list (+ (car time) (floor low 65536)) (mod low 65536)
+          (mod us 1000000) (mod ps 1000000))))
+
+;;;###autoload
+(defun timer-create ()
+  "Return a fresh inactive timer."
+  (timer--create))
+
+;;;###autoload
+(defun timer-set-function (timer function &optional args)
+  "Set TIMER to call FUNCTION with ARGS when it fires."
+  (setf (timer--function timer) function (timer--args timer) args)
+  timer)
+
+;;;###autoload
+(defun timer-set-time (timer time &optional delta)
+  "Set TIMER's absolute trigger TIME and optional repeat interval DELTA.
+Use `timer-activate' to schedule it on the event queue."
+  (setf (timer--time timer) (timer-relative-time time 0)
+        (timer--repeat-delay timer) (and delta (> delta 0) delta))
+  timer)
+
+(defun timer--dispatch (event)
+  ;; A timeout queued before cancellation must not fire a new callback
+  ;; when the same timer is reused to debounce another input event.
+  (let ((timer (car event)))
+    (when (eq event (timer--event timer))
+      (unless (timer--repeat-delay timer)
+        (setf (timer--event timer) nil)
+        (setq timer-list (delq timer timer-list)))
+      (save-match-data
+        (condition-case problem
+            (apply (timer--function timer) (timer--args timer))
+          (error (message "Error in timer %S: %S" (timer--function timer) problem)))))))
+
+;;;###autoload
+(defun cancel-timer (timer)
+  "Cancel TIMER, including any pending repetitions."
+  (when (timer--event timer)
+    (disable-timeout (cdr (timer--event timer)))
+    (setf (timer--event timer) nil))
+  (setq timer-list (delq timer timer-list))
+  nil)
+
+;;;###autoload
+(defun timer-activate (timer &optional triggered-p reuse-cell)
+  "Schedule TIMER, or just add it to `timer-list' if TRIGGERED-P.
+Use REUSE-CELL for the list entry when provided."
+  (unless (and (timer--function timer) (timer--time timer))
+    (error "Timer needs a function and a time"))
+  (cancel-timer timer)
+  (unless triggered-p
+    (let ((event (cons timer nil))
+          (delay (- (float-time (timer--time timer)) (float-time)))
+          (repeat (timer--repeat-delay timer)))
+      (setcdr event (add-timeout (max 0.001 delay) #'timer--dispatch event
+                                 (and repeat (max 0.001 repeat))))
+      (setf (timer--event timer) event)))
+  (if reuse-cell
+      (progn
+        (setcar reuse-cell timer)
+        (setcdr reuse-cell timer-list)
+        (setq timer-list reuse-cell))
+    (push timer timer-list))
+  nil)
 
 ;;;###autoload
 (defun run-at-time (time repeat function &rest args)
@@ -28,35 +107,17 @@ returned by `current-time'.  A nil REPEAT schedules a single call.
 The native queue has millisecond resolution."
   (when (and repeat (not (and (numberp repeat) (> repeat 0))))
     (error "Invalid timer repeat interval: %S" repeat))
-  (let* ((delay
-          (cond ((null time) 0)
-                ((numberp time) time)
-                ((and (consp time) (integerp (car time)) (integerp (cadr time)))
-                 (let ((now (current-time)))
-                   (+ (* 65536.0 (- (car time) (car now)))
-                      (- (cadr time) (cadr now))
-                      (/ (- (or (nth 2 time) 0) (or (nth 2 now) 0)) 1000000.0))))
-                (t (error "Unsupported timer time: %S" time))))
-         (timer (timer--create :function function :args args :repeat-delay repeat)))
-    (setf (timer--id timer)
-          (add-timeout (max 0.001 delay) #'timer--dispatch timer
-                       (and repeat (max 0.001 repeat))))
-    (push timer timer-list)
+  (let ((timer (timer-create)))
+    (timer-set-function timer function args)
+    (timer-set-time timer (if (numberp time) (timer-relative-time nil time) time)
+                    repeat)
+    (timer-activate timer)
     timer))
 
 ;;;###autoload
 (defun run-with-timer (seconds repeat function &rest args)
   "Call FUNCTION with ARGS after SECONDS, optionally repeating every REPEAT seconds."
   (apply #'run-at-time seconds repeat function args))
-
-;;;###autoload
-(defun cancel-timer (timer)
-  "Cancel TIMER, including any pending repetitions."
-  (when (timer--id timer)
-    (disable-timeout (timer--id timer))
-    (setf (timer--id timer) nil)
-    (setq timer-list (delq timer timer-list)))
-  nil)
 
 ;;;###autoload
 (defun cancel-function-timers (function)
