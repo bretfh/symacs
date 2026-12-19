@@ -15,6 +15,15 @@
       (apply 'error datum arguments)
     (sxcl--raise datum arguments)))
 
+;; Rendering an editor diagnostic is incidental to signalling the error.
+;; Even a broken :report must let a handler recover the original instance.
+(defvar sxcl--reporting-error nil)
+(defun sxcl--error-description (object)
+  (if sxcl--reporting-error "Error in condition report"
+    (let ((sxcl--reporting-error t))
+      (condition-case nil (sxcl--condition-message object)
+        (error "Error in condition report")))))
+
 ;; Ordinary rank-one arrays stay on the editor's native fast path.
 ;; Complex arrays carry one replaceable descriptor in a tagged record.
 ;; Keep these entry points available while loading the compiler itself.
@@ -499,7 +508,7 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
 
 (defconst sxcl-library
   '("core" "sequences" "places" "lambda" "expand" "emit" "control" "recovery" "classes"
-    "methods" "class-syntax" "types" "subtype" "arrays" "conditions" "streams" "restarts" "editor" "workspace" "headings" "inspector" "debugger"))
+    "methods" "class-syntax" "types" "subtype" "arrays" "conditions" "streams" "printer" "restarts" "editor" "workspace" "headings" "inspector" "debugger"))
 
 (defun sxcl--library-file (name compiled)
   (if compiled

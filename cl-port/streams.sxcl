@@ -103,20 +103,6 @@
   (terpri stream)
   string)
 
-(defun princ-to-string (object)
-  (cond ((typep object 'condition) (sxcl--condition-message object))
-        ((stringp object) (sxcl--sequence-value object))
-        ((sxcl--array-header object) (sxcl-prin1-to-string object))
-        (t (elisp:format "%s" object))))
-
-(defun prin1 (object &optional stream)
-  (write-string (sxcl-prin1-to-string object) stream)
-  object)
-
-(defun princ (object &optional stream)
-  (write-string (princ-to-string object) stream)
-  object)
-
 (defun make-string-input-stream (string &optional (start 0) end)
   (check-type string string)
   (make-instance 'sxcl-string-input :direction :input :text (sxcl--sequence-value string) :start start
@@ -263,6 +249,9 @@
          ((string= code "?")
           (unless (cdr args) (elisp:error "Expected FORMAT control and arguments"))
           (apply #'format stream (pop args) (pop args)))
+         ;; Preserve the caller's stream for user PRINT-OBJECT methods.
+         ((and (null width) (string= code "a")) (princ (pop args) stream))
+         ((and (null width) (string= code "s")) (prin1 (pop args) stream))
          (t
           (let* ((object (pop args))
                  (text (cond ((string= code "a") (princ-to-string object))

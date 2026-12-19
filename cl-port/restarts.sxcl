@@ -1,9 +1,6 @@
 ;;;; restarts.sxcl --- Interactive reports and standard recovery operations
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
-(defun sxcl--condition-report-string (report object)
-  (with-output-to-string (out) (funcall report object out)))
-
 (defun sxcl--restart-label (entry)
   (let ((report (aref entry 2)))
     (cond ((stringp report) report)

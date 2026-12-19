@@ -361,29 +361,5 @@
            (sxcl--shape-matches (caddr a) (caddr b))) :yes :no))
 
 ;; Short displays never expose the backing allocation or an inactive tail.
-(defvar sxcl--printing-arrays nil)
-
 (defun sxcl--array-description (array)
   (elisp:format "#<array %s %s>" (array-element-type array) (array-dimensions array)))
-
-(defun sxcl--array-text (array)
-  (let* ((vector (= (array-rank array) 1))
-         (size (if vector (length array) (array-total-size array)))
-         (dims (if vector (list size) (array-dimensions array))))
-    (cond ((memq array sxcl--printing-arrays) "#<circular array>")
-          ((stringp array) (elisp:prin1-to-string (copy-seq array)))
-          ((or (> size 128) (and (zerop size) (not vector)))
-           (sxcl--array-description array))
-          (t
-           (let ((sxcl--printing-arrays (cons array sxcl--printing-arrays))
-                 (at 0) (bits (bit-vector-p array)))
-             (labels ((render (shape)
-                        (if shape
-                            (let ((pieces nil))
-                              (dotimes (i (car shape)) (push (render (cdr shape)) pieces))
-                              (let ((text (mapconcat #'identity (nreverse pieces) (if bits "" " "))))
-                                (if bits text (concat "(" text ")"))))
-                          (prog1 (sxcl-prin1-to-string (row-major-aref array at)) (incf at)))))
-               (concat (cond (bits "#*") (vector "#")
-                             (t (elisp:format "#%dA" (length dims))))
-                       (render dims))))))))

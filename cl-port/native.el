@@ -161,12 +161,25 @@
       (set-window-start window 1)
       (set-window-point window start))))
 
+(defun sxcl-values-description (object)
+  ;; A bad printer should leave the original object available for RET.
+  (save-excursion
+    (condition-case failure
+        (if (or (consp object) (sxcl--instance-class object))
+            (sxcl--display-string object)
+          (sxcl--preview object))
+      (error (format "#<printer failed: %s>" (error-message-string failure))))))
+
 (defun sxcl-values-render (source name line text package compiled results)
   (unless (and (buffer-live-p sxcl-values-buffer)
                (eq (symbol-value-in-buffer 'major-mode sxcl-values-buffer) 'sxcl-values-mode))
     (setq sxcl-values-buffer (generate-new-buffer "*SXCL Values*"))
     (with-current-buffer sxcl-values-buffer (sxcl-values-mode)))
-  (let (start)
+  ;; Run extension methods in the source context, before making the
+  ;; results buffer writable or discarding its previous contents.
+  (let* ((*package* package)
+         (lines (mapcar 'sxcl-values-description results))
+         start)
     (with-current-buffer sxcl-values-buffer
       (setq *package* package sxcl-values-source source
             sxcl-values-objects results sxcl-values-compiled compiled)
@@ -179,11 +192,10 @@
                 text "\n\n")
         (setq start (point))
         (unless results (insert "(no values)\n"))
-        (dolist (object results)
+        (dolist (line lines)
           (let ((beg (point)))
             (insert (propertize (format "%2d   " (1+ index)) 'face 'font-lock-keyword-face)
-                    (if (consp object) (sxcl-prin1-to-string object)
-                      (sxcl--preview object)) "\n")
+                    line "\n")
             (put-text-property beg (point) 'sxcl-value-index index)
             (put-text-property beg (point) 'mouse-face 'highlight)
             (setq index (1+ index))))

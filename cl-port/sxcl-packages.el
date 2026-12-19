@@ -126,6 +126,9 @@
                 "close" "with-open-stream" "with-output-to-string" "with-input-from-string"
                 "*standard-output*" "*standard-input*" "*error-output*" "write-string"
                 "write-char" "write-line" "terpri" "fresh-line" "princ" "princ-to-string" "prin1"
+                "print-object" "print-unreadable-object" "print-not-readable" "print-not-readable-object"
+                "write" "write-to-string" "print" "*print-escape*" "*print-readably*"
+                "*print-level*" "*print-length*"
                 "listen" "read" "read-char" "unread-char" "peek-char" "read-line"
                 "read-preserving-whitespace" "format"
                 "condition" "serious-condition" "warning" "simple-condition" "simple-warning"
@@ -378,7 +381,7 @@
                              (if (eq (cdr entry) :external) ":" "::") name)))))))
 
 (defun sxcl-prin1-to-string (object)
-  (if (sxcl--array-header object) (sxcl--array-text object)
+  (if (fboundp 'sxcl--printed-string) (sxcl--printed-string object)
     (sxcl--print-editor-object object)))
 
 (defun sxcl--print-editor-object (object)

@@ -470,3 +470,43 @@
       (sxcl-inspector-close))))
 
 (princ "SXCL place, instance, method and inspector checks passed\n")
+
+;; Keep report methods live as a class is redefined in a buffer.
+(sxcl-object-check
+ "(define-condition sxcl-base-error (error) () (:report \"base\"))
+  (define-condition sxcl-child-error (sxcl-base-error) () (:report \"child\"))
+  (defparameter *sxcl-live-error* (make-condition 'sxcl-child-error))
+  (defparameter *sxcl-initial-report* (princ-to-string *sxcl-live-error*))
+  (define-condition sxcl-child-error (sxcl-base-error) ())
+  (values *sxcl-initial-report* (princ-to-string *sxcl-live-error*))"
+ '("child" "base"))
+(sxcl-object-check
+ "(define-condition sxcl-user-error (error) () (:report \"old\"))
+  (defmethod print-object ((x sxcl-user-error) stream)
+    (write-string \"replacement\" stream) x)
+  (define-condition sxcl-user-error (error) ())
+  (princ-to-string (make-condition 'sxcl-user-error))"
+ '("replacement"))
+(sxcl-object-check
+ "(define-condition sxcl-broken (error) ()
+    (:report (lambda (c stream) (error \"broken report\"))))
+  (let ((c (make-condition 'sxcl-broken)))
+    (handler-case (error c) (error (caught) (eq c caught))))"
+ '(t))
+(sxcl-object-check
+ "(let ((v (vector nil)) (cell (list 1)))
+    (setf (aref v 0) v (cdr cell) cell)
+    (values (prin1-to-string v) (prin1-to-string cell)
+            (handler-case (write-to-string v :readably t)
+              (print-not-readable (c) (eq v (print-not-readable-object c))))))"
+ '("#(#<circular>)" "(1 . #<circular>)" t))
+(sxcl-object-check
+ "(defclass sxcl-stream-check () ())
+  (defvar *sxcl-destination* nil)
+  (defmethod print-object ((object sxcl-stream-check) out)
+    (when (eq *sxcl-destination* out) (write-string \"same\" out)) object)
+  (with-output-to-string (out)
+    (let ((*sxcl-destination* out))
+      (format out \"~S ~A\" (make-instance 'sxcl-stream-check)
+              (make-instance 'sxcl-stream-check))))"
+ '("same same"))

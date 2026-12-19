@@ -1601,7 +1601,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 206 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 215 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.
@@ -1705,6 +1705,40 @@ directives, padding, line breaks, indirection and list iteration.
 streams write to the editor. Bind =*standard-input*= or pass a string
 stream explicitly for input. Terminal input, file streams, a full
 CL printer and the rest of FORMAT remain open.
+
+*** Printing live objects
+
+Evaluate these definitions, then use =C-c C-e= on the last form. The
+results window shows =#<edit 42>= and ="saved 42 characters"=. Press
+RET on the first value to inspect the same instance.
+
+#+begin_src lisp
+(defclass edit ()
+  ((size :initarg :size :reader edit-size)))
+
+(defmethod print-object ((change edit) out)
+  (if *print-escape*
+      (print-unreadable-object (change out)
+        (format out "edit ~D" (edit-size change)))
+    (format out "saved ~D characters" (edit-size change)))
+  change)
+
+(let ((change (make-instance 'edit :size 42)))
+  (values change (format nil "~A" change)))
+#+end_src
+
+[[file:cl-port/printer.sxcl][The printer]] dispatches [[https://www.lispworks.com/documentation/HyperSpec/Body/f_pr_obj.htm][print-object]] on the object and stream. Lists and
+arrays recursively use the same stream. A [[https://www.lispworks.com/documentation/HyperSpec/Body/m_defi_5.htm][condition report]] installs a
+method too. An inherited report can be wrapped by an =:around= method.
+Redefining a condition removes its previous generated method by identity.
+An independent replacement survives. If the report itself fails during
+=error=, handlers still get the original condition.
+
+=write= and =write-to-string= support =:escape=, =:readably=, =:length=
+and =:level=. [[https://www.lispworks.com/documentation/HyperSpec/Body/m_pr_unr.htm][print-unreadable-object]] signals =print-not-readable= before
+running its body when readable output is required. Circular references
+get a marker in ordinary output. Shared structure labels, pretty printing
+and complete reader round trips remain open.
 
 ** Arrays in the editor
 

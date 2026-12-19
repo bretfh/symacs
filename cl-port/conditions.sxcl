@@ -1,26 +1,44 @@
 ;;;; conditions.sxcl --- Conditions shared with the editor debugger
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
+(defvar *print-escape* t)
+(defvar *print-readably* nil)
+(defgeneric print-object (object stream))
+
 (defclass condition () ())
 
+(defun sxcl--install-report (name method)
+  ;; Remove only the method the previous DEFINE-CONDITION installed.
+  ;; A subsequently defined independent method belongs to its author.
+  (let ((old (get name 'sxcl-condition-report)))
+    (when old (sxcl--detach-method 'print-object old))
+    (put name 'sxcl-condition-report method))
+  name)
+
 (defmacro define-condition (name parents slots &rest options)
-  (let ((class-options nil) (report nil))
+  (let ((class-options nil) (report nil) (object (gensym)) (out (gensym)))
     (dolist (option options)
       (case (car option)
         (:default-initargs (push option class-options))
         (:documentation (unless (stringp (cadr option)) (error "Expected documentation")))
         (:report
-         (unless (= (length option) 2) (error "Expected one condition report"))
-         (setq report (if (stringp (cadr option)) (cadr option)
-                        `(function ,(cadr option)))))
+         (unless (and (null report) (= (length option) 2))
+           (error "Expected one condition report"))
+         (setq report
+               `(defmethod print-object ((,object ,name) ,out)
+                  (if *print-escape*
+                      (call-next-method)
+                    ,(if (stringp (cadr option))
+                         `(write-string ,(cadr option) ,out)
+                       `(funcall (function ,(cadr option)) ,object ,out)))
+                  ,object)))
         (otherwise (error "Unknown condition option: %S" option))))
     `(progn
        (dolist (parent ',parents)
          (unless (memq 'condition (get parent 'sxcl-cpl))
            (error "Expected a condition superclass: %S" parent)))
        (defclass ,name ,(or parents '(condition)) ,slots ,@(nreverse class-options))
-       (put ',name 'sxcl-condition-report ,report)
-       ',name)))
+       (sxcl--install-report ',name ,report))))
 
 (define-condition serious-condition (condition) ())
 (define-condition error (serious-condition) ())
@@ -41,6 +59,8 @@
 (define-condition undefined-function (cell-error) ())
 (define-condition unbound-slot (cell-error)
   ((instance :initarg :instance :reader unbound-slot-instance)))
+(define-condition print-not-readable (error)
+  ((object :initarg :object :reader print-not-readable-object)))
 (define-condition program-error (error) ())
 (define-condition control-error (error) ())
 (define-condition style-warning (warning) ())
@@ -84,25 +104,24 @@
          (if arguments (apply #'elisp:format text arguments) text))
         (t (apply #'format nil text arguments))))
 
+(defun sxcl--default-report (object)
+  (let ((name (class-name (class-of object))))
+    (cond ((typep object 'end-of-file) "End of file")
+          ((and (typep object 'simple-condition) (slot-boundp object 'control))
+           (sxcl--simple-report (simple-condition-format-control object)
+                                (simple-condition-format-arguments object)))
+          ((and (typep object 'type-error) (slot-boundp object 'datum)
+                (slot-boundp object 'expected))
+           (elisp:format "Expected %S, got %S" (type-error-expected-type object)
+                         (type-error-datum object)))
+          ((and (typep object 'cell-error) (slot-boundp object 'name))
+           (elisp:format "%s: %S" name (cell-error-name object)))
+          (t (symbol-name name)))))
+
 (defun sxcl--condition-message (object)
-  (if (not (typep object 'condition))
-      (error-message-string object)
-    (let* ((name (class-name (class-of object)))
-           (report (some (lambda (class) (get class 'sxcl-condition-report))
-                         (get name 'sxcl-cpl))))
-      (cond ((stringp report) report)
-            (report (sxcl--condition-report-string report object))
-            ((typep object 'end-of-file) "End of file")
-            ((and (typep object 'simple-condition) (slot-boundp object 'control))
-             (sxcl--simple-report (simple-condition-format-control object)
-                                  (simple-condition-format-arguments object)))
-            ((and (typep object 'type-error) (slot-boundp object 'datum)
-                  (slot-boundp object 'expected))
-             (elisp:format "Expected %S, got %S" (type-error-expected-type object)
-                           (type-error-datum object)))
-            ((and (typep object 'cell-error) (slot-boundp object 'name))
-             (elisp:format "%s: %S" name (cell-error-name object)))
-            (t (symbol-name name))))))
+  (cond ((not (typep object 'condition)) (error-message-string object))
+        ((fboundp 'sxcl--printed-string) (princ-to-string object))
+        (t (sxcl--default-report object))))
 
 (defun signal (datum &rest arguments)
   (let ((condition (sxcl--coerce-condition datum arguments 'simple-condition))
@@ -116,7 +135,7 @@
   ;; The native handler sees the very same data tail. Elisp still gets
   ;; an ordinary printable (error MESSAGE), even across a nested error.
   (let* ((condition (sxcl--coerce-condition datum arguments 'simple-error))
-         (data (list (sxcl--condition-message condition)))
+         (data (list (sxcl--error-description condition)))
          (*sxcl-signalled-error* (cons data condition)))
     (elisp:signal 'elisp:error data)))
 

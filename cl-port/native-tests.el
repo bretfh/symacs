@@ -94,6 +94,21 @@
   (with-current-buffer results
     (sxcl-native-check (and (null sxcl-values-objects)
                             (string-match "(no values)" (buffer-string))) 'zero-values))
+  (sxcl-eval-string
+   "(defclass native-note () ())
+    (defclass native-bad-note () ())
+    (defmethod print-object ((note native-note) stream)
+      (format stream \"note in ~A\" (buffer-name)) note)
+    (defmethod print-object ((note native-bad-note) stream)
+      (error \"broken printer\"))")
+  (let ((name (buffer-name)))
+    (insert "\n(values (make-instance 'native-note) (make-instance 'native-bad-note) 42)")
+    (sxcl-eval-other-window)
+    (with-current-buffer results
+      (sxcl-native-check (search-forward (concat "note in " name) nil t) 'live-printer)
+      (sxcl-native-check (search-forward "#<printer failed: broken printer>" nil t) 'printer-error)
+      (sxcl-native-check (eq (get-text-property (point) 'sxcl-value-index) 1) 'inspectable-error)
+      (sxcl-native-check (search-forward "42" nil t) 'printers-continue)))
   (insert "\n(error \"unexpected auto-evaluation\")")
   (sxcl-native-workspace)
   (sxcl-native-check (eq source (current-buffer)) 'reopen-existing)

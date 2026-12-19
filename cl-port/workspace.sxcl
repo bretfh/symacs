@@ -1,11 +1,17 @@
 ;;;; workspace.sxcl --- Live evaluation in an SXEmacs buffer
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
+(defun sxcl--display-string (object)
+  (let ((*print-length* 12) (*print-level* 5) (print-escape-newlines t))
+    (declare (special print-escape-newlines))
+    (sxcl-prin1-to-string object)))
+
 (defun sxcl-format-values (results)
   (let ((print-escape-newlines t))
     (declare (special print-escape-newlines))
     (if results
-        (mapconcat #'sxcl-prin1-to-string results "  ")
+        (mapconcat (if noninteractive #'sxcl-prin1-to-string #'sxcl--display-string)
+                   results "  ")
       "(no values)")))
 
 (defun sxcl-eval-expression (text)

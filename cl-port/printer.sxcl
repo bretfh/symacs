@@ -1,0 +1,142 @@
+;;;; printer.sxcl --- Write CL objects to the caller's character stream
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+
+(defvar *print-length* nil)
+(defvar *print-level* nil)
+(defvar sxcl--print-path nil)
+
+(defun sxcl--unreadable (object stream show-type identity body)
+  (when *print-readably*
+    (error 'print-not-readable :object object))
+  (let ((out (sxcl--output stream)))
+    (write-string "#<" out)
+    (when show-type
+      (write-string (sxcl--print-editor-object (type-of object)) out)
+      (when body (write-char #\Space out)))
+    (when body (funcall body))
+    (when identity
+      (when (or show-type body) (write-char #\Space out))
+      (write-string (elisp:format "%x" (elisp:sxhash-eq object)) out))
+    (write-char #\> out))
+  nil)
+
+(defmacro print-unreadable-object ((object stream &key type identity) &body body)
+  `(sxcl--unreadable ,object ,stream ,type ,identity
+                     ,(when body `(lambda () ,@body))))
+
+(defmethod print-object ((object standard-object) stream)
+  (print-unreadable-object (object stream :type t :identity t))
+  object)
+
+(defmethod print-object ((object condition) stream)
+  (if *print-escape* (call-next-method)
+    (write-string (sxcl--default-report object) stream))
+  object)
+
+(defun sxcl--print-cycle (object stream)
+  (if *print-readably* (error 'print-not-readable :object object)
+    (write-string "#<circular>" stream)))
+
+(defun sxcl--write-part (object stream)
+  ;; A nested WRITE from a method participates in the enclosing traversal.
+  ;; Forget siblings on return so shared, acyclic structure prints in full.
+  (cond ((memq object sxcl--print-path) (sxcl--print-cycle object stream))
+        ((or (consp object) (sxcl--instance-class object)
+             (and (arrayp object) (not (stringp object))))
+         (if (and *print-level* (>= (length sxcl--print-path) *print-level*))
+             (write-char #\# stream)
+           (let ((sxcl--print-path (cons object sxcl--print-path)))
+             (print-object object stream))))
+        (t (print-object object stream)))
+  object)
+
+(defmethod print-object ((object cons) stream)
+  (let ((tail object) (count 0) (seen (make-hash-table :test 'eq)))
+    (write-char #\( stream)
+    (while (consp tail)
+      (cond ((gethash tail seen)
+             (write-string " . " stream)
+             (sxcl--print-cycle tail stream)
+             (setq tail nil))
+            ((and *print-length* (>= count *print-length*))
+             (write-string (if (zerop count) "..." " ...") stream)
+             (setq tail nil))
+            (t
+             (setf (gethash tail seen) t)
+             (unless (zerop count) (write-char #\Space stream))
+             (sxcl--write-part (car tail) stream)
+             (setq tail (cdr tail))
+             (incf count))))
+    (when tail
+      (write-string " . " stream)
+      (sxcl--write-part tail stream))
+    (write-char #\) stream))
+  object)
+
+(defmethod print-object ((object string) stream)
+  (let ((text (sxcl--sequence-value object)))
+    (write-string (if *print-escape* (elisp:prin1-to-string text) text) stream))
+  object)
+
+(defun sxcl--write-dimension (array stream dims start stride)
+  (if (null dims)
+      (sxcl--write-part (row-major-aref array start) stream)
+    (let* ((width (car dims))
+           (limit (if *print-length* (min width *print-length*) width))
+           (step (if (zerop width) 0 (elisp:/ stride width))))
+      (write-char #\( stream)
+      (dotimes (i limit)
+        (unless (zerop i) (write-char #\Space stream))
+        (sxcl--write-dimension array stream (cdr dims) (+ start (* i step)) step))
+      (when (< limit width)
+        (write-string (if (zerop limit) "..." " ...") stream))
+      (write-char #\) stream))))
+
+(defmethod print-object ((object array) stream)
+  (cond ((bit-vector-p object)
+         (write-string "#*" stream)
+         (dotimes (i (length object))
+           (write-char (if (zerop (bit object i)) #\0 #\1) stream)))
+        ((vectorp object)
+         (write-char #\# stream)
+         (sxcl--write-dimension object stream (list (length object)) 0 (length object)))
+        (t
+         (write-string (elisp:format "#%dA" (array-rank object)) stream)
+         (sxcl--write-dimension object stream (array-dimensions object) 0
+                                (array-total-size object))))
+  object)
+
+(defmethod print-object (object stream)
+  (when (and *print-readably* (not (or (numberp object) (symbolp object)
+                                        (characterp object))))
+    (error 'print-not-readable :object object))
+  (write-string (if *print-escape* (sxcl--print-editor-object object)
+                  (elisp:format "%s" object)) stream)
+  object)
+
+(defun write (object &key stream (escape *print-escape*) (readably *print-readably*)
+                     (level *print-level*) (length *print-length*))
+  (let ((*print-readably* readably) (*print-escape* (or readably escape))
+        (*print-level* (unless readably level)) (*print-length* (unless readably length)))
+    (sxcl--write-part object (sxcl--output stream))))
+
+(defun write-to-string (object &rest options)
+  (with-output-to-string (out) (apply #'write object :stream out options)))
+
+(defun prin1 (object &optional stream)
+  (write object :stream stream :escape t))
+
+(defun princ (object &optional stream)
+  (write object :stream stream :escape nil :readably nil))
+
+(defun print (object &optional stream)
+  (terpri stream)
+  (prin1 object stream)
+  (write-char #\Space stream)
+  object)
+
+(defun sxcl--printed-string (object)
+  (with-output-to-string (out) (prin1 object out)))
+
+(defun princ-to-string (object)
+  (with-output-to-string (out) (princ object out)))
