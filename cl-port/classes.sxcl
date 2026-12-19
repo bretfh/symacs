@@ -115,7 +115,7 @@
                  (integer rational) (ratio rational) (float real) (character t)
                  (sequence t) (list sequence) (cons list) (symbol t) (null symbol list)
                  (array t) (vector array sequence) (string vector)
-                 (function t) (hash-table t) (buffer t) (marker t) (extent t)))
+                 (function t) (hash-table t) (elisp:record t) (buffer t) (marker t) (extent t)))
   (sxcl--install-class (car entry) (cdr entry) nil t))
 
 (defun class-of (object)
@@ -123,13 +123,15 @@
       (find-class
        (cond ((null object) 'null)
              ((integerp object) 'integer)
+             ;; A GNU record tag may name a completely unrelated CL class.
+             ((elisp:recordp object) 'elisp:record)
              ((eq (elisp:type-of object) 'bigq) 'ratio)
              ((and (not (symbolp object)) (functionp object)) 'function)
              ((find-class (elisp:type-of object) nil) (elisp:type-of object))
              (t t)))))
 
 (defun sxcl-type-of (object)
-  (if (sxcl--instance-class object)
+  (if (or (sxcl--instance-class object) (elisp:recordp object))
       (class-name (class-of object))
     (elisp:type-of object)))
 

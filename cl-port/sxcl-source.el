@@ -33,7 +33,8 @@ A generated accessor points at the DEFCLASS form that created it."
 
 (defun sxcl--top-level (sxcl-form sxcl-scope sxcl-mode)
   "Process a resolved form in :eval, :bytecode, :file or :both mode."
-  (let* ((sxcl--class-source (if (eq (car-safe sxcl-form) 'defclass)
+  (let* ((sxcl--class-source (if (eq (car-safe sxcl-form)
+                                    (car (sxcl--exported sxcl--cl "defclass")))
                                  (cadr sxcl-form) sxcl--class-source))
          (sxcl-form (sxcl--expand sxcl-form sxcl-scope))
          (sxcl-head (car-safe sxcl-form)))

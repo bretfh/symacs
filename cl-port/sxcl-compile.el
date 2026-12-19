@@ -7,7 +7,9 @@
 ;; of those labels denote package symbols or SETF names, leaving real
 ;; gensyms (including lexical cells) private to their original code.
 ;; Version 2 expanders take the whole form and its lexical environment.
-(defconst sxcl--file-version 2)
+;; Version 3 links CLOS operations through the CL package.
+;; Older files call the Elisp cells that EIEIO is allowed to replace.
+(defconst sxcl--file-version 3)
 
 (defun sxcl--write-unit (pos class fn)
   (let ((print-readably t) (print-gensym '(t)) (print-gensym-alist nil)

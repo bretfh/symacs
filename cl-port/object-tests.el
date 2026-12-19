@@ -116,7 +116,7 @@
 (sxcl-source-error "(defclass sxcl-pretend-buffer (buffer) ())")
 (sxcl-source-error "(defclass sxcl-leaf (sxcl-leaf) ())")
 (sxcl-source-error "(defclass sxcl-bad-order (sxcl-base sxcl-left) ())")
-(sxcl-check (null (find-class 'sxcl-bad-order nil)) 'invalid-class-not-installed)
+(sxcl-object-check "(find-class 'sxcl-bad-order nil)" '(nil))
 
 (sxcl-object-check
  "(defmethod sxcl-order ((x sxcl-base)) '(base))
@@ -227,7 +227,7 @@
         (progn
           (switch-to-buffer target)
           (insert "abc")
-          (setq item (make-instance 'sxcl-note :here (point-marker)))
+          (setq item (sxcl (make-instance 'sxcl-note :here (point-marker))))
           (goto-char 1)
           (insert "xyz")
           (garbage-collect)

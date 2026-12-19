@@ -156,7 +156,7 @@
                   "  ((score :initform 5 :accessor sxcl-bookmark-score)\n"
                   "   (here :initform (point-marker) :reader sxcl-bookmark-here)))\n")
           (sxcl-eval-buffer)
-          (let* ((item (make-instance 'sxcl-bookmark))
+          (let* ((item (sxcl (make-instance 'sxcl-bookmark)))
                  (marker (sxcl-bookmark-here item))
                  (position (marker-position marker))
                  (addition "(label :initform \"saved\" :reader sxcl-bookmark-label)\n   "))

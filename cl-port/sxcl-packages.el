@@ -84,11 +84,7 @@
                find find-if find-if-not position position-if position-if-not
                count count-if count-if-not remove-if remove-if-not delete-if delete-if-not
                search mismatch concatenate copy-seq fill stable-sort vectorp identity
-               defclass defgeneric defmethod with-slots with-accessors make-instance initialize-instance inspect
-               shared-initialize reinitialize-instance update-instance-for-redefined-class
-               make-instances-obsolete getf
-               class-of class-name find-class slot-value slot-boundp slot-exists-p
-               slot-makunbound next-method-p call-next-method standard-object
+               getf standard-object inspect
                number real rational integer ratio float character sequence array
                string symbol hash-table
                setf psetf rotatef shiftf defsetf define-setf-expander get-setf-expansion
@@ -108,6 +104,17 @@
                message search-forward forward-line beginning-of-line end-of-line
                switch-to-buffer set-buffer))
   (sxcl--export-as sxcl--editor (symbol-name sym) sym))
+
+;; EIEIO installs definitions and compatibility aliases in the global
+;; Elisp obarray.  CLOS functions and macros need independent function
+;; cells, including the SETF names linked into compiled files.
+(dolist (name '("defclass" "defgeneric" "defmethod" "with-slots" "with-accessors"
+                "make-instance" "initialize-instance" "shared-initialize"
+                "reinitialize-instance" "update-instance-for-redefined-class"
+                "make-instances-obsolete" "class-of" "class-name" "find-class"
+                "slot-value" "slot-boundp" "slot-exists-p" "slot-makunbound"
+                "next-method-p" "call-next-method"))
+  (sxcl--export-as sxcl--cl name (sxcl--own-symbol sxcl--cl name)))
 
 ;; Adapt CL functions whose Elisp counterparts have different contracts.
 ;; A separate symbol preserves direct access to elisp:intern and friends.
