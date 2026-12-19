@@ -36,7 +36,8 @@ SXCL_EXTRA+="$out"
     gnus-start gnus-win gnus-spec gnus-int gnus-range gnus-undo nnmail shr nnoo \
     rfc6068 ietf-drums rfc2045 rfc2231 rfc2047 mm-bodies mm-decode mm-encode mml-sec \
     puny rmc yank-media mailcap sendmail text-property-search ert-x ert backtrace ewoc \
-    debug find-func help-mode calendar thingatpt eieio tool-bar dired autorevert filenotify dnd desktop frameset
+    debug find-func help-mode calendar thingatpt eieio tool-bar \
+    nadvice dired dired-aux wdired autorevert filenotify dnd desktop frameset
 status=0
 for entry in "${entries[@]}"; do
     printf '%s\n' "$entry"
