@@ -29,24 +29,35 @@
 (defmacro destructuring-bind (pattern expression &body forms)
   `(let* ,(sxcl--destructure pattern expression) ,@forms))
 
+(defun sxcl--split-declarations (body)
+  ;; Declarations belong to the bindings outside the implicit TAGBODY.
+  (let ((decls nil))
+    (while (eq (car-safe (car body)) 'declare)
+      (setq decls (cons (car body) decls) body (cdr body)))
+    (values (nreverse decls) body)))
+
 (defmacro dotimes ((var count &optional result) &body forms)
-  (let ((n (gensym)))
-    `(block nil
-       (let ((,n ,count) (,var 0))
-         (while (< ,var ,n)
-           ,@forms
-           (incf ,var))
-         ,result))))
+  (multiple-value-bind (decls body) (sxcl--split-declarations forms)
+    (let ((n (gensym)))
+      `(block nil
+         (let ((,n ,count) (,var 0))
+           ,@decls
+           (while (< ,var ,n)
+             (tagbody ,@body)
+             (incf ,var))
+           ,result)))))
 
 (defmacro dolist ((var items &optional result) &body forms)
-  (let ((tail (gensym)))
-    `(block nil
-       (let ((,tail ,items) (,var nil))
-         (while ,tail
-           (setq ,var (car ,tail) ,tail (cdr ,tail))
-           ,@forms)
-         (setq ,var nil)
-         ,result))))
+  (multiple-value-bind (decls body) (sxcl--split-declarations forms)
+    (let ((tail (gensym)))
+      `(block nil
+         (let ((,tail ,items) (,var nil))
+           ,@decls
+           (while ,tail
+             (setq ,var (car ,tail) ,tail (cdr ,tail))
+             (tagbody ,@body))
+           (setq ,var nil)
+           ,result)))))
 
 ;; These editor macros expand entirely into forms SXCL can lower. Hand
 ;; Elisp only the outer form. The body still sees SXCL lexical bindings,

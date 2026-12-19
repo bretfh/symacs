@@ -4,6 +4,53 @@
 ;; The Elisp bootstrap and the installed SXCL closure use the same source.
 ;; Keep to the common subset checked by cl-port/check-emit.
 
+(defun sxcl--emit-tagbody (body scope)
+  ;; Register all labels before lowering the first form. A jump from
+  ;; a nested closure captures the unique tag of this activation, just
+  ;; as RETURN-FROM captures its enclosing block.
+  (let* ((tag (make-symbol "sxcl-tagbody"))
+         (pc (make-symbol "sxcl-target"))
+         (flags (cons nil nil))
+         (inner (cons (cons tag (cons flags tag)) scope))
+         (index 0) labels groups current code)
+    (while body
+      (let ((item (pop body)))
+        (if (consp item)
+            (push item current)
+          (progn
+            (unless (or (symbolp item) (integerp item))
+              (error "Invalid TAGBODY tag: %S" item))
+            (when (assoc (cons 'go item) labels)
+              (error "Duplicate TAGBODY tag: %S" item))
+            (push (nreverse current) groups)
+            (setq current nil index (1+ index))
+            (push (list (cons 'go item) tag index) labels)))))
+    (setq groups (nreverse (cons (nreverse current) groups))
+          inner (append labels inner))
+    (while groups
+      (push (sxcl--args (pop groups) inner) code))
+    (setq code (nreverse code))
+    (if (not (car flags))
+        ;; Unreferenced tags need no runtime machinery.
+        (cons 'progn (append (apply 'append code) (list nil)))
+      ;; Each segment falls through to the rest. Only a GO restarts
+      ;; the scan. Ordinary completion returns exactly one NIL.
+      (let ((index 0) clauses)
+        (while code
+          (when (car code)
+            (push (list 'if (list '<= pc index) (cons 'progn (car code))) clauses))
+          (setq code (cdr code) index (1+ index)))
+        (list 'let (list (list tag '(cons nil nil)) (list pc 0))
+              (list 'while pc
+                    (list 'setq pc (cons 'catch (cons tag (nreverse (cons nil clauses))))))
+              nil)))))
+
+(defun sxcl--emit-go (form scope)
+  (unless (= (length form) 2) (error "Expected one GO tag"))
+  (let ((entry (assoc (cons 'go (cadr form)) scope)))
+    (unless entry (error "No enclosing TAGBODY tag %S" (cadr form)))
+    (list 'throw (lexical--emit (cadr entry) scope) (nth 2 entry))))
+
 (defun sxcl--emit-form (form slot scope)
   (setq form (sxcl--expand form scope))
   ;; Emission returns one form. Keep recursive calls out of the multiple
@@ -90,6 +137,8 @@
     ((eq (car form) 'throw)
      (unless (= (length form) 3) (error "Expected a tag and a value"))
      (sxcl--throw-form (cadr form) (nth 2 form) scope))
+    ((eq (car form) 'tagbody) (sxcl--emit-tagbody (cdr form) scope))
+    ((eq (car form) 'go) (sxcl--emit-go form scope))
     ((eq (car form) 'unwind-protect)
      (unless (cdr form) (error "Missing protected form"))
      (cons 'unwind-protect (cons (sxcl--emit (cadr form) slot scope)

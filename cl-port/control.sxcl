@@ -1,6 +1,66 @@
 ;;;; control.sxcl --- Conditional forms and iteration
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
+(defmacro psetq (&rest pairs)
+  (let ((tail pairs))
+    (while tail
+      (sxcl--variable (car tail))
+      (unless (cdr tail) (error "Missing PSETQ value"))
+      (setq tail (cddr tail))))
+  (cons 'psetf pairs))
+
+(defmacro nth-value (index form)
+  `(nth ,index (multiple-value-list ,form)))
+
+(defmacro multiple-value-setq (names form)
+  ;; SETQ also handles symbol macros. Save every value before writing
+  ;; the first place, and return just the primary, even with no names.
+  (if (null names)
+      `(values ,form)
+    (let ((temps nil) (writes nil))
+      (dolist (name names)
+        (let ((temp (gensym)))
+          (push temp temps)
+          (push `(setq ,(sxcl--variable name) ,temp) writes)))
+      (setq temps (nreverse temps))
+      `(multiple-value-bind ,temps ,form
+         ,@(nreverse writes)
+         ,(car temps)))))
+
+(defmacro prog (bindings &body forms)
+  (multiple-value-bind (decls body) (sxcl--split-declarations forms)
+    `(block nil (let ,bindings ,@decls (tagbody ,@body)))))
+
+(defmacro prog* (bindings &body forms)
+  (multiple-value-bind (decls body) (sxcl--split-declarations forms)
+    `(block nil (let* ,bindings ,@decls (tagbody ,@body)))))
+
+(defun sxcl--do-form (bindings end forms sequential)
+  (unless (consp end) (error "Missing DO termination test"))
+  (let ((starts nil) (steps nil))
+    (dolist (spec bindings)
+      (when (symbolp spec) (setq spec (list spec)))
+      (unless (and (consp spec) (<= (length spec) 3))
+        (error "Invalid DO binding: %S" spec))
+      (push (list (car spec) (cadr spec)) starts)
+      (when (cddr spec)
+        (push (car spec) steps)
+        (push (caddr spec) steps)))
+    (multiple-value-bind (decls body) (sxcl--split-declarations forms)
+      `(block nil
+         (,(if sequential 'let* 'let) ,(nreverse starts)
+           ,@decls
+           (while (not ,(car end))
+             (tagbody ,@body)
+             (,(if sequential 'setq 'psetq) ,@(nreverse steps)))
+           ,@(cdr end))))))
+
+(defmacro do (bindings end &body forms)
+  (sxcl--do-form bindings end forms nil))
+
+(defmacro do* (bindings end &body forms)
+  (sxcl--do-form bindings end forms t))
+
 (defmacro prog1 (first &body forms)
   (let ((value (gensym)))
     `(let ((,value ,first)) ,@forms ,value)))

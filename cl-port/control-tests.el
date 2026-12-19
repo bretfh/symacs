@@ -35,7 +35,21 @@
     (dolist (bad '("(case 1 (otherwise 2) (1 3))" "(ecase 1 (2 3))"
                    "(loop for x in)" "(loop for i from 0 below 4 by 0 collect i)"
                    "(loop repeat 0 sum 1 collect 2)" "(loop for i from 1 for i from 2 return i)"
-                   "(loop repeat 0 do)" "(floor 3 0)"))
+                   "(loop repeat 0 do)" "(floor 3 0)"
+                   "(go missing)" "(tagbody 1 1)" "(tagbody 1.0)"
+                   "(tagbody here (go here extra))" "(tagbody (go outside))"
+                   "(do ((x 1 2 3)) (t))" "(do* () ())" "(psetq x)"
+                   "(multiple-value-setq ((car x)) 1)"))
       (sxcl-check (condition-case nil (progn (sxcl-eval-string bad compiled) nil)
-                    (error t)) (list 'control-error bad)))))
+                    (error t)) (list 'control-error bad)))
+    ;; The closure survives but its target has left dynamic extent.
+    (sxcl-check
+     (condition-case nil
+         (progn
+           (sxcl-eval-string
+            "(funcall (let (f) (tagbody (setq f (lambda () (go dead))) dead) f))"
+            compiled)
+           nil)
+       (no-catch t))
+     (list 'expired-tagbody compiled))))
 (message "SXCL control, iteration and quotient checks passed")

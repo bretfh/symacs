@@ -73,13 +73,13 @@
                *package* defpackage in-package defun defvar defparameter defmacro
                lambda function quote let let* flet labels macrolet symbol-macrolet locally declare special ignore ignorable
                if progn eval-when when unless cond and or not null eq eql equal atom
-               block return return-from catch throw unwind-protect setq
+               block return return-from catch throw unwind-protect setq psetq tagbody go
                handler-bind handler-case restart-case restart-name compute-restarts
                invoke-restart find-restart error condition
-               multiple-value-bind multiple-value-list
+               multiple-value-bind multiple-value-list multiple-value-setq nth-value
                multiple-value-call multiple-value-prog1
                push pop incf decf dotimes dolist destructuring-bind
-               prog1 prog2 case ecase otherwise loop fourth realp plusp minusp
+               do do* prog prog* prog1 prog2 case ecase otherwise loop fourth realp plusp minusp
                map mapc mapl maplist mapcan mapcon reduce some every notany notevery
                find find-if find-if-not position position-if position-if-not
                count count-if count-if-not remove-if remove-if-not delete-if delete-if-not
