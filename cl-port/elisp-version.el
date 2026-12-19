@@ -31,7 +31,7 @@ Git revision suffix.  The editor still reports its real identity."
   (save-match-data
     (when (and (equal version emacs-version)
                (string-match
-                "\\`SXEmacs: v?\\([0-9]+\\(\\.[0-9]+\\)+\\)\\(-[0-9]+-g[0-9a-f]+\\)?\\'"
+                "\\`SXEmacs: v?\\([0-9]+\\(\\.[0-9]+\\)+\\)\\(-[0-9]+-g[0-9a-f]+\\|-no_git_version\\)?\\'"
                 version))
       (setq version (match-string 1 version)))
     (let ((width (length version-separator))

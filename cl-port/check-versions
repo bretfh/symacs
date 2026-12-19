@@ -12,7 +12,8 @@ actual=$("$port/run" -batch -l "$port/native.el" -eval '
     (progn
       (unless (equal (car (version-to-list emacs-version)) emacs-major-version)
         (error "Failed to parse running SXEmacs version"))
-      (dolist (emacs-version (list "SXEmacs: v22.1.17" "SXEmacs: 22.1.17-24-ge7878a2"))
+      (dolist (emacs-version (list "SXEmacs: v22.1.17" "SXEmacs: 22.1.17-24-ge7878a2"
+                                   "SXEmacs: 22.1.17-no_git_version"))
         (unless (equal (version-to-list emacs-version) (quote (22 1 17)))
           (error "Failed to parse %S" emacs-version))))' "${check[@]}")
 diff -u <(printf '%s\n' "$expected") <(printf '%s\n' "$actual")
