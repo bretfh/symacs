@@ -291,6 +291,7 @@ with debugging enabled. This runs all its top-level forms again.
 | =n= / =p= | Select the caller / younger call |
 | =e= | Evaluate in the selected frame. Assignment changes live bindings |
 | =i= | Inspect the primary value of an expression. Use =q= to come back |
+| =I= | Inspect the suspended condition. =RET= follows a restart and =R= invokes it |
 | =g= | Refresh the display |
 | =d= | Visit the current source of a global function |
 | =.= | Visit the current expression. Use =M-,= to come back |
@@ -1593,7 +1594,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 139 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 168 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.
@@ -1641,9 +1642,62 @@ the rejected datum and expected type to handlers. =unbound-slot=
 supports temporary =use-value= and persistent =store-value=.
 [[file:cl-port/recovery.sxcl][The restart registry]] supports =:interactive= and =:test= functions,
 condition-specific lookup and =with-condition-restarts=. A direct
-=error= or =signal= inside =restart-case= associates its condition with
-the new restarts. Function reports and the full ANSI condition
-hierarchy remain open.
+=error=, =signal=, =warn= or =cerror= inside =restart-case= associates its
+condition with the new restarts. [[file:cl-port/restarts.sxcl][Restart bindings]] also support
+=restart-bind=, =with-simple-restart=, =assert=, =continue=, =abort= and
+=muffle-warning=. A handler may invoke a bound restart and get back
+multiple values in the same dynamic context. A =restart-case= clause
+runs after unwinding. The ANSI condition hierarchy is partial. Native
+editor errors only have specific translations for a few common cases.
+
+*** Follow a suspended condition
+
+Put these forms in =*SXCL*=. Use =C-c C-d= inside the definition and
+=C-x C-e= after the call.
+
+#+begin_src lisp
+(defun repair (x scale)
+  (check-type x integer)
+  x)
+
+(repair :bad 7)
+#+end_src
+
+The debugger points at =check-type= and shows both bindings. Press =I=
+to inspect the =simple-type-error= object. The first row holds the
+=store-value= restart. Press =RET=, then =R=, and enter =(* scale 9)=.
+The expression sees the suspended binding of =scale=. The call returns
+63. The [[file:cl-port/debugger-tests.el][batch tests]] also force GC while viewing the restart.
+The debugger has a private inspection buffer, released when the
+suspended computation exits, including on nonlocal transfer.
+
+*** Streams for readers and reports
+
+[[file:cl-port/streams.sxcl][String streams]] use the editor's reader, package resolver and native
+strings. =read-from-string= returns the next index. =read= and
+=read-preserving-whitespace= advance a live stream. Incomplete forms
+raise =end-of-file= even with a supplied end marker. Output streams
+snapshot each piece as it is written. =get-output-stream-string= drains
+the collected text. Both kinds of stream can be dynamically bound.
+
+#+begin_src lisp
+(define-condition short-read (error)
+  ((count :initarg :count :reader items-read))
+  (:report (lambda (c out)
+             (format out "Only ~D items" (items-read c)))))
+
+(with-input-from-string (in "12 30")
+  (format nil "Total ~D" (+ (read in) (read in))))
+#+end_src
+
+The last form yields ="Total 42"=. =cl:format= accepts a destination,
+including nil to collect text, t for =*standard-output*= and explicit
+output streams. It handles simple object, character and integer
+directives, padding, line breaks, indirection and list iteration.
+=elisp:format= keeps the editor's percent syntax. The default output
+streams write to the editor. Bind =*standard-input*= or pass a string
+stream explicitly for input. Terminal input, file streams, fill
+pointers, a full CL printer and the rest of FORMAT remain open.
 
 ** Iteration, sequences and arithmetic
 

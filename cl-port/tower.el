@@ -38,6 +38,8 @@
      ("cl-port/subtype.sxcl" "subtypep" "sxcl--subtype")
      ("cl-port/recovery.sxcl" "sxcl--call-with-handlers" "restart-case")
      ("cl-port/conditions.sxcl" "define-condition" "sxcl--raise" "check-type")
+     ("cl-port/streams.sxcl" "sxcl--read-stream" "format")
+     ("cl-port/restarts.sxcl" "restart-bind" "cerror")
      ("cl-port/inspector.sxcl" "sxcl-inspect-dispatch"))))
 
 (defun sxcl-tower-location (file symbol)

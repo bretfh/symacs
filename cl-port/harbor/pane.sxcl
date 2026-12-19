@@ -78,8 +78,11 @@
 
 (defmethod harbor/ui:paint ((w sxcl-echo) medium)
   (let ((hint (case major-mode
-                (sxcl-debugger-mode "e  Eval in frame     .  Expression     d  Definition     M-,  Back")
-                (sxcl-inspector-mode "RET  Follow     b  Back     e  Edit     d  Definition     q  Close")
+                (sxcl-debugger-mode "e  Eval in frame    I  Condition    R  Restart    .  Expression    d  Definition    M-,  Back")
+                (sxcl-inspector-mode
+                 (if (typep (sxcl-inspected-object sxcl-inspection-state) '(or condition restart))
+                     "RET  Follow    R  Restart    b  Back    d  Definition    q  Close"
+                   "RET  Follow     b  Back     e  Edit     d  Definition     q  Close"))
                 (sxcl-values-mode "RET  Inspect     g  Repeat     d  Source     q  Close")
                 (sxcl-mode (harbor/ui:text w))
                 (otherwise "M-x  Command     C-x C-f  Open file     C-x C-s  Save"))))

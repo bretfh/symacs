@@ -66,6 +66,11 @@
 
 (defvar *sxcl-restarts* nil "Active SXCL restarts in dynamic search order.")
 
+(defvar sxcl--restart-tag (gensym))
+
+(defun sxcl--make-restart (name fn report prompt test)
+  (vector name fn report prompt test sxcl--restart-tag))
+
 (defun restart-name (restart) (aref restart 0))
 
 (defvar *sxcl-restart-associations* nil)
@@ -99,7 +104,7 @@
 (defun sxcl--active-restart (designator)
   (or (if (symbolp designator) (find-restart designator)
         (and (memq designator *sxcl-restarts*) designator))
-      (error "No active restart named %S" designator)))
+      (error 'control-error)))
 
 (defun invoke-restart (designator &rest arguments)
   (apply (aref (sxcl--active-restart designator) 1) arguments))
@@ -119,13 +124,23 @@
 (defun sxcl--restart-form (form entries)
   ;; The association belongs only to a direct signalling form. Evaluate
   ;; the arguments once and let the handlers see the same object.
-  (if (and (consp form) (memq (car form) '(signal error)))
+  (cond
+    ((and (consp form) (eq (car form) 'cerror))
+     (let ((report (gensym)) (datum (gensym)) (arguments (gensym)) (object (gensym)))
+       `(let* ((,report ,(cadr form)) (,datum ,(caddr form))
+               (,arguments (list ,@(cddr (cdr form))))
+               (,object (if (typep ,datum 'condition) ,datum
+                          (sxcl--coerce-condition ,datum ,arguments 'simple-error))))
+          (with-condition-restarts ,object ,entries
+            (apply #'cerror ,report ,object ,arguments)))))
+    ((and (consp form) (memq (car form) '(signal error warn)))
       (let ((object (gensym)))
         `(let ((,object (sxcl--coerce-condition
                          ,(cadr form) (list ,@(cddr form))
-                         ',(if (eq (car form) 'error) 'simple-error 'simple-condition))))
-           (with-condition-restarts ,object ,entries (,(car form) ,object))))
-    form))
+                         ',(case (car form) (error 'simple-error)
+                                 (warn 'simple-warning) (otherwise 'simple-condition)))))
+           (with-condition-restarts ,object ,entries (,(car form) ,object)))))
+    (t form)))
 
 (defmacro restart-case (form &rest clauses)
   (let ((done (gensym)) (transfer (gensym)) (cluster (gensym)) (entries nil))
@@ -139,11 +154,11 @@
             (push key seen)
             (case key
               (:report
-               (unless (stringp option) (error "Expected a restart report string"))
-               (setq report option))
+               (setq report (if (stringp option) option `(function ,option))))
               (:test (setq test `(function ,option)))
               (:interactive (setq prompt `(function ,option))))))
-        (push `(vector ',name
+        (unless (or name report) (error "An anonymous restart needs a report"))
+        (push `(sxcl--make-restart ',name
                        (lambda (&rest ,args)
                          (return-from ,transfer
                            (lambda () (apply (lambda ,params ,@body) ,args))))
@@ -156,19 +171,16 @@
                  (*sxcl-restarts* (append ,cluster *sxcl-restarts*)))
             (return-from ,done ,(sxcl--restart-form form cluster))))))))
 
-(defun sxcl--replacement-arguments ()
-  (list (car (sxcl-eval-string (read-string "Replacement value (SXCL): ")))))
-
 (defun sxcl-choose-restart (condition)
   "Offer restarts that can obtain their arguments in the editor."
   (let ((choices nil))
     (dolist (entry (compute-restarts condition))
       (when (aref entry 3)
-        (push (cons (or (aref entry 2) (symbol-name (restart-name entry))) entry)
+        (push (cons (sxcl--restart-label entry) entry)
               choices)))
     (when choices
       (let* ((options (nreverse choices))
-             (prompt (format "%s. Restart (TAB lists choices): "
+             (prompt (elisp:format "%s. Restart (TAB lists choices): "
                              (sxcl--condition-message condition)))
              (answer (completing-read prompt options nil t)))
         (when (assoc answer options)

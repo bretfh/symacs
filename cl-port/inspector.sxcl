@@ -91,13 +91,25 @@
               (list "Modified" (buffer-modified-p))))
     (list (list "Status" "Killed"))))
 
+(defmethod sxcl-inspection-fields ((object condition))
+  (append (mapcar (lambda (entry) (list "Restart" entry)) (compute-restarts object))
+          (list (list "Class" (class-of object)))
+          (call-next-method)))
+
+(defmethod sxcl-inspection-fields ((object restart))
+  (let ((active (if (memq object *sxcl-restarts*) t nil)))
+    (list (list "Name" (restart-name object))
+          (list "Active" active)
+          (list "Report" (when active (sxcl--restart-label object)))
+          (list "Interactive" (if (aref object 3) t nil)))))
+
 (defmethod sxcl-inspection-fields ((object cons))
   (list (list "Car" (car object)) (list "Cdr" (cdr object))))
 
 (defmethod sxcl-inspection-fields ((object vector))
   (let ((rows nil))
     (dotimes (index (min 32 (length object)))
-      (push (list (format "[%d]" index) (aref object index)) rows))
+      (push (list (elisp:format "[%d]" index) (aref object index)) rows))
     (cons (list "Length" (length object)) (nreverse rows))))
 
 (defmethod sxcl-inspection-fields ((object string))
@@ -108,19 +120,21 @@
     (declare (special print-escape-newlines print-length print-level))
     (cond ((eq object sxcl--unbound-slot) "#<unbound>")
           ((sxcl--instance-class object)
-           (format "#<%s>" (sxcl-prin1-to-string (class-name (class-of object)))))
-          ((typep object 'class) (format "#<class %s>" (class-name object)))
+           (elisp:format "#<%s>" (sxcl-prin1-to-string (class-name (class-of object)))))
+          ((typep object 'class) (elisp:format "#<class %s>" (class-name object)))
+          ((typep object 'restart)
+           (elisp:format "#<restart %s>" (restart-name object)))
           ((typep object 'generic-function)
-           (format "#<generic %s>" (sxcl--generic-name object)))
+           (elisp:format "#<generic %s>" (sxcl--generic-name object)))
           ((typep object 'method)
-           (format "%s %s" (or (aref object 5) :detached)
+           (elisp:format "%s %s" (or (aref object 5) :detached)
                    (sxcl-prin1-to-string (aref object 1))))
           ((consp object) "#<cons>")
           ((and (stringp object) (> (length object) 64))
-           (concat (prin1-to-string (substring object 0 64)) "..."))
-          ((vectorp object) (format "#<vector of length %d>" (length object)))
+           (concat (elisp:prin1-to-string (substring object 0 64)) "..."))
+          ((vectorp object) (elisp:format "#<vector of length %d>" (length object)))
           ((symbolp object) (sxcl-prin1-to-string object))
-          (t (prin1-to-string object)))))
+          (t (elisp:prin1-to-string object)))))
 
 (defun sxcl-inspector-refresh (&optional row)
   "Re-read all fields from the live object."
@@ -140,12 +154,15 @@
             (incf i)))))
     (setf (sxcl-inspection-rows state) fields)
     (erase-buffer)
-    (insert (format "SXCL    %s    %s\n"
+    (insert (elisp:format "SXCL    %s    %s\n"
                     (sxcl-prin1-to-string (class-name (class-of object)))
                     (sxcl--preview object)))
-    (insert "RET follow   b back   e edit slot   d definition   g refresh   q close\n\n")
+    (insert (if (or (typep object 'condition) (typep object 'restart))
+                "RET follow  R restart  b back  d source  g refresh  q close"
+              "RET follow  b back  e edit  d source  g refresh  q close")
+            "\n\n")
     (dolist (entry fields)
-      (insert (format "%s %-18s  %s\n" (if (nth 2 entry) "*" " ")
+      (insert (elisp:format "%s %-18s  %s\n" (if (nth 2 entry) "*" " ")
                       (car entry) (sxcl--preview (cadr entry)))))
     (goto-char (point-min))
     (forward-line (+ 3 (min index (max 0 (1- (length fields))))))
@@ -201,6 +218,16 @@
           (t (let ((class (class-of object)))
                (sxcl-find-definition (class-name class) class))))))
 
+(defun sxcl-inspector-restart ()
+  "Invoke the live restart at point or the one being inspected."
+  (interactive)
+  (let* ((object (sxcl-inspected-object sxcl-inspection-state))
+         (entry (if (typep object 'restart) object (cadr (sxcl--current-field)))))
+    (unless (and (typep entry 'restart) (memq entry *sxcl-restarts*))
+      (error "No active restart here"))
+    (unless (aref entry 3) (error "This restart needs explicit arguments"))
+    (invoke-restart-interactively entry)))
+
 (defun sxcl-inspector-close ()
   "Close this inspection and release its object history."
   (interactive)
@@ -213,6 +240,7 @@
     (define-key map "e" 'sxcl-inspector-edit)
     (define-key map "d" 'sxcl-inspector-definition)
     (define-key map "g" 'sxcl-inspector-refresh)
+    (define-key map "R" 'sxcl-inspector-restart)
     (define-key map "q" 'sxcl-inspector-close)
     map))
 

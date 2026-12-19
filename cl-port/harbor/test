@@ -531,6 +531,19 @@ try:
             expect(lambda: type_keys('Store', '-k', 'Tab', '-k', 'Return'), 'replacement input')
             shot('store-value')
             expect(lambda: type_keys('(* 6 7)', '-k', 'Return'), 'proof 42', 'prompt closed')
+            type_keys('-k', 'Return', '(defun repair (x scale) (check-type x integer) x)')
+            expect(lambda: chord('C-c C-d', '-M','ctrl','-k','c','-k','d','-m','ctrl'),
+                   'sxcl-debug-defun')
+            type_keys('-k', 'Return', '(setq sxcl-proof (repair :bad 7))')
+            expect(lambda: chord('C-x C-e', '-M','ctrl','-k','x','-k','e','-m','ctrl'),
+                   'suspended type error')
+            shot('condition')
+            expect(lambda: type_keys('I'), 'inspect type error')
+            shot('condition-object')
+            expect(lambda: type_keys('-k', 'Return'), 'inspect store-value')
+            shot('restart')
+            expect(lambda: type_keys('R'), 'replacement input')
+            expect(lambda: type_keys('(* scale 9)', '-k', 'Return'), 'proof 63', 'prompt closed')
             execute_extended('sxcl-inspect-dispatch', 'dispatch input')
             expect(lambda: type_keys('(sxcl-inspection-fields (current-buffer))', '-k', 'Return'),
                    'dispatch buffer first')
@@ -553,7 +566,7 @@ try:
             shot('error')
             raise
         close_editor()
-        print('Wayland Transient and Magit Section passed quit, C-g, compile, values, type recovery, method inspection, folding, fringe click and source jump', profile)
+        print('Wayland Transient and Magit Section passed quit, C-g, compile, values, frame-local type recovery, method inspection, folding, fringe click and source jump', profile)
         sys.exit(0)
     if org_only:
         expect(lambda: chord('C-x C-f', '-M','ctrl','-k','x','-k','f','-m','ctrl'),

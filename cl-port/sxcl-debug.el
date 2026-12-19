@@ -155,7 +155,10 @@
 (defun sxcl--debug-session ()
   ;; Recursive editing, source visits and the inspector can all switch
   ;; buffers. Restore the caller's windows on every transfer, even a retry.
-  (let ((max-lisp-eval-depth (+ max-lisp-eval-depth 500))
+  ;; A suspended inspector can hold restart closures and all their
+  ;; captured cells. Keep it separate from a user's existing inspection.
+  (let ((sxcl-inspector-buffer nil)
+        (max-lisp-eval-depth (+ max-lisp-eval-depth 500))
         (max-specpdl-size (+ max-specpdl-size 1000)))
     (save-window-excursion
       (unwind-protect
@@ -167,6 +170,8 @@
             (setq buffer-read-only t)
             (sxcl-debug-refresh)
             (if sxcl--debug-driver (funcall sxcl--debug-driver) (recursive-edit)))
+        (when (buffer-live-p sxcl-inspector-buffer)
+          (kill-buffer sxcl-inspector-buffer))
         (when (buffer-live-p sxcl--debug-buffer)
           (kill-buffer sxcl--debug-buffer))))))
 

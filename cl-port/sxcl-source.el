@@ -205,7 +205,7 @@ Descend only through forms whose bodies are processed at top level."
               (sxcl--read-next)
               (unless (member op '("progn" "locally")) (sxcl--read-next))
               (setq positions (nconc (sxcl--source-definitions name) positions)))))
-         ((and *package* (member op '("defun" "defmacro" "defclass" "defgeneric" "defmethod")))
+         ((and *package* (member op '("defun" "defmacro" "defclass" "define-condition" "deftype" "defgeneric" "defmethod")))
           (when (sxcl--source-defines-p (cadr form) name)
             (push (car entry) positions))))))
     positions))

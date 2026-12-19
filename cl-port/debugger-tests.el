@@ -145,6 +145,31 @@
    (lambda () (sxcl-test-debug-key "n") (sxcl-debug-return "(values)"))
    nil)
 
+  ;; The inspector must preserve the restart's identity, use the
+  ;; selected frame's lexical cells and release the suspended inspection.
+  (let ((original (symbol-function 'read-string)) inspection)
+    (unwind-protect
+        (progn
+          (fset 'read-string (lambda (&rest args) "(* scale 6)"))
+          (sxcl-test-debug
+           "(defun sxcl-dbg-correct (x scale)
+              (check-type x integer) (values x scale))"
+           compiled "(sxcl-dbg-correct :bad 7)"
+           (lambda ()
+             (sxcl-check (string-match "Store a new value" (buffer-string)) 'restart-report)
+             (sxcl-test-debug-key "I")
+             (setq inspection (current-buffer))
+             (sxcl-check (eq (sxcl-inspected-object sxcl-inspection-state)
+                             sxcl--debug-condition) 'inspect-same-condition)
+             (sxcl-check (string-match "datum +:bad" (buffer-string)) 'type-datum)
+             (sxcl-test-debug-key "\r")
+             (garbage-collect)
+             (sxcl-check (string-match "Active +t" (buffer-string)) 'live-restart)
+             (sxcl-test-debug-key "R"))
+           '(42 7))
+          (sxcl-check (not (buffer-live-p inspection)) 'inspection-unwound))
+      (fset 'read-string original)))
+
   ;; A restart can still take explicit arguments from frame evaluation.
   (sxcl-test-debug
    "(defun sxcl-dbg-restart (x)

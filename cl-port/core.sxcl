@@ -71,12 +71,6 @@
 (defmacro save-match-data (&body forms)
   (elisp:macroexpand (cons 'save-match-data forms)))
 
-(defun sxcl--cl-read-from-string (text &optional (eof-error-p t) eof-value
-                                       &key (start 0) end preserve-whitespace)
-  (let ((entry (sxcl--read-substring text eof-error-p eof-value start
-                                     (or end (length text)) preserve-whitespace)))
-    (values (car entry) (cdr entry))))
-
 (defun sxcl--cl-compile-file (file &key output-file)
   (sxcl-compile-file file output-file))
 

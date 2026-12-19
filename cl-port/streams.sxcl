@@ -1,0 +1,275 @@
+;;;; streams.sxcl --- Character streams on the editor heap
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+
+(defclass stream ()
+  ((open :initform t :accessor open-stream-p)
+   (direction :initarg :direction :reader sxcl--stream-direction)
+   (fresh :initform t :accessor sxcl--fresh-line-p)))
+(defclass string-stream (stream) ())
+(defclass sxcl-string-output (string-stream)
+  ((chunks :initform nil :accessor sxcl--output-chunks)))
+(defclass sxcl-string-input (string-stream)
+  ((text :initarg :text :reader sxcl--input-text)
+   (position :initarg :start :accessor sxcl--input-position)
+   (end :initarg :end :reader sxcl--input-end)
+   (previous :initform nil :accessor sxcl--input-previous)))
+(defclass sxcl-editor-output (stream)
+  ((destination :initarg :destination :reader sxcl--output-destination)))
+
+(defvar *standard-output* (make-instance 'sxcl-editor-output :direction :output :destination nil))
+(defvar *error-output* (make-instance 'sxcl-editor-output :direction :output
+                                     :destination #'elisp:external-debugging-output))
+(defvar *standard-input* nil)
+
+(defun streamp (object) (typep object 'stream))
+(defun input-stream-p (stream) (eq (sxcl--stream-direction stream) :input))
+(defun output-stream-p (stream) (eq (sxcl--stream-direction stream) :output))
+(defun stream-element-type (stream) (check-type stream stream) 'character)
+
+(defun close (stream &key abort)
+  (declare (ignore abort))
+  (setf (open-stream-p stream) nil)
+  t)
+
+(defun sxcl--require-stream (stream direction)
+  (unless (and (streamp stream) (open-stream-p stream)
+               (eq (sxcl--stream-direction stream) direction))
+    (error 'stream-error :stream stream))
+  stream)
+
+(defmacro with-open-stream ((name expression) &body body)
+  (let ((finished (gensym)))
+    `(let ((,name ,expression) (,finished nil))
+       (unwind-protect
+           (multiple-value-prog1 (locally ,@body) (setq ,finished t))
+         (when ,name (close ,name :abort (not ,finished)))))))
+
+(defun make-string-output-stream (&key (element-type 'character))
+  (unless (eq element-type 'character)
+    (error "Only character string streams are supported"))
+  (make-instance 'sxcl-string-output :direction :output))
+
+(defun get-output-stream-string (stream)
+  (check-type stream sxcl-string-output)
+  (let ((chunks (sxcl--output-chunks stream)))
+    (setf (sxcl--output-chunks stream) nil (sxcl--fresh-line-p stream) t)
+    (mapconcat #'identity (nreverse chunks) "")))
+
+(defmacro with-output-to-string ((name &optional string &key (element-type ''character)) &body body)
+  (when string (error "Output to a supplied string needs a fill pointer"))
+  `(with-open-stream (,name (make-string-output-stream :element-type ,element-type))
+     (locally ,@body)
+     (get-output-stream-string ,name)))
+
+(defun sxcl--output (stream)
+  (sxcl--require-stream (or stream *standard-output*) :output))
+
+(defun write-string (string &optional stream &key (start 0) end)
+  (check-type string string)
+  (let* ((out (sxcl--output stream))
+         (limit (sxcl--sequence-end string start end)))
+    (when (< start limit)
+      ;; SUBSTRING copies the characters. A caller can immediately reuse
+      ;; or mutate the source without changing previously written output.
+      (let ((piece (substring string start limit)))
+        (if (typep out 'sxcl-string-output)
+            (push piece (sxcl--output-chunks out))
+          (elisp:princ piece (sxcl--output-destination out)))
+        (setf (sxcl--fresh-line-p out) (char= (aref piece (1- (length piece))) #\Newline)))))
+  string)
+
+(defun write-char (character &optional stream)
+  (write-string (char-to-string character) stream)
+  character)
+
+(defun terpri (&optional stream) (write-char #\Newline stream) nil)
+
+(defun fresh-line (&optional stream)
+  (unless (sxcl--fresh-line-p (sxcl--output stream)) (terpri stream) t))
+
+(defun write-line (string &optional stream &key (start 0) end)
+  (write-string string stream :start start :end end)
+  (terpri stream)
+  string)
+
+(defun princ-to-string (object)
+  (if (typep object 'condition) (sxcl--condition-message object)
+    (elisp:format "%s" object)))
+
+(defun prin1 (object &optional stream)
+  (write-string (sxcl-prin1-to-string object) stream)
+  object)
+
+(defun princ (object &optional stream)
+  (write-string (princ-to-string object) stream)
+  object)
+
+(defun make-string-input-stream (string &optional (start 0) end)
+  (check-type string string)
+  (make-instance 'sxcl-string-input :direction :input :text string :start start
+                 :end (sxcl--sequence-end string start end)))
+
+(defmacro with-input-from-string ((name string &key (start 0) end index) &body body)
+  `(with-open-stream (,name (make-string-input-stream ,string ,start ,end))
+     (multiple-value-prog1 (locally ,@body)
+       ,@(when index (list `(setf ,index (sxcl--input-position ,name)))))))
+
+(defun sxcl--input (stream)
+  (sxcl--require-stream (or stream *standard-input*) :input))
+
+(defun listen (&optional stream)
+  (let ((in (sxcl--input stream)))
+    (< (sxcl--input-position in) (sxcl--input-end in))))
+
+(defun sxcl--end-of-input (stream errorp value)
+  (if errorp (error 'end-of-file :stream stream) value))
+
+(defun read-char (&optional stream (errorp t) value recursive)
+  (declare (ignore recursive))
+  (let* ((in (sxcl--input stream)) (at (sxcl--input-position in)))
+    (if (>= at (sxcl--input-end in)) (sxcl--end-of-input in errorp value)
+      (let ((ch (aref (sxcl--input-text in) at)))
+        (setf (sxcl--input-position in) (1+ at) (sxcl--input-previous in) ch)
+        ch))))
+
+(defun unread-char (character &optional stream)
+  (let ((in (sxcl--input stream)))
+    (unless (and (characterp character) (eql character (sxcl--input-previous in))) (error 'stream-error :stream in))
+    (decf (sxcl--input-position in))
+    (setf (sxcl--input-previous in) nil)))
+
+(defun peek-char (&optional peek-type stream (errorp t) value recursive)
+  (declare (ignore recursive))
+  (let* ((in (sxcl--input stream)) (at (sxcl--input-position in))
+         (end (sxcl--input-end in)) (text (sxcl--input-text in)))
+    (while (and (< at end) peek-type
+                (if (eq peek-type t) (<= (char-to-int (aref text at)) 32)
+                  (not (char= peek-type (aref text at)))))
+      (incf at))
+    (setf (sxcl--input-position in) at (sxcl--input-previous in) nil)
+    (if (< at end) (aref text at) (sxcl--end-of-input in errorp value))))
+
+(defun read-line (&optional stream (errorp t) value recursive)
+  (declare (ignore recursive))
+  (let* ((in (sxcl--input stream)) (start (sxcl--input-position in))
+         (end (sxcl--input-end in)) (text (sxcl--input-text in)))
+    (if (= start end) (values (sxcl--end-of-input in errorp value) t)
+      (let ((newline (position #\Newline text :start start :end end)))
+        (setf (sxcl--input-position in) (if newline (1+ newline) end)
+              (sxcl--input-previous in) nil)
+        (values (substring text start (or newline end)) (null newline))))))
+
+(defun sxcl--read-stream (stream errorp value preserve)
+  ;; A partial form always signals EOF. Replace the native reader's
+  ;; temporary scratch buffer with the stream that the caller can use.
+  (let* ((in (sxcl--input stream))
+         (entry (handler-case
+                    (sxcl--read-substring (sxcl--input-text in) errorp value
+                                          (sxcl--input-position in) (sxcl--input-end in) preserve)
+                  (elisp:end-of-file ()
+                    (setf (sxcl--input-position in) (sxcl--input-end in))
+                    (error 'end-of-file :stream in)))))
+    (setf (sxcl--input-position in) (cdr entry) (sxcl--input-previous in) nil)
+    (car entry)))
+
+(defun sxcl--cl-read-from-string (text &optional (eof-error-p t) eof-value
+                                       &key (start 0) end preserve-whitespace)
+  (with-open-stream (in (make-string-input-stream text start end))
+    (values (sxcl--read-stream in eof-error-p eof-value preserve-whitespace)
+            (sxcl--input-position in))))
+
+(defun read (&optional stream (errorp t) value recursive)
+  (declare (ignore recursive))
+  (sxcl--read-stream stream errorp value nil))
+
+(defun read-preserving-whitespace (&optional stream (errorp t) value recursive)
+  (declare (ignore recursive))
+  (sxcl--read-stream stream errorp value t))
+
+;; Compile a control string to literal spans and directives. A nested
+;; iteration gets its own argument list and an independent escape point.
+(defun sxcl--format-scan (text index nested)
+  (let ((parts nil) (size (length text)) (start index))
+    (while (< index size)
+      (if (not (char= (aref text index) #\~)) (incf index)
+        (progn
+          (when (> index start) (push (substring text start index) parts))
+          (incf index)
+          (let ((width nil) (pad #\Space))
+            (while (and (< index size) (>= (char-to-int (aref text index)) 48)
+                        (<= (char-to-int (aref text index)) 57))
+              (setq width (+ (* 10 (or width 0)) (- (char-to-int (aref text index)) 48)))
+              (incf index))
+            (when (and (< (+ index 2) size) (string= (substring text index (+ index 2)) ",'"))
+              (setq pad (aref text (+ index 2)) index (+ index 3)))
+            (when (= index size) (elisp:error "Incomplete FORMAT directive"))
+            (let ((code (downcase (substring text index (1+ index)))))
+              (incf index)
+              (cond ((string= code "}")
+                     (unless nested (elisp:error "Unmatched FORMAT terminator"))
+                     (return-from sxcl--format-scan (values (nreverse parts) index)))
+                    ((string= code "{")
+                     (multiple-value-bind (body next) (sxcl--format-scan text index t)
+                       (push (list code width pad body) parts)
+                       (setq index next)))
+                    (t (push (list code width pad) parts)))))
+          (setq start index))))
+    (when nested (elisp:error "Unterminated FORMAT iteration"))
+    (when (< start size) (push (substring text start) parts))
+    (values (nreverse parts) index)))
+
+(defun sxcl--radix-text (number radix)
+  (check-type number integer)
+  (let ((n (abs number)) (digits nil))
+    (loop
+      (multiple-value-bind (q r) (truncate n radix)
+        (push (aref "0123456789ABCDEF" r) digits)
+        (setq n q)
+        (when (zerop n) (return))))
+    (when (< number 0) (push #\- digits))
+    (apply #'string digits)))
+
+(defun sxcl--format-parts (stream parts args)
+  (dolist (part parts args)
+    (if (stringp part) (write-string part stream)
+      (destructuring-bind (code width pad &optional body) part
+        (cond
+         ((string= code "^") (unless args (return nil)))
+         ((string= code "~") (write-string (make-string (or width 1) #\~) stream))
+         ((string= code "%") (dotimes (i (or width 1)) (terpri stream)))
+         ((string= code "&") (fresh-line stream))
+         ((string= code "*") (setq args (nthcdr (or width 1) args)))
+         ((not args) (elisp:error "Missing FORMAT argument for %s" code))
+         ((string= code "{")
+          (let ((tail (pop args)) (count 0))
+            (while (and tail (or (not width) (< count width)))
+              (let ((next (sxcl--format-parts stream body tail)))
+                (when (eq tail next) (elisp:error "FORMAT iteration consumed no arguments"))
+                (setq tail next))
+              (incf count))))
+         ((string= code "?")
+          (unless (cdr args) (elisp:error "Expected FORMAT control and arguments"))
+          (apply #'format stream (pop args) (pop args)))
+         (t
+          (let* ((object (pop args))
+                 (text (cond ((string= code "a") (princ-to-string object))
+                             ((string= code "s") (sxcl-prin1-to-string object))
+                             ((string= code "c") (char-to-string object))
+                             ((string= code "d") (princ-to-string object))
+                             ((string= code "b") (sxcl--radix-text object 2))
+                             ((string= code "o") (sxcl--radix-text object 8))
+                             ((string= code "x") (sxcl--radix-text object 16))
+                             (t (elisp:error "Unsupported FORMAT directive %s" code))))
+                 (padding (max 0 (- (or width 0) (length text))))
+                 (after (or (string= code "a") (string= code "s"))))
+            (unless (or after (zerop padding)) (write-string (make-string padding pad) stream))
+            (write-string text stream)
+            (when (and after (> padding 0)) (write-string (make-string padding pad) stream)))))))))
+
+(defun format (destination control &rest arguments)
+  (let ((out (cond ((null destination) (make-string-output-stream))
+                   ((eq destination t) *standard-output*)
+                   (t (sxcl--output destination)))))
+    (if (functionp control) (apply control out arguments)
+      (sxcl--format-parts out (sxcl--format-scan control 0 nil) arguments))
+    (when (null destination) (get-output-stream-string out))))

@@ -20,7 +20,9 @@
       (1 font-lock-keyword-face) (2 font-lock-type-face))
      (,(concat "(\\(values\\|values-list\\|multiple-value-\\(bind\\|list\\|call\\|prog1\\)"
                "\\|setf\\|psetf\\|setq\\|incf\\|decf\\|rotatef\\|shiftf\\|handler-bind"
-               "\\|handler-case\\|restart-case\\|with-slots\\|with-accessors\\|interactive"
+               "\\|handler-case\\|restart-case\\|restart-bind\\|with-slots\\|with-accessors\\|interactive"
+               "\\|with-condition-restarts\\|with-simple-restart\\|with-open-stream"
+               "\\|with-input-from-string\\|with-output-to-string\\|check-type\\|[ce]?typecase"
                "\\|declare\\|destructuring-bind\\|macrolet\\|symbol-macrolet\\)\\>")
       (1 font-lock-keyword-face))
      ("\\<\\(&\\(key\\|body\\|aux\\|allow-other-keys\\|environment\\)\\)\\>"

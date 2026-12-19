@@ -109,6 +109,16 @@
 ;; Elisp obarray.  CLOS functions and macros need independent function
 ;; cells, including the SETF names linked into compiled files.
 (dolist (name '("defclass" "defgeneric" "defmethod" "with-slots" "with-accessors"
+                "restart" "restart-bind" "with-simple-restart" "abort" "continue" "cerror"
+                "warn" "muffle-warning" "assert" "control-error" "style-warning"
+                "stream" "string-stream" "stream-error" "stream-error-stream" "end-of-file"
+                "streamp" "input-stream-p" "output-stream-p" "open-stream-p" "stream-element-type"
+                "make-string-input-stream" "make-string-output-stream" "get-output-stream-string"
+                "close" "with-open-stream" "with-output-to-string" "with-input-from-string"
+                "*standard-output*" "*standard-input*" "*error-output*" "write-string"
+                "write-char" "write-line" "terpri" "fresh-line" "princ" "princ-to-string" "prin1"
+                "listen" "read" "read-char" "unread-char" "peek-char" "read-line"
+                "read-preserving-whitespace" "format"
                 "condition" "serious-condition" "warning" "simple-condition" "simple-warning"
                 "simple-error" "simple-condition-format-control" "simple-condition-format-arguments"
                 "type-error" "simple-type-error" "type-error-datum" "type-error-expected-type"
@@ -149,6 +159,7 @@
                    (remove . remove*)
                    (delete . delete*)
                    (read-from-string . sxcl--cl-read-from-string)
+                   (prin1-to-string . sxcl-prin1-to-string)
                    (values . sxcl--cl-values)
                    (values-list . sxcl--cl-values-list)
                    (fdefinition . sxcl--cl-fdefinition)
