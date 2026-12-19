@@ -135,7 +135,7 @@
   (lisp-mode-variables nil)
   (run-hooks 'sxcl-mode-hook))
 
-(unless (assoc "\\.sxcl\\'" auto-mode-alist)
+(unless (elisp:assoc "\\.sxcl\\'" auto-mode-alist)
   (push '("\\.sxcl\\'" . sxcl-mode) auto-mode-alist))
 
 (defun sxcl-scratch ()

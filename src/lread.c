@@ -2204,6 +2204,21 @@ read_atom(Lisp_Object readcharfun, Emchar firstchar, int uninterned_symbol)
 						     10);
 			}
 		}
+#ifdef HAVE_FPFLOAT
+		/* CL permits an exponent marker to select the float format.
+		   SXCL currently has one native floating point representation.
+		   Restore the spelling if the entire token isn't numeric. */
+		if (sxcl_source_p(readcharfun)) {
+			char *exponent = strpbrk(read_ptr, "dDfFlLsS");
+			if (exponent && exponent != read_ptr) {
+				char marker = *exponent;
+				*exponent = 'e';
+				if (isfloat_string(read_ptr))
+					return make_float(str_to_fpfloat(read_ptr));
+				*exponent = marker;
+			}
+		}
+#endif
 #if defined HAVE_MPQ && defined WITH_GMP
 		if (isbigq_string(read_ptr))
 			return read_bigq_string(read_ptr);
@@ -2928,6 +2943,12 @@ retry:
 				if (allow_skip)
 					return Qunbound;
 				goto retry;
+			}
+			if (c == 'C' || c == 'c') {
+				Lisp_Object parts = read0(readcharfun);
+				struct gcpro gcpro1;
+				GCPRO1(parts);
+				RETURN_UNGCPRO(call1(intern("sxcl--reader-complex"), parts));
 			}
 			if (c == 'S' || c == 's') {
 				/* Preserve the enclosing label scope. Resolve the

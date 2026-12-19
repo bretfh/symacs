@@ -3688,6 +3688,10 @@ static void decode_ucs4(unsigned long ch, unsigned_char_dynarr * dst)
 static unsigned long
 mule_char_to_ucs4(Lisp_Object charset, unsigned char h, unsigned char l)
 {
+	/* The internal two-byte representation shifts C1 by 0x20 to
+	   keep the second byte outside the leading-byte range. */
+	if (EQ(charset, Vcharset_control_1))
+		h -= 0x20;
 	Lisp_Object code
 	    = Fget_char_table(make_char(MAKE_CHAR(charset, h & 127, l & 127)),
 			      mule_to_ucs_table);

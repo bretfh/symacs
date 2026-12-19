@@ -10,7 +10,7 @@
          (expander (and (symbolp op) (get op 'sxcl-type-expander))))
     (cond
      (expander
-      (when (or (member form seen) (> (length seen) 128))
+      (when (or (elisp:member form seen) (> (length seen) 128))
         (error "Circular or excessively deep type expansion %S" form))
       (sxcl--normalize-type (sxcl--apply-expander expander form env) env (cons form seen)))
      ((not (symbolp op)) (sxcl--normalize-type (class-name op) env seen))

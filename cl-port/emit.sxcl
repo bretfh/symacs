@@ -20,7 +20,7 @@
           (progn
             (unless (or (symbolp item) (integerp item))
               (error "Invalid TAGBODY tag: %S" item))
-            (when (assoc (cons 'go item) labels)
+            (when (sxcl--assoc-equal (cons 'go item) labels)
               (error "Duplicate TAGBODY tag: %S" item))
             (push (nreverse current) groups)
             (setq current nil index (1+ index))
@@ -47,7 +47,7 @@
 
 (defun sxcl--emit-go (form scope)
   (unless (= (length form) 2) (error "Expected one GO tag"))
-  (let ((entry (assoc (cons 'go (cadr form)) scope)))
+  (let ((entry (sxcl--assoc-equal (cons 'go (cadr form)) scope)))
     (unless entry (error "No enclosing TAGBODY tag %S" (cadr form)))
     (list 'throw (lexical--emit (cadr entry) scope) (nth 2 entry))))
 
@@ -60,6 +60,10 @@
     ((symbolp form) (lexical--emit form scope))
     ((atom form) form)
     ((eq (car form) 'quote) form)
+    ((eq (car form) 'the)
+     (unless (= (length form) 3) (error "Invalid THE form"))
+     (sxcl--emit (list 'multiple-value-call (list 'function 'sxcl--typed-values)
+                       (list 'quote (cadr form)) (nth 2 form)) slot scope))
     ((memq (car form) '(backquote bq-list*))
      (sxcl--emit (sxcl--expand-backquote form) slot scope))
     ((eq (car form) 'defpackage)
@@ -112,8 +116,8 @@
        (cond ((eq (car-safe fn) 'lambda) (sxcl--emit fn nil scope))
              ((consp fn) (list 'sxcl--cl-fdefinition (list 'quote fn)))
              ((not (symbolp fn)) (error "Invalid function: %S" fn))
-             ((assoc (cons 'function fn) scope)
-              (sxcl--emit (cdr (assoc (cons 'function fn) scope)) nil scope))
+             ((sxcl--assoc-equal (cons 'function fn) scope)
+              (sxcl--emit (cdr (sxcl--assoc-equal (cons 'function fn) scope)) nil scope))
              ;; Capture the function object now. Rebinding the name later
              ;; must not replace a captured function or an EQL specializer.
              (t (list 'sxcl--cl-fdefinition (list 'quote fn))))))

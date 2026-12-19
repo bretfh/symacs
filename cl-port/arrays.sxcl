@@ -41,13 +41,15 @@
 
 (defun array-element-type (array)
   (let ((h (sxcl--array-descriptor array)))
-    (cond (h (elisp:aref h 2))
+    (cond (h (let ((type (elisp:aref h 2))) (if (consp type) (copy-list type) type)))
           ((elisp:stringp array) 'character)
           ((elisp:bit-vector-p array) 'bit)
           (t t))))
 
 (defun upgraded-array-element-type (type &optional environment)
   (cond ((eq type t) t)
+        ((null type) nil)
+        ((equal type '(unsigned-byte 8)) '(unsigned-byte 8))
         ((eq type 'character) 'character)
         ((eq type 'bit) 'bit)
         ((subtypep type 'bit environment) 'bit)
@@ -107,10 +109,18 @@
 (defun array-row-major-index (array &rest indices)
   (sxcl--row-index array indices t))
 
+(defun sxcl--checked-element (type value)
+  ;; OCTET and NIL vectors have native vector backing. Keep the declared
+  ;; element type on the shared header and validate before a store.
+  (when (or (null type) (and (consp type) (not (typep value type))))
+    (error 'type-error :datum value :expected-type type))
+  value)
+
 (defun sxcl--array-access (array index write value)
   ;; Follow each immediate owner. An adjustable owner may have replaced
   ;; its storage since the view was created.
   (let ((h (sxcl--array-header array)))
+    (when (and write h) (sxcl--checked-element (elisp:aref h 2) value))
     (while h
       (sxcl--check-index index (elisp:aref h 1))
       (setq index (+ index (elisp:aref h 4)) array (elisp:aref h 3)
@@ -220,15 +230,15 @@
     (bit (make-bit-vector size value))
     (otherwise (make-vector size value))))
 
-(defun sxcl--initial-contents (storage dims contents offset)
+(defun sxcl--initial-contents (storage dims contents offset type)
   (if dims
       (progn
         (unless (and (or (listp contents) (vectorp contents))
                      (= (car dims) (length contents)))
           (error "Initial contents do not match dimension %d" (car dims)))
         (dotimes (i (car dims) offset)
-          (setq offset (sxcl--initial-contents storage (cdr dims) (elt contents i) offset))))
-    (progn (elisp:aset storage offset contents) (1+ offset))))
+          (setq offset (sxcl--initial-contents storage (cdr dims) (elt contents i) offset type))))
+    (progn (elisp:aset storage offset (sxcl--checked-element type contents)) (1+ offset))))
 
 (defun sxcl--make-array (dims size type initial initialp contents contentsp
                          adjustable fill target offset offsetp)
@@ -241,13 +251,16 @@
     (sxcl--check-index fill (1+ size)))
   (when target
     (unless (and (integerp offset) (>= offset 0)
-                 (eq type (array-element-type target))
+                 (equal type (array-element-type target))
                  (<= (+ offset size) (array-total-size target)))
       (error "Invalid array displacement")))
-  (unless initialp (setq initial (case type (bit 0) (character #\Space))))
+  (when (and initialp (plusp size)) (sxcl--checked-element type initial))
+  (unless initialp
+    (setq initial (case type (bit 0) (character #\Space) (otherwise (when (consp type) 0)))))
   (let ((storage (or target (sxcl--allocate-elements type size initial))))
-    (when contentsp (sxcl--initial-contents storage dims contents 0))
-    (if (and (= (length dims) 1) (not (or adjustable fill target))) storage
+    (when contentsp (sxcl--initial-contents storage dims contents 0 type))
+    (if (and (= (length dims) 1) (memq type '(t bit character))
+             (not (or adjustable fill target))) storage
       (elisp:record sxcl--array-tag
                     (vector dims size type storage offset fill
                             (if adjustable t nil) (if target t nil))))))
@@ -276,7 +289,7 @@
   (multiple-value-bind (dims size) (sxcl--shape dimensions)
     (let ((type (upgraded-array-element-type element-type))
           (mutable (adjustable-array-p array)) (base displaced-to))
-      (unless (and (= (length dims) (array-rank array)) (eq type (array-element-type array)))
+      (unless (and (= (length dims) (array-rank array)) (equal type (array-element-type array)))
         (error "ADJUST-ARRAY must preserve rank and storage type"))
       (when (and fill-pointer (not (array-has-fill-pointer-p array)))
         (error "Cannot add a fill pointer with ADJUST-ARRAY"))
@@ -352,12 +365,12 @@
 (defun sxcl--matches-array (object spec)
   (and (arrayp object)
        (or (eq (car spec) 'array) (sxcl--simple-array-p object))
-       (or (eq (cadr spec) '*) (eq (cadr spec) (array-element-type object)))
+       (or (eq (cadr spec) '*) (equal (cadr spec) (array-element-type object)))
        (sxcl--shape-matches (array-dimensions object) (caddr spec))))
 
 (defun sxcl--array-subtype (a b)
   (if (and (or (eq (car b) 'array) (eq (car a) 'simple-array))
-           (or (eq (cadr b) '*) (eq (cadr a) (cadr b)))
+           (or (eq (cadr b) '*) (equal (cadr a) (cadr b)))
            (sxcl--shape-matches (caddr a) (caddr b))) :yes :no))
 
 ;; Short displays never expose the backing allocation or an inactive tail.

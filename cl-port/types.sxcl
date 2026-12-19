@@ -53,7 +53,7 @@
          (expander (and (symbolp op) (get op 'sxcl-type-expander))))
     (cond
      (expander
-      (when (or (member form seen) (> (length seen) 128))
+      (when (or (elisp:member form seen) (> (length seen) 128))
         (error "Circular or excessively deep type expansion %S" form))
       (sxcl--test-type object (sxcl--apply-expander expander form env) env (cons form seen)))
      ((and (consp spec) (eq op 'and))
@@ -95,6 +95,10 @@
      ((memq op '(array simple-array string simple-string simple-vector vector
                        bit-vector simple-bit-vector))
       (sxcl--matches-array object (sxcl--array-type form env)))
+     ((eq op 'complex)
+      (and (complexp object)
+           (or (null args) (eq first '*)
+               (and (typep (realpart object) first) (typep (imagpart object) first)))))
      (args (error "Unsupported compound type %S" spec))
      ((eq op 'bit) (and (integerp object) (or (= object 0) (= object 1))))
      ((eq op 'boolean) (or (null object) (eq object t)))
@@ -123,3 +127,32 @@
 
 (defmacro etypecase (key &body clauses)
   (sxcl--typecase-form key clauses t))
+
+(deftype fixnum () (list 'integer elisp:most-negative-fixnum elisp:most-positive-fixnum))
+
+(defun sxcl--typed-values (type &rest items)
+  ;; Check the declared positions without changing the value count.
+  (let ((specs (if (and (consp type) (eq (car type) 'values))
+                   (cdr type) (list type)))
+        (tail items) (optional nil))
+    (while (and specs (or tail (not optional)))
+      (let ((spec (pop specs)))
+        (cond ((eq spec '&optional) (setq optional t))
+              ((eq spec '&rest)
+               (unless (= (length specs) 1) (error "Malformed VALUES type"))
+               (let ((rest (pop specs)))
+                 (dolist (value tail)
+                   (unless (typep value rest)
+                     (error 'type-error :datum value :expected-type rest)))))
+              (t (let ((value (pop tail)))
+                   (unless (typep value spec)
+                     (error 'type-error :datum value :expected-type spec))))))))
+  (values-list items))
+
+(define-setf-expander the (type place &environment env)
+  (multiple-value-bind (vars inputs stores write read) (get-setf-expansion place env)
+    (unless (= (length stores) 1) (error "THE needs one store variable"))
+    (let ((store (car stores)))
+      (values vars inputs stores
+              `(let ((,store (the ,type ,store))) ,write)
+              `(the ,type ,read)))))

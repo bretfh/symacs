@@ -448,7 +448,7 @@ SXCL-SOURCE can be a filename or a live buffer starting at position SXCL-START."
       (let ((*load-pathname* (sxcl--file-context file))
             (*load-truename* (sxcl--file-context (file-truename file))))
         (sxcl-eval-string
-         (with-temp-buffer (insert-file-contents file) (buffer-string))
+         (sxcl--file-input file)
          compilep file)))))
 
 (defun sxcl--source-operator (form)

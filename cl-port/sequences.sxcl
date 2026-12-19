@@ -7,12 +7,13 @@
     (apply #'elisp:aset array tail)))
 
 (defun sxcl--cl-elt (sequence index)
-  (if (sxcl--array-header sequence)
-      (aref sequence (sxcl--check-index index (length sequence)))
-    (elisp:elt sequence index)))
-
-(defun sxcl--sequence-value (seq)
-  (if (sxcl--array-header seq) (subseq seq 0) seq))
+  (unless (and (integerp index) (>= index 0))
+    (error 'type-error :datum index :expected-type '(integer 0)))
+  (if (listp sequence)
+      (let ((tail (nthcdr index sequence)))
+        (unless (consp tail) (sxcl--check-index index (length sequence)))
+        (car tail))
+    (aref sequence (sxcl--check-index index (length sequence)))))
 
 (defun sxcl--cl-copy-seq (seq)
   (if (or (sxcl--array-header seq) (elisp:bit-vector-p seq)) (subseq seq 0)
@@ -45,13 +46,24 @@
   (if (listp seq) (elisp:reverse seq)
     (nreverse (copy-seq seq))))
 
+(defun sxcl--sequence-value (seq)
+  (if (sxcl--array-header seq)
+      (let ((copy (sxcl--allocate-elements (array-element-type seq) (length seq)
+                                           (cond ((eq (array-element-type seq) 'bit) 0)
+                                                 ((eq (array-element-type seq) 'character) #\Space)))))
+        (dotimes (i (length seq) copy) (elisp:aset copy i (aref seq i))))
+    seq))
+
 (defun sxcl--sequence-end (seq start end)
   ;; SXEmacs permits negative offsets from the end. Check both ranges
   ;; before a destructive operation starts writing the first element.
   (let* ((size (length seq)) (limit (or end size)))
-    (unless (and (integerp start) (integerp limit)
-                 (<= 0 start) (<= start limit) (<= limit size))
-      (error "Invalid sequence bounds %S to %S for length %S" start end size))
+    (unless (and (integerp start) (<= 0 start) (<= start size))
+      (error 'type-error :datum start :expected-type (list 'integer 0 size)))
+    (unless (integerp limit)
+      (error 'type-error :datum limit :expected-type '(integer 0)))
+    (unless (and (<= start limit) (<= limit size))
+      (error 'type-error :datum limit :expected-type (list 'integer start size)))
     limit))
 
 (defun sxcl--cl-subseq (seq start &optional end)
@@ -59,7 +71,7 @@
     (if (or (sxcl--array-header seq) (elisp:bit-vector-p seq))
         (let ((result (make-array (- limit start) :element-type (array-element-type seq))))
           (dotimes (i (- limit start) result)
-            (elisp:aset result i (aref seq (+ start i)))))
+            (sxcl--store-aref result i (aref seq (+ start i)))))
       (elisp:subseq seq start limit))))
 
 (defun sxcl--cl-replace (dest source &key (start1 0) end1 (start2 0) end2)
@@ -114,9 +126,22 @@
 (sxcl--sequence-readers
  (reduce elisp:reduce) (find elisp:find) (find-if elisp:find-if)
  (find-if-not elisp:find-if-not) (position elisp:position)
- (position-if elisp:position-if) (position-if-not elisp:position-if-not)
- (count elisp:count) (count-if elisp:count-if) (count-if-not elisp:count-if-not)
- (remove elisp:remove*) (remove-if elisp:remove-if) (remove-if-not elisp:remove-if-not))
+ (position-if elisp:position-if) (position-if-not elisp:position-if-not))
+
+(defun sxcl--like-sequence (seq result)
+  (if (sxcl--array-header seq)
+      (make-array (length result) :element-type (array-element-type seq)
+                  :initial-contents result)
+    result))
+
+(defun remove (item seq &rest keys)
+  (sxcl--like-sequence seq (apply #'elisp:remove* item (sxcl--sequence-value seq) keys)))
+
+(defun remove-if (predicate seq &rest keys)
+  (sxcl--like-sequence seq (apply #'elisp:remove-if predicate (sxcl--sequence-value seq) keys)))
+
+(defun remove-if-not (predicate seq &rest keys)
+  (sxcl--like-sequence seq (apply #'elisp:remove-if-not predicate (sxcl--sequence-value seq) keys)))
 
 (defun search (a b &rest keys)
   (apply #'elisp:search (sxcl--sequence-value a) (sxcl--sequence-value b) keys))
@@ -128,11 +153,23 @@
   (mapcar #'sxcl--sequence-value sequences))
 
 (defun map (type function first &rest others)
-  (apply #'elisp:map type function (sxcl--sequence-value first)
-         (sxcl--native-sequences others)))
+  (dolist (seq (cons first others))
+    (when (listp seq) (unless (list-length seq) (error "Circular sequence"))))
+  (if (memq type '(nil list vector string))
+      (apply #'elisp:map type function (sxcl--sequence-value first)
+             (sxcl--native-sequences others))
+    (let* ((sources (cons first others))
+           (size (apply #'min (mapcar #'length sources))))
+      (apply #'map-into (make-sequence type size) function sources))))
 
 (defun concatenate (type &rest sequences)
-  (apply #'elisp:concatenate type (sxcl--native-sequences sequences)))
+  (if (memq type '(list vector string simple-string))
+      (apply #'elisp:concatenate (if (eq type 'simple-string) 'string type)
+             (sxcl--native-sequences sequences))
+    (let ((out (make-sequence type (apply #'+ (mapcar #'length sequences)))) (start 0))
+      (dolist (seq sequences out)
+        (replace out seq :start1 start)
+        (incf start (length seq))))))
 
 (defun some (predicate first &rest others)
   (apply #'elisp:some predicate (sxcl--sequence-value first) (sxcl--native-sequences others)))
@@ -163,7 +200,7 @@
           (replace seq result)
           (sxcl--store-fill-pointer seq (length result))
           seq)
-      result)))
+      (sxcl--like-sequence seq result))))
 
 (defun delete (item seq &rest keys)
   (sxcl--delete-elements #'elisp:delete* item seq keys))

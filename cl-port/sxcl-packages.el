@@ -83,23 +83,23 @@
                defpackage in-package defun defvar defparameter defmacro
                lambda function quote let let* flet labels macrolet symbol-macrolet locally declare special ignore ignorable
                if progn eval-when when unless cond and or not null eq eql equal atom
-               block return return-from catch throw unwind-protect progv setq psetq tagbody go
+               the block return return-from catch throw unwind-protect progv setq psetq tagbody go
                handler-bind handler-case restart-case restart-name compute-restarts
                invoke-restart find-restart
                multiple-value-bind multiple-value-list multiple-value-setq nth-value
                multiple-value-call multiple-value-prog1
                push pop incf decf dotimes dolist destructuring-bind
-               do do* prog prog* prog1 prog2 case ecase otherwise loop loop-finish fourth realp plusp minusp
+               do do* prog prog* prog1 prog2 case ecase otherwise loop loop-finish fourth plusp minusp
                adjoin mapc mapl maplist mapcan mapcon identity
                getf standard-object inspect
                number real rational integer ratio float character sequence array
                string symbol hash-table
                setf psetf rotatef shiftf defsetf define-setf-expander get-setf-expansion
-               get make-hash-table remhash clrhash hash-table-count nthcdr
+               get make-hash-table remhash clrhash hash-table-count
                list listp cons consp car cdr caar cadr caddr cddr first second third
-               rest nth nthcdr assoc member append nconc
+               rest nth append nconc
                gensym make-symbol symbol-name symbolp symbol-value boundp fboundp
-               keywordp numberp integerp characterp string< char= vector
+               keywordp integerp characterp floatp string< char= vector
                + - * = /= < > <= >= 1+ 1- min max zerop evenp oddp abs))
   (sxcl--export-as sxcl--cl (symbol-name sym) sym))
 (dolist (sym '(interactive while buffer marker extent with-current-buffer current-buffer buffer-name
@@ -115,11 +115,33 @@
 ;; EIEIO installs definitions and compatibility aliases in the global
 ;; Elisp obarray.  CLOS functions and macros need independent function
 ;; cells, including the SETF names linked into compiled files.
-(dolist (name '("pushnew" "list*" "defstruct" "copy-structure" "structure-object" "structure-class"
+(dolist (name '("special-operator-p" "rplaca" "rplacd" "cdar" "caaar" "caadr" "cadar" "cdaar"
+                "cdadr" "cddar" "cdddr" "caaaar" "caaadr" "caadar" "caaddr" "cadaar" "cadadr"
+                "caddar" "cadddr" "cdaaar" "cdaadr" "cdadar" "cdaddr" "cddaar" "cddadr" "cdddar"
+                "cddddr" "fifth" "sixth" "seventh" "eighth" "ninth" "tenth" "endp" "list-length"
+                "make-list" "last" "copy-list" "revappend" "nreconc" "butlast" "nbutlast" "ldiff"
+                "tailp" "copy-alist" "copy-tree" "member" "member-if" "member-if-not" "assoc"
+                "assoc-if" "assoc-if-not" "rassoc" "rassoc-if" "rassoc-if-not" "acons" "pairlis"
+                "union" "nunion" "intersection" "nintersection" "set-difference" "nset-difference"
+                "set-exclusive-or" "nset-exclusive-or" "subsetp" "tree-equal" "subst" "subst-if"
+                "subst-if-not" "nsubst" "nsubst-if" "nsubst-if-not" "sublis" "nsublis"
+                "get-properties"
+                "remf" "define-modify-macro" "fixnum" "pushnew" "list*" "defstruct" "copy-structure" "structure-object" "structure-class"
                 "defconstant" "constantp" "defclass" "defgeneric" "defmethod" "define-method-combination" "standard" "with-slots" "with-accessors"
                 "restart" "restart-bind" "with-simple-restart" "abort" "continue" "cerror"
                 "warn" "muffle-warning" "assert" "control-error" "style-warning"
+                "ash" "lognot" "logcount" "boole-clr" "boole-set" "boole-1" "boole-2" "boole-c1"
+                "boole-c2" "boole-and" "boole-ior" "boole-xor" "boole-eqv" "boole-nand"
+                "boole-nor" "boole-andc1" "boole-andc2" "boole-orc1" "boole-orc2" "logand"
+                "logior" "logxor" "logeqv" "lognand" "lognor" "logandc1" "logandc2" "logorc1"
+                "logorc2" "logtest" "logbitp" "boole" "byte" "byte-size" "byte-position" "ldb"
+                "ldb-test" "mask-field" "dpb" "deposit-field"
                 "mod" "rem" "ffloor" "fceiling" "fround" "ftruncate"
+                "coerce" "make-sequence" "merge" "equalp" "char-code" "code-char"
+                "char<" "char>" "char-upcase" "char-downcase" "standard-char" "standard-char-p"
+                "realp" "single-float" "double-float" "complex" "complexp" "realpart" "imagpart"
+                "remove-duplicates" "delete-duplicates" "substitute" "substitute-if"
+                "substitute-if-not" "nsubstitute" "nsubstitute-if" "nsubstitute-if-not"
                 "map" "reduce" "some" "every" "notany" "notevery" "find" "find-if"
                 "find-if-not" "position" "position-if" "position-if-not" "count" "count-if"
                 "count-if-not" "remove" "remove-if" "remove-if-not" "delete" "delete-if"
@@ -180,6 +202,8 @@
 ;; Adapt CL functions whose Elisp counterparts have different contracts.
 ;; A separate symbol preserves direct access to elisp:intern and friends.
 (dolist (binding '((/ . sxcl--divide)
+                   (numberp . sxcl--cl-numberp)
+                   (nthcdr . sxcl--cl-nthcdr)
                    (set . sxcl--cl-set)
                    (makunbound . sxcl--cl-makunbound)
                    (round . sxcl--cl-round)

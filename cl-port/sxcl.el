@@ -24,9 +24,16 @@
       (condition-case nil (sxcl--condition-message object)
         (error "Error in condition report")))))
 
-;; Ordinary rank-one arrays stay on the editor's native fast path.
-;; Complex arrays carry one replaceable descriptor in a tagged record.
-;; Keep these entry points available while loading the compiler itself.
+(defvar sxcl--complex-tag (make-symbol "sxcl-complex"))
+
+(defun sxcl--complex-p (value)
+  (and (recordp value) (eq (aref value 0) sxcl--complex-tag)))
+
+(defun sxcl--cl-numberp (value)
+  (or (numberp value) (sxcl--complex-p value)))
+
+;; Ordinary rank-one arrays use the editor's native fast path.
+;; Indirect arrays carry one replaceable descriptor in a tagged record.
 (defvar sxcl--array-tag (make-symbol "sxcl-array"))
 
 (defun sxcl--array-header (x)
@@ -49,6 +56,15 @@
 
 (defun sxcl--cl-stringp (x)
   (or (stringp x) (and (sxcl--array-header x) (sxcl--string-array-p x))))
+
+(defun sxcl--cl-nthcdr (index items)
+  (unless (natnump index)
+    (sxcl--cl-error (car (sxcl--exported sxcl--cl "type-error"))
+                    :datum index :expected-type '(integer 0)))
+  (nthcdr index items))
+
+;; The bootstrap and compiled emitter both look up compound lexical keys.
+(defun sxcl--assoc-equal (key entries) (assoc key entries))
 
 (defun sxcl--variable (name)
   (unless (and (symbolp name) (not (memq name '(nil t)))
@@ -531,8 +547,8 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
     (if (eq value absent) (values default nil) (values value t))))
 
 (defconst sxcl-library
-  '("core" "sequences" "places" "lambda" "expand" "emit" "control" "arithmetic" "recovery" "classes"
-    "methods" "class-syntax" "types" "subtype" "arrays" "conditions" "packages" "structures" "streams" "files" "readtable" "printer" "restarts" "editor" "workspace" "headings" "inspector" "debugger"))
+  '("core" "sequences" "places" "lambda" "expand" "emit" "control" "lists" "arithmetic" "recovery" "classes"
+    "methods" "class-syntax" "types" "subtype" "arrays" "conversions" "conditions" "bits" "packages" "structures" "streams" "files" "readtable" "printer" "restarts" "editor" "workspace" "headings" "inspector" "debugger"))
 
 (defun sxcl--library-file (name compiled)
   (if compiled

@@ -3,13 +3,52 @@
 ;;;; The five-value protocol and the separation of address, read and store
 ;;;; follow Miser's src/kernel/setf.lisp. See MISER-LICENSE.
 
-(defmacro defsetf (accessor updater &optional doc)
-  (unless (and (symbolp accessor) (symbolp updater) (or (null doc) (stringp doc)))
-    (error "Expected the short form of defsetf"))
-  `(eval-when (:compile-toplevel :load-toplevel :execute)
-     (put ',accessor 'sxcl-expander nil)
-     (put ',accessor 'sxcl-updater ',updater)
-     ',accessor))
+;; An expander receives argument forms. Optional defaults in its
+;; lambda list belong to the caller, so defer their evaluation too.
+(defun sxcl--quoted-defaults (params)
+  (let ((section nil) (out nil))
+    (dolist (item params (nreverse out))
+      (cond ((memq item '(&optional &key &rest &body &allow-other-keys &aux))
+             (setq section item))
+            ((and (memq section '(&optional &key)) (consp item) (cdr item))
+             (setq item (cons (car item) (cons (list 'quote (cadr item)) (cddr item))))))
+      (push item out))))
+
+(defun sxcl--long-setf (place count expander)
+  ;; Keywords select parameters at expansion time. Each other argument
+  ;; gets exactly one binding in the order written at the call site.
+  (let ((vars nil) (inputs nil) (stores nil) (args nil))
+    (dolist (arg (cdr place))
+      (if (keywordp arg) (push arg args)
+        (let ((temp (gensym)))
+          (push temp vars) (push arg inputs) (push temp args))))
+    (dotimes (i count) (push (gensym) stores))
+    (setq args (nreverse args))
+    (values (nreverse vars) (nreverse inputs) stores
+            (apply expander (append stores args)) (cons (car place) args))))
+
+(defmacro defsetf (access params &rest body)
+  (cond ((and params (symbolp params))
+         (unless (or (null body) (and (null (cdr body)) (stringp (car body))))
+           (error "Unexpected DEFSETF arguments"))
+         `(eval-when (:compile-toplevel :load-toplevel :execute)
+            (put ',access 'sxcl-expander nil)
+            (put ',access 'sxcl-updater ',params)
+            ',access))
+        (t
+         (let ((stores (pop body)) (place (gensym)) (env (gensym))
+               (rest (gensym)) (args nil))
+           (while params
+             (let ((item (pop params)))
+               (if (eq item '&environment)
+                   (setq env (sxcl--variable (pop params)))
+                 (push item args))))
+           (when (and (stringp (car body)) (cdr body)) (pop body))
+           (multiple-value-bind (decls forms) (sxcl--split-declarations body)
+             `(define-setf-expander ,access (&whole ,place &environment ,env &rest ,rest)
+                (sxcl--long-setf ,place ,(length stores)
+                 (lambda (,@stores ,@(sxcl--quoted-defaults (nreverse args)))
+                   ,@decls (block ,access ,@forms)))))))))
 
 (defmacro define-setf-expander (name params &body forms)
   `(eval-when (:compile-toplevel :load-toplevel :execute)

@@ -48,6 +48,14 @@
       (print-unreadable-object (object stream :type t :identity t))))
   object)
 
+(defmethod print-object ((object complex) stream)
+  (write-string "#C(" stream)
+  (sxcl--write-part (realpart object) stream)
+  (write-char #\Space stream)
+  (sxcl--write-part (imagpart object) stream)
+  (write-char #\) stream)
+  object)
+
 (defmethod print-object ((object condition) stream)
   (if *print-escape* (call-next-method)
     (write-string (sxcl--default-report object) stream))

@@ -140,7 +140,7 @@
 
 (dolist (entry '((t) (standard-object t) (class standard-object)
                  (structure-object t) (structure-class class)
-                 (standard-class class) (built-in-class class) (number t) (real number) (rational real)
+                 (standard-class class) (built-in-class class) (number t) (complex number) (real number) (rational real)
                  (integer rational) (ratio rational) (float real) (character t)
                  (sequence t) (list sequence) (cons list) (symbol t) (null symbol list)
                  (array t) (vector array sequence) (string vector) (bit-vector vector)
@@ -165,6 +165,7 @@
              ((sxcl--array-header object) (sxcl--array-class object))
              ((elisp:bit-vector-p object) 'bit-vector)
              ;; A GNU record tag may name a completely unrelated CL class.
+             ((sxcl--complex-p object) 'complex)
              ((elisp:recordp object) 'elisp:record)
              ((eq (elisp:type-of object) 'bigq) 'ratio)
              ((and (elisp:vectorp object) (= (length object) 6)

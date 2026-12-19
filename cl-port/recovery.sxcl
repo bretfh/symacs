@@ -183,5 +183,5 @@
              (prompt (elisp:format "%s. Restart (TAB lists choices): "
                              (sxcl--condition-message condition)))
              (answer (completing-read prompt options nil t)))
-        (when (assoc answer options)
-          (invoke-restart-interactively (cdr (assoc answer options))))))))
+        (when (elisp:assoc answer options)
+          (invoke-restart-interactively (cdr (elisp:assoc answer options))))))))

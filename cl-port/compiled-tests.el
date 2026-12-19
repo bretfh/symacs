@@ -9,6 +9,16 @@
   (unless ok (error "SXCL file check failed: %s" name)))
 
 (defun sxcl-test-build-library ()
+  ;; Bytecode instruction strings use the entire C1 range.
+  (dotimes (i 32)
+    (let ((char (ucs-char (+ i 128))))
+      (sxcl-file-check (equal (encode-coding-string (string char) (sxcl--file-coding))
+                              (string (int-to-char 194) char))
+                       (list 'c1-encoding i))))
+  (let ((path (expand-file-name "unicode.sxcl" (getenv "SXCL_BUILD_ROOT"))))
+    (sxcl--file-output path (format "(values (char-code #\\%c) (char-code (char \"%c\" 0)))"
+                                    (ucs-char 128512) (ucs-char 955)) :supersede)
+    (sxcl-compile-file path))
   (let ((table *readtable*))
     (sxcl-compile-file sxcl-test-phases sxcl-test-phase-output)
     (sxcl-file-check (eq *readtable* table) 'compile-readtable-restored))
@@ -60,10 +70,10 @@
                      'output-file)
     ;; Use the same fixture file to check rejection before linking. The
     ;; actual payload is valid, but an old header must block execution.
-    (dolist (version '(3 4 5))
+    (dolist (version '(3 4 5 6 7 8))
       (with-temp-buffer
-        (let ((coding-system-for-read 'escape-quoted)
-              (coding-system-for-write 'escape-quoted))
+        (let ((coding-system-for-read (sxcl--file-coding))
+              (coding-system-for-write (sxcl--file-coding)))
           (insert-file-contents custom)
           (goto-char (point-min))
           (search-forward (format "(sxcl-bytecode %d " sxcl--file-version))
@@ -79,6 +89,11 @@
 
 (defun sxcl-test-load-library ()
   (sxcl-file-check sxcl-compiled-library 'compiled-startup)
+  ;; Give an unrelated character the first supplementary slot.
+  (ucs-char 128640)
+  (sxcl-file-check
+   (equal (sxcl-load-compiled-file (expand-file-name "unicode.sxclc" (getenv "SXCL_BUILD_ROOT")))
+          '(128512 955)) 'unicode-constants)
   (sxcl-load-file sxcl-test-phase-output)
   (sxcl-file-check (and (equal (sxcl (phases:events)) '(2 3 6 7 12 13 16 17 32 33 36 37))
                         (not (fboundp (sxcl--read-symbol 'phases::offset)))
@@ -88,8 +103,8 @@
   ;; A broken last record must not even publish the first package.
   (let ((broken (concat sxcl-test-output ".partial")))
     (with-temp-buffer
-      (let ((coding-system-for-read 'escape-quoted)
-            (coding-system-for-write 'escape-quoted))
+      (let ((coding-system-for-read (sxcl--file-coding))
+            (coding-system-for-write (sxcl--file-coding)))
         (insert-file-contents sxcl-test-output)
         (goto-char (point-min))
         (read (current-buffer))

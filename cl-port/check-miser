@@ -10,6 +10,20 @@ export HOME=$out/home SXCL_MISSING=$out/missing.txt SXCL_IR_OUTPUT=$out
 test -r "$MISER_SOURCE/src/compiler/ir.lisp" || { echo "usage: cl-port/check-miser [miser-checkout]" >&2; exit 2; }
 editor=("${SXCL_TEST_EXECUTABLE:-$port/../sxcl}" -Q --batch)
 "${editor[@]}" -l "$port/miser-surface.el"
+# The rest of numbers.lisp depends on Miser's private VM representation.
+# Select two complete top-level forms verbatim, in a CL-only test package.
+awk '
+    BEGIN {
+        print "(defpackage :sxcl-integer-tests (:use :cl :miser-internal/tests/lisp/harness))"
+        print "(in-package :sxcl-integer-tests)"
+    }
+    /^\(/ { take = 0 }
+    /^\(deftest integer-logic-and-fields$/ { take = 1; logic++ }
+    /^\(deftest byte-field-evaluation$/ { take = 1; fields++ }
+    take { print }
+    END { if (logic != 1 || fields != 1) exit 1 }
+' "$MISER_SOURCE/tests/lisp/numbers.lisp" > "$out/integer-tests.lisp"
 for mode in source compile reload; do
     SXCL_IR_MODE=$mode "${editor[@]}" -l "$port/miser-tests.el"
+    SXCL_IR_MODE=$mode "${editor[@]}" -l "$port/miser-library-tests.el"
 done

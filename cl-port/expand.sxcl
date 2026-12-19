@@ -14,7 +14,7 @@
 ;; cell so loading, for example, SXCL's WHEN does not change Elisp.
 (defun sxcl--macro-function (op scope)
   (when (symbolp op)
-    (let ((entry (assoc (cons 'function op) scope)))
+    (let ((entry (sxcl--assoc-equal (cons 'function op) scope)))
       (if entry
           (unless (symbolp (cdr entry)) (cdr entry))
         (get op 'sxcl-macro)))))

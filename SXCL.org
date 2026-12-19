@@ -651,7 +651,7 @@ For A and B the only observed difference is the number in private
 symbol names. The interpreted seeds allocate extra temporaries.
 The comparison removes only the decimal suffix in a printed definition
 like ~#8=#:G1655~. Reader labels, references and instructions must still
-match. B and C must agree byte for byte across all 28 units. A fourth
+match. B and C must agree byte for byte across all 31 units. A fourth
 editor starts from C and exercises functions, workspace commands,
 packages, objects and method dispatch. Every startup still needs the
 host bootstrap.
@@ -1413,8 +1413,8 @@ The default SXCL installation has no dependency on that checkout.
 
 At =bd780c8= the [[file:cl-port/miser-surface.el][inventory]] reads the 978 external names in
 =src/kernel/common-lisp.lisp= as data and asks the running CL package
-which it exports. This pass went from 487 to 496 names. The remaining
-482 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
+which it exports. This pass went from 496 to 641 names. The remaining
+337 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
 options in an exported operation need independent behavioral tests.
 
 The [[file:cl-port/miser-tests.el][client]] loads the original files from Miser's =src/compiler/= directory.
@@ -1434,6 +1434,40 @@ These are clients of the SXCL compiler. The editor still runs the
 should compare capture decisions on the same lexical programs before
 changing how SXCL allocates closure cells. Keep the existing checker
 independent of Miser's instruction set and register allocator.
+
+** Running Miser's library tests
+
+The same command runs the [[file:cl-port/miser-library-tests.el][upstream harness]] from =tests/lisp/harness.lisp=.
+The only VM primitive it needs is =%exit=. Here that throws a status back
+to the batch driver. Test registration, assertions and reporting all run
+in SXCL. All 16 groups below pass from source and in a new process that
+loads the compiled tests.
+
+| Upstream input | Groups | What runs here |
+|----------------+--------+----------------|
+| =lists.lisp= | 7 | The entire file, including destructive tree edits, modify macros and place evaluation order |
+| =sequences.lisp= | 7 | The entire file, including Unicode, type errors, mapping, sorting and coercion |
+| =numbers.lisp= | 2 | The unedited =integer-logic-and-fields= and =byte-field-evaluation= forms in a local test package. Other groups use Miser's private numeric representation |
+
+[[file:cl-port/lists.sxcl][List operations]] and [[file:cl-port/bits.sxcl][integer fields]] adapt Miser's algorithms to editor
+conses and arbitrary precision integers. The CL =member= and =assoc=
+default to =eql=. Elisp clients retain structural matching. Compiler
+lookups of compound keys explicitly request that behavior. For example,
+this edits one field across the machine word boundary in an ordinary
+editor cons. The result is =(13 5)=.
+
+#+begin_src lisp
+(let ((cell (list 5)))
+  (setf (ldb (byte 4 80) (car cell)) 13)
+  (list (ldb (byte 4 80) (car cell)) (ldb (byte 8 0) (car cell))))
+#+end_src
+
+[[file:cl-port/conversions.sxcl][Conversions]] use one floating point format for the CL exponent markers.
+Complex components live in an editor record. =#C(2 -3)= round trips
+through the reader, printer and file compiler. Construction, type tests,
+coercion and component access work. General complex arithmetic remains
+open. Test those operations against SBCL before relying on this for
+numeric applications.
 
 * Lexical functions in the running editor
 
@@ -1662,24 +1696,30 @@ circular.
 
 ** Compiling an SXCL library
 
-Format 8 adds named structure literals to the constant graph. The file
+Recompile existing =.sxclc= files from source for format 9. The loader
+rejects older bindings before running any top-level form. Source and
+compiled units now use UTF-8, including strings of bytecode instructions.
+Mule assigns supplementary character slots in encounter order. Persisting
+a slot number could change a character after a restart. The [[file:cl-port/compiled-tests.el][reload test]]
+allocates a different character first and verifies both Unicode scalar
+values. It also checks the encoding of every C1 instruction byte.
+
+Format 8 added named structure literals to the constant graph. The file
 stores the class name, slot names and slot values. Linking allocates the
 instances before joining the edges, preserving cycles and shared values
 without rerunning slot initializers. A changed slot list fails the load.
 The compiled test checks this with both source reading and compilation
 disabled during reload.
 
-Format 7 adds a table for array literals and shared constants. The
+Format 7 added a table for array literals and shared constants. The
 [[file:cl-port/sxcl-compile.el][file compiler]] assigns private names to repeated containers and indirect
 arrays. The loader allocates every named object before joining the edges.
 The [[file:cl-port/compiled-tests.sxcl][compiled package test]] loads a self-referencing matrix in a fresh process
-with the compiler and source reader disabled. Files without a graph
-table still use format 6.
+with the compiler and source reader disabled.
 
-Bytecode format 6 routes array access through CL. A call to the old
+Bytecode format 6 routed array access through CL. A call to the old
 Elisp =aset= on a displaced vector could overwrite its record fields.
-Recompile older =.sxclc= files from source. The loader rejects them
-before running the first form. Format 5 introduced CL conditions and
+Format 5 introduced CL conditions and
 handler clusters, 4 recorded method keyword policies, 3 kept CLOS
 definitions separate from EIEIO and 2 preserved macro environments.
 
@@ -1809,7 +1849,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 281 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 301 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.
@@ -2019,7 +2059,9 @@ writes 42 to the live array. It shows up to 32 active elements. Use
 displacement target follows the owner.
 
 [[file:cl-port/arrays.sxcl][Array construction]] keeps simple vectors, strings and packed bit vectors
-in their native storage. Other shapes and adjustable vectors have a
+in their native storage. Octet arrays keep =(unsigned-byte 8)= on a
+descriptor and check stores into a native vector. They do not yet pack
+eight bits per element. Other shapes and adjustable vectors have a
 tagged record with a replaceable descriptor. =aref= addresses allocated
 elements. =elt=, =length= and =loop across= follow the active prefix of
 a vector with a fill pointer. [[https://www.lispworks.com/documentation/HyperSpec/Body/f_adjust.htm][adjust-array]] copies the intersection by
@@ -2109,8 +2151,9 @@ results describe the new value bindings, writer and reader. This lets
 has side effects. =setf= stores each pair in order. =psetf= delays the
 writes until the inputs and values have been evaluated. =shiftf=,
 =rotatef=, =decf=, =push= and =pop= use the same protocol. Extend it with
-a =(defun (setf name) ...)=, short =defsetf= or a =define-setf-expander=
-with a macro lambda list. Nested =values= places with multiple stores
+a =(defun (setf name) ...)=, short or long =defsetf= or a
+=define-setf-expander= with a macro lambda list. The same mechanism
+supports =getf=, =remf=, =the=, byte fields and =define-modify-macro=. Nested =values= places with multiple stores
 per subplace are still out of scope. Miser's =src/kernel/setf.lisp= and
 =src/clos/classes.lisp= informed the expansion and precedence algorithms.
 
@@ -2950,6 +2993,12 @@ the reference checkouts. Each migration needs a runnable client.
 | Develop the editor in CL | SXCL workspace, inspector, debugger, Harbor | Edit, compile, redefine and inspect a packaged command on a live buffer. Keep source jumps and recovery working after GC, reload and an error partway through a file |
 | Use the GNU ecosystem | GNU cl-lib, Elpaca, Org, Dired, Magit and completion | Resolve a real dependency from a fresh local checkout, restart from cache and exercise the command in a Wayland frame. Check overlays, marks, undo and process output |
 | Ship the daily driver | Guix image, native Wayland and TTY | Repeat the full edit session from the standalone executable. Check fractional scaling, small splits, IME, primary selection and mouse coordinates alongside startup, RSS and input latency |
+
+The IR client, structure literals, and the first [[*Running Miser's library tests][16 library groups]] run
+today. Take a multi-file client next. Trace its reader and package
+requirements in load order, then rebuild dependents after a macro edit.
+Keep a compiled command from that client live in an editor buffer across
+a redefinition. Exercise the same command after a fresh start.
 
 The rows have different dependencies. Run editor and package checks
 during language changes. Track compile-time dependencies before caching

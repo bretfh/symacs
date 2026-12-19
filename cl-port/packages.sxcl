@@ -105,7 +105,7 @@
     (dolist (sym (sxcl--package-items symbols))
       (let* ((name (downcase (sxcl--designator sym)))
              (entry (sxcl--lookup-symbol name package))
-             (previous (assoc name pending)))
+             (previous (elisp:assoc name pending)))
         (unless (and (symbolp sym)
                      (if entry (eq sym (car entry)) (eq operation :import))
                      (or (null previous) (eq sym (cdr previous))))
