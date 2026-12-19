@@ -1611,6 +1611,22 @@ The function can still accept older calling conventions."
   "Return FUNCTION's advertised argument list, or t if unspecified."
   (gethash function advertised-signature-table t))
 
+(defun sxcl--declare-convention (name _args signature since)
+  (list 'set-advertised-calling-convention (list 'quote name)
+        (list 'quote signature) since))
+
+(defun sxcl--declare-obsolete (name _args replacement since)
+  (list 'make-obsolete (list 'quote name) (list 'quote replacement) since))
+
+(defvar defun-declarations-alist
+  '((advertised-calling-convention sxcl--declare-convention)
+    (obsolete sxcl--declare-obsolete)
+    (gv-expander gv--expander-defun-declaration)
+    (gv-setter gv--setter-defun-declaration))
+  "Declaration handlers shared by lexical defun and cl-defgeneric.
+Each handler takes the function name, lambda list and declaration arguments
+and returns a form to run after installing the function.")
+
 (defun autoloadp (object)
   "Return t when OBJECT is an autoload definition."
   (eq (car-safe object) 'autoload))

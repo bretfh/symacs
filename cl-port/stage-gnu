@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Stage selected GNU Elisp sources without exposing GNU bytecode.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+out=$1
+shift
+mkdir -p "$out"
+# Avoid exposing the host editor's entire load path or its bytecode.
+gnu=(guix shell emacs-minimal -- emacs)
+if [[ -n ${GNU_EMACS:-} ]]; then gnu=("$GNU_EMACS"); fi
+for lib in "$@"; do
+    dir=$("${gnu[@]}" -Q --batch --eval "(princ (file-name-directory (locate-library \"$lib\")))")
+    if [[ -f $dir/$lib.el.gz ]]; then
+        gzip -cd "$dir/$lib.el.gz" > "$out/$lib.el"
+    else
+        cp "$dir/$lib.el" "$out/$lib.el"
+    fi
+done

@@ -18,6 +18,18 @@
                (pcase--template (cdr template))))
         (t (list 'quote template))))
 
+;;;###autoload
+(defmacro pcase-defmacro (name args &rest body)
+  "Define a pattern (NAME ...) whose expansion is itself a pcase pattern."
+  (let ((expander (intern (format "%s--pcase-macroexpander" name))))
+    `(eval-and-compile
+       (defun ,expander ,args ,@(delq (assq 'declare body) (copy-sequence body)))
+       (put ',name 'pcase-macroexpander #',expander))))
+
+(defmacro pcase--flip (function second first)
+  "Call FUNCTION with the matched value first, as in older map patterns."
+  (list function first second))
+
 (defun pcase--call (function input)
   (cond ((symbolp function) (list function input))
         ((eq (car-safe function) 'not)
@@ -25,6 +37,9 @@
          (list 'not (pcase--call (cadr function) input)))
         ((memq (car-safe function) '(lambda function))
          (list 'funcall function input))
+        ((memq '_ (cdr function))
+         (cons (car function)
+               (mapcar (lambda (arg) (if (eq arg '_) input arg)) (cdr function))))
         (t (append function (list input)))))
 
 (defun pcase--compile (pending names success check)
@@ -94,6 +109,8 @@
         (let ((result (make-symbol "result")))
           (push (list result (pcase--call (cadr pattern) input)) bindings)
           (push (cons (nth 2 pattern) result) rest)))
+       ((and (symbolp op) (get op 'pcase-macroexpander))
+        (push (cons (apply (get op 'pcase-macroexpander) (cdr pattern)) input) rest))
        (t (error "Unsupported pcase pattern %S" pattern)))
       (let ((next (pcase--compile rest names success check)))
         (when bindings (setq next (list 'let bindings next)))
@@ -111,6 +128,12 @@ Supports literals, bindings, backquoted conses, and, or, guard, let, pred and ap
             clauses))
     (list 'let (list (list input expression))
           (cons 'catch (cons (list 'quote done) (nreverse clauses))))))
+
+;;;###autoload
+(defmacro pcase-exhaustive (expression &rest cases)
+  "Like pcase, signaling an error when none of CASES matches."
+  (cons 'pcase (cons expression
+                     (append cases '((_ (error "No matching pcase clause")))))))
 
 ;;;###autoload
 (defmacro pcase-let (bindings &rest body)
@@ -146,6 +169,7 @@ Supports literals, bindings, backquoted conses, and, or, guard, let, pred and ap
                 (cons 'pcase-let* (cons (nreverse bindings) body))))))
 
 (put 'pcase 'lisp-indent-function 1)
+(put 'pcase-defmacro 'lisp-indent-function 2)
 (put 'pcase-let 'lisp-indent-function 1)
 (put 'pcase-let* 'lisp-indent-function 1)
 (put 'pcase-lambda 'lisp-indent-function 'defun)

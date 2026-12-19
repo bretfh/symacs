@@ -6,6 +6,34 @@
 ;; two forms.  Bind those temporaries once around the continuation's code.
 
 ;;;###autoload
+(defun gv-setter (name)
+  "Return the function name for the generic setter of NAME."
+  (when (or (get name 'gv-expander) (get name 'setf-method))
+    (error "A place expander already exists for %S" name))
+  (intern (format "(setf %s)" name)))
+
+(defun gv--declaration (kind name args handler)
+  (cond
+   ((symbolp handler)
+    (if (eq kind 'gv-setter)
+        `(defsetf ,name ,handler)
+      `(gv-define-expander ,name #',handler)))
+   ((and (eq (car-safe handler) 'lambda) (= (length (cadr handler)) 1))
+    (let ((params (cons (caadr handler) args)))
+      (if (eq kind 'gv-setter)
+          `(gv-define-setter ,name ,params ,@(cddr handler))
+        `(gv-define-expander ,name (lambda ,params ,@(cddr handler))))))
+   (t (error "Unsupported %s declaration for %s" kind name))))
+
+;;;###autoload
+(defun gv--expander-defun-declaration (name args handler)
+  (gv--declaration 'gv-expander name args handler))
+
+;;;###autoload
+(defun gv--setter-defun-declaration (name args handler)
+  (gv--declaration 'gv-setter name args handler))
+
+;;;###autoload
 (defmacro gv-define-setter (name arglist &rest body)
   "Expand assignments to NAME with BODY.
 ARGLIST names the new value first and then the place arguments.
@@ -64,6 +92,19 @@ Return code that evaluates PLACE's arguments once, in order."
   (lambda (do test then else)
     ;; Only the selected branch evaluates its place and value expressions.
     (list 'if test (gv-get then do) (gv-get else do))))
+
+(defmacro gv-delay-error (place)
+  "Read PLACE normally. Delay an invalid store until it is attempted."
+  place)
+
+(gv-define-expander gv-delay-error
+  (lambda (do place)
+    (condition-case problem
+        (gv-get place do)
+      (gv-invalid-place
+       (lexical-let ((reason (cdr problem)))
+         (funcall do place (lambda (_)
+                             (list 'signal ''gv-invalid-place (list 'quote reason)))))))))
 
 (provide 'gv)
 ;;; gv.el ends here

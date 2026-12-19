@@ -288,27 +288,32 @@ for the shared final pass, including pending reads and writes."
 (defun lexical--top (lexical--form lexical--consumer)
   ;; Install a macro or require a library before expanding its next use.
   (setq lexical--form (lexical--expand lexical--form))
-  (when (eq (car-safe lexical--form) 'defun)
+  (cond
+   ((eq (car-safe lexical--form) 'defun)
     ;; A setter declaration belongs to the definition, not a call of
     ;; the function. Make it visible to subsequent forms in this file
     ;; as well as users loading the resulting bytecode.
-    (let ((body (nthcdr 3 lexical--form)))
+    (let ((body (nthcdr 3 lexical--form)) declarations)
       (when (stringp (car body)) (setq body (cdr body)))
       (while (eq (car-safe (car body)) 'declare)
-        (let ((setter (assq 'gv-setter (cdar body))))
-          (when setter
-            (unless (and (symbolp (cadr setter)) (cadr setter) (null (cddr setter)))
-              (error "Unsupported gv-setter: %S" setter))
-            (funcall lexical--consumer
-                     (list 'eval-and-compile
-                           (list 'defsetf (cadr lexical--form) (cadr setter))))))
-        (setq body (cdr body)))))
-  (if (eq (car-safe lexical--form) 'progn)
-      (let (lexical--result)
-        (dolist (lexical--part (cdr lexical--form))
-          (setq lexical--result (lexical--top lexical--part lexical--consumer)))
-        lexical--result)
-    (funcall lexical--consumer (lexical--finish (lexical--emit lexical--form nil)))))
+        (dolist (spec (cdar body))
+          (let ((handler (cadr (assq (car spec) defun-declarations-alist))))
+            (when handler
+              (let ((code (apply handler (cadr lexical--form)
+                                 (nth 2 lexical--form) (cdr spec))))
+                (push (if (memq (car spec) '(gv-setter gv-expander))
+                          (list 'eval-and-compile code) code)
+                      declarations)))))
+        (setq body (cdr body)))
+      (prog1 (funcall lexical--consumer (lexical--finish (lexical--emit lexical--form nil)))
+        (dolist (declaration (nreverse declarations))
+          (lexical--top declaration lexical--consumer)))))
+   ((eq (car-safe lexical--form) 'progn)
+    (let (lexical--result)
+      (dolist (lexical--part (cdr lexical--form))
+        (setq lexical--result (lexical--top lexical--part lexical--consumer)))
+      lexical--result))
+   (t (funcall lexical--consumer (lexical--finish (lexical--emit lexical--form nil))))))
 
 (defun lexical--eval-top (lexical--form)
   (let ((lexical--macros nil))

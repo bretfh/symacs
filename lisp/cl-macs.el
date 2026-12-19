@@ -2232,6 +2232,8 @@ Example: (defsetf nth (n x) (v) (list 'setcar (list 'nthcdr n x) v))."
 	  (cons 'list (mapcar 'fifth methods)))))
 
 ;;; Getting and optimizing setf-methods.
+
+(define-error 'gv-invalid-place "No setf method for place")
 ;;;###autoload
 (defun get-setf-method (place &optional env)
   "Return a list of five values describing the setf-method for PLACE.
@@ -2255,6 +2257,15 @@ a macro like `setf' or `incf'."
 		   (and (save-match-data
 			  (string-match #r"\`c[ad][ad][ad]?[ad]?r\'" name))
 			(get-setf-method (compiler-macroexpand place)))
+		   ;; A generic setter takes the new value first. Evaluate
+		   ;; the place arguments before it, once and left to right.
+		   (let ((setter (intern-soft (format "(setf %s)" func))))
+		     (when (and setter (fboundp setter))
+		       (let ((temps (mapcar (lambda (_) (make-symbol "arg"))
+					    (cdr place)))
+			     (store (make-symbol "store")))
+			 (list temps (cdr place) (list store)
+			       (list* setter store temps) (cons func temps)))))
 		   (and (eq func 'edebug-after)
 			(get-setf-method (nth (1- (length place)) place)
 					 env)))))
@@ -2263,7 +2274,7 @@ a macro like `setf' or `incf'."
 		     (symbolp (symbol-function (car place))))
 		(get-setf-method (cons (symbol-function (car place))
 				       (cdr place)) env)
-	      (error "No setf-method known for %s" (car place)))
+	      (signal 'gv-invalid-place (list place)))
 	  (get-setf-method place env)))))
 
 (defun cl-setf-do-modify (place opt-expr)

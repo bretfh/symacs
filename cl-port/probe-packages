@@ -25,17 +25,7 @@ for dir in "$@"; do
     SXCL_EXTRA+="$(realpath "$dir"):"
 done
 SXCL_EXTRA+="$out"
-# Avoid exposing the host editor's entire load path or its bytecode.
-gnu=(guix shell emacs-minimal -- emacs)
-if [[ -n ${GNU_EMACS:-} ]]; then gnu=("$GNU_EMACS"); fi
-for lib in format-spec subr-x macroexp map seq cl-generic image time-date ring; do
-    dir=$("${gnu[@]}" -Q --batch --eval "(princ (file-name-directory (locate-library \"$lib\")))")
-    if [[ -f $dir/$lib.el.gz ]]; then
-        gzip -cd "$dir/$lib.el.gz" > "$out/$lib.el"
-    else
-        cp "$dir/$lib.el" "$out/$lib.el"
-    fi
-done
+"$port/stage-gnu" "$out" format-spec subr-x macroexp map seq cl-generic image time-date ring
 status=0
 for entry in "${entries[@]}"; do
     printf '%s\n' "$entry"
