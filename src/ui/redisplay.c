@@ -9003,6 +9003,16 @@ void init_redisplay(void)
 	if (!initialized || noninteractive)
 		return;
 
+	/* cl-port/run puts the device switch ahead of user arguments.
+	   Do not inspect filenames or Lisp program arguments for switches. */
+	Lisp_Object args = XCDR(Vcommand_line_args);
+	if (CONSP(args) && !strcmp((char *)XSTRING_DATA(XCAR(args)), "-vanilla"))
+		args = XCDR(args);
+	if (CONSP(args) && !strcmp((char *)XSTRING_DATA(XCAR(args)), "--sxcl-wayland")) {
+		Vinitial_window_system = intern("wayland");
+		return;
+	}
+
 #ifdef HAVE_TTY
 	if (!isatty(0)) {
 		stderr_out("SXEmacs: standard input is not a tty\n");

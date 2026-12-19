@@ -12,7 +12,7 @@ mini_only = '--minibuffer' in sys.argv
 clipboard_only = '--clipboard' in sys.argv
 editing_only = '--editing' in sys.argv
 geometry_only = '--geometry' in sys.argv
-launcher = geometry_only or (editing_only and os.environ.get('SXCL_TEST_LAUNCHER') in ('1', '2'))
+launcher = geometry_only or ((editing_only or clipboard_only) and os.environ.get('SXCL_TEST_LAUNCHER') in ('1', '2'))
 no_tty = launcher and os.environ.get('SXCL_TEST_LAUNCHER') == '2'
 installed = launcher and os.environ.get('SXCL_TEST_EXECUTABLE')
 standalone = launcher or os.environ.get('SXCL_EXIT_ON_CLOSE') == '1'
@@ -36,7 +36,7 @@ profile = ('wtype' if use_wtype else 'us') + ('-compiled' if compiled else '')
 if geometry_only:
     profile += '-geometry' + ('-no-tty' if no_tty else '')
 if clipboard_only:
-    profile += '-clipboard'
+    profile += '-clipboard' + ('-native' if launcher else '')
 if mini_only:
     profile += '-minibuffer'
 if editing_only:
@@ -164,11 +164,11 @@ def minibuffer_test():
         keys.stdin.close()
         keys.wait(timeout=5)
 
-def expect_exit():
+def expect_exit(status=0):
     # Leave reaping to the shared cleanup path.
     result = wait_for(lambda: os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT | os.WNOHANG),
                       'editor exit')
-    assert result.si_code == os.CLD_EXITED and result.si_status == 0, result
+    assert result.si_code == os.CLD_EXITED and result.si_status == status, result
 
 def geometry_test():
     def check(width, height, count, across, down):
@@ -323,7 +323,7 @@ try:
     pointer = input_device('pointer')
     wait_for(lambda: any(s['capabilities'] & 1 for s in json.loads(run('swaymsg','-rt','get_seats'))),
              'pointer capability')
-    home = (out if editing_only or geometry_only else build) / 'home'
+    home = (out if editing_only or launcher else build) / 'home'
     home.mkdir(exist_ok=True)
     os.environ['HOME'] = str(home)
     if editing_only:
@@ -337,6 +337,7 @@ try:
     if not pid:
         if no_tty:
             os.setsid()
+            os.environ.pop('TERM', None)
             with open(os.devnull, 'r+b') as null, (out/'terminal.log').open('wb') as log:
                 os.dup2(null.fileno(), 0)
                 os.dup2(null.fileno(), 1)
@@ -373,7 +374,18 @@ try:
     time.sleep(.35)
     wait_for(lambda: seen('interior 3 70 1114 617'), 'single window border')
     if launcher:
+        assert seen('device wayland wayland wayland wayland'), 'expected a native Wayland frame'
         assert not seen('set-mark-command'), 'spurious C-@ at graphical startup'
+        # The graphical editor itself must own the launcher's PID. There
+        # must be no PTY forwarding process behind the Wayland surface.
+        assert Path(f'/proc/{pid}/exe').resolve().name == 'sxemacs'
+        if no_tty:
+            # /proc's tty_nr is zero without a controlling terminal.
+            assert Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[4] == '0'
+            assert not any(str(fd.resolve()).startswith('/dev/pts/')
+                           for fd in Path(f'/proc/{pid}/fd').iterdir())
+    else:
+        assert seen('device tty tty tty tty'), 'expected a terminal mirror'
     snapshot('scratch')
     if geometry_only:
         geometry_test()
@@ -385,7 +397,12 @@ try:
         sys.exit(0)
     if clipboard_only:
         clipboard_test()
-        print('Wayland clipboard passed')
+        if launcher:
+            # A compositor disconnect must not strand a hidden editor.
+            wm.terminate()
+            wm.wait(timeout=5)
+            expect_exit(1)
+        print('Wayland clipboard passed', profile)
         sys.exit(0)
     if mini_only:
         minibuffer_test()

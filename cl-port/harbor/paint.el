@@ -204,8 +204,7 @@ small child when resizing its parent."
                (rows (1+ (sxcl-view-fit-axis edges 1 height sxcl-view-line-pitch
                                              y-extra window-min-height))))
           (unless (and (= cols (frame-width)) (= rows (frame-height)))
-            ;; PRETEND changes the editor grid without a physical tty resize.
-            (set-frame-size (selected-frame) cols rows t)
+            (set-frame-size (selected-frame) cols rows)
             (setq edges (sxcl-view-window-edges)))
           (setq sxcl-view-x-edges (sxcl-view-place-axis edges 0 width x-extra)
                 sxcl-view-y-edges (sxcl-view-place-axis edges 1 height y-extra)

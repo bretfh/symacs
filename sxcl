@@ -84,18 +84,11 @@ if [[ -z $view ]]; then
     if [[ -n ${WAYLAND_DISPLAY:-} ]]; then view=--wayland; else view=--tty; fi
 fi
 if [[ $view = --wayland ]]; then
-    export SXCL_EXIT_ON_CLOSE=1
     module=$SXCL_BUILD_ROOT/harbor/wayland/sxview.so
     if [[ ! -r $module ]]; then
         echo "sxcl: run $port/harbor/build for Wayland, or use --tty" >&2
         exit 1
     fi
-    # The command loop still needs a tty. Keep it private so an invoking
-    # terminal cannot resize the graphical editor or receive its redraws.
-    printf -v command '%q ' "$port/run" "$library" --prebuilt-wayland "${args[@]}"
-    export SHELL=$BASH TERM=xterm SXCL_WAYLAND_GRID=1
-    # Keep both ends of an empty pipe open for script's lifetime. EOF
-    # on /dev/null queues a NUL as the tty enters raw mode (C-@ in SXCL).
-    exec script -qec "exec $command" /dev/null 0<> <(:) >/dev/null
+    exec "$port/run" "$library" --native-wayland "${args[@]}"
 fi
 exec "$port/run" "$library" "$view" "${args[@]}"

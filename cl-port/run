@@ -8,7 +8,7 @@ unset SXCL_COMPILED_LIBRARY
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --wayland) view=wayland ;;
-        --prebuilt-wayland) view=prebuilt ;;
+        --native-wayland) view=native ;;
         --source) unset SXCL_COMPILED_LIBRARY ;;
         --auto) export SXCL_COMPILED_LIBRARY=auto ;;
         --tty) view= ;;
@@ -41,4 +41,8 @@ esac
 if [ -n "$view" ]; then
     set -- -l "$port/harbor/view.el" "$@" -f sxcl-harbor-open
 fi
-exec "$exe" -vanilla -l "$port/sxcl.el" -l "$port/native.el" "$@"
+set -- -l "$port/sxcl.el" -l "$port/native.el" "$@"
+if [ "$view" = native ]; then
+    set -- --sxcl-wayland "$SXCL_BUILD_ROOT/harbor/wayland/sxview.so" "$@"
+fi
+exec "$exe" -vanilla "$@"

@@ -302,8 +302,70 @@ Commit the frame to the compositor.
 	return Qnil;
 }
 
+/* The compositor and the Wayland fd belong to Harbor. The editor owns
+   the grid, its window mirrors, and all layout and cursor calculations.
+   No terminal modes, terminal descriptors, or byte stream output. */
+DECLARE_CONSOLE_TYPE(stream);
+DECLARE_CONSOLE_TYPE(tty);
+extern Lisp_Object Vinitial_window_system;
+static struct console_methods wayland;
+
+static void wayland_init_device(struct device *d, Lisp_Object props)
+{
+	if (!view_open()) error("Cannot connect to the Wayland display");
+	DEVICE_INFD(d) = DEVICE_OUTFD(d) = -1;
+	DEVICE_CLASS(d) = intern("color");
+}
+
+static void wayland_init_frame(struct frame *f, Lisp_Object props)
+{
+	if (!NILP(DEVICE_FRAME_LIST(XDEVICE(FRAME_DEVICE(f)))))
+		error("Harbor supports one Wayland frame");
+	/* Initial grid until the first xdg_surface configure event. */
+	f->height = 24;
+	f->width = 80;
+	f->visible = 1;
+}
+
+static void register_wayland(void)
+{
+	wayland.name = "wayland";
+	wayland.symbol = intern("wayland");
+	wayland.predicate_symbol = intern("console-wayland-p");
+	wayland.image_conversion_list = Qnil;
+	wayland.init_device_method = wayland_init_device;
+	wayland.init_frame_1_method = wayland_init_frame;
+
+	/* Reuse the editor's fixed cell metrics and charset selection.
+	   The stream's damage callbacks intentionally write nothing. Harbor
+	   paints completed window mirrors at the next compositor update. */
+#define SHARE(type, name) wayland.name##_method = type##_console_methods->name##_method
+	SHARE(stream, left_margin_width);
+	SHARE(stream, right_margin_width);
+	SHARE(stream, divider_height);
+	SHARE(stream, eol_cursor_width);
+	SHARE(stream, output_display_block);
+	SHARE(stream, clear_region);
+	SHARE(tty, text_width);
+	SHARE(tty, initialize_font_instance);
+	SHARE(tty, mark_font_instance);
+	SHARE(tty, print_font_instance);
+	SHARE(tty, finalize_font_instance);
+	SHARE(tty, list_fonts);
+#ifdef MULE
+	SHARE(tty, font_spec_matches_charset);
+	SHARE(tty, find_charset_font);
+#endif
+#undef SHARE
+	add_entry_to_console_type_list(wayland.symbol, &wayland);
+}
+
 void EMOD_PUBINIT(void)
 {
+	/* A development view mirrors an existing terminal. Only the standalone
+	   session owns a device. The registry retains its method addresses. */
+	if (EQ(Vinitial_window_system, intern("wayland")) && !wayland.name)
+		register_wayland();
 	DEFSUBR(Fsxview_open);
 	DEFSUBR(Fsxview_watch_fd);
 	DEFSUBR(Fsxview_clipboard_p);
@@ -324,4 +386,9 @@ void EMOD_PUBINIT(void)
 	DEFSUBR(Fsxview_end);
 	Fprovide(intern("sxview"));
 }
-void EMOD_PUBDEINIT(void) { view_close(); Frevoke(intern("sxview")); }
+void EMOD_PUBDEINIT(void)
+{
+	if (wayland.name) error("Cannot unload the active Wayland device");
+	view_close();
+	Frevoke(intern("sxview"));
+}

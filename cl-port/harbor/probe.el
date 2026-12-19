@@ -101,7 +101,10 @@
   (when sxcl-harbor-pane (sxcl-probe-windows))
   (unless (equal sxcl-probe-size sxcl-view-size)
     (setq sxcl-probe-size sxcl-view-size)
-    (when sxcl-view-size (sxcl-probe-log (format "decoration %s" sxcl-view-decoration)))
+    (when sxcl-view-size
+      (sxcl-probe-log (format "device %s %s %s %s" initial-window-system (console-type)
+                              (device-type) (frame-type)))
+      (sxcl-probe-log (format "decoration %s" sxcl-view-decoration)))
     (sxcl-probe-log (if sxcl-view-size (apply 'format "size %d %d" sxcl-view-size) "closed"))
     (sxcl-probe-log (if sxcl-view-watch "watch open" "watch closed")))
   (when (and (eq major-mode 'sxcl-debugger-mode) sxcl--debug-paused)

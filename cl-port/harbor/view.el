@@ -56,8 +56,13 @@
     (when key (character-to-event (append flags (list key))))))
 
 (defun sxcl-harbor-close ()
-  "Close the optional view, leaving the editor and buffers running."
+  "Close the Wayland window. A standalone frame asks to save first."
   (interactive)
+  (if (eq initial-window-system 'wayland)
+      (sxcl-harbor-request-close)
+    (sxcl-view-detach)))
+
+(defun sxcl-view-detach ()
   (remove-hook 'pre-idle-hook 'sxcl-view-refresh-prompt)
   (when sxcl-view-watch
     (delete-process sxcl-view-watch)
@@ -74,7 +79,8 @@
 (defun sxcl-harbor-request-close ()
   "Request editor exit in standalone mode, otherwise detach only this view."
   (interactive)
-  (if (not (equal (getenv "SXCL_EXIT_ON_CLOSE") "1"))
+  (if (not (or (eq initial-window-system 'wayland)
+               (equal (getenv "SXCL_EXIT_ON_CLOSE") "1")))
       (sxcl-harbor-close)
     (unless sxcl-view-exit-query
       (sxcl-control-reset)
@@ -144,7 +150,12 @@
                         (setq event (or sxcl-view-pending (sxview-event))))
               (setq sxcl-view-pending nil)
               (setq budget (1- budget))
-              (cond ((eq (car event) 'close) (sxcl-harbor-close))
+              (cond ((eq (car event) 'close)
+                     ;; The compositor has gone away. A standalone session
+                     ;; has no other input. kill-emacs performs auto-save.
+                     (sxcl-view-detach)
+                     (when (eq initial-window-system 'wayland)
+                       (kill-emacs 1)))
                     ((and sxcl-view-exit-query (not (memq (car event) '(key size decoration))))
                      nil)
                     ((eq (car event) 'decoration)
@@ -180,11 +191,12 @@
             (when input
               (setq unread-command-events (append unread-command-events (nreverse input))))
             (when (and sxcl-view-size (not input)) (save-match-data (sxcl-view-draw))))
-        (error (sxcl-harbor-close)
+        (error (unless (eq initial-window-system 'wayland)
+                 (sxcl-view-detach))
                (message "Harbor view: %s" (error-message-string problem)))))))
 
 (defun sxcl-harbor-open ()
-  "Show a Harbor view of this session. The terminal remains usable."
+  "Connect this session to the Wayland display."
   (interactive)
   (unless sxcl-view-timer
     (unless (featurep 'sxview)
@@ -196,7 +208,7 @@
     (condition-case problem
         (progn
           (setq sxcl-harbor-pane (sxcl-harbor-new (current-buffer))
-                sxcl-view-cell (and (equal (getenv "SXCL_WAYLAND_GRID") "1")
+                sxcl-view-cell (and (eq (frame-type) 'wayland)
                                     (sxview-cell-width sxcl-view-font-size))
                 sxcl-view-timer (add-timeout 0.02 'sxcl-view-pump nil 0.02))
           (let ((fd (sxview-watch-fd)))
@@ -206,5 +218,5 @@
               (process-kill-without-query sxcl-view-watch)))
           (add-hook 'pre-idle-hook 'sxcl-view-refresh-prompt)
           (sxcl-view-clipboard t)
-          (add-hook 'kill-emacs-hook 'sxcl-harbor-close))
-      (error (sxcl-harbor-close) (signal (car problem) (cdr problem))))))
+          (add-hook 'kill-emacs-hook 'sxcl-view-detach))
+      (error (sxcl-view-detach) (signal (car problem) (cdr problem))))))
