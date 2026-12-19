@@ -159,11 +159,24 @@
   (declare (ignore recursive))
   (let* ((in (sxcl--input stream)) (start (sxcl--input-position in))
          (end (sxcl--input-end in)) (text (sxcl--input-text in)))
-    (if (= start end) (values (sxcl--end-of-input in errorp value) t)
-      (let ((newline (position #\Newline text :start start :end end)))
+    (cond
+     ((= start end) (values (sxcl--end-of-input in errorp value) t))
+     ((typep in 'sxcl-file-input)
+      ;; Keep the byte cursor only for immutable snapshots. READ, READ-CHAR
+      ;; or FILE-POSITION can move the logical cursor between line reads.
+      (let* ((cursor (sxcl--file-cursor in))
+             (hint (and cursor (= (car cursor) start) (cdr cursor)))
+             (entry (sxcl--file-line text start hint))
+             (next (if (cdr entry) (+ start (length (car entry)) 1) end)))
+        (setf (sxcl--file-cursor in) (cons next (cdr entry))
+              (sxcl--input-position in) next (sxcl--input-previous in) nil)
+        (values (car entry) (null (cdr entry)))))
+     (t
+      (let* ((match (save-match-data (string-match "\n" text start)))
+             (newline (and match (< match end) match)))
         (setf (sxcl--input-position in) (if newline (1+ newline) end)
               (sxcl--input-previous in) nil)
-        (values (substring text start (or newline end)) (null newline))))))
+        (values (substring text start (or newline end)) (null newline)))))))
 
 (defun sxcl--read-stream (stream errorp value preserve &optional recursive delimiter)
   ;; A partial form always signals EOF. Replace the native reader's

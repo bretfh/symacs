@@ -7,7 +7,8 @@
 (defclass file-stream (stream)
   ((path :initarg :path :reader sxcl--stream-path)))
 
-(defclass sxcl-file-input (file-stream sxcl-text-input) ())
+(defclass sxcl-file-input (file-stream sxcl-text-input)
+  ((cursor :initform nil :accessor sxcl--file-cursor)))
 (defclass sxcl-file-output (file-stream sxcl-chunk-output)
   ((mode :initarg :mode :accessor sxcl--file-mode)
    (offset :initarg :offset :accessor sxcl--file-offset)

@@ -71,5 +71,18 @@
         (sxcl-check (equal bytes (with-temp-buffer
                                    (insert-file-contents-literally "unicode-out")
                                    (buffer-string))) 'file-utf8))
+      (sxcl-check
+       (equal (sxcl-eval-string
+               "(let ((line (with-open-file (in \"unicode-in\") (read-line in))))
+                  (with-open-file (s \"seeks\" :direction :output)
+                    (write-line line s) (write-line line s) (write-string \"last\" s))
+                  (with-open-file (s \"seeks\")
+                    (read-line s)
+                    (elisp:garbage-collect)
+                    (let ((second (read-line s)) (pos (file-position s)))
+                      (file-position s 7)
+                      (values (string= second line) pos (string= (read-line s) line)
+                              (multiple-value-list (read-line s))))))" compiled)
+              '(t 14 t ("last" t))) 'multibyte-cursor)
       (sxcl-check (not (directory-files default-directory nil "\\.sxcl-")) 'no-staging-files))))
 (message "SXCL file creation, abort, reader and bytecode checks passed")

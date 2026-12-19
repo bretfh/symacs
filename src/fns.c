@@ -1012,6 +1012,35 @@ Lisp_Object safe_copy_tree(Lisp_Object arg, Lisp_Object vecp, int depth)
 	return arg;
 }
 
+DEFUN("sxcl--file-line", Fsxcl_file_line, 3, 3, 0, /*
+Read a line at character START in an immutable file snapshot TEXT.
+HINT is the byte offset after the preceding newline, or nil after a
+seek. Return (LINE . NEXT-BYTE), with nil for an unterminated line.
+*/
+      (text, start, hint))
+{
+	const Bufbyte *base, *newline;
+	Bytecount from, size, length;
+	CHECK_STRING(text);
+	CHECK_NATNUM(start);
+	size = XSTRING_LENGTH(text);
+	base = XSTRING_DATA(text);
+	/* A newline is a single ASCII byte even in a multibyte string.
+	   Only accept hints on a line boundary inside the snapshot. */
+	if (INTP(hint) && XINT(hint) > 0 && XINT(hint) <= size
+	    && base[XINT(hint) - 1] == '\n') {
+		from = XINT(hint);
+	} else {
+		if (XINT(start) > XSTRING_CHAR_LENGTH(text))
+			args_out_of_range(text, start);
+		from = charcount_to_bytecount(base, XINT(start));
+	}
+	newline = memchr(base + from, '\n', size - from);
+	length = newline ? newline - (base + from) : size - from;
+	return Fcons(make_string(base + from, length),
+		     newline ? make_int(from + length + 1) : Qnil);
+}
+
 DEFUN("substring", Fsubstring, 1, 3, 0,	/*
 Return the part of STRING starting at START and ending before END.
 For a vector, return a new vector containing the selected elements.
@@ -3862,6 +3891,7 @@ void syms_of_fns(void)
 	DEFSUBR(Fcopy_sequence);
 	DEFSUBR(Fcopy_alist);
 	DEFSUBR(Fcopy_tree);
+	DEFSUBR(Fsxcl_file_line);
 	DEFSUBR(Fsubstring);
 	DEFSUBR(Fsubseq);
 	DEFSUBR(Fnthcdr);

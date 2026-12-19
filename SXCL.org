@@ -1734,7 +1734,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 258 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 260 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.
@@ -1867,6 +1867,9 @@ versioned filesystems are outside this subset.
 - Input is a UTF-8 text snapshot. =file-position= and =file-length=
   count characters. Input can seek to a position, =:start= or =:end=.
   =read-sequence= returns the index of the first untouched element.
+  [[file:src/fns.c][sxcl--file-line]] scans the immutable snapshot for the next newline.
+  After a seek or a different read, =read-line= recalculates its byte
+  offset from the current character position.
 - Output accumulates copied text until =finish-output=, =force-output=
   or a normal close. =clear-output= drops pending writes. A nonlocal
   exit from =with-open-file= discards unflushed text. Earlier flushes
