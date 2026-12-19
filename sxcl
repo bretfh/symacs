@@ -86,13 +86,10 @@ if [[ $view = --wayland ]]; then
         echo "sxcl: run $port/harbor/build for Wayland, or use --tty" >&2
         exit 1
     fi
-    # A graphical launcher has no terminal. The native editor still needs
-    # one for its command loop. Quote each argument for the child Bash.
-    if [[ ! -t 0 || ! -t 1 ]]; then
-        printf -v command '%q ' "$port/run" "$library" --prebuilt-wayland "${args[@]}"
-        export SHELL=$BASH TERM=xterm
-        exec script -qec "exec $command" /dev/null </dev/null >/dev/null
-    fi
-    view=--prebuilt-wayland
+    # The command loop still needs a tty. Keep it private so an invoking
+    # terminal cannot resize the graphical editor or receive its redraws.
+    printf -v command '%q ' "$port/run" "$library" --prebuilt-wayland "${args[@]}"
+    export SHELL=$BASH TERM=xterm SXCL_WAYLAND_GRID=1
+    exec script -qec "exec $command" /dev/null </dev/null >/dev/null
 fi
 exec "$port/run" "$library" "$view" "${args[@]}"
