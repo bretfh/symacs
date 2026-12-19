@@ -1535,8 +1535,6 @@ print_internal(Lisp_Object obj, Lisp_Object printcharfun, int escapeflag)
 void print_symbol(Lisp_Object obj, Lisp_Object printcharfun, int escapeflag)
 {
 	/* This function can GC */
-	/* #### Bug!! (intern "") isn't printed in some distinguished way */
-	/* ####  (the reader also loses on it) */
 	Lisp_String *name = symbol_name(XSYMBOL(obj));
 	Bytecount size = string_length(name);
 	struct gcpro gcpro1, gcpro2;
@@ -1549,6 +1547,13 @@ void print_symbol(Lisp_Object obj, Lisp_Object printcharfun, int escapeflag)
 		return;
 	}
 	GCPRO2(obj, printcharfun);
+
+	if (!size && EQ(obj, oblookup(Vobarray, string_data(name), 0))) {
+		write_char_internal("#", printcharfun);
+		write_char_internal("#", printcharfun);
+		UNGCPRO;
+		return;
+	}
 
 	/* If we print an uninterned symbol as part of a complex object and
 	   the flag print-gensym is non-nil, prefix it with #n= to read the

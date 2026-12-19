@@ -1985,6 +1985,15 @@ static Lisp_Object read_lexical_key(Lisp_Object stream)
 	for (;;) {
 		c = readchar(stream);
 		switch (c) {
+		case 'N':
+			/* The numeric form needs no Unicode name database. */
+			if (readchar(stream) != '{' || readchar(stream) != 'U'
+			    || readchar(stream) != '+')
+				signal_error(Qinvalid_read_syntax, build_string("Expected U+ code point"));
+			c = read_lexical_hex(stream, 'x');
+			if (readchar(stream) != '}')
+				signal_error(Qinvalid_read_syntax, build_string("Unterminated character name"));
+			goto done;
 		case 'x': case 'u': case 'U':
 			c = read_lexical_hex(stream, c);
 			goto done;
@@ -2761,16 +2770,16 @@ retry:
 		return noseeum_cons(Qunbound, make_char(c));
 	case '.': {
 #ifdef HAVE_FPFLOAT
-		/* If a period is followed by a number, then we should read it
-		   as a floating point number.  Otherwise, it denotes a dotted
-		   pair.
-		*/
+		/* A standalone dot separates a pair.  Lexical Elisp also
+		   allows variables such as .branch in cond-let bindings. */
 		c = readchar(readcharfun);
-		unreadchar(readcharfun, c);
-
-		/* Can't use isdigit on Emchars */
-		if (c < '0' || c > '9')
-			return noseeum_cons(Qunbound, make_char('.'));
+		if (c >= 0) unreadchar(readcharfun, c);
+		if (c < '0' || c > '9') {
+			Lisp_Object lexical = find_symbol_value(Qlexical_binding);
+			if (UNBOUNDP(lexical) || NILP(lexical) || c <= 040 ||
+			    (c < 128 && strchr("\"';()[]#,`", c)))
+				return noseeum_cons(Qunbound, make_char('.'));
+		}
 
 		/* Note that read_atom will loop
 		   at least once, assuring that we will not try to UNREAD
@@ -2791,13 +2800,16 @@ retry:
 				return read_vector(readcharfun, ')');
 			if (c == '\\')
 				return sxcl_read_character(readcharfun);
-			if (c == 'X' || c == 'O' || c == 'B')
-				c += 'a' - 'A';
 		}
+		if (c == 'X' || c == 'O' || c == 'B')
+			c += 'a' - 'A';
 		switch (c) {
 #if 0				/* FSFmacs silly char-table syntax */
 		case '^':
 #endif
+		case '#':
+			/* GNU's empty symbol, also used as the llama macro. */
+			return intern("");
 		case '&': {
 			/* GNU's packed bit vector, least significant bit first. */
 			int n = 0;

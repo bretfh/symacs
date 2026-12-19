@@ -9,6 +9,10 @@
   (list (called-interactively-p 'any) (called-interactively-p 'interactive)))
 
 (defun sxcl-test-editor-api ()
+  (let ((.file 3))
+    (prin1 (list (eq '## (intern "")) (prin1-to-string '##)
+                 (car '(##concat % "x")) .file '(a . b) .25 #XF6 #B10 #O77)))
+  (terpri)
   (prin1 (list (apply (list #'+ 40 2))
                (mapcar (lambda (value)
                          (pcase value ((cl-type integer) 'int) (_ 'other)))
