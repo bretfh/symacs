@@ -1,0 +1,33 @@
+;;; identity-hash-tests.el --- Hash contracts for mutable keys -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+(defun sxcl-test-identity-hash ()
+  ;; Compare the contracts only.  Hash codes need not survive a restart.
+  (let* ((bar (make-sparse-keymap))
+         (cell (list 'old))
+         (text (copy-sequence "old"))
+         (vec (vector 1 2))
+         (cache (make-hash-table :test 'equal))
+         (keys (list bar cell text vec))
+         (ids (mapcar #'sxhash-eq keys))
+         (eql-ids (mapcar #'sxhash-eql keys)))
+    (puthash (cons 'terminal (sxhash-eq bar)) 'cached cache)
+    (define-key-after bar [save] '(menu-item "Save" save-buffer))
+    (setcar cell 'changed)
+    (aset text 0 ?b)
+    (aset vec 0 42)
+    (garbage-collect)
+    (dolist (result
+             (list (equal ids (mapcar #'sxhash-eq keys))
+                   (equal eql-ids (mapcar #'sxhash-eql keys))
+                   (gethash (cons 'terminal (sxhash-eq bar)) cache)
+                   (integerp (sxhash-eq nil))
+                   (integerp (sxhash-eq 'save-buffer))
+                   (integerp (sxhash-eq 42))
+                   (= (sxhash-eql 1.5) (sxhash-eql (/ 3.0 2.0)))
+                   (= (sxhash-equal (list cell text vec))
+                      (sxhash-equal (list '(changed) "bld" [42 2])))
+                   (= (sxhash-equal (propertize "menu" 'face 'bold))
+                      (sxhash-equal "menu"))))
+      (prin1 result)
+      (terpri))))
