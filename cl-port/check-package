@@ -9,6 +9,8 @@ if [[ $# -gt 1 || (${1:-} && $1 != --wayland) ]]; then
 fi
 pkg=${SXCL_PACKAGE:-$(guix build -f guix.scm)}
 test -x "$pkg/bin/sxcl"
+[[ $(head -c4 "$pkg/bin/sxcl") == $'\177ELF' ]]
+[[ ! -e "$pkg/libexec/sxcl/cl-port/.build/tty/src/sxcl.dmp" ]]
 tests=$PWD/cl-port/extension-tests.el
 home=${SXCL_BUILD_ROOT:-$PWD/cl-port/.build}/package-test/home
 mkdir -p "$home"

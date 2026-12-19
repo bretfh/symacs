@@ -22,6 +22,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
 
 #include <config.h>
 #include "lisp.h"
+#include "sxcl-start.h"
 
 #include "specifier.h"
 #include "elhash.h"
@@ -1330,6 +1331,16 @@ int pdump_load(const char *argv0)
 	char libarchdir_path[PATH_MAX] = PATH_EXEC "/sxemacs";
 	char *w;
 	const char *dir, *p;
+
+	if (sxcl_image) {
+		pdump_start = sxcl_image;
+		pdump_length = sxcl_image_size;
+		if (pdump_length < sizeof(pdump_header) || !pdump_load_check()) {
+			fprintf(stderr, "sxcl: embedded heap does not match this editor\n");
+			exit(1);
+		}
+		return pdump_load_finish();
+	}
 
 	dir = argv0;
 	if (dir[0] == '-') {

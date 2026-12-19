@@ -1,96 +1,11 @@
-#!/usr/bin/env bash
+#!/bin/sh
+# Development checkout only. Guix installs the native editor directly.
 # SPDX-License-Identifier: GPL-3.0-or-later
-set -euo pipefail
+set -eu
 root=$(dirname "$(realpath "$0")")
-port=$root/cl-port
-export SXCL_BUILD_ROOT="$(realpath -m "${SXCL_BUILD_ROOT:-$port/.build}")"
-library=--auto
-view=
-batch=
-init=1
-args=()
-while (($#)); do
-    case $1 in
-        --help|-h)
-            cat <<'HELP'
-Usage: sxcl [OPTIONS] [[+LINE] FILE]...
-       sxcl --eval FORM
-       sxcl --script FILE [ARG...]
-       sxcl --batch [-l FILE] [-eval ELISP]
-
-  --wayland        Open the Harbor window (default on Wayland)
-  --tower          Explore the running compiler and its source
-  --tty, -nw       Edit in the terminal
-  --compiled       Require the compiled SXCL library
-  --source         Load the SXCL library from source
-  --eval FORM      Evaluate SXCL in batch mode and print all values
-  --script FILE    Run SXCL with the remaining arguments in *script-args*
-  -Q, --no-init    Skip the interactive sxcl/init.sxcl startup file
-  --batch, -batch  Run noninteractively, with native SXEmacs options
-  --version        Show the SXCL revision and editor build
-  --help, -h       Show this help
-
-The library defaults to bytecode when current, otherwise source.
-Use -- before filenames that look like options.
-HELP
-            exit ;;
-        --version)
-            if [[ -f $root/build-id ]]; then
-                rev=$(< "$root/build-id")
-            else
-                rev=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo development)
-            fi
-            printf 'SXCL %s\n' "$rev"
-            exec "$SXCL_BUILD_ROOT/tty/src/sxemacs" -vanilla -batch -version ;;
-        --compiled|--source) library=$1 ;;
-        -Q|--no-init) init=0 ;;
-        --script)
-            if (($# < 2 || ${#args[@]})); then
-                echo 'usage: sxcl --script FILE [ARG...]' >&2
-                exit 2
-            fi
-            shift
-            exec "$port/run" "$library" -batch -l "$port/entry.el" -f sxcl-run-script -- "$@" ;;
-        --tower) args+=(-l "$port/tower.el" -f sxcl-tower) ;;
-        --tty|-nw) view=--tty ;;
-        --wayland) view=--wayland ;;
-        --batch|-batch) batch=-batch ;;
-        --eval|--sxcl-eval)
-            if (($# != 2 || ${#args[@]})); then
-                echo 'usage: sxcl [--batch] --eval FORM' >&2
-                exit 2
-            fi
-            exec "$port/run" "$library" --sxcl-eval "$2" ;;
-        --)
-            shift
-            for file in "$@"; do
-                if [[ $file = /* ]]; then args+=("$file"); else args+=("./$file"); fi
-            done
-            break ;;
-        -l|-f|-eval|--load|--funcall)
-            (($# >= 2)) || { echo "sxcl: $1 needs an argument" >&2; exit 2; }
-            args+=("$1" "$2")
-            shift ;;
-        *) args+=("$1") ;;
-    esac
-    shift
-done
-if [[ -n $batch ]]; then
-    exec "$port/run" "$library" -batch "${args[@]}"
+image=${SXCL_BUILD_ROOT:-$root/cl-port/.build}/tty/src/sxcl
+if [ ! -x "$image" ]; then
+    echo "sxcl: build the editor with $root/cl-port/build --wayland" >&2
+    exit 1
 fi
-if ((init)); then
-    if (( ! ${#args[@]} )); then args=(-f sxcl-scratch); fi
-    args=(-l "$port/entry.el" -f sxcl-load-init "${args[@]}")
-fi
-if [[ -z $view ]]; then
-    if [[ -n ${WAYLAND_DISPLAY:-} ]]; then view=--wayland; else view=--tty; fi
-fi
-if [[ $view = --wayland ]]; then
-    module=$SXCL_BUILD_ROOT/harbor/wayland/sxview.so
-    if [[ ! -r $module ]]; then
-        echo "sxcl: run $port/harbor/build for Wayland, or use --tty" >&2
-        exit 1
-    fi
-    exec "$port/run" "$library" --native-wayland "${args[@]}"
-fi
-exec "$port/run" "$library" "$view" "${args[@]}"
+exec "$image" "$@"

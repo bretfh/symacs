@@ -14,7 +14,9 @@ if [ "${1:-}" != --inside ]; then
     exec guix shell gcc-toolchain make libtool autoconf automake pkg-config rsync \
         texinfo@6.8 ncurses bison flex gmp -- bash cl-port/build --inside
 fi
-out=${SXCL_BUILD_ROOT:-$PWD/cl-port/.build}
+port=$PWD/cl-port
+rev=$(git rev-parse --short HEAD 2>/dev/null || echo development)
+out=${SXCL_BUILD_ROOT:-$port/.build}
 mapfile -t options < cl-port/configure-flags
 mkdir -p "$out/source" "$out/tty"
 out=$(cd "$out" && pwd)
@@ -58,4 +60,5 @@ if [[ modules/auto-autoloads.el -nt modules/auto-autoloads.elc ]]; then
     src/sxemacs -vanilla -batch -f batch-byte-compile \
         "$PWD/modules/auto-autoloads.el" >> "$out/make.log" 2>&1 </dev/null
 fi
-echo "$out/tty/src/sxemacs"
+bash "$port/make-image" "$PWD/src" "$PWD/src/sxcl" "$port" "$out" "$rev"
+echo "$out/tty/src/sxcl"

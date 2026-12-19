@@ -81,13 +81,8 @@
               (invoke "bash" "cl-port/check-org"))))
         (replace 'install
           (lambda* (#:key inputs #:allow-other-keys)
-            (invoke "bash" "cl-port/install-image" #$output)
-            (let ((launcher (string-append #$output "/bin/sxcl")))
-              (wrap-program launcher
-                `("PATH" prefix
-                  (,(dirname (search-input-file inputs "/bin/realpath"))))
-                `("SXCL_BUILD_ROOT" = (,(string-append #$output "/libexec/sxcl/cl-port/.build")))
-                `("SXCL_HARBOR" = (,#$harbor))))
+            (invoke "bash" "cl-port/install-image" #$output #$harbor
+                    (dirname (search-input-file inputs "/bin/realpath")))
             (unsetenv "SXCL_BUILD_ROOT")
             (invoke (string-append #$output "/bin/sxcl") "--batch"
                     "-f" "sxcl-compile-library")))

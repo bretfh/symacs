@@ -163,6 +163,7 @@ version 18.59 released October 31, 1992.
 
 #include <config.h>
 #include "lisp.h"
+#include "sxcl-start.h"
 
 #include "backtrace.h"		/* run-emacs-from-temacs needs this */
 #include "buffer.h"
@@ -2487,6 +2488,13 @@ main(int argc, char **argv, char **envp)
 		}
 	}
 #endif
+	/* Translate only after the optional re-exec. setenv may move environ. */
+	if (sxcl_start(&argc, &argv)) {
+		extern char **environ;
+		vol_argc = argc;
+		vol_argv = argv;
+		vol_envp = environ;
+	}
 	int arg;
 	assert(vol_argv[0] != NULL || vol_argv[0][0] != '\0');
 	assert(argc >= 1);

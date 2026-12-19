@@ -187,13 +187,13 @@ libsxecore_a_headers =							\
 	specifier.h symeval.h symsinit.h syntax.h syscommctrl.h		\
 	sysdep.h sysdir.h sysfile.h sysproc.h syspwd.h sysgrp.h 	\
 	syssignal.h systime.h syswait.h \
-	sxemacs.h
+	sxemacs.h sxcl-start.h
 libsxecore_a_sources =							\
 	abbrev.c alloc.c bloom.c buffer.c bytecode.c			\
 	callint.c callproc.c casefiddle.c casetab.c category.c		\
 	chartab.c							\
 	cmdloop.c cmds.c data.c dict.c dired.c dllist.c doc.c doprnt.c	\
-	dynarr.c editfns.c elhash.c emacs.c eval.c dynacat.c		\
+	dynarr.c editfns.c elhash.c emacs.c sxcl-start.c eval.c dynacat.c		\
 	extents.c fileio.c filemode.c fns.c general.c hash.c indent.c	\
 	intl.c line-number.c lread.c lstream.c macros.c map.c marker.c	\
 	md5.c opaque.c print.c process.c process-unix.c rangetab.c	\

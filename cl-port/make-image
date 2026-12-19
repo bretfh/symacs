@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Attach the editor's matching portable dump and installation paths.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+src=${1:?build src directory}
+out=${2:?output executable}
+port=${3:?SXCL Lisp directory}
+build=${4:?runtime directory}
+version=${5:?build identifier}
+harbor=${6:-}
+tools=${7:-}
+# These are build intermediates, kept out of the installation.
+printf '%s\0' "$port" "$build" "$harbor" "$tools" "$version" > "$src/sxcl.paths"
+# Keep the new sections outside PT_LOAD. objcopy sets alignment on
+# existing sections, so apply it after adding the dump.
+objcopy --add-section .sxcl.heap="$src/sxemacs.dmp" \
+        --add-section .sxcl.paths="$src/sxcl.paths" \
+        "$src/sxemacs" "$src/sxcl.unaligned"
+objcopy --set-section-alignment .sxcl.heap=16 \
+        "$src/sxcl.unaligned" "$src/sxcl.image"
+chmod 755 "$src/sxcl.image"
+mv -f "$src/sxcl.image" "$out"
