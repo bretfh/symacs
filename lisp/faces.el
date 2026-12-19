@@ -1802,6 +1802,8 @@ in that frame; otherwise change each frame."
 	   "Face for the selected list item in list-mode.")
 (make-face 'highlight "Highlight face.")
 (make-face 'primary-selection "Primary selection face.")
+(make-face 'shadow "Text that should draw less attention than surrounding text.")
+(set-face-foreground 'shadow "gray55" 'global '(default color))
 (make-face 'secondary-selection "Secondary selection face.")
 
 ;; Several useful color faces.

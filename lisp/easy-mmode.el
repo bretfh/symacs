@@ -377,6 +377,13 @@ With zero or negative ARG turn mode off.
 ;;;
 
 ;;;###autoload
+(defmacro define-globalized-minor-mode (global-mode mode turn-on &rest keys)
+  "Define GLOBAL-MODE for buffer-local MODE using TURN-ON in each buffer.
+Support the :group and :extra-args options of easy-mmode."
+  (cons 'easy-mmode-define-global-mode
+        (cons global-mode (cons mode (cons turn-on keys)))))
+
+;;;###autoload
 (defmacro easy-mmode-define-global-mode (global-mode mode turn-on
 						     &rest keys)
   "Make GLOBAL-MODE out of the buffer-local minor MODE.

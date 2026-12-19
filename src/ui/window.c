@@ -165,6 +165,7 @@ static Lisp_Object mark_window(Lisp_Object obj)
 	mark_object(window->vchild);
 	mark_object(window->parent);
 	mark_object(window->buffer);
+	mark_object(window->prev_buffers);
 	MARK_DISP_VARIABLE(start);
 	MARK_DISP_VARIABLE(pointm);
 	mark_object(window->sb_point);	/* #### move to scrollbar.c? */
@@ -290,6 +291,7 @@ Lisp_Object allocate_window(void)
 	p->vchild = Qnil;
 	p->parent = Qnil;
 	p->buffer = Qnil;
+	p->prev_buffers = Qnil;
 	INIT_DISP_VARIABLE(start, Fmake_marker());
 	INIT_DISP_VARIABLE(pointm, Fmake_marker());
 	p->sb_point = Fmake_marker();
@@ -3415,6 +3417,52 @@ void set_window_pixwidth(Lisp_Object window, int new_pixwidth, int nodelete)
 
 static int window_select_count;
 
+/* The triples are private.  Clients can move their markers (Dired does
+   this after reverting), but should not splice the window's own list. */
+static void prune_previous_buffers(struct window *w, Lisp_Object omit)
+{
+	Lisp_Object *tail = &w->prev_buffers;
+	while (CONSP(*tail)) {
+		Lisp_Object buffer = XCAR(XCAR(*tail));
+		if (EQ(buffer, omit) || !BUFFER_LIVE_P(XBUFFER(buffer)))
+			*tail = XCDR(*tail);
+		else
+			tail = &XCDR(*tail);
+	}
+}
+
+DEFUN("window-prev-buffers", Fwindow_prev_buffers, 0, 1, 0, /*
+Return a list of (BUFFER START POINT) for buffers previously shown in WINDOW.
+START and POINT are markers.  WINDOW defaults to the selected window.
+*/
+      (window))
+{
+	struct window *w = decode_window(window);
+	Lisp_Object result = Qnil, rest;
+	struct gcpro gcpro1;
+	prune_previous_buffers(w, Qnil);
+	GCPRO1(result);
+	for (rest = w->prev_buffers; CONSP(rest); rest = XCDR(rest))
+		result = Fcons(Fcopy_sequence(XCAR(rest)), result);
+	UNGCPRO;
+	return Fnreverse(result);
+}
+
+static void remember_window_buffer(struct window *w, Lisp_Object window)
+{
+	Lisp_Object start = Qnil, point = Qnil;
+	struct gcpro gcpro1, gcpro2;
+	prune_previous_buffers(w, w->buffer);
+	GCPRO2(start, point);
+	start = Fcopy_marker(w->start[CURRENT_DISP], Qnil);
+	/* switch-to-buffer may have selected the next buffer already. */
+	point = Fset_marker(Fmake_marker(),
+			    EQ(window, Fselected_window(XFRAME(w->frame)->device))
+			    ? Fpoint(w->buffer) : Fwindow_point(window), w->buffer);
+	w->prev_buffers = Fcons(list3(w->buffer, start, point), w->prev_buffers);
+	UNGCPRO;
+}
+
 DEFUN("set-window-buffer", Fset_window_buffer, 2, 3, 0,	/*
 Make WINDOW display BUFFER as its contents.
 When WINDOW is nil, the `selected-window' is used.
@@ -3458,6 +3506,10 @@ global or per-frame buffer ordering.
 		if (!NILP(w->dedicated) && !EQ(tem, buffer))
 			error("Window is dedicated to buffer %s",
 			      XSTRING_DATA(XBUFFER(tem)->name));
+
+		if (!EQ(tem, buffer) && BUFFER_LIVE_P(XBUFFER(tem))
+		    && NILP(w->mini_p))
+			remember_window_buffer(w, window);
 
 		old_buffer_local_face_property =
 		    XBUFFER(w->buffer)->buffer_local_face_property;
@@ -6184,6 +6236,7 @@ void syms_of_window(void)
 	DEFSUBR(Freplace_buffer_in_windows);
 	DEFSUBR(Fdelete_window);
 	DEFSUBR(Fset_window_buffer);
+	DEFSUBR(Fwindow_prev_buffers);
 	DEFSUBR(Fselect_window);
 	DEFSUBR(Fsplit_window);
 	DEFSUBR(Fenlarge_window);

@@ -134,6 +134,13 @@ If omitted, FRAME defaults to the currently selected frame."
 (define-obsolete-variable-alias 'default-tty-frame-alist
   'default-tty-frame-plist)
 
+(defun max-char (&optional unicode)
+  "Return the upper bound for GNU Elisp character code intervals.
+With UNICODE use the last Unicode code point.  The wider GNU interval
+includes raw bytes.  Mule maps only the representable subset of these
+codes to native characters, so this is not a validity test."
+  (if unicode #x10ffff #x3fffff))
+
 (make-compatible 'frame-parameters 'frame-property)
 (defun frame-parameters (&optional frame)
   "Return the parameters-alist of frame FRAME.

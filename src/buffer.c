@@ -877,6 +877,17 @@ as BUFFER means use current buffer.
 	return flag;
 }
 
+DEFUN("restore-buffer-modified-p", Frestore_buffer_modified_p, 1, 1, 0, /*
+Restore the current buffer's modified flag without changing its text tick
+or acquiring or releasing file locks.
+*/
+      (flag))
+{
+	BUF_SAVE_MODIFF(current_buffer) = NILP(flag) ? BUF_MODIFF(current_buffer) : 0;
+	MARK_MODELINE_CHANGED;
+	return flag;
+}
+
 DEFUN("buffer-modified-tick", Fbuffer_modified_tick, 0, 1, 0,	/*
 Return BUFFER's tick counter, incremented for each change in text.
 Each buffer has a tick counter which is incremented each time the text in
@@ -2094,6 +2105,7 @@ void syms_of_buffer(void)
 	DEFSUBR(Fbuffer_local_variables);
 	DEFSUBR(Fbuffer_modified_p);
 	DEFSUBR(Fset_buffer_modified_p);
+	DEFSUBR(Frestore_buffer_modified_p);
 	DEFSUBR(Fbuffer_modified_tick);
 	DEFSUBR(Frename_buffer);
 	DEFSUBR(Fother_buffer);

@@ -75,6 +75,7 @@ struct backtrace *backtrace_list;
 struct catchtag *catchlist;
 
 Lisp_Object Qautoload, Qmacro, Qexit;
+static Lisp_Object Q_success;
 Lisp_Object Qinteractive, Qcommandp, Qdefun, Qprogn, Qvalues;
 Lisp_Object Vquit_flag, Vinhibit_quit;
 Lisp_Object Qand_rest, Qand_optional;
@@ -1735,8 +1736,10 @@ static Lisp_Object condition_case_unwind(Lisp_Object loser)
    after processing of its own), without getting in an infinite
    loop. */
 
-Lisp_Object
-condition_case_1(Lisp_Object handlers,
+static Lisp_Object run_condition_case_handlers(Lisp_Object, Lisp_Object);
+
+static Lisp_Object
+condition_case_internal(Lisp_Object success, Lisp_Object handlers,
 		 Lisp_Object(*bfun) (Lisp_Object barg),
 		 Lisp_Object barg,
 		 Lisp_Object(*hfun) (Lisp_Object val, Lisp_Object harg),
@@ -1807,7 +1810,25 @@ condition_case_1(Lisp_Object handlers,
 #endif
 	Vcondition_handlers = XCDR(c.tag);
 
+	/* A success clause runs outside the catch, just like an error clause.
+	   HANDLERS (including SUCCESS) is rooted through c.tag during evaluation. */
+	if (!NILP(success)) {
+		Lisp_Object result = unbind_to(speccount, c.val);
+		struct gcpro gcpro2;
+		GCPRO2(success, result);
+		result = Fcons(result, XCDR(success));
+		result = run_condition_case_handlers(result, harg);
+		RETURN_UNGCPRO(result);
+	}
 	return unbind_to(speccount, c.val);
+}
+
+Lisp_Object
+condition_case_1(Lisp_Object handlers,
+		 Lisp_Object (*bfun)(Lisp_Object), Lisp_Object barg,
+		 Lisp_Object (*hfun)(Lisp_Object, Lisp_Object), Lisp_Object harg)
+{
+	return condition_case_internal(Qnil, handlers, bfun, barg, hfun, harg);
 }
 
 static Lisp_Object run_condition_case_handlers(Lisp_Object val, Lisp_Object var)
@@ -1844,10 +1865,13 @@ Lisp_Object
 condition_case_3(Lisp_Object bodyform, Lisp_Object var, Lisp_Object handlers)
 {
 	/* This function can GC */
+	Lisp_Object success = Qnil;
 	EXTERNAL_LIST_LOOP_2(handler, handlers) {
 		if (NILP(handler)) ;
 		else if (CONSP(handler)) {
 			Lisp_Object conditions = XCAR(handler);
+			if (EQ(conditions, Q_success) && NILP(success))
+				success = handler;
 			/* CONDITIONS must a condition name or a list of condition names */
 			if (SYMBOLP(conditions)) ;
 			else {
@@ -1864,7 +1888,7 @@ condition_case_3(Lisp_Object bodyform, Lisp_Object var, Lisp_Object handlers)
 
 	CHECK_SYMBOL(var);
 
-	return condition_case_1(handlers,
+	return condition_case_internal(success, handlers,
 				Feval, bodyform,
 				run_condition_case_handlers, var);
 }
@@ -1873,6 +1897,8 @@ DEFUN("condition-case", Fcondition_case, 2, UNEVALLED, 0,	/*
 Regain control when an error is signalled.
 Usage looks like (condition-case VAR BODYFORM HANDLERS...).
 Executes BODYFORM and returns its value if no error happens.
+A (:success BODY...) clause instead runs BODY with VAR bound to that
+value, outside the error handlers, and returns the result.
 Each element of HANDLERS looks like (CONDITION-NAME BODY...)
 where the BODY is made of Lisp expressions.
 
@@ -3080,18 +3106,12 @@ when reading the arguments.
 	}
 }
 
-DEFUN("interactive-p", Finteractive_p, 0, 0, 0,	/*
-Return t if function in which this appears was called interactively.
-This means that the function was called with call-interactively (which
-includes being called as the binding of a key)
-and input is currently coming from the keyboard (not in keyboard macro).
-*/
-      ())
+static Lisp_Object called_interactively(int keyboard_only)
 {
 	REGISTER struct backtrace *btp = NULL;
 	REGISTER Lisp_Object fun = Qnil;
 
-	if (!INTERACTIVE)
+	if (keyboard_only && !INTERACTIVE)
 		return Qnil;
 
 	/*  Unless the object was compiled, skip the frame of interactive-p itself
@@ -3156,6 +3176,27 @@ and input is currently coming from the keyboard (not in keyboard macro).
 		return Qt;
 	return Qnil;
 }
+DEFUN("interactive-p", Finteractive_p, 0, 0, 0,	/*
+Return t if function in which this appears was called interactively.
+This means that the function was called with call-interactively (which
+includes being called as the binding of a key)
+and input is currently coming from the keyboard (not in keyboard macro).
+*/
+      ())
+{
+	return called_interactively(1);
+}
+
+DEFUN("called-interactively-p", Fcalled_interactively_p, 1, 1, 0, /*
+Whether the caller is the command invoked by call-interactively.
+KIND 'interactive requires keyboard input outside a keyboard macro.
+KIND 'any includes batch calls and keyboard macros.
+*/
+      (kind))
+{
+	return called_interactively(EQ(kind, Qinteractive));
+}
+
 
 /************************************************************************/
 /*			      Autoloading				*/
@@ -3811,9 +3852,10 @@ a built-in special form, nil is returned.
 	return function_argcount(function, 0);
 }
 
-DEFUN("apply", Fapply, 2, MANY, 0,	/*
+DEFUN("apply", Fapply, 1, MANY, 0,	/*
 Call FUNCTION with the remaining args, using the last arg as a list of args.
 Thus, (apply '+ 1 2 '(3 4)) returns 10.
+With a single list argument, its car is the function and its cdr the args.
 */
       (int nargs, Lisp_Object * args))
 {
@@ -3823,6 +3865,10 @@ Thus, (apply '+ 1 2 '(3 4)) returns 10.
 	int numargs;
 	int funcall_nargs;
 
+	if (nargs == 1) {
+		Lisp_Object call[] = { Fcar(fun), Fcdr(fun) };
+		return Fapply(2, call);
+	}
 	GET_EXTERNAL_LIST_LENGTH(spread_arg, numargs);
 
 	if (numargs == 0)
@@ -5353,6 +5399,7 @@ void syms_of_eval(void)
 	/* Note that the process code also uses Qexit */
 	defsymbol(&Qexit, "exit");
 	defsymbol(&Qsetq, "setq");
+	defkeyword(&Q_success, ":success");
 	defsymbol(&Qinteractive, "interactive");
 	defsymbol(&Qcommandp, "commandp");
 	defsymbol(&Qspecial_variable, "special-variable");
@@ -5404,6 +5451,7 @@ void syms_of_eval(void)
 	DEFSUBR(Fcall_with_condition_handler);
 	DEFSUBR(Fsignal);
 	DEFSUBR(Finteractive_p);
+	DEFSUBR(Fcalled_interactively_p);
 	DEFSUBR(Fcommandp);
 	DEFSUBR(Fcommand_execute);
 	DEFSUBR(Fautoload);

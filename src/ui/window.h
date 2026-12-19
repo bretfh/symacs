@@ -113,6 +113,8 @@ struct window {
 	/* The buffer displayed in this window */
 	/* Of the fields vchild, hchild and buffer, only one is non-nil.  */
 	Lisp_Object buffer;
+	/* Most recent buffer first, with live markers for start and point. */
+	Lisp_Object prev_buffers;
 	/* A marker pointing to where in the text to start displaying */
 	/* need one for each set of display structures */
 	Lisp_Object start[3];

@@ -1257,6 +1257,19 @@ If there is no window at the given POSITION, return nil."
 
 ;; frame properties.
 
+(defvar frame-internal-parameters '(name parent-id window-id)
+  "Frame parameters that must not be copied when restoring a frameset.
+Each frame owns its name and any native parent and window identifiers.")
+
+(defun frame-parameter (frame parameter)
+  "Return PARAMETER on FRAME, defaulting to the selected frame."
+  (frame-property (or frame (selected-frame)) parameter))
+
+(defun set-frame-parameter (frame parameter value)
+  "Set PARAMETER on FRAME to VALUE.  Nil FRAME means the selected frame."
+  (set-frame-property (or frame (selected-frame)) parameter value)
+  nil)
+
 (defun set-frame-property (frame prop val)
   "Set property PROP of FRAME to VAL.  See `set-frame-properties'."
   (set-frame-properties frame (list prop val)))

@@ -4711,4 +4711,107 @@ The C code calls this periodically, right before redisplay."
 The string is formatted using (apply #'format FORMAT ARGS)."
   (princ (apply #'format format args) 'external-debugging-output))
 
+(define-error 'user-error "User error")
+
+(defun user-error (message &rest args)
+  "Signal a user-level error with a formatted message."
+  (signal 'user-error (list (apply #'format message args))))
+
+(defvar use-empty-active-region nil
+  "Whether commands should operate on an empty active region.")
+
+(defun use-region-p ()
+  (and (region-active-p) (or use-empty-active-region (/= (point) (mark)))))
+
+(defun line-number-at-pos (&optional position absolute)
+  "Count lines up to POSITION, respecting narrowing unless ABSOLUTE."
+  (line-number position (not absolute)))
+
+(defun string-replace (from to string)
+  "Replace all nonoverlapping, literal occurrences of FROM in STRING with TO."
+  (when (= (length from) 0)
+    (signal 'wrong-length-argument (list from)))
+  (let ((case-fold-search nil))
+    (replace-regexp-in-string (regexp-quote from) to string t t)))
+
+(defun looking-at-p (regexp)
+  "Return non-nil if text at point matches REGEXP, preserving match data."
+  (save-match-data (looking-at regexp)))
+
+(defun pos-bol (&optional n)
+  "Return the beginning of the line N - 1 lines from this one."
+  (line-beginning-position n))
+
+(defun pos-eol (&optional n)
+  "Return the end of the line N - 1 lines from this one."
+  (line-end-position n))
+
+(defvar inhibit-modification-hooks nil)
+
+(defmacro with-silent-modifications (&rest body)
+  "Change properties with undo, change hooks and read-only checks inhibited.
+Preserve the buffer's original modification state even on nonlocal exit."
+  (let ((dirty (make-symbol "dirty")))
+    `(let ((,dirty (buffer-modified-p))
+           (buffer-undo-list t) (inhibit-read-only t)
+           (inhibit-modification-hooks t)
+           (before-change-functions nil) (after-change-functions nil)
+           (first-change-hook nil))
+       (unwind-protect (progn ,@body)
+         (unless ,dirty (restore-buffer-modified-p nil))))))
+
+(defmacro combine-change-calls (beg end &rest body)
+  "Run change hooks once around BODY for the region BEG to END.
+Keep the native undo records created by BODY."
+  (let ((from (make-symbol "from")) (to (make-symbol "to"))
+        (delta (make-symbol "delta")) (notify (make-symbol "notify")))
+    `(let* ((,from (+ ,beg 0)) (,to (+ ,end 0))
+            (,delta (- (buffer-size) ,to))
+            (,notify (not inhibit-modification-hooks)))
+       (when ,notify (run-hook-with-args 'before-change-functions ,from ,to))
+       (unwind-protect
+           (let ((before-change-functions nil) (after-change-functions nil))
+             ,@body)
+         (when ,notify
+           (run-hook-with-args 'after-change-functions
+                               ,from (- (buffer-size) ,delta) (- ,to ,from)))))))
+
+(defmacro dlet (bindings &rest body)
+  "Bind BINDINGS dynamically for BODY, including in lexical code."
+  (declare (indent 1))
+  `(let ()
+     ,@(mapcar (lambda (item) (list 'defvar (or (car-safe item) item))) bindings)
+     (let ,bindings ,@body)))
+
+(defmacro with-demoted-errors (format &rest body)
+  "Report an error from BODY with FORMAT and return nil.
+Let errors through when debugging.  A non-string FORMAT starts BODY."
+  (declare (indent 1))
+  (unless (stringp format)
+    (push format body)
+    (setq format "Error: %S"))
+  (let ((err (make-symbol "err")))
+    `(condition-case ,err (progn ,@body)
+       (error (if debug-on-error
+                  (signal (car ,err) (cdr ,err))
+                (message ,format ,err)
+                nil)))))
+
+(defvar movemail-program-name "movemail"
+  "Name of the mail retrieval program looked up on the editor's exec-path.")
+
+(defun char-displayable-p (char)
+  "Whether the selected output can encode CHAR as a printable character.
+For graphical views this tests character support, not font coverage."
+  (let* ((ch (if (characterp char) char (and (integerp char)
+                                              (if (< char 128) (int-to-char char)
+                                                (and (fboundp 'ucs-char) (ucs-char char))))))
+         (code (and ch (or (and (fboundp 'char-ucs) (char-ucs ch)) (char-to-int ch)))))
+    (and code (>= code 32) (or (< code 127)
+                               (and (>= code 160)
+                                    (or (display-graphic-p)
+                                        (eq (coding-system-type (terminal-coding-system))
+                                            'utf-8))))
+         t)))
+
 ;;; simple.el ends here

@@ -143,6 +143,10 @@ KEYS may include :test, :test-not and :key."
   "Assign successive elements of FORM's result to VARS."
   (list 'multiple-value-setq vars form))
 
+(defmacro cl-dolist (spec &rest body)
+  "Iterate over SPEC with an implicit block for cl-return."
+  (cons 'dolist (cons spec body)))
+
 (defmacro cl-dotimes (spec &rest body)
   "Run BODY for SPEC iterations, allowing an early `cl-return'."
   ;; The editor's dotimes already establishes the unnamed block.

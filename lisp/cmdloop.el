@@ -306,6 +306,19 @@ The value is measured in seconds.  This only applies if
 ;
 ;(make-obsolete-variable 'suggest-key-bindings 'teach-extended-commands-p)
 
+(defvar read-extended-command-predicate nil
+  "Optional filter called with a command symbol and the buffer invoking M-x.")
+
+(defun read-extended-command (&optional prompt)
+  "Read a command name as a string, filtering candidates in the calling buffer."
+  (lexical-let ((origin (current-buffer)) (filter read-extended-command-predicate))
+    (completing-read (or prompt "M-x ") obarray
+                     (if filter
+                         (lambda (symbol)
+                           (and (commandp symbol) (funcall filter symbol origin)))
+                       'commandp)
+                     t nil 'read-command-history)))
+
 (defun execute-extended-command (prefix-arg)
   "Read a command name from the minibuffer using 'completing-read'.
 Then call the specified command using 'command-execute' and return its
@@ -315,7 +328,7 @@ when called from Lisp."
   (interactive "P")
   ;; Note:  This doesn't hack "this-command-keys"
   (let ((prefix-arg prefix-arg))
-    (setq this-command (read-command
+    (setq this-command (intern (read-extended-command
 			;; Note: this has the hard-wired
 			;;  "C-u" and "M-x" string bug in common
 			;;  with all GNU Emacs's.
@@ -333,7 +346,7 @@ when called from Lisp."
 				    (integerp (car prefix-arg)))
 			       (format "%d M-x " (car prefix-arg)))
 			      (t
-			       "M-x ")))))
+			       "M-x "))))))
 
   (if (and teach-extended-commands-p
 	   (interactive-p))

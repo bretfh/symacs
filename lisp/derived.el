@@ -250,16 +250,34 @@ is not very useful."
   mode)
 (make-obsolete 'derived-mode-class 'derived-mode-p)
 
-;; PUBLIC: find if the current mode derives from another.
-;; from GNU Emacs 21 subr.el
+(defun derived-mode-all-parents (mode)
+  "Return MODE followed by its derived parents, without duplicates."
+  (let ((todo (list mode)) result)
+    (while todo
+      (let ((next (pop todo)))
+        (when (and next (not (memq next result)))
+          (push next result)
+          (setq todo (cons (get next 'derived-mode-parent)
+                           (append (get next 'derived-mode-extra-parents) todo))))))
+    (nreverse result)))
+
+(defun derived-mode-add-parents (mode parents)
+  "Include PARENTS when testing the ancestry of MODE."
+  (put mode 'derived-mode-extra-parents
+       (append parents (get mode 'derived-mode-extra-parents))))
+
+(defun provided-mode-derived-p (mode &optional modes &rest old-modes)
+  "Return the first member of MODES from which MODE derives.
+Accept a single symbol, a list, or the older variadic calling convention."
+  (let ((parents (derived-mode-all-parents mode))
+        (candidates (if (consp modes) modes (cons modes old-modes))))
+    (while (and candidates (not (memq (car candidates) parents)))
+      (setq candidates (cdr candidates)))
+    (car candidates)))
 
 (defun derived-mode-p (&rest modes)
-  "Non-nil if the current major mode is derived from one of MODES.
-Uses the `derived-mode-parent' property of the symbol to trace backwards."
-  (let ((parent major-mode))
-    (while (and (not (memq parent modes))
-		(setq parent (get parent 'derived-mode-parent))))
-    parent))
+  "Return the first matching member of MODES for the current major mode."
+  (apply #'provided-mode-derived-p major-mode modes))
 
 
 ;;; PRIVATE

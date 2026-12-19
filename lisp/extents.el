@@ -118,4 +118,116 @@ EXTENT, until no more children can be found."
   "Return EXTENT's `keymap' property."
   (extent-property extent 'keymap))
 
+
+
+;; GNU overlays are a distinct subset of extents. Never enumerate text
+;; property runs or the editor's selection as overlays.
+(defun overlayp (object)
+  (and (extentp object) (extent-live-p object)
+       (extent-property object 'sxcl-overlay)))
+
+(defun overlay--check (overlay)
+  (unless (overlayp overlay)
+    (signal 'wrong-type-argument (list 'overlayp overlay)))
+  overlay)
+
+(defun overlay-start (overlay)
+  (extent-start-position (overlay--check overlay)))
+
+(defun overlay-end (overlay)
+  (extent-end-position (overlay--check overlay)))
+
+(defun overlay-buffer (overlay)
+  (unless (extent-detached-p (overlay--check overlay))
+    (extent-object overlay)))
+
+(defun move-overlay (overlay beg end &optional buffer)
+  "Attach OVERLAY to BEG through END, retaining its endpoint behavior."
+  (overlay--check overlay)
+  (setq buffer (or buffer (overlay-buffer overlay) (current-buffer)))
+  (when (and (overlay-buffer overlay) (not (eq buffer (overlay-buffer overlay))))
+    (detach-extent overlay))
+  (set-extent-endpoints overlay (min beg end) (max beg end) buffer)
+  overlay)
+
+(defun make-overlay (beg end &optional buffer front-advance rear-advance)
+  "Make a non-copying extent whose endpoints track edits in BUFFER."
+  (let ((ov (make-extent (min beg end) (max beg end) (or buffer (current-buffer)))))
+    (set-extent-property ov 'sxcl-overlay t)
+    (set-extent-property ov 'detachable nil)
+    (set-extent-property ov 'start-open (and front-advance t))
+    (set-extent-property ov 'end-open (not rear-advance))
+    ov))
+
+(defun delete-overlay (overlay)
+  "Detach OVERLAY.  Its properties survive for a future move."
+  (when (overlay-buffer overlay) (detach-extent overlay))
+  nil)
+
+(defun overlay-properties (overlay)
+  "Return a fresh plist containing only the client's properties."
+  (copy-sequence (extent-property (overlay--check overlay) 'sxcl-overlay-plist)))
+
+(defun overlay-get (overlay name)
+  (let* ((props (extent-property (overlay--check overlay) 'sxcl-overlay-plist))
+         (category (plist-get props 'category)))
+    (if (and category (not (plist-member props name)))
+        (get category name)
+      (plist-get props name))))
+
+(defun overlay-put (overlay name value)
+  "Set NAME on OVERLAY and forward display properties to redisplay."
+  (let ((props (extent-property (overlay--check overlay) 'sxcl-overlay-plist)))
+    (cond ((eq name 'evaporate)
+           (set-extent-property overlay 'detachable (and value t))
+           (when (and value (overlay-buffer overlay)
+                      (= (overlay-start overlay) (overlay-end overlay)))
+             (delete-overlay overlay)))
+          ((memq name '(face invisible mouse-face priority keymap help-echo read-only))
+           (set-extent-property overlay name value)))
+    (set-extent-property overlay 'sxcl-overlay-plist (plist-put props name value))
+    value))
+
+(defun overlays-in (beg end)
+  "Return GNU overlays overlapping BEG through END in the current buffer."
+  (let (found)
+    ;; Extent openness governs insertion, not GNU range membership.
+    (dolist (ov (extent-list nil beg end '(all-extents-closed end-closed) 'sxcl-overlay))
+      (let ((a (overlay-start ov)) (b (overlay-end ov)))
+        (when (if (= a b)
+                  (and (>= a beg) (or (< a end) (= beg end) (= end (point-max))))
+                (and (< a end) (> b beg)))
+          (push ov found))))
+    found))
+
+(defun overlays-at (pos &optional sorted)
+  "Return overlays covering POS. Sort numeric priorities highest first if SORTED."
+  (let (found)
+    (dolist (ov (extent-list nil pos pos '(all-extents-closed end-closed) 'sxcl-overlay))
+      (when (and (<= (overlay-start ov) pos) (< pos (overlay-end ov)))
+        (push ov found)))
+    (if sorted
+        (sort found (lambda (a b)
+                      (> (or (overlay-get a 'priority) 0)
+                         (or (overlay-get b 'priority) 0))))
+      found)))
+
+(defun remove-overlays (&optional beg end name val)
+  "Remove matching portions of overlays, retaining both outside pieces."
+  (setq beg (or beg (point-min)) end (or end (point-max)))
+  (dolist (ov (overlays-in beg end))
+    (when (or (null name) (eq val (overlay-get ov name)))
+      (let ((a (overlay-start ov)) (b (overlay-end ov)))
+        (cond ((< a beg)
+               (when (> b end)
+                 (let ((right (make-overlay end b nil (extent-property ov 'start-open)
+                                            (not (extent-property ov 'end-open))))
+                       (properties (overlay-properties ov)))
+                   (while properties
+                     (overlay-put right (car properties) (cadr properties))
+                     (setq properties (cddr properties)))))
+               (move-overlay ov a beg))
+              ((> b end) (move-overlay ov end b))
+              (t (delete-overlay ov)))))))
+
 ;;; extents.el ends here
