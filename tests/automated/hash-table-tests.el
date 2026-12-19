@@ -235,6 +235,23 @@
 	(Assert (eq expected-k-sum k-sum))
 	(Assert (eq expected-v-sum v-sum))))))
 
+;; The GNU generic method cache uses weak values and mutable equal
+;; keys. A dead pair must never escape the sweep when a key changes.
+(let ((table (make-hash-table :weakness 'value :test 'equal :size 512))
+      (live (list 'live))
+      (gc-cons-threshold 10000000))
+  (dotimes (i 440)
+    (let ((key (list i)))
+      (puthash key (list i) table)
+      (setcar key (+ 10000 i))))
+  (puthash '(keep) live table)
+  (garbage-collect)
+  (Assert (= 1 (hash-table-count table)))
+  (Assert (eq live (gethash '(keep) table)))
+  (garbage-collect)
+  (Assert (= 1 (hash-table-count table)))
+  (Assert (eq live (gethash '(keep) table))))
+
 ;;; Test the ability to puthash and remhash the current elt of a maphash
 (let ((ht (make-hash-table :test 'eql)))
   (dotimes (j 100) (setf (gethash j ht) (- j)))

@@ -1428,20 +1428,21 @@ void prune_weak_hash_tables(void)
 			hash_table_t ht = XHASH_TABLE(hash_table);
 			hentry_t entries = ht->hentries;
 			hentry_t sentinel = entries + ht->size;
+			size_t before = ht->count;
 
+			/* remhash_1 reinserts the rest of a probe chain.
+			   A mutable equal key can now hash *behind* the
+			   cursor, leaving an unexamined, dead pair there.
+			   Scan the original slots before moving survivors. */
 			for (hentry_t e = entries; e < sentinel; e++) {
-				if (!HENTRY_CLEAR_P(e)) {
-				again:
-					if (!marked_p(e->key) ||
-					    !marked_p(e->value)) {
-						remhash_1(ht, entries, e);
-						if (!HENTRY_CLEAR_P(e)) {
-							goto again;
-
-						}
-					}
+				if (!HENTRY_CLEAR_P(e) &&
+				    (!marked_p(e->key) || !marked_p(e->value))) {
+					CLEAR_HENTRY(e);
+					ht->count--;
 				}
 			}
+			if (ht->count && ht->count != before)
+				resize_hash_table(ht, ht->size);
 			prev = hash_table;
 		}
 	}
