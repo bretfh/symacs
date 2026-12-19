@@ -72,6 +72,13 @@ t means to return a list of all possible completions of STRING.
 (defvar minibuffer-completion-predicate nil
   "Within call to `completing-read', this holds the PREDICATE argument.")
 
+(defvar minibuffer--require-match nil
+  "The current `completing-read' REQUIRE-MATCH argument.")
+
+(defvar resize-mini-windows nil
+  "Minibuffer window resize policy requested by a completion interface.
+A non-nil value permits resizing.  The value `grow-only' forbids shrinking.")
+
 (defvar minibuffer-completion-confirm nil
   "Non-nil => demand confirmation of completion before exiting minibuffer.")
 
@@ -111,6 +118,47 @@ minibuffer is reinvoked while it is the selected window."
 
 ;; see comment at list-mode-hook.
 (put 'minibuffer-setup-hook 'permanent-local t)
+
+(defun minibuffer--run-setup-once (hook function)
+  ;; Remove before calling FUNCTION so recursive prompts do not inherit it.
+  (remove-hook 'minibuffer-setup-hook hook)
+  (funcall function))
+
+(defmacro minibuffer-with-setup-hook (function &rest body)
+  "Call FUNCTION on entry to the first minibuffer used by BODY.
+Use (:append FUNCTION) to run after other setup hooks."
+  (let ((hook (make-symbol "setup"))
+        (append (eq (car-safe function) :append)))
+    `(let ((,hook (make-symbol "minibuffer-setup")))
+       (fset ,hook (apply-partially #'minibuffer--run-setup-once ,hook
+                                   ,(if append (cadr function) function)))
+       (unwind-protect
+           (progn
+             (add-hook 'minibuffer-setup-hook ,hook ,append)
+             ,@body)
+         (remove-hook 'minibuffer-setup-hook ,hook)))))
+
+(put 'minibuffer-with-setup-hook 'lisp-indent-function 1)
+
+;; SXCL draws the prompt separately.  All accessible text belongs to the user.
+(defun minibuffer-prompt-end ()
+  "Return the position where minibuffer input starts."
+  (point-min))
+
+(defun minibuffer-contents ()
+  "Return the current minibuffer input."
+  (buffer-string))
+
+(defun minibuffer-contents-no-properties ()
+  "Return the current minibuffer input without text properties."
+  (buffer-substring-no-properties (point-min) (point-max)))
+
+(defun delete-minibuffer-contents ()
+  "Delete the current input, preserving the prompt."
+  (delete-region (point-min) (point-max)))
+
+(defvar minibuffer-visible-completions nil
+  "Non-nil to navigate a visible completions window from the minibuffer.")
 
 (defvar minibuffer-exit-hook nil
   "Normal hook run just after exit from minibuffer.")
@@ -632,6 +680,94 @@ See also the variable `completion-highlight-first-word-only' for
 (defvar completion-styles '(basic)
   "Completion styles to try, in order, until one produces a match.")
 
+(defvar completion-category-defaults nil
+  "Default metadata and completion styles for each category.")
+
+(defvar completion-category-overrides nil
+  "User overrides for completion metadata by category.")
+
+(defvar completion-extra-properties nil
+  "Additional completion metadata as a plist of keywords and values.")
+
+(defvar completion-lazy-hilit nil
+  "When non-nil, completion styles can defer candidate highlighting.")
+
+(defvar completion-lazy-hilit-fn nil
+  "Function supplied by the current style to highlight one candidate.")
+
+(defun completion-boundaries (string table pred suffix)
+  "Return the start offset in STRING and end offset in SUFFIX for TABLE."
+  (let ((answer (and (functionp table)
+                     (funcall table string pred (cons 'boundaries suffix)))))
+    (if (eq (car-safe answer) 'boundaries)
+        (cons (or (cadr answer) 0) (or (cddr answer) (length suffix)))
+      (cons 0 (length suffix)))))
+
+(defun completion-metadata (string table pred)
+  "Request completion metadata for STRING from TABLE."
+  (let ((answer (and (functionp table) (funcall table string pred 'metadata))))
+    (if (eq (car-safe answer) 'metadata) answer '(metadata))))
+
+(defun completion--category-override (category key)
+  (or (assq key (cdr (assq category completion-category-overrides)))
+      (assq key (cdr (assq category completion-category-defaults)))))
+
+(defun completion--metadata-get-1 (metadata key)
+  (or (cdr (assq key (cdr metadata)))
+      (plist-get completion-extra-properties (intern (concat ":" (symbol-name key))))))
+
+(defun completion-metadata-get (metadata key)
+  "Look up KEY in METADATA, including any per-category overrides."
+  (let* ((category (completion--metadata-get-1 metadata 'category))
+         (override (and category (not (eq key 'category))
+                        (completion--category-override category key))))
+    (if override (cdr override) (completion--metadata-get-1 metadata key))))
+
+(defun completion--styles (metadata)
+  "Return the styles to try, preferring those of METADATA's category."
+  (let ((styles (completion--category-override
+                 (completion-metadata-get metadata 'category) 'styles)))
+    (if styles (delete-dups (append (cdr styles) (copy-sequence completion-styles)))
+      completion-styles)))
+
+(defun test-completion (string table &optional pred)
+  "Return non-nil if STRING is an exact member of TABLE satisfying PRED."
+  (if (functionp table)
+      (funcall table string pred 'lambda)
+    (catch 'match
+      (dolist (candidate (all-completions string table pred))
+        (when (= (length candidate) (length string)) (throw 'match t)))
+      nil)))
+
+(defun complete-with-action (action table string pred)
+  "Perform the completion operation ACTION for STRING in TABLE."
+  (cond ((functionp table) (funcall table string pred action))
+        ((null action) (try-completion string table pred))
+        ((eq action t) (all-completions string table pred))
+        ((or (eq action 'metadata) (eq (car-safe action) 'boundaries)) nil)
+        (t (test-completion string table pred))))
+
+(defun completion--context-predicate (prefix predicate candidate &rest _args)
+  (let ((name (if (consp candidate) (car candidate) candidate)))
+    (funcall predicate (concat prefix (if (symbolp name) (symbol-name name) name)))))
+
+(defun completion-table-with-context (prefix table string pred action)
+  "Complete STRING in TABLE with PREFIX already entered.
+PRED sees the full input, while candidate lists omit PREFIX."
+  (let ((filter (if (functionp pred)
+                    (apply-partially #'completion--context-predicate prefix pred)
+                  pred)))
+    (if (eq (car-safe action) 'boundaries)
+        (let ((bounds (completion-boundaries string table filter (cdr action))))
+          (cons 'boundaries (cons (+ (length prefix) (car bounds)) (cdr bounds))))
+      (let ((result (complete-with-action action table string filter)))
+        (if (stringp result) (concat prefix result) result)))))
+
+(defun completion-emacs21-try-completion (string table pred _point)
+  "Complete the whole STRING by prefix, returning the new point too."
+  (let ((answer (try-completion string table pred)))
+    (if (stringp answer) (cons answer (length answer)) answer)))
+
 (defun completion--basic-matches (string table pred point)
   ;; Keep the original objects for PRED. Only split the resulting names.
   (let ((prefix (substring string 0 point))
@@ -645,9 +781,13 @@ See also the variable `completion-highlight-first-word-only' for
     (nreverse matches)))
 
 (defun completion-basic-all-completions (string table pred point)
-  "List matching names in TABLE, ending with a base offset of zero."
-  (let ((matches (completion--basic-matches string table pred point)))
-    (when matches (nconc (mapcar #'car matches) 0))))
+  "List matching names in TABLE, ending with the base offset."
+  (if (= point (length string))
+      (let ((matches (all-completions string table pred)))
+        (when matches
+          (append matches (car (completion-boundaries string table pred "")))))
+    (let ((matches (completion--basic-matches string table pred point)))
+      (when matches (nconc (mapcar #'car matches) 0)))))
 
 (defun completion-basic-try-completion (string table pred point)
   "Complete STRING before and after POINT with the basic style."
@@ -678,9 +818,10 @@ See also the variable `completion-highlight-first-word-only' for
                             (throw 'different t))))
                       (length head) (length answer))))))))))
 
-(defun completion--by-style (slot string table pred point)
+(defun completion--by-style (slot string table pred point metadata)
   (catch 'done
-    (dolist (style completion-styles)
+    (dolist (style (completion--styles
+                    (or metadata (completion-metadata (substring string 0 point) table pred))))
       (let ((function (nth slot (assq style completion-styles-alist))))
         (when function
           (let ((result (funcall function string table pred point)))
@@ -688,11 +829,11 @@ See also the variable `completion-highlight-first-word-only' for
 
 (defun completion-try-completion (string table pred point &optional metadata)
   "Return nil, t or a pair of completed STRING and new position of POINT."
-  (completion--by-style 1 string table pred point))
+  (completion--by-style 1 string table pred point metadata))
 
 (defun completion-all-completions (string table pred point &optional metadata)
   "Return matching entries in TABLE using `completion-styles'."
-  (completion--by-style 2 string table pred point))
+  (completion--by-style 2 string table pred point metadata))
 
 
 ;; Used by minibuffer-do-completion
@@ -847,9 +988,11 @@ See also the variable `completion-highlight-first-word-only' for
 
 ;;;; completing-read
 
-(defun completing-read (prompt table
-			&optional predicate require-match
-				  initial-contents history default)
+(defvar completing-read-function 'completing-read-default
+  "Function called by `completing-read' with all eight arguments.")
+
+(defun completing-read (prompt table &optional predicate require-match
+                               initial-contents history default inherit-input-method)
   "Read a string in the minibuffer, with completion.
 
 PROMPT is a string to prompt with; normally it ends in a colon and a space.
@@ -880,8 +1023,15 @@ DEFAULT, if non-nil, will be returned when the user enters an empty
 
 Completion ignores case if the ambient value of
   `completion-ignore-case' is non-nil."
+  (funcall completing-read-function prompt table predicate require-match
+           initial-contents history default inherit-input-method))
+
+(defun completing-read-default (prompt table &optional predicate require-match
+                                       initial-contents history default _inherit-input-method)
+  "Read with the built-in minibuffer.  See `completing-read'."
   (let ((minibuffer-completion-table table)
 	(minibuffer-completion-predicate predicate)
+	(minibuffer--require-match require-match)
 	(minibuffer-completion-confirm (if (eq require-match 't) nil t))
 	(last-exact-completion nil)
 	ret)
@@ -1693,6 +1843,7 @@ If DEFAULT-VALUE is non-nil, return that if user enters an empty
 	  ;; relative.  --Stig
 	  (let ((minibuffer-completion-table completer)
 		(minibuffer-completion-predicate dir)
+		(minibuffer--require-match must-match)
 		(minibuffer-completion-confirm (if (eq must-match 't)
 						   nil t))
 		(last-exact-completion nil))
@@ -1862,6 +2013,15 @@ DIR defaults to current buffer's directory default."
 
 ;; Environment-variable and ~username completion hack
 (defun read-file-name-internal-1 (string dir action completer)
+  (cond ((eq action 'metadata) '(metadata (category . file)))
+        ((eq (car-safe action) 'boundaries)
+         (let ((suffix (cdr action)))
+           (cons 'boundaries
+                 (cons (length (file-name-directory string))
+                       (or (string-match "/" suffix) (length suffix))))))
+        (t (read-file-name--complete string dir action completer))))
+
+(defun read-file-name--complete (string dir action completer)
   (if (not (string-match
 	    #r"\([^$]\|\`\)\(\$\$\)*\$\([A-Za-z0-9_]*\|{[^}]*\)\'"
 	    string))

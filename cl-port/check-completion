@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Compare unmodified Orderless and Vertico clients in fresh processes.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+port=$(cd "$(dirname "$0")" && pwd)
+out=${SXCL_BUILD_ROOT:-$port/.build}/completion
+gnu=(guix shell emacs-minimal -- emacs)
+if [[ -n ${GNU_EMACS:-} ]]; then gnu=("$GNU_EMACS"); fi
+
+# Select one Guix package version, never a complete site-lisp directory.
+# Explicit source directories also work on other systems.
+select_package() {
+    local name=$1 version=$2 dir=$3
+    if [[ -z $dir ]]; then
+        local matches=(/gnu/store/*-emacs-"$name"-"$version"/share/emacs/site-lisp/"$name"-"$version")
+        dir=${matches[0]}
+    fi
+    if [[ ! -f "$dir/$name.el" ]]; then
+        echo "Set SXCL_${name^^}_DIR to the trusted $name $version source directory" >&2
+        exit 1
+    fi
+    realpath "$dir"
+}
+orderless=$(select_package orderless 1.6 "${SXCL_ORDERLESS_DIR:-}")
+vertico=$(select_package vertico 2.8 "${SXCL_VERTICO_DIR:-}")
+compat=$(select_package compat 30.1.0.1 "${SXCL_COMPAT_DIR:-}")
+"$port/stage-gnu" "$out" subr-x macroexp cl-generic nadvice crm rx inline map seq image time-date \
+    format-spec ring ert-x ert backtrace debug find-func help-mode tool-bar button icons ewoc pp color
+for package in "$orderless/orderless.el" "$vertico/vertico.el" "$vertico/vertico-directory.el" "$compat"/compat*.el; do
+    install -m 644 "$package" "$out/"
+done
+export SXCL_COMPLETION_DIR=$out
+sx=("$port/run" --source -batch -l "$port/native.el" -eval '
+  (progn
+    (setq load-path (cons (getenv "SXCL_COMPLETION_DIR") load-path))
+    (require (quote macroexp))
+    (autoload (quote define-inline) "inline" nil nil (quote macro))
+    (autoload (quote rx) "rx" nil nil (quote macro))
+    (autoload (quote rx-define) "rx" nil nil (quote macro))
+    (autoload (quote tool-bar-local-item) "tool-bar")
+    (autoload (quote tool-bar-local-item-from-menu) "tool-bar")
+    (autoload (quote define-button-type) "button")
+    (require (quote cl-generic)))')
+
+check_completion() {
+    local dir=$out/$1
+    shift
+    mkdir -p "$dir"
+    cp "$port/completion-tests.el" "$dir/client.el"
+    "$@" -l "$dir/client.el" -f sxcl-test-completion </dev/null > "$dir/source.txt"
+    test -s "$dir/source.txt"
+    "$@" -f batch-byte-compile "$dir/client.el" </dev/null
+    test "$dir/client.elc" -nt "$dir/client.el"
+    "$@" -l "$dir/client.elc" -f sxcl-test-completion </dev/null > "$dir/compiled.txt"
+    diff -u "$dir/source.txt" "$dir/compiled.txt"
+    if [[ $dir == "$out/sxcl" ]]; then
+        "$@" -l "$dir/client.el" -f sxcl-test-vertico-session </dev/null
+        "$@" -l "$dir/client.elc" -f sxcl-test-vertico-session </dev/null
+    fi
+}
+check_completion gnu "${gnu[@]}" -Q --batch -L "$orderless" -L "$vertico" -L "$compat" \
+    -l "$orderless/orderless.el" -l "$vertico/vertico.el" -l "$vertico/vertico-directory.el"
+check_completion sxcl "${sx[@]}"
+diff -u "$out"/{gnu,sxcl}/source.txt
+# Exercise the actual SXCL minibuffer display path and both #(...) readers.
+"${sx[@]}" -l "$out/sxcl/client.el" -eval '
+  (progn
+    (dolist (bad (quote ("#(42)" "#(\"x\" 0 2 (face bold))"
+                         "#(\"x\" 0 1 (tag))" "#(\"x\" 1 0 nil)" "#(\"x\" 0 1)")))
+      (unless (condition-case nil (progn (read bad) nil) (invalid-read-syntax t))
+        (error "Accepted malformed property string %S" bad)))
+    (unless (equal (car (sxcl-eval-string "#(1 2)")) [1 2])
+      (error "SXCL vector read as a property string"))
+    (with-temp-buffer
+      (insert "file find")
+      (let ((completion-styles (quote (orderless basic)))
+            (minibuffer-completion-table (quote ("find-file" "file-find" "other")))
+            (minibuffer-completion-predicate nil)
+            (completion-display-completion-list-function
+             (lambda (names) (throw (quote displayed) names))))
+        (unless (equal (catch (quote displayed) (minibuffer-completion-help))
+                       (quote ("file-find" "find-file")))
+          (error "Completion list did not use Orderless")))))' </dev/null
+echo "Orderless and Vertico candidate lists agree in both editors from source and bytecode."

@@ -470,7 +470,7 @@ not be affected.")
 
 (defun minibuffer-completion-help ()
   "Display a list of possible completions of the current minibuffer contents.
-The list of completions is determined by calling `all-completions',
+The list of completions is determined by calling `completion-all-completions',
 passing it the current minibuffer contents, the value of
 `minibuffer-completion-table', and the value of
 `minibuffer-completion-predicate'.  The list is displayed by calling
@@ -479,9 +479,15 @@ list of completions, with the standard output set to the completion
 buffer."
   (interactive)
   (message "Making completion list...")
-  (let ((completions (all-completions (buffer-string)
-				      minibuffer-completion-table
-				      minibuffer-completion-predicate)))
+  (let* ((input (buffer-string))
+         (completions
+          (completion-all-completions
+           input minibuffer-completion-table minibuffer-completion-predicate
+           (if (functionp minibuffer-completion-table)
+               (length input)
+             (- (point) (point-min))))))
+    ;; Strip the final base offset before sorting the candidate strings.
+    (when completions (setcdr (last completions) nil))
     (message nil)
     (if (null completions)
 	(progn
