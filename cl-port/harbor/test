@@ -235,7 +235,8 @@ def clipboard_test():
     assert reopened.strip() == '(' + ' '.join(map(str, map(ord, sample))) + ')', reopened
     expect(lambda: type_keys('-M','shift','-k','Insert','-m','shift'),
            'yank', f'clip {2*len(sample)} ring 1')
-    type_keys('-M','ctrl','-k','x','-m','ctrl','h')
+    expect(lambda: type_keys('-M','ctrl','-k','x','-m','ctrl','h'),
+           'mark-whole-buffer', f'region 1 {1+2*len(sample)}')
     expect(lambda: type_keys('-M','alt','-k','w','-m','alt'), 'kill-ring-save')
     assert run('wl-paste', '--no-newline') == sample * 2
     run('wl-copy', '--type', 'text/plain', 'outside')
@@ -256,7 +257,8 @@ def clipboard_test():
     run('wl-copy','--type','text/plain',large)
     expect(lambda: type_keys('-M','ctrl','-k','y','-m','ctrl'),
            'yank', f'clip {4*len(sample)+len(large)} ring 5')
-    type_keys('-M','ctrl','-k','x','-m','ctrl','h')
+    expect(lambda: type_keys('-M','ctrl','-k','x','-m','ctrl','h'),
+           'mark-whole-buffer', f'region 1 {1+4*len(sample)+len(large)}')
     expect(lambda: type_keys('-M','ctrl','-k','w','-m','ctrl'), 'kill-region')
     assert run('wl-paste','--no-newline') == 'café' + large + (sample * 4)[4:]
     run('wl-copy','--clear')
