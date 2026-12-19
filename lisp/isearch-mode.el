@@ -1783,14 +1783,21 @@ Before that, if search-invisible is `open', unhide the extents with an
 			 t))
 		     isearch-unhidden-extents)))))
 
-(defun isearch-no-upper-case-p (string)
-  "Return t if there are no upper case chars in string.
-But upper case chars preceded by \\ do not count since they
-have special meaning in a regexp."
-  ;; this incorrectly returns t for "\\\\A"
-  (let ((case-fold-search nil))
-    (not (string-match #r"\(^\|[^\]\)[A-Z]" string))))
-(make-obsolete 'isearch-no-upper-case-p 'no-upper-case-p)
+(defun isearch-no-upper-case-p (string &optional regexp-flag)
+  "Return t if STRING contains no unescaped uppercase letters.
+When REGEXP-FLAG is set, ignore escaped letters and respect explicit
+upper and lower character classes."
+  (let ((i 0) (size (length string)) upper)
+    (while (and (< i size) (not upper))
+      (let ((ch (aref string i)))
+        (cond ((and regexp-flag (eq ch ?\\)) (setq i (1+ i)))
+              ((not (eq ch (downcase ch))) (setq upper t))
+              ((and regexp-flag (eq ch ?\[) (<= (+ i 10) size)
+                    (member (substring string i (+ i 10))
+                            '("[[:upper:]" "[[:lower:]")))
+               (setq upper t))))
+      (setq i (1+ i)))
+    (not upper)))
 
 ;; Portability functions to support various Emacs versions.
 

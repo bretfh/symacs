@@ -237,7 +237,7 @@ regexp_ignore_completion_p(const Bufbyte * nonreloc,
 			Lisp_Object re = XCAR(regexps);
 			CHECK_STRING(re);
 			if (fast_string_match(re, nonreloc, reloc, offset,
-					      length, 0, ERROR_ME, 0) < 0)
+					      length, completion_ignore_case, ERROR_ME, 0) < 0)
 				return 1;
 		}
 	}
