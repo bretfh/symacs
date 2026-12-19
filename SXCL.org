@@ -651,7 +651,7 @@ For A and B the only observed difference is the number in private
 symbol names. The interpreted seeds allocate extra temporaries.
 The comparison removes only the decimal suffix in a printed definition
 like ~#8=#:G1655~. Reader labels, references and instructions must still
-match. B and C must agree byte for byte across all 26 units. A fourth
+match. B and C must agree byte for byte across all 28 units. A fourth
 editor starts from C and exercises functions, workspace commands,
 packages, objects and method dispatch. Every startup still needs the
 host bootstrap.
@@ -1755,7 +1755,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 260 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 272 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.
@@ -2071,6 +2071,15 @@ The original Elisp functions remain available through =elisp:=.
 - =with-slots= and =with-accessors= evaluate their instance form once.
   They use local symbol macros so escaped closures continue to access
   the same instance, including after garbage collection.
+- [[file:cl-port/structures.sxcl][defstruct]] creates a named =structure-object= with its own =structure-class=
+  and shares native instance storage with CLOS. Generic functions can
+  specialize on the structure. The inspector skips editing read-only slots.
+  Keyword constructors run defaults per instance. =copy-structure= and the
+  named copier share slot values without rerunning initializers.
+  =:conc-name=, =:constructor=, =:predicate= and =:copier= accept a name
+  or nil. Positional constructors, =:include=, typed slots, alternate
+  representations and =#S= readback remain open. The printer signals
+  =print-not-readable= if readable output is required.
 - [[file:cl-port/class-syntax.sxcl][defclass]] generates methods for readers, writers and accessors.
   [[file:cl-port/classes.sxcl][Class layout]] supports multiple inheritance, per-instance slots,
   =:initarg= aliases and lexical =:initform= thunks. Reading an unbound

@@ -532,7 +532,7 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
 
 (defconst sxcl-library
   '("core" "sequences" "places" "lambda" "expand" "emit" "control" "arithmetic" "recovery" "classes"
-    "methods" "class-syntax" "types" "subtype" "arrays" "conditions" "packages" "streams" "files" "readtable" "printer" "restarts" "editor" "workspace" "headings" "inspector" "debugger"))
+    "methods" "class-syntax" "types" "subtype" "arrays" "conditions" "packages" "structures" "streams" "files" "readtable" "printer" "restarts" "editor" "workspace" "headings" "inspector" "debugger"))
 
 (defun sxcl--library-file (name compiled)
   (if compiled

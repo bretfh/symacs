@@ -105,7 +105,8 @@
 ;; EIEIO installs definitions and compatibility aliases in the global
 ;; Elisp obarray.  CLOS functions and macros need independent function
 ;; cells, including the SETF names linked into compiled files.
-(dolist (name '("defconstant" "constantp" "defclass" "defgeneric" "defmethod" "define-method-combination" "standard" "with-slots" "with-accessors"
+(dolist (name '("defstruct" "copy-structure" "structure-object" "structure-class"
+                "defconstant" "constantp" "defclass" "defgeneric" "defmethod" "define-method-combination" "standard" "with-slots" "with-accessors"
                 "restart" "restart-bind" "with-simple-restart" "abort" "continue" "cerror"
                 "warn" "muffle-warning" "assert" "control-error" "style-warning"
                 "mod" "rem" "ffloor" "fceiling" "fround" "ftruncate"

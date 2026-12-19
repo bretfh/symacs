@@ -24,6 +24,14 @@
               (list (symbol-name key) (cdr (sxcl--slot object key)) key)))
           (sxcl--instance-slots object)))
 
+(defmethod sxcl-inspection-fields ((object structure-object))
+  (let ((fixed (get (type-of object) 'sxcl-read-only)))
+    (mapcar (lambda (spec)
+              (let ((key (car spec)))
+                (list (symbol-name key) (slot-value object key)
+                      (unless (memq key fixed) key))))
+            (sxcl--instance-slots object))))
+
 ;; Keep the values themselves in the rows. RET follows the live method
 ;; or class, and refresh recomputes the order without running user code.
 (defclass sxcl-dispatch-query ()

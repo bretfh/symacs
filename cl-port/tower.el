@@ -38,6 +38,7 @@
      ("lisp/cl-lib.el" "cl--find-class" "cl--class-allparents")
      ("src/data.c" "Fsxcl_allocate_instance" "DEFUN(\"sxcl--allocate-instance\",")
      ("src/data.c" "Fsxcl_swap_instance_state" "DEFUN(\"sxcl--swap-instance-state\",")
+     ("cl-port/structures.sxcl" "defstruct" "sxcl--construct-structure" "copy-structure")
      ("cl-port/classes.sxcl" "class-of" "sxcl--migrate" "sxcl--change-class")
      ("cl-port/methods.sxcl" "sxcl--check-keywords" "sxcl--check-initargs")
      ("cl-port/types.sxcl" "sxcl-typep" "sxcl--test-type")

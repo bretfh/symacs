@@ -87,7 +87,9 @@
         (when old (setf (aref old 1) new))
         (put name 'sxcl-layout new)))))
 
-(defun sxcl--install-class (name parents slots builtin)
+(defun sxcl--install-class (name parents slots builtin &optional structure)
+  (when (and (not structure) (get name 'sxcl-structure))
+    (error "Cannot redefine structure %S as a class" name))
   (let ((old (find-class name nil)) (plans nil))
     (when (get name 'sxcl-type-expander) (error "Already a defined type: %S" name))
     (when (and (not builtin) (get name 'sxcl-builtin))
@@ -96,10 +98,10 @@
       (when (memq parent (cdr (memq parent parents)))
         (error "Duplicate superclass %S" parent))
       (find-class parent)
-      ;; Only the root of the standard instance hierarchy supplies native
-      ;; storage. A metaclass or generic has a different representation.
+      ;; Structures share native storage but have their own class hierarchy.
       (unless (or builtin (eq parent 'standard-object)
-                  (not (get parent 'sxcl-builtin)))
+                  (and structure (eq parent 'structure-object))
+                  (not (or (get parent 'sxcl-builtin) (get parent 'sxcl-structure))))
         (error "Expected a standard superclass, got %S" parent)))
     ;; Effective specs copy the outer list, retaining the defining class's
     ;; binding cell. A new declaration on a subclass shadows that cell.
@@ -137,6 +139,7 @@
   class)
 
 (dolist (entry '((t) (standard-object t) (class standard-object)
+                 (structure-object t) (structure-class class)
                  (standard-class class) (built-in-class class) (number t) (real number) (rational real)
                  (integer rational) (ratio rational) (float real) (character t)
                  (sequence t) (list sequence) (cons list) (symbol t) (null symbol list)
@@ -156,7 +159,9 @@
                    (eq (aref object 0) 'sxcl-class)
                    (symbolp (aref object 1))
                    (eq object (find-class (aref object 1) nil)))
-              (if (get (aref object 1) 'sxcl-builtin) 'built-in-class 'standard-class))
+              (cond ((get (aref object 1) 'sxcl-builtin) 'built-in-class)
+                    ((get (aref object 1) 'sxcl-structure) 'structure-class)
+                    (t 'standard-class)))
              ((sxcl--array-header object) (sxcl--array-class object))
              ((elisp:bit-vector-p object) 'bit-vector)
              ;; A GNU record tag may name a completely unrelated CL class.
@@ -177,7 +182,7 @@
          (class-name (class-of object)))
         ((or (elisp:vectorp object) (functionp object))
          (let ((name (class-name (class-of object))))
-           (if (memq name '(standard-class built-in-class standard-method standard-generic-function restart package))
+           (if (memq name '(standard-class structure-class built-in-class standard-method standard-generic-function restart package))
                name (elisp:type-of object))))
         (t (elisp:type-of object))))
 

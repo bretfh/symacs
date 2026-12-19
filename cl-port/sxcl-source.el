@@ -33,9 +33,13 @@ A generated accessor points at the DEFCLASS form that created it."
 
 (defun sxcl--top-level (sxcl-form sxcl-scope sxcl-mode)
   "Process a resolved form in :eval, :bytecode, :file or :both mode."
-  (let* ((sxcl--class-source (if (eq (car-safe sxcl-form)
-                                    (car (sxcl--exported sxcl--cl "defclass")))
-                                 (cadr sxcl-form) sxcl--class-source))
+  (let* ((sxcl--class-source (cond
+                              ((eq (car-safe sxcl-form) (car (sxcl--exported sxcl--cl "defclass")))
+                               (cadr sxcl-form))
+                              ((eq (car-safe sxcl-form) (car (sxcl--exported sxcl--cl "defstruct")))
+                               (let ((spec (cadr sxcl-form)))
+                                 (if (consp spec) (car spec) spec)))
+                              (t sxcl--class-source)))
          (sxcl-form (sxcl--expand sxcl-form sxcl-scope))
          (sxcl-head (car-safe sxcl-form)))
     (cond
@@ -460,8 +464,10 @@ Descend only through forms whose bodies are processed at top level."
               (sxcl--read-next)
               (unless (member op '("progn" "locally")) (sxcl--read-next))
               (setq positions (nconc (sxcl--source-definitions name) positions)))))
-         ((and *package* (member op '("defun" "defmacro" "defclass" "define-condition" "deftype" "defgeneric" "defmethod")))
-          (when (sxcl--source-defines-p (cadr form) name)
+         ((and *package* (member op '("defun" "defmacro" "defclass" "defstruct" "define-condition" "deftype" "defgeneric" "defmethod")))
+          (when (sxcl--source-defines-p
+                 (if (and (equal op "defstruct") (consp (cadr form)))
+                     (caadr form) (cadr form)) name)
             (push (car entry) positions))))))
     positions))
 

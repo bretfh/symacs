@@ -187,6 +187,18 @@
     (values before (sxcl-inline 5) (sxcl-inline \"text\")))"
  '(:number :new :custom))
 
+(sxcl-object-check
+ "(defstruct sxcl-label (id 4 :read-only t) (text 7))
+  (let ((item (make-sxcl-label)))
+    (values (eq (type-of (class-of item)) 'structure-class) (sxcl-inspection-fields item)
+            (prin1-to-string item)
+            (handler-case (sxcl-label-text 1) (type-error () :wrong-type))))"
+ '(t (("id" 4 nil) ("text" 7 text)) "#<sxcl-label id=4 text=7>" :wrong-type))
+(sxcl-source-error "(setf (sxcl-label-id (make-sxcl-label)) 0)")
+(sxcl-source-error "(make-sxcl-label :typo 0)")
+(sxcl-source-error "(defstruct sxcl-label other)")
+(sxcl-source-error "(defstruct (sxcl-bad (:type list)) item)")
+
 ;; An accessor leads to its generating class. The inspector can jump to
 ;; that class even when a function shares its name.
 (save-window-excursion
@@ -196,7 +208,8 @@
         (progn
           (switch-to-buffer source)
           (sxcl-mode)
-          (insert "(defclass sxcl-place () ((x :initform 1 :accessor sxcl-place-x)))\n"
+          (insert "(defstruct (sxcl-coordinate (:conc-name sxcl-axis-)) x y)\n"
+                  "(defclass sxcl-place () ((x :initform 1 :accessor sxcl-place-x)))\n"
                   "(defun sxcl-place () 0)\n"
                   "(defgeneric sxcl-describe (x))\n"
                   "(defmethod sxcl-other ((x sxcl-place)) (sxcl-place-x x))\n")
@@ -204,7 +217,8 @@
           (goto-char (point-min))
           (insert ";; Move the definitions\n")
           (garbage-collect)
-          (dolist (entry '((sxcl-place-x "(defclass sxcl-place ")
+          (dolist (entry '((sxcl-axis-x "(defstruct (sxcl-coordinate ")
+                           (sxcl-place-x "(defclass sxcl-place ")
                            (sxcl-describe "(defgeneric sxcl-describe ")
                            (sxcl-other "(defmethod sxcl-other ")
                            (sxcl-place "(defun sxcl-place ")))
