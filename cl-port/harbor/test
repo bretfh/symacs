@@ -671,7 +671,15 @@ finally:
             try: os.write(master,b'\x18\x03')
             except OSError: pass
             thread.join(1)
-        if no_tty or thread.is_alive(): os.kill(pid,signal.SIGTERM)
+        if no_tty or thread.is_alive():
+            # Both setsid and forkpty give this fixture its own group.
+            # A launcher waiting in main() may have forked the editor.
+            try:
+                os.killpg(pid, signal.SIGTERM)
+            except ProcessLookupError:
+                # An early failure may precede the child's setsid().
+                try: os.kill(pid, signal.SIGTERM)
+                except ProcessLookupError: pass
         os.waitpid(pid,0)
     if pointer:
         pointer.stdin.close()
