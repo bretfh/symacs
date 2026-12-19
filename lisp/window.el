@@ -331,6 +331,14 @@ or if the window is the only window of its frame."
 			       nil
 			       window)))))))
 
+(defun quit-window (&optional kill window)
+  "Stop displaying the buffer in WINDOW, defaulting to the selected window.
+Bury its buffer or, with prefix argument KILL, kill it instead.
+Keep the existing window layout."
+  (interactive "P")
+  (with-selected-window (or window (selected-window))
+    (if kill (kill-buffer (window-buffer)) (bury-buffer))))
+
 (defun kill-buffer-and-window ()
   "Kill the current buffer and delete the selected window."
   (interactive)

@@ -448,6 +448,29 @@ Where the new table already has an entry, nothing is copied from the old one."
 		 (symbol-value symbol) (symbol-function symbol))))
        old)))
 
+(defvar special-mode-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map "q" 'quit-window)
+    (define-key map "g" 'revert-buffer)
+    (define-key map " " 'scroll-up-command)
+    (define-key map "\177" 'scroll-down-command)
+    (define-key map "h" 'describe-mode)
+    (define-key map "?" 'describe-mode)
+    map)
+  "Shared bindings for read-only display modes.")
+
+(defvar special-mode-hook nil)
+(put 'special-mode 'mode-class 'special)
+
+(defun special-mode ()
+  "Base mode for read-only display buffers.
+Type q to bury this buffer, g to revert it and h for help."
+  (interactive)
+  (kill-all-local-variables)
+  (setq major-mode 'special-mode mode-name "Special" buffer-read-only t)
+  (use-local-map special-mode-map)
+  (run-mode-hooks 'special-mode-hook))
+
 (provide 'derived)
 
 ;;; derived.el ends here

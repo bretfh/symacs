@@ -173,6 +173,19 @@ calls the function held in VARIABLE without evaluating it on entry."
   "Define NAME with an extended argument list and an implicit named block."
   (cons 'defun* (cons name (cons args body))))
 
+(defun cl-getf (plist property &optional default)
+  "Read PROPERTY from PLIST or return DEFAULT for a missing key."
+  (plist-get-default plist property default))
+
+(define-setf-method cl-getf (place property &optional default)
+  ;; The native GETF expander also writes a newly allocated list back
+  ;; through the enclosing place, including structure accessors.
+  (get-setf-method (list 'getf place property default) cl-macro-environment))
+
+(defmacro cl-declaim (&rest declarations)
+  "Process DECLARATIONS in the editor at compile time and load time."
+  (cons 'declaim declarations))
+
 (defmacro cl-defsubst (name args &rest body)
   "Define an inline Elisp function NAME with extended arguments."
   (require 'cl-macs)
