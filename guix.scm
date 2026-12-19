@@ -66,13 +66,19 @@
                     (string-append (getenv "SXCL_BUILD_ROOT") "/gnu-dired"))
             (invoke "bash" "cl-port/stage-editor"
                     (string-append (getenv "SXCL_BUILD_ROOT") "/gnu-editor"))
+            (setenv "SXCL_ORG_SOURCE"
+                    (string-append #$(specification->package "emacs-org")
+                                   "/share/emacs/site-lisp/org-9.8.3"))
+            (invoke "bash" "cl-port/stage-org"
+                    (string-append (getenv "SXCL_BUILD_ROOT") "/org-runtime"))
             (invoke "bash" "cl-port/harbor/build" "--inside")))
         (replace 'check
           (lambda* (#:key tests? #:allow-other-keys)
             (when tests?
               (invoke "bash" "cl-port/check")
               (invoke "bash" "cl-port/run" "-batch" "-l"
-                      (string-append (getcwd) "/cl-port/extension-tests.el")))))
+                      (string-append (getcwd) "/cl-port/extension-tests.el"))
+              (invoke "bash" "cl-port/check-org"))))
         (replace 'install
           (lambda* (#:key inputs #:allow-other-keys)
             (invoke "bash" "cl-port/install-image" #$output)

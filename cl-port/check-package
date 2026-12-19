@@ -54,9 +54,11 @@ mkdir -p "$home"
           (unless (> links 0) (error "No compiler definitions found"))
           (princ (format "%d installed compiler source links resolved.\n" links))))'
 )
+SXCL_TEST_EXECUTABLE=$pkg/bin/sxcl cl-port/check-org
 if [[ ${1:-} == --wayland ]]; then
     export SXCL_TEST_EXECUTABLE=$pkg/bin/sxcl SXCL_TEST_LAUNCHER=2
     export XDG_CONFIG_HOME=$home/.config
+    cl-port/check --wayland --org
     cl-port/check --wayland --evil
     cl-port/check --wayland --completion
     cl-port/check --wayland --geometry

@@ -10,6 +10,7 @@ case ${1:-} in
     --packages)
         (unset SXCL_EVIL_DIR SXCL_COMPLETION_DIR
          "$port/run" -batch -l "$port/extension-tests.el" </dev/null)
+        "$port/check-org"
         "$port/check-completion"
         "$port/check-dirvish"
         "$port/check-evil"

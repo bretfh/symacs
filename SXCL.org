@@ -958,6 +958,7 @@ The checkout and Guix package include the same [[file:cl-port/vendor/README.org]
 | =evil-mode= | Toggle modal editing globally. |
 | =evil-local-mode= | Toggle modal editing in this buffer. |
 | =dired= | Open the GNU directory editor. |
+| =org-mode= | Load Org 9.8.3. Visiting a =.org= file selects it automatically. |
 | =dirvish= | Browse a directory in one pane. Ordinary Dired stays independent. |
 | =dirvish-override-dired-mode= | Toggle Dirvish for subsequent Dired visits. |
 | =sxcl-tower= | Inspect the compiler and follow links into the running sources. |
@@ -993,6 +994,38 @@ a fresh process, then compares the bundled packages with GNU Emacs.
   Elpaca. Running its queue against a temporary package tree remains
   an open test. Idle timers and mixed pipe and PTY connections are
   also open.
+
+**** Org on the shared heap
+
+[[file:cl-port/stage-org][The build]] takes Org 9.8.3 from Guix, including its own loaddefs. It
+installs source alongside the GNU libraries that Org loads. A normal
+launch registers =org-mode= for =M-x= and =.org= files. The first visit
+loads [[file:cl-port/sxcl-org.el][the integration]] and Org. On this machine the cold visit took about
+17 seconds. Loading the Lisp sources, including parts of Gnus, accounts
+for most of it. Later visits in the same session reuse the definitions.
+
+[[file:cl-port/check-org][check-org]] copies this notebook and a small project outline into a private
+home. It checks the boundaries of the fold, changes a task, saves, kills
+and revisits each buffer and compares the bytes. In the small outline,
+SXCL calls the Elisp package directly. Here is the form run by the SXCL
+compiler at the first heading in the test.
+
+#+begin_src lisp
+(progn
+  (elisp:org-todo "DONE")
+  (values (elisp:current-buffer)
+          (elisp:org-current-level)
+          (elisp:org-get-todo-state)))
+#+end_src
+
+The first value is the same live buffer that Elisp visited. The other
+two are =1= and ="DONE"=. The [[file:cl-port/harbor/test][Wayland check]] opens the outline with
+=C-x C-f=, folds it with =TAB=, uses =M-x org-fold-show-subtree= and
+=M-x org-todo=, then saves with =C-x C-s=.
+
+Org uses overlays backed by native extents. Optional modules and the
+element cache start disabled. Agenda, capture, Babel, export and large
+buffer editing still need separate checks.
 
 ** Unmodified package milestones
 
@@ -1057,14 +1090,14 @@ The following results use Compat 30.1.0.1.
 
 | Unmodified entry | First remaining failure | Useful end-to-end check |
 |------------------+-------------------------+-------------------------|
-| Org 9.8.3 | Missing mm-url in the staged load path | Visit this document, fold a subtree, change a TODO, save and reopen a copy |
+| Org 9.8.3 | The minimal probe lacks mm-url. The shipped editor includes it. | Both the notebook round trip and the Wayland task edit pass |
 | Transient 0.13.1 | Lisp evaluation depth during load | Open a prefix, change an infix, invoke a suffix, cancel and restore the old maps |
 | Magit 4.5.0 | define-fringe-bitmap | Show status in a disposable repository, stage one hunk, refresh and unstage |
 | Evil 1.15.0 | Minimal probe lacks shell. Staged Evil passes Wayland input tests | Use SPC F, mark names and enter WDired with R |
 | Dirvish 2.3.0 | Loads and visits a directory in one pane | Test the side window and preview layout |
 
 [[file:cl-port/check-xml][check-xml]] now exercises GNU XML parsing and sparse Unicode syntax
-ranges across garbage collection. Org still needs additional libraries.
+ranges across garbage collection.
 
 [[file:cl-port/check-evil][check-evil]] compares upstream Evil in GNU Emacs and SXCL. Evil's
 prompt setter edits a list. [[file:cl-port/sxcl-evil.el][The adapter]] directs that operation

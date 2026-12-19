@@ -22,6 +22,7 @@ exec 9<"$out/source"
 flock 9
 cl-port/stage-dired "$out/gnu-dired"
 cl-port/stage-editor "$out/gnu-editor"
+cl-port/stage-org "$out/org-runtime"
 unset PHAMMER HAMMER EMACSLOADPATH EMACSNATIVELOADPATH
 stage() {
     local log="$out/$1.log"

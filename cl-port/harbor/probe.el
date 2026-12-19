@@ -10,6 +10,12 @@
   (when (featurep 'evil) (error "Expected a fresh editor"))
   (switch-to-buffer "Evil fixture"))
 (defun sxcl-probe-command ()
+  (when (and (getenv "SXCL_ORG_FIXTURE") (eq major-mode 'org-mode))
+    (sxcl-probe-log (format "org %s %s"
+                            (cond ((invisible-p 38) "overfolded")
+                                  ((invisible-p 32) "folded")
+                                  (t "visible"))
+                            (buffer-substring 3 7))))
   (when (and (getenv "SXCL_PROBE_COMPLETION")
              (bound-and-true-p vertico-mode) (memq 'orderless completion-styles))
     (sxcl-probe-log "vertico enabled"))

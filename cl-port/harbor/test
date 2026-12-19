@@ -6,19 +6,20 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
 os.chdir(root)
-if set(sys.argv[1:]) - {'--inside', '--compiled', '--wtype', '--clipboard', '--minibuffer', '--editing', '--geometry', '--completion', '--evil'}:
-    sys.exit('usage: cl-port/harbor/test [--compiled] [--wtype] [--clipboard] [--minibuffer] [--editing] [--geometry] [--completion] [--evil]')
+if set(sys.argv[1:]) - {'--inside', '--compiled', '--wtype', '--clipboard', '--minibuffer', '--editing', '--geometry', '--completion', '--evil', '--org'}:
+    sys.exit('usage: cl-port/harbor/test [--compiled] [--wtype] [--clipboard] [--minibuffer] [--editing] [--geometry] [--completion] [--evil] [--org]')
 mini_only = '--minibuffer' in sys.argv
 clipboard_only = '--clipboard' in sys.argv
 editing_only = '--editing' in sys.argv
 geometry_only = '--geometry' in sys.argv
 completion_only = '--completion' in sys.argv
 evil_only = '--evil' in sys.argv
-launcher = evil_only or geometry_only or completion_only or ((editing_only or clipboard_only or mini_only) and os.environ.get('SXCL_TEST_LAUNCHER') in ('1', '2'))
+org_only = '--org' in sys.argv
+launcher = org_only or evil_only or geometry_only or completion_only or ((editing_only or clipboard_only or mini_only) and os.environ.get('SXCL_TEST_LAUNCHER') in ('1', '2'))
 no_tty = launcher and os.environ.get('SXCL_TEST_LAUNCHER') == '2'
 installed = launcher and os.environ.get('SXCL_TEST_EXECUTABLE')
 standalone = launcher or os.environ.get('SXCL_EXIT_ON_CLOSE') == '1'
-if sum((mini_only, clipboard_only, editing_only, geometry_only, completion_only, evil_only)) > 1:
+if sum((mini_only, clipboard_only, editing_only, geometry_only, completion_only, evil_only, org_only)) > 1:
     sys.exit('Choose one scenario per run')
 compiled = '--compiled' in sys.argv
 use_wtype = '--wtype' in sys.argv
@@ -42,6 +43,8 @@ if '--inside' not in sys.argv:
                        __file__, '--inside', *sys.argv[1:]])
 
 profile = ('wtype' if use_wtype else 'us') + ('-compiled' if compiled else '')
+if org_only:
+    profile += '-org'
 if evil_only:
     profile += '-evil'
 if completion_only:
@@ -373,6 +376,12 @@ try:
     home = (out if editing_only or launcher else build) / 'home'
     home.mkdir(exist_ok=True)
     os.environ['HOME'] = str(home)
+    if org_only:
+        os.environ.update(XDG_CONFIG_HOME=str(home / '.config'), TMPDIR=str(home))
+        org_file = home / 'project.org'
+        original = '* TODO Networking\n** Devices\nCable\n* Other\n'
+        org_file.write_text(original)
+        os.environ['SXCL_ORG_FIXTURE'] = str(org_file)
     if completion_only:
         (home / 'rotate.txt').write_text('Wayland file completion\n')
     if editing_only:
@@ -436,6 +445,31 @@ try:
     else:
         assert seen('device tty tty tty tty'), 'expected a terminal mirror'
     snapshot('scratch')
+    if org_only:
+        expect(lambda: chord('C-x C-f', '-M','ctrl','-k','x','-k','f','-m','ctrl'),
+               'find-file prompt')
+        type_keys('~/project.org', '-k', 'Return')
+        try:
+            wait_for(lambda: seen('selected project.org'), 'project file', timeout=80)
+        except RuntimeError:
+            shot('error')
+            raise
+        wait_for(lambda: seen('org visible TODO'), 'visit project.org')
+        shot('visit')
+        try:
+            expect(lambda: type_keys('-k', 'Tab'), 'org folded TODO')
+        except RuntimeError:
+            shot('tab-error')
+            raise
+        shot('folded')
+        execute_extended('org-fold-show-subtree', 'org visible TODO')
+        execute_extended('org-todo', 'org visible DONE')
+        expect(lambda: chord('C-x C-s', '-M','ctrl','-k','x','-k','s','-m','ctrl'),
+               'save-buffer')
+        assert org_file.read_text() == original.replace('TODO', 'DONE')
+        shot('saved')
+        print('Wayland Org passed visit, fold, unfold, TODO and save', profile)
+        sys.exit(0)
     if evil_only:
         execute_extended('evil-mode', 'evil normal 1 ')
         expect(lambda: type_keys('ialpha beta'), 'evil insert 11 alpha beta')
