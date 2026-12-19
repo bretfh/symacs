@@ -4693,6 +4693,12 @@ The C code calls this periodically, right before redisplay."
 ;;                                misc junk                              ;;
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
+;; decode-time already returns exactly this nine-element list. Use the
+;; native list accessors and setters so GNU time-date clients can edit
+;; the original object, including the shorter lists used for deltas.
+(defstruct (decoded-time (:type list) (:constructor nil) (:copier nil))
+  second minute hour day month year weekday (dst -1) zone)
+
 (defun emacs-name ()
   "Return the printable name of this instance of Emacs."
   (cond ((featurep 'infodock) "InfoDock")
