@@ -7,40 +7,9 @@ out=${SXCL_BUILD_ROOT:-$port/.build}/completion
 gnu=(guix shell emacs-minimal -- emacs)
 if [[ -n ${GNU_EMACS:-} ]]; then gnu=("$GNU_EMACS"); fi
 
-# Select one Guix package version, never a complete site-lisp directory.
-# Explicit source directories also work on other systems.
-select_package() {
-    local name=$1 version=$2 dir=$3
-    if [[ -z $dir ]]; then
-        local matches=(/gnu/store/*-emacs-"$name"-"$version"/share/emacs/site-lisp/"$name"-"$version")
-        dir=${matches[0]}
-    fi
-    if [[ ! -f "$dir/$name.el" ]]; then
-        echo "Set SXCL_${name^^}_DIR to the trusted $name $version source directory" >&2
-        exit 1
-    fi
-    realpath "$dir"
-}
-orderless=$(select_package orderless 1.6 "${SXCL_ORDERLESS_DIR:-}")
-vertico=$(select_package vertico 2.8 "${SXCL_VERTICO_DIR:-}")
-compat=$(select_package compat 30.1.0.1 "${SXCL_COMPAT_DIR:-}")
-"$port/stage-gnu" "$out" subr-x macroexp cl-generic nadvice crm rx inline map seq image time-date \
-    format-spec ring ert-x ert backtrace debug find-func help-mode tool-bar button icons ewoc pp color
-for package in "$orderless/orderless.el" "$vertico/vertico.el" "$vertico/vertico-directory.el" "$compat"/compat*.el; do
-    install -m 644 "$package" "$out/"
-done
+"$port/stage-completion" "$out"
 export SXCL_COMPLETION_DIR=$out
-sx=("$port/run" --source -batch -l "$port/native.el" -eval '
-  (progn
-    (setq load-path (cons (getenv "SXCL_COMPLETION_DIR") load-path))
-    (require (quote macroexp))
-    (autoload (quote define-inline) "inline" nil nil (quote macro))
-    (autoload (quote rx) "rx" nil nil (quote macro))
-    (autoload (quote rx-define) "rx" nil nil (quote macro))
-    (autoload (quote tool-bar-local-item) "tool-bar")
-    (autoload (quote tool-bar-local-item-from-menu) "tool-bar")
-    (autoload (quote define-button-type) "button")
-    (require (quote cl-generic)))')
+sx=("$port/run" --source -batch -l "$port/native.el")
 
 check_completion() {
     local dir=$out/$1
@@ -54,12 +23,16 @@ check_completion() {
     "$@" -l "$dir/client.elc" -f sxcl-test-completion </dev/null > "$dir/compiled.txt"
     diff -u "$dir/source.txt" "$dir/compiled.txt"
     if [[ $dir == "$out/sxcl" ]]; then
-        "$@" -l "$dir/client.el" -f sxcl-test-vertico-session </dev/null
-        "$@" -l "$dir/client.elc" -f sxcl-test-vertico-session </dev/null
+        # The batch stream console treats EOF as pending input until it
+        # drains. Disable just this test stream before interruptible redisplay.
+        for client in "$dir/client.el" "$dir/client.elc"; do
+            "$@" -eval '(console-disable-input (selected-console))' \
+                -l "$client" -f sxcl-test-vertico-session </dev/null
+        done
     fi
 }
-check_completion gnu "${gnu[@]}" -Q --batch -L "$orderless" -L "$vertico" -L "$compat" \
-    -l "$orderless/orderless.el" -l "$vertico/vertico.el" -l "$vertico/vertico-directory.el"
+check_completion gnu "${gnu[@]}" -Q --batch -L "$out" \
+    -l "$out/orderless.el" -l "$out/vertico.el" -l "$out/vertico-directory.el"
 check_completion sxcl "${sx[@]}"
 diff -u "$out"/{gnu,sxcl}/source.txt
 # Exercise the actual SXCL minibuffer display path and both #(...) readers.

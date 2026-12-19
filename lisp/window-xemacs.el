@@ -55,6 +55,78 @@ This is just like calling `other-window' with COUNT negated."
   (interactive "p")
   (other-window (- count) which-frames which-devices))
 
+(defun frame-root-window-p (window)
+  "Whether WINDOW is the root of its frame."
+  (let ((win (or window (selected-window))))
+    (eq win (frame-root-window (window-frame win)))))
+
+(defun default-line-height ()
+  "Return the default cell height in the selected frame's native units."
+  (let ((root (frame-root-window)))
+    (max 1 (/ (window-pixel-height root) (max 1 (window-height root))))))
+
+(defun window-resize (window delta &optional horizontal ignore pixelwise)
+  "Resize WINDOW by DELTA rows or columns, or pixels when PIXELWISE.
+HORIZONTAL selects columns.  IGNORE relaxes the configured window minima."
+  (let* ((win (or window (selected-window)))
+         (window-min-height (if ignore 1 window-min-height))
+         (window-min-width (if ignore 1 window-min-width))
+         (size (if horizontal (window-width win) (window-height win)))
+         (pixels (if horizontal (window-pixel-width win) (window-pixel-height win)))
+         (minimum (cond (horizontal window-min-width)
+                        ((window-minibuffer-p win) 1)
+                        (t window-min-height))))
+    ;; The native primitive can delete an undersized window.
+    (when (or (frame-root-window-p win)
+              (and (< delta 0)
+                   (if pixelwise
+                       (< (+ pixels delta) (* minimum (max 1 (/ pixels (max 1 size)))))
+                     (< (+ size delta) minimum))))
+      (error "Cannot resize this window by %d" delta))
+    (funcall (if pixelwise 'enlarge-window-pixels 'enlarge-window)
+             delta horizontal win)))
+
+(defun window-text-pixel-size (&optional window from to x-limit y-limit
+                                         mode-lines ignore-line-at-end)
+  "Measure buffer text in WINDOW's fixed-cell grid between FROM and TO.
+X-LIMIT and Y-LIMIT bound the result.  Overlay strings are measured by
+the display client separately."
+  (let* ((win (or window (selected-window)))
+         (height (default-line-height))
+         (width (max 1 (/ (window-pixel-width win) (max 1 (window-width win)))))
+         (limit (cond ((eq x-limit t) nil)
+                      (x-limit x-limit)
+                      (t (max width (window-text-area-pixel-width win)))))
+         (x 0) (y (if (memq mode-lines '(t mode-line))
+                      (- (window-pixel-height win) (window-text-area-pixel-height win))
+                    0)))
+    (with-current-buffer (window-buffer win)
+      (save-excursion
+        (save-restriction
+          (narrow-to-region (cond ((consp from) (car from))
+                                  ((integer-or-marker-p from) from)
+                                  (t (point-min)))
+                            (if (integer-or-marker-p to) to (point-max)))
+          (goto-char (point-min))
+          (when (eq from t) (skip-chars-forward "\n"))
+          (while (and (not (eobp)) (or (not y-limit) (< y y-limit)))
+            (end-of-line)
+            (let* ((pixels (* width (current-column)))
+                   (rows (if (and limit (> limit 0) (not truncate-lines))
+                             (max 1 (/ (+ pixels limit -1) limit))
+                           1)))
+              (setq x (max x (if limit (min limit pixels) pixels)))
+              (unless (and ignore-line-at-end (eobp))
+                (setq y (+ y (* height rows)))))
+            (unless (eobp) (forward-char 1))))))
+    (cons x (if y-limit (min y-limit y) y))))
+
+(defun redisplay (&optional force)
+  "Redisplay the current frame unless input is pending and FORCE is nil."
+  (when (or force (not (input-pending-p)))
+    (redisplay-frame nil force)
+    t))
+
 (defalias 'windows-of-buffer 'get-buffer-window-list)
 
 (defun buffer-in-multiple-windows-p (&optional buffer)

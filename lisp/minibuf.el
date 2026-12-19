@@ -119,6 +119,17 @@ minibuffer is reinvoked while it is the selected window."
 ;; see comment at list-mode-hook.
 (put 'minibuffer-setup-hook 'permanent-local t)
 
+(defmacro while-no-input (&rest body)
+  "Run BODY unless input is pending, returning t for new input or nil on quit.
+Check at the boundaries of BODY.  Ordinary quit checks still apply within it."
+  `(condition-case nil
+       (or (input-pending-p)
+           (let ((result (progn ,@body)))
+             (or (input-pending-p) result)))
+     (quit nil)))
+
+(put 'while-no-input 'lisp-indent-function 0)
+
 (defun minibuffer--run-setup-once (hook function)
   ;; Remove before calling FUNCTION so recursive prompts do not inherit it.
   (remove-hook 'minibuffer-setup-hook hook)

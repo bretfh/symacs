@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Stage trusted GNU completion sources for SXCL. Never load host bytecode.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+port=$(cd "$(dirname "$0")" && pwd)
+out=${1:?destination directory}
+# Select one Guix package version, never a complete site-lisp directory.
+# Explicit source directories also work on other systems.
+select_package() {
+    local name=$1 version=$2 dir=$3
+    if [[ -z $dir ]]; then
+        local matches=(/gnu/store/*-emacs-"$name"-"$version"/share/emacs/site-lisp/"$name"-"$version")
+        dir=${matches[0]}
+    fi
+    if [[ ! -f "$dir/$name.el" ]]; then
+        echo "Set SXCL_${name^^}_DIR to the trusted $name $version source directory" >&2
+        exit 1
+    fi
+    realpath "$dir"
+}
+orderless=$(select_package orderless 1.6 "${SXCL_ORDERLESS_DIR:-}")
+vertico=$(select_package vertico 2.8 "${SXCL_VERTICO_DIR:-}")
+compat=$(select_package compat 30.1.0.1 "${SXCL_COMPAT_DIR:-}")
+"$port/stage-gnu" "$out" subr-x macroexp cl-generic nadvice crm rx inline map seq image time-date \
+    format-spec ring ert-x ert backtrace debug find-func help-mode tool-bar button icons ewoc pp color
+for package in "$orderless/orderless.el" "$vertico/vertico.el" "$vertico/vertico-directory.el" "$compat"/compat*.el; do
+    install -m 644 "$package" "$out/"
+done
