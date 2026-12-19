@@ -1,0 +1,18 @@
+#+title: Editor packages shipped with SXCL
+
+These are unmodified upstream Emacs Lisp sources, checked against the
+corresponding Guix site-lisp files. The editor reads source only.
+Generated package metadata, bytecode, tests and development tools are
+excluded. Each file retains its copyright and license. See ../../COPYING.
+
+| Project | Guix version | Included files |
+|---------+--------------+----------------|
+| [[https://github.com/emacs-evil/evil][Evil]] | 1.15.0-0.008a6cd | evil.el and runtime modules |
+| [[https://github.com/minad/vertico][Vertico]] | 2.8 | vertico.el and vertico-directory.el |
+| [[https://github.com/oantolin/orderless][Orderless]] | 1.6 | orderless.el |
+| [[https://github.com/emacs-compat/compat][Compat]] | 30.1.0.1 | compat.el, compat-macs.el and versions 25 through 30 |
+| [[https://github.com/alexluigit/dirvish][Dirvish]] | 2.3.0 | dirvish.el |
+
+Keep editor-specific code outside this directory. When updating, check
+the license headers, run cl-port/check --packages, and exercise the
+installed editor with cl-port/check-package --wayland.
