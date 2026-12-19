@@ -67,6 +67,24 @@
             (mapcar (lambda (key) (list "Keyword" key)) (reverse (cdr policy)))
             (when (car policy) (list (list "Allow other keys" t))))))
 
+;; Recover specializations from the live generic functions on demand.
+;; Keeping a second list on every class would retain detached methods.
+(defun sxcl--class-method-rows (name)
+  (let ((rows nil))
+    (elisp:maphash
+     (lambda (gf op)
+       (when (and (fboundp op) (eq gf (symbol-function op)))
+         (dolist (method (get op 'sxcl-methods))
+           (when (memq name (aref method 1))
+             (push (list (if (eq method (cdr (assq op (get name 'sxcl-accessors))))
+                             "Accessor" (symbol-name (aref method 0)))
+                         method)
+                   rows)))))
+     sxcl--generic-names)
+    (elisp:sort rows (lambda (a b)
+                       (elisp:string< (sxcl--build-label (aref (cadr a) 5))
+                                      (sxcl--build-label (aref (cadr b) 5)))))))
+
 (defmethod sxcl-inspection-fields ((object class))
   (let ((name (class-name object)))
     (append (list (list "Name" name))
@@ -74,7 +92,10 @@
                     (cdr (get name 'sxcl-cpl)))
             (mapcar (lambda (spec)
                       (list (if (nth 3 spec) "Shared slot" "Local slot") (car spec)))
-                    (aref (get name 'sxcl-layout) 0)))))
+                    (aref (get name 'sxcl-layout) 0))
+            (mapcar (lambda (child) (list "Subclass" (find-class child)))
+                    (get name 'sxcl-children))
+            (sxcl--class-method-rows name))))
 
 (defun sxcl-inspect-dispatch (text)
   "Inspect applicable methods for (GENERIC ARG ...). Evaluate each argument once."
@@ -167,7 +188,7 @@
           ((typep object 'generic-function)
            (elisp:format "#<generic %s>" (sxcl--generic-name object)))
           ((typep object 'method)
-           (elisp:format "%s %s" (or (aref object 5) :detached)
+           (elisp:format "%s %s" (if (aref object 5) (sxcl--build-label (aref object 5)) :detached)
                    (sxcl-prin1-to-string (aref object 1))))
           ((consp object) "#<cons>")
           ((and (stringp object) (> (length object) 64))
@@ -199,7 +220,7 @@
                     (sxcl--preview object)))
     (insert (if (or (typep object 'condition) (typep object 'restart))
                 "RET follow  R restart  b back  d source  g refresh  q close"
-              "RET follow  b back  e edit  d source  g refresh  q close")
+              "RET follow  b back  c class  e edit  d source  g refresh  q close")
             "\n\n")
     (dolist (entry fields)
       (insert (elisp:format "%s %-18s  %s\n" (if (nth 2 entry) "*" " ")
@@ -216,7 +237,22 @@
 (defun sxcl-inspector-follow ()
   "Inspect the value at point."
   (interactive)
-  (let ((state sxcl-inspection-state) (target (cadr (sxcl--current-field))))
+  (sxcl--inspector-visit (cadr (sxcl--current-field))))
+
+(defun sxcl-inspector-rebuild (&optional force)
+  "Build saved project files, then inspect the same object again."
+  (interactive "P")
+  (let ((view (current-buffer)))
+    (save-window-excursion (sxcl-rebuild-project force))
+    (with-current-buffer view (sxcl-inspector-refresh))))
+
+(defun sxcl-inspector-class ()
+  "Inspect the current object's class, including its subclasses and accessors."
+  (interactive)
+  (sxcl--inspector-visit (class-of (sxcl-inspected-object sxcl-inspection-state))))
+
+(defun sxcl--inspector-visit (target)
+  (let ((state sxcl-inspection-state))
     (when (eq target sxcl--unbound-slot) (error "Slot is unbound"))
     (push (cons (sxcl-inspected-object state) (- (line-number) 4))
           (sxcl-inspection-history state))
@@ -280,6 +316,8 @@
 (defvar sxcl-inspector-map
   (let ((map (make-sparse-keymap)))
     (define-key map "\r" 'sxcl-inspector-follow)
+    (define-key map "\C-c\C-l" 'sxcl-inspector-rebuild)
+    (define-key map "c" 'sxcl-inspector-class)
     (define-key map "b" 'sxcl-inspector-back)
     (define-key map "e" 'sxcl-inspector-edit)
     (define-key map "d" 'sxcl-inspector-definition)

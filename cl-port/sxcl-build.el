@@ -8,6 +8,7 @@
 (defvar sxcl--generation-bindings nil)
 (defvar sxcl--generation-definitions nil)
 (defvar sxcl--generation-watch nil)
+(defvar sxcl--generation-dispatch nil)
 (defvar sxcl--generation-undo nil)
 (defvar sxcl--build-place nil)
 (defvar sxcl--last-build-error nil)
@@ -40,6 +41,19 @@
          (put name 'sxcl-function-doc (nth 3 entry))
          (put name 'sxcl-macro (nth 4 entry)))))))
 
+(defun sxcl--build-label (name)
+  (let ((pkg (get name 'sxcl-home)) (reader (get name 'sxcl-accessor)))
+    (cond (reader (format "(setf %s)" (sxcl--build-label reader)))
+          (pkg (sxcl--command-alias pkg name))
+          (t (symbol-name name)))))
+
+(defun sxcl--index-definition (kind label &optional command)
+  (let* ((file (nth 1 sxcl--origin))
+         (defs (gethash file sxcl--generation-definitions))
+         (definition (list kind label (nth 2 sxcl--origin) command)))
+    (when (and (gethash file sxcl--generation-files) (not (member definition defs)))
+      (puthash file (cons definition defs) sxcl--generation-definitions))))
+
 (defun sxcl--record-binding (kind name value)
   ;; Called immediately before installing a managed binding. Remember
   ;; both what to restore and which object we may retire next time.
@@ -48,17 +62,13 @@
       (when owner
         (let* ((before (sxcl--binding-snapshot kind name))
                (provider (and sxcl--provider-files (gethash file sxcl--provider-files)))
-               (pkg (get name 'sxcl-home))
-               (label (if pkg (sxcl--command-alias pkg name) (symbol-name name)))
+               (label (sxcl--build-label name))
                (pos (nth 2 sxcl--origin)))
           (push before sxcl--generation-undo)
           (puthash owner (cons (list value file before) (gethash owner sxcl--generation-bindings))
                    sxcl--generation-bindings)
           (unless (eq kind :alias)
-            (let* ((defs (gethash file sxcl--generation-definitions))
-                   (definition (list kind label pos (and (eq kind :function) (commandp value) t))))
-              (unless (member definition defs)
-                (puthash file (cons definition defs) sxcl--generation-definitions))))
+            (sxcl--index-definition kind label (and (eq kind :function) (commandp value) t)))
           (when (and provider (memq kind '(:constant :function)))
             (puthash (if (eq kind :constant) name value)
                      (list nil provider (if (eq kind :constant) :constant :helper) label pos)
@@ -77,6 +87,130 @@
         (push (sxcl--binding-snapshot kind name) sxcl--generation-undo)
         (sxcl--restore-binding before)))))
 
+;; Keep only the first state of each object touched during a build. The
+;; table dies with the transaction, even for instances migrated by user
+;; update methods. Restoration must not call user code or migrate again.
+(defvar sxcl--generation-seen nil)
+(defvar sxcl--installed-methods nil)
+(defvar sxcl--generation-methods nil)
+
+(defun sxcl--save-origin (object)
+  (when object
+    (push (list :origin object (gethash object sxcl--definitions)) sxcl--generation-undo)))
+
+(defun sxcl--touch-clos (kind object)
+  (unless (gethash object sxcl--generation-seen)
+    (puthash object t sxcl--generation-seen)
+    (when (eq kind :name)
+      (sxcl--save-origin (get object 'sxcl-class))
+      (sxcl--save-origin (get object 'sxcl-generic)))
+    (push
+     (list kind object
+           (case kind
+             (:name
+              (mapcar (lambda (key)
+                        (let ((value (get object key)))
+                          (cons key (if (memq key '(sxcl-children sxcl-methods))
+                                        (copy-sequence value) value))))
+                      '(sxcl-class sxcl-parents sxcl-children sxcl-cpl sxcl-builtin
+                        sxcl-slots sxcl-default-initargs sxcl-layout sxcl-accessors
+                        sxcl-condition-report sxcl-structure sxcl-read-only
+                        sxcl-structure-accessors sxcl-keyword-constructor sxcl-structure-doc
+                        sxcl-generic sxcl-method-shape sxcl-methods sxcl-inline-methods
+                        sxcl-precedence sxcl-combination sxcl-combiner sxcl-generic-keys)))
+             (:layout (copy-sequence object))
+             (:method (aref object 5))
+             (:slot (cdr object))
+             (:instance (cons (sxcl--instance-class object) (sxcl--instance-storage object)))))
+     sxcl--generation-undo)))
+
+(defun sxcl--undo-generation (entry)
+  (let ((object (cadr entry)) (old (nth 2 entry)))
+    (case (car entry)
+      (:name
+       (let ((generic (get object 'sxcl-generic)))
+         (dolist (property old) (put object (car property) (cdr property)))
+         (when (and generic (not (eq generic (get object 'sxcl-generic))))
+           (remhash generic sxcl--generic-names))))
+      (:origin (if old (puthash object old sxcl--definitions)
+                 (remhash object sxcl--definitions)))
+      (:layout (aset object 0 (aref old 0)) (aset object 1 (aref old 1)))
+      (:method (aset object 5 old))
+      (:slot (setcdr object old))
+      (:instance (sxcl--swap-instance-state object (sxcl--allocate-instance (car old) (cdr old))))
+      (t (sxcl--restore-binding entry)))))
+
+(defun sxcl--watch-clos (kind name object)
+  ;; An expander can start selecting a more specific method without
+  ;; changing any of the methods it called during the preceding build.
+  ;; Watch the generic itself and group its providers by printable name
+  ;; so a cached client can compare them in a fresh process.
+  (let ((provider (and sxcl--provider-files
+                       (gethash (nth 1 sxcl--origin) sxcl--provider-files))))
+    (when provider
+      (let* ((label (sxcl--build-label name))
+             (use (list provider kind label (nth 2 sxcl--origin))))
+        (if (eq kind :class)
+            (puthash object (cons nil use) sxcl--generation-watch)
+          (let ((providers (gethash label sxcl--generation-dispatch)))
+            (unless (assoc provider providers)
+              (puthash label (cons use providers) sxcl--generation-dispatch)))
+          (puthash object (list nil nil :dispatch label) sxcl--generation-watch))))))
+
+(defun sxcl--note-class-use (name)
+  (dolist (base (get name 'sxcl-cpl))
+    (let ((entry (gethash (get base 'sxcl-class) sxcl--build-watch)))
+      (when entry (setcar entry t)))))
+
+(defun sxcl--dispatch-providers (label)
+  (mapcar 'car (gethash label sxcl--generation-dispatch)))
+
+;; Newest first. Remember the exact method displaced by a definition,
+;; including one supplied by an editor extension outside this project.
+(defun sxcl--record-method (name method displaced)
+  (let ((owner (gethash (nth 1 sxcl--origin) sxcl--generation-files)))
+    (when owner
+      (sxcl--watch-clos :method name (get name 'sxcl-generic))
+      (push (list owner name method displaced) sxcl--generation-methods)
+      (sxcl--index-definition
+       :method
+       (format "%s %s (%s)" (sxcl--build-label name) (aref method 0)
+               (mapconcat (lambda (spec)
+                            (if (consp spec)
+                                (let ((print-length 3) (print-level 2))
+                                  (format "%S" spec))
+                              (sxcl--build-label spec)))
+                          (aref method 1) " "))))))
+
+(defun sxcl--replace-project-method (name method prior)
+  ;; C-M-x in the owning file replaces the installed method. An override
+  ;; from another file or the scratch buffer remains independent.
+  (let ((file (nth 1 sxcl--origin)))
+    (when (and file (equal file (nth 2 (sxcl-definition prior))))
+      (catch 'updated
+        (dolist (entry sxcl--installed-methods)
+          (when (and (eq name (cadr entry)) (eq prior (nth 2 entry)))
+            (setcar (nthcdr 2 entry) method)
+            (throw 'updated t)))))))
+
+(defun sxcl--retire-methods (directories)
+  ;; If a surviving project shadows a retiring method, splice that method
+  ;; out of the chain instead of resurrecting it when the survivor reloads.
+  (let ((retired (make-hash-table :test 'eq)))
+    (dolist (entry sxcl--installed-methods)
+      (when (member (car entry) directories)
+        (puthash (nth 2 entry) (nth 3 entry) retired)))
+    (dolist (entry sxcl--installed-methods)
+      (let ((name (cadr entry)) (method (nth 2 entry)) (prior (nth 3 entry)))
+        (while (and prior (not (eq (gethash prior retired sxcl--absent) sxcl--absent)))
+          (setq prior (gethash prior retired)))
+        (if (member (car entry) directories)
+            (when (eq (aref method 5) name)
+              (sxcl--detach-method name method)
+              (when (and prior (not (aref prior 5))) (sxcl--attach-method name prior)))
+          (push (list (car entry) name method prior) sxcl--generation-methods))))
+    (setq sxcl--generation-methods (nreverse sxcl--generation-methods))))
+
 (defun sxcl--call-with-generation (files directories thunk)
   ;; Retire all old definitions before the first compiler runs. A
   ;; removed macro or helper must not be inherited from yesterday's load.
@@ -84,18 +218,22 @@
         (sxcl--generation-bindings (make-hash-table :test 'equal))
         (sxcl--generation-definitions (make-hash-table :test 'equal))
         (sxcl--generation-watch (make-hash-table :test 'eq))
+        (sxcl--generation-dispatch (make-hash-table :test 'equal))
         (sxcl--build-watch nil)
+        (sxcl--generation-seen (make-hash-table :test 'eq))
+        (sxcl--generation-methods nil)
         (sxcl--generation-undo nil) result done)
     (unwind-protect
         (progn
           (dolist (dir directories) (sxcl--retire-bindings dir))
+          (sxcl--retire-methods directories)
           (setq result (funcall thunk))
           (dolist (dir directories)
             (puthash dir (gethash dir sxcl--generation-bindings) sxcl--installed-bindings))
-          (setq done t)
+          (setq sxcl--installed-methods sxcl--generation-methods done t)
           result)
       (unless done
-        (dolist (entry sxcl--generation-undo) (sxcl--restore-binding entry))))))
+        (dolist (entry sxcl--generation-undo) (sxcl--undo-generation entry))))))
 
 (defun sxcl--unit-definitions (file)
   (reverse (gethash file sxcl--generation-definitions)))
@@ -114,7 +252,9 @@
       (sxcl-compile-file source target))
     (maphash (lambda (key entry)
                (when (car entry)
-                 (push (cdr entry) uses)
+                 (if (eq (nth 2 entry) :dispatch)
+                     (setq uses (append (gethash (nth 3 entry) sxcl--generation-dispatch) uses))
+                   (push (cdr entry) uses))
                  (setcar entry nil)))
              sxcl--generation-watch)
     (append (nreverse (cdr sxcl--observed-macros))

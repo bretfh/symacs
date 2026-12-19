@@ -92,7 +92,13 @@
 (defun sxcl--build-key (base needs uses keys)
   ;; A compiler macro that declined a call may accept it after an edit.
   (let ((names (copy-list needs)) (dependencies nil))
-    (dolist (use uses) (pushnew (car use) names :test #'equal))
+    (dolist (use uses)
+      (pushnew (car use) names :test #'equal)
+      ;; Recompute the provider set before loading the client. Adding
+      ;; a method in a previously unrelated unit can change expansion.
+      (when (memq (second use) '(:generic :method))
+        (dolist (unit (sxcl--dispatch-providers (third use)))
+          (when (gethash unit keys) (pushnew unit names :test #'equal)))))
     (dolist (name names)
       (let ((key (gethash name keys)))
         (unless key (return-from sxcl--build-key nil))

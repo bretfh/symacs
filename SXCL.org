@@ -1596,6 +1596,24 @@ from the shell.
 Visit a buffer with star headings. =M-x outline-tools:demote= adds a
 star and =M-x outline-tools:promote= removes one. Use
 =outline-tools:next-heading= and =outline-tools:previous-heading= to move.
+
+Try changing a class while a command still holds one of its instances.
+
+1. Run =M-x outline-tools:remember-heading= on a heading. Insert a few
+   lines above it. The heading object holds a marker and its original level.
+2. Run =M-x outline-tools:inspect-heading=. Press =c= to see the class.
+   Follow =outline-tools:visit= with =RET=, then press =d= for its method
+   definition. =M-,= returns to the inspector. Press =b= twice to get
+   back to the same instance.
+3. Press =d= on the instance to visit =defclass heading=. Add
+   =(note :initform "draft" :accessor heading-note)= to its slot list.
+   =C-c C-s= saves and builds. Return with =M-,= to see the new slot.
+   Use =e= on the note to give this instance a different string value.
+4. =M-x outline-tools:visit-heading= follows the original marker. From
+   the inspector, =C-c C-l= builds saved files and refreshes the view.
+   Plain =g= only refreshes. The first slot access after a successful
+   build runs any pending instance updates.
+
 The status buffer shows declared prerequisites and the compile-time
 uses actually observed. The example's compiler macro calls
 =heading-prefix= and reads =+prefix-limit+= from [[file:cl-port/examples/outline/library/style.sxcl][style.sxcl]]. Change
@@ -1606,7 +1624,7 @@ syntax file can stay cached. An unsaved buffer is marked separately.
 | In the project buffer | Action |
 |-----------------------+--------|
 | RET | Visit the source for a unit, dependency, error or search match |
-| d | Complete a project definition, including constants and compiler macros |
+| d | Complete a project definition, including classes, generics and specialized methods |
 | e | Jump to the last build error |
 | M-, | Return to the earlier location |
 | f | Complete a unit name and open its source |
@@ -1685,10 +1703,32 @@ Before compiling, the driver retires the definitions it installed for
 the participating output directories. A failed build restores managed
 functions, command aliases, macros, compiler macros and constants
 automatically. Successful builds remove obsolete definitions, including
-their command aliases. =defvar= preserves existing state. Package
-changes, CLOS metadata, arbitrary assignments, buffer edits and external
-effects are outside this recovery mechanism. Standalone evaluation
-still keeps successful forms up to the failing form.
+their command aliases. =defvar= preserves existing state.
+
+Generic functions and classes keep their identity. A build retires its
+methods individually, including generated accessors and inline methods.
+Dropping a specialization can expose an earlier method supplied outside
+the project. A replacement installed from another buffer survives
+retirement. Removing the last definition can leave a named class or an
+empty generic in the live image. Changing a generic's required arity
+still needs a new binding.
+
+[[file:cl-port/sxcl-build.el][The build journal]] saves the first state of each affected layout,
+class, method, slot cell and migrated instance. A failed build restores
+the old dispatch tables, source locations, class graph and storage,
+including shared slots and =change-class=. The journal releases its
+references when the build ends. It records slot assignments, so mutating
+a list inside a slot is outside its scope. Package changes, arbitrary
+variable assignments, buffer edits and external effects also persist.
+Standalone evaluation still keeps successful forms up to the failing form.
+
+A generic invoked during expansion makes the client depend on the
+earlier project units declaring that generic or supplying methods for
+it. This includes methods the call did not select. A newly loaded
+specialization can change selection without touching the old method.
+The build compares providers again before reusing the client and tracks
+class precedence consulted while ranking arguments. Calls during normal
+execution stay live without recompiling callers.
 
 Compilation and loading use temporary artifacts until every unit
 succeeds. =sxcl-reload-project= reinstalls published definitions without
@@ -3238,10 +3278,13 @@ the reference checkouts. Each migration needs a runnable client.
 
 The IR client, structure literals, [[*Running Miser's library tests][20 Miser groups]], [[*An editor command built with Alexandria][both Alexandria modules]]
 and [[*Upstream tests and a second library][parse-float plus both upstream test suites]] run today.
-[[*Work on a live project][Project builds]] track compile-time calls, constants and macro uses across
-output directories. Next extend the same live-edit recovery to CLOS
-methods and class redefinition. Exercise existing instances, method
-removal, changed slot layouts and failed reloads from the inspector.
+[[*Work on a live project][Project builds]] track compile-time calls, constants, macro uses and
+generic dispatch across output directories. [[file:cl-port/system-tests.el][The project tests]] keep
+an outline heading live across edits, inspect the method behind a
+command and exercise failed class changes. Next use a multi-file CL
+extension in a Wayland session, rebuild it from the inspector and
+repeat from a fresh process with cached artifacts. Exercise the same
+edit against a package that contributes its own methods to the editor.
 
 The rows have different dependencies. Run editor and package checks
 during language changes. Track compile-time dependencies before caching

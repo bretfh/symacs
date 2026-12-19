@@ -378,8 +378,13 @@
               scope)))
     scope))
 
-(defun sxcl--define-function (name function params &optional doc)
-  (sxcl--record-binding :function name function)
+(defun sxcl--define-function (name function params &optional doc generic)
+  ;; A generic has a stable function cell. Its methods may belong to
+  ;; different projects, so only roll back the cell on creation failure.
+  (if generic
+      (when sxcl--generation-files
+        (push (sxcl--binding-snapshot :function name) sxcl--generation-undo))
+    (sxcl--record-binding :function name function))
   (put name 'sxcl-function-doc doc)
   (sxcl--remember-definition function params)
   (put name 'sxcl-macro nil)

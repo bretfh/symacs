@@ -7,7 +7,8 @@
 (defun sxcl--rank (spec arg)
   (if (consp spec)
       (when (eql (cadr spec) arg) -1)
-    (let ((order (get (class-name (class-of arg)) 'sxcl-cpl)) (index 0))
+    (let* ((name (class-name (class-of arg))) (order (get name 'sxcl-cpl)) (index 0))
+      (when elisp:sxcl--build-watch (sxcl--note-class-use name))
       (while order
         (when (eq (car order) spec) (return-from sxcl--rank index))
         (incf index)
@@ -112,6 +113,7 @@
            (unless (stringp doc) (error "Expected documentation string")))
           (otherwise (error "Invalid method combination option %S" key)))))
     `(progn
+       (when elisp:sxcl--generation-files (sxcl--touch-clos :name ',name))
        (put ',name 'sxcl-combiner (list ',operator ,identity ,doc))
        ',name)))
 
@@ -201,13 +203,19 @@
         (unless (memq method (get name 'sxcl-inline-methods))
           (sxcl--check-qualifier name combination (aref method 0))
           (sxcl--check-method-keys name policy (aref method 3)))))
+    (when (and elisp:sxcl--generation-files (or explicit (not prior)))
+      (sxcl--touch-clos :name name)
+      (when explicit (sxcl--index-definition :generic (sxcl--build-label name))))
+    (when (and prior explicit) (sxcl--remember-definition prior params))
     (unless prior
-      (sxcl--define-function name fn params)
+      (sxcl--define-function name fn params nil t)
       (put name 'sxcl-methods nil)
       (put name 'sxcl-precedence nil)
       (put name 'sxcl-method-shape shape)
       (put name 'sxcl-generic fn)
       (elisp:puthash fn name sxcl--generic-names))
+    (when (and explicit elisp:sxcl--generation-files)
+      (sxcl--watch-clos :generic name (or prior fn)))
     (when (or explicit (not prior))
       (put name 'sxcl-combination combination)
       ;; An implicit generic inherits &key, never the first method's keys.
@@ -232,10 +240,13 @@
 
 (defun sxcl--detach-method (name method)
   (when (eq name (aref method 5))
+    (when elisp:sxcl--generation-files
+      (sxcl--touch-clos :name name)
+      (sxcl--touch-clos :method method))
     (put name 'sxcl-methods (delq method (get name 'sxcl-methods)))
     (setf (aref method 5) nil)))
 
-(defun sxcl--attach-method (name method)
+(defun sxcl--attach-method (name method &optional definition)
   ;; Validate before detaching the old definition. A replaced method
   ;; remains a valid, independent object, possibly held by a debugger.
   (when (aref method 5) (error "Method already belongs to %S" (aref method 5)))
@@ -243,10 +254,18 @@
     (error "Incongruent method for %S" name))
   (sxcl--check-qualifier name (get name 'sxcl-combination) (aref method 0))
   (sxcl--check-method-keys name (get name 'sxcl-generic-keys) (aref method 3))
-  (dolist (old (get name 'sxcl-methods))
-    (when (and (eq (aref old 0) (aref method 0))
-               (sxcl--same-specializers (aref old 1) (aref method 1)))
-      (sxcl--detach-method name old)))
+  (let ((prior (dolist (old (get name 'sxcl-methods))
+                 (when (and (eq (aref old 0) (aref method 0))
+                            (sxcl--same-specializers (aref old 1) (aref method 1)))
+                   (return old)))))
+    (when elisp:sxcl--generation-files
+      (sxcl--touch-clos :name name)
+      (sxcl--touch-clos :method method)
+      (when definition (sxcl--record-method name method prior)))
+    (when prior
+      (when (and definition (not elisp:sxcl--generation-files) elisp:sxcl--origin)
+        (sxcl--replace-project-method name method prior))
+      (sxcl--detach-method name prior)))
   (setf (aref method 5) name)
   (put name 'sxcl-methods (cons method (get name 'sxcl-methods)))
   method)
@@ -257,7 +276,7 @@
   (let ((method (vector qualifier specs fn policy (get name 'sxcl-method-shape)
                         nil sxcl--method-tag)))
     (sxcl--remember-definition method nil)
-    (sxcl--attach-method name method)))
+    (sxcl--attach-method name method t)))
 
 ;; Produce an ordinary lexical closure with the generic's public arity.
 (defun sxcl--generic-shape (vars tail genericp)

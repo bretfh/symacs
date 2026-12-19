@@ -131,7 +131,7 @@ Return changed unit names and the root output directory."
     (cdr (elisp:assoc (completing-read prompt choices nil t) choices))))
 
 (defun sxcl-project-find-definition ()
-  "Complete a definition in the active project, including macros and constants."
+  "Complete a definition in the active project, including classes and methods."
   (interactive)
   (apply #'sxcl--project-go (sxcl--project-select "Project definition: " nil)))
 
@@ -170,7 +170,8 @@ Return changed unit names and the root output directory."
              (elisp:format "         %s %s    %s"
                            (case (second use)
                              (:macro "macro") (:compiler-macro "compiler macro")
-                             (:helper "compile-time call") (:constant "constant"))
+                             (:helper "compile-time call") (:constant "constant")
+                             (:generic "generic") (:method "method") (:class "class"))
                            (third use) (car use))
              (getf provider :source) (fourth use))))))
     (sxcl--project-finish)))

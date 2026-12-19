@@ -9,6 +9,7 @@
 (defvar sxcl--generic-names (make-hash-table :test 'eq :weakness 'key))
 
 (defun find-class (name &optional (errorp t))
+  (when elisp:sxcl--build-watch (sxcl--note-class-use name))
   (or (get name 'sxcl-class)
       (when errorp (error "Unknown class %S" name))))
 
@@ -80,6 +81,9 @@
 
 (defun sxcl--publish-layout (name specs force)
   (let ((old (get name 'sxcl-layout)))
+    (when elisp:sxcl--generation-files
+      (sxcl--touch-clos :name name)
+      (when old (sxcl--touch-clos :layout old)))
     (if (and old (not force)
              (sxcl--same-storage-p specs (aref old 0)))
         (setf (aref old 0) specs)
@@ -118,6 +122,11 @@
       (let ((cell (nth 3 spec)) (init (nth 2 spec)))
         (when (and cell init (not (nth 3 (assq (car spec) (get name 'sxcl-slots)))))
           (setcdr cell (funcall init)))))
+    (when elisp:sxcl--generation-files
+      (sxcl--touch-clos :name name)
+      (dolist (parent (append parents (get name 'sxcl-parents)))
+        (sxcl--touch-clos :name parent))
+      (sxcl--index-definition (if structure :structure :class) (sxcl--build-label name)))
     (dolist (parent (get name 'sxcl-parents))
       (put parent 'sxcl-children (delq name (get parent 'sxcl-children))))
     (dolist (parent parents)
@@ -129,7 +138,9 @@
       (let ((child (car plan)) (order (cadr plan)))
         (sxcl--publish-layout child (nth 2 plan) (not (equal order (get child 'sxcl-cpl))))
         (put child 'sxcl-cpl order)))
-    (or old (put name 'sxcl-class (vector 'sxcl-class name)))))
+    (let ((class (or old (put name 'sxcl-class (vector 'sxcl-class name)))))
+      (when elisp:sxcl--generation-files (sxcl--watch-clos :class name class))
+      class)))
 
 (defun make-instances-obsolete (class)
   (let ((name (if (symbolp class) (class-name (find-class class)) (class-name class))))
@@ -218,6 +229,7 @@
       (declare (special sxcl--updating-instances))
       (unwind-protect
           (progn
+            (when elisp:sxcl--generation-files (sxcl--touch-clos :instance object))
             (sxcl--set-instance-storage object (cons next (nreverse bindings)))
             (update-instance-for-redefined-class
              object (nreverse added) (nreverse removed) properties)
@@ -252,7 +264,10 @@
 
 (defun slot-makunbound (object name)
   (let ((binding (sxcl--slot object name)))
-    (if binding (setcdr binding sxcl--unbound-slot)
+    (if binding
+        (progn
+          (when elisp:sxcl--generation-files (sxcl--touch-clos :slot binding))
+          (setcdr binding sxcl--unbound-slot))
       (slot-missing (class-of object) object name 'slot-makunbound)))
   object)
 
@@ -266,7 +281,10 @@
 
 (defun (setf slot-value) (value object name)
   (let ((binding (sxcl--slot object name)))
-    (if binding (setcdr binding value)
+    (if binding
+        (progn
+          (when elisp:sxcl--generation-files (sxcl--touch-clos :slot binding))
+          (setcdr binding value))
       (slot-missing (class-of object) object name 'setf value)))
   value)
 
@@ -326,6 +344,7 @@
     (let ((done nil)
           (sxcl--updating-instances (cons object (cons other sxcl--updating-instances))))
       (declare (special sxcl--updating-instances))
+      (when elisp:sxcl--generation-files (sxcl--touch-clos :instance object))
       (sxcl--swap-instance-state object other)
       (unwind-protect
           (progn
