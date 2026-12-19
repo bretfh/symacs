@@ -895,20 +895,105 @@ argument, error cases, and what gets changed in the buffer.
    to carry lexical cells, dynamic bindings, exits, value destinations
    and source sites for both dialects.
 
+** Dired, WDired and a command written in SXCL
+
+#+begin_src sh
+./sxcl cl-port/
+#+end_src
+
+Type =m= on two entries, then =M-x directory:copy-paths= and yank
+in another buffer. With no marks it takes the file at point. In a
+Dired buffer the same call at the SXCL evaluator returns the text
+and the number of files.
+
+#+begin_src lisp
+(directory:copy-paths)
+#+end_src
+
+[[file:cl-port/directory.sxcl][The command]] calls =elisp:dired-get-marked-files= and passes its list
+to =elisp:mapconcat= with an SXCL function. =elisp:kill-new= receives
+that string. Dired owns the selection. Both languages see the same
+buffer, function objects and kill ring.
+
+#+begin_example
+C-x d  /  C-x C-j  /  Harbor folder
+  -> GNU dired.el     dired-mode, file properties, marks and keymap
+       -> wdired.el   editable names, advice, abort and commit
+       -> SXCL        directory:copy-paths, M-x or compiled call
+  -> editor           buffer, extents, window markers, undo, kill ring
+#+end_example
+
+[[file:cl-port/stage-dired][stage-dired]] takes thirteen unmodified .el files from GNU Emacs at build
+time. [[file:cl-port/sxcl-dired.el][Directory startup]] adds that private directory at the end of the
+load path. SXCL loads Dired on demand. The Guix package contains the
+source and runs without a GNU Emacs executable or the user's init.
+GNU bytecode is never passed to the SXEmacs bytecode interpreter.
+The loader checks coding cookies on the source it will read, even
+when another editor has installed bytecode beside it.
+
+[[file:cl-port/check-dired][check-dired]] runs in temporary directories and takes its listing
+switches from the use case in dots, =-AFhlv --group-directories-first=.
+It exercises =C-x d=, =RET=, =C-x C-j=, marks across =g=, hidden
+details, copy and rename. =C-x C-q= enters WDired. The tests search
+only filenames, abort edits and commit an actual rename. Both source
+and compiled clients run with the same expected file contents.
+The Wayland test sends =C-x C-j= and =RET= through a private Sway
+session after saving and reopening a file. The package test also
+checks the SXCL command with only the installed executable on PATH.
+
+This covers local directories. Non-ASCII names fall back to Dired's
+text parser for listings whose byte offsets are unsafe to use.
+Automatic loading of .dir-locals.el, drag and drop, Evil bindings and
+the full init remain separate work.
+
+*** Packages from the daily configuration
+
+#+begin_src sh
+cl-port/check --compat
+cl-port/check --packages
+SXCL_TEST_LAUNCHER=2 cl-port/check --wayland --editing
+#+end_src
+
+The first command includes the [[file:cl-port/editor-api-tests.el][editor API comparisons]], Dired and
+[[file:cl-port/check-process][process tests]]. The second uses local Guix sources for Compat 30.1.0.1,
+Orderless 1.6, Vertico 2.8 and Dirvish 2.3.0. For other locations set
+=SXCL_COMPAT_DIR=, =SXCL_ORDERLESS_DIR=, =SXCL_VERTICO_DIR= and
+=SXCL_DIRVISH_SOURCE= (the last points to dirvish.el).
+
+- [[file:cl-port/check-dirvish][Dirvish]] enables its Dired override, opens a real directory in one
+  pane, selects fixture.txt and binds =q= to =dirvish-quit=. The
+  preview test dispatches two messages into a reused buffer. The
+  timer keeps the last request, and a child process returns output
+  and metadata. Widgets, background metadata, image previews and
+  the full layout still need interactive tests.
+- [[file:cl-port/check-completion][Vertico and Orderless]] agree with GNU on candidate lists. In SXCL's
+  batch minibuffer, =vertico-mode= advises =completing-read=. For
+  =file find= it arranges =find-file= and =file-find=. Moving once
+  and calling =vertico-directory-enter= returns =file-find=. Next
+  verify the rows, point and resizing in a live Wayland minibuffer.
+  File categories work, but partial completion is incomplete.
+- [[file:lisp/process.el][Process filters and sentinels]] use the editor event loop. Tests
+  include separate stderr, a 64 KiB write, process properties and
+  a compiled SXCL callback across GC. These are prerequisites for
+  Elpaca. Running its queue against a temporary package tree remains
+  an open test. Idle timers and mixed pipe and PTY connections are
+  also open.
+
 ** Unmodified package milestones
 
 Use [[file:cl-port/probe-packages][probe-packages]] with trusted package entry files followed by =--= and
 their dependency directories. It runs each load in a fresh editor,
 ignores GNU bytecode and [[file:cl-port/stage-gnu][stages selected GNU sources]] including
 =map=, =seq=, =cl-generic= and parts of Gnus and ERT. The probe loads
-=macroexp= and registers the two toolbar autoloads used by Help.
+=macroexp=, =cl-generic=, =button=, =ring= and =tabulated-list= and
+registers the toolbar autoloads used by Help.
 It exits nonzero on any loading failure. With =--loaddefs= it first
 loads the entry's own sibling
 =NAME-loaddefs.el= when present. Without it, a bare load of Org
 stops at =org-release=, an autoload in =org-loaddefs.el=.
 
 #+begin_src sh
-cl-port/probe-packages --loaddefs "$org/org.el" "$transient/transient.el" "$magit/magit.el" -- \
+cl-port/probe-packages --loaddefs "$org/org.el" "$transient/transient.el" "$magit/magit.el" "$evil/evil.el" "$dirvish/dirvish.el" -- \
   "$compat" "$cond_let" "$dash" "$llama" "$with_editor" "$transient"
 #+end_src
 
@@ -952,34 +1037,28 @@ cl-port/check-coding
 cl-port/check --libraries
 #+end_src
 
-The whole comparison suite runs with =cl-port/check --compat=. The
-tests below the package boundary pass independently of the external
-package probes. These are the first failures with Compat 30.1.0.1.
+The probe reports the first observed failure in each fresh process.
+The following results use Compat 30.1.0.1.
 
 | Unmodified entry | First remaining failure | Useful end-to-end check |
 |------------------+-------------------------+-------------------------|
-| Org 9.8.3 | frame-internal-parameters | Visit this document, fold a subtree, change a TODO, save and reopen a copy |
-| Transient 0.13.1 | max-char | Open a prefix, change an infix, invoke a suffix, cancel and restore the old maps |
-| Magit 4.5.0 | max-char | Show status in a disposable repository, stage one hunk, refresh and unstage |
+| Org 9.8.3 | Two-argument make-char-table in XML syntax setup | Visit this document, fold a subtree, change a TODO, save and reopen a copy |
+| Transient 0.13.1 | Lisp evaluation depth during load | Open a prefix, change an infix, invoke a suffix, cancel and restore the old maps |
+| Magit 4.5.0 | define-fringe-bitmap | Show status in a disposable repository, stage one hunk, refresh and unstage |
+| Evil 1.15.0 | ad-Advice-evil-mode during activation of legacy advice | Use SPC F, mark names and enter WDired with R |
+| Dirvish 2.3.0 | Loads and visits a directory in one pane | Test the side window and preview layout |
 
-Org's mail dependencies get through EasyPG and GNU EIEIO. The probe
-also stages Dired, Auto Revert, drag and drop, Desktop and Frameset.
-Dired's =C-down-mouse-1= resolves to =(control button1)= in the
-[[file:src/ui/keymap.c][native keymap]]. The release has a separate binding. This checks the
-bindings only. Dragging files to other programs is still untested.
-
-Transient and Magit pass the GNU toolbar, keymap and backtrace setup
-that used to fail. The next missing operation is =max-char= in GNU
-=rx= when complementing character intervals. Mule's character encoding
-and GNU's raw-byte interval need deliberate handling here. An ASCII
-Mule string carries no separate multibyte flag. =multibyte-string-p=
-uses the actual storage width. All three probes still stop during load.
+Consult 3.6 separately reaches missing fringe support through Bookmark.
+It also uses supplementary character codes to distinguish duplicate
+candidates. Test conversion between integer codes and Mule characters
+before relying on that behavior. =max-char= supplies the GNU interval
+bounds for =rx=. It does not promise a glyph for every code point.
 
 [[file:cl-port/elisp-version.el][The version parser]] agrees with GNU Emacs 30.2 on 207 comparisons
 and examples. For the running SXEmacs banner it reads the release
 tag, 22.1.17. Compat 31 requests =compat-25= for a pre-25.1 editor
 and ships only layers 26 through 31. With Compat 31 both Transient
-and Magit stop there. Org reaches the same failure with either version.
+and Magit stop there.
 
 *** One heap, two ways to dispatch
 
@@ -2076,7 +2155,7 @@ closure. It returns 2, since the rule also occupies a row.
 The toolbar is another Harbor row. [[file:cl-port/harbor/icons.awk][The build]] converts the original
 [[file:etc/toolbar/][XPM artwork]] into Cairo pixel data. The raised file button invokes
 =find-file=, which reads from the ordinary minibuffer. The folder
-runs =list-directory= because this build lacks Dired. The other menus
+runs GNU =dired=, as does the File menu. The other menus
 are a curated set of editor commands. Only the SXCL menu directly
 consumes the existing mode menu definition.
 
