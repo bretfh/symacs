@@ -1,0 +1,55 @@
+;;;; arithmetic.sxcl --- CL division on the editor numeric tower
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;; Only the last call enters the editor's numeric tower. Check the CL
+;; operands before the host can turn a zero divisor into an infinity.
+(defun sxcl--divide (number &rest divisors)
+  (dolist (divisor (or divisors (list number)))
+    (when (zerop divisor)
+      (error 'division-by-zero :operation '/ :operands (cons number divisors))))
+  (let ((elisp:common-lisp-slash t))
+    (declare (special elisp:common-lisp-slash))
+    (apply #'elisp:/ number divisors)))
+
+(defun sxcl--quotient (operation number divisor rounding &optional floating)
+  (when (zerop divisor)
+    (error 'division-by-zero :operation operation :operands (list number divisor)))
+  (let ((q (funcall rounding (/ number divisor))))
+    ;; Compute the remainder before coercing a large quotient to a float.
+    (values (if floating (elisp:float q) q) (- number (* divisor q)))))
+
+(defun sxcl--nearest-even (ratio)
+  (let ((base (elisp:truncate ratio)))
+    (if (and (evenp base) (= (abs (- ratio base)) 1/2))
+        base
+      (elisp:round ratio))))
+
+(defun sxcl--cl-round (number &optional (divisor 1))
+  (sxcl--quotient 'round number divisor #'sxcl--nearest-even))
+
+(defun fround (number &optional (divisor 1))
+  (sxcl--quotient 'fround number divisor #'sxcl--nearest-even t))
+
+(defun sxcl--cl-floor (number &optional (divisor 1))
+  (sxcl--quotient 'floor number divisor #'elisp:floor))
+
+(defun ffloor (number &optional (divisor 1))
+  (sxcl--quotient 'ffloor number divisor #'elisp:floor t))
+
+(defun sxcl--cl-ceiling (number &optional (divisor 1))
+  (sxcl--quotient 'ceiling number divisor #'elisp:ceiling))
+
+(defun fceiling (number &optional (divisor 1))
+  (sxcl--quotient 'fceiling number divisor #'elisp:ceiling t))
+
+(defun sxcl--cl-truncate (number &optional (divisor 1))
+  (sxcl--quotient 'truncate number divisor #'elisp:truncate))
+
+(defun ftruncate (number &optional (divisor 1))
+  (sxcl--quotient 'ftruncate number divisor #'elisp:truncate t))
+
+(defun mod (number divisor)
+  (nth-value 1 (sxcl--quotient 'mod number divisor #'elisp:floor)))
+
+(defun rem (number divisor)
+  (nth-value 1 (sxcl--quotient 'rem number divisor #'elisp:truncate)))

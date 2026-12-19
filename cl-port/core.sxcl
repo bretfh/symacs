@@ -78,29 +78,3 @@
   (when (or if-does-not-exist (file-exists-p file))
     (sxcl-load-file file)
     t))
-
-;; Keep the editor's one-argument rounding primitives available via ELISP.
-;; CL also takes a divisor and returns the remainder in the caller's slot.
-(defun sxcl--quotient (number divisor operation)
-  (when (zerop divisor) (error "Zero divisor"))
-  (let* ((ratio (/ number divisor))
-         (q (funcall operation ratio)))
-    (values q (- number (* divisor q)))))
-
-(defun sxcl--nearest-even (ratio)
-  (let ((base (elisp:truncate ratio)))
-    (if (and (evenp base) (= (abs (- ratio base)) 1/2))
-        base
-      (elisp:round ratio))))
-
-(defun sxcl--cl-round (number &optional (divisor 1))
-  (sxcl--quotient number divisor #'sxcl--nearest-even))
-
-(defun sxcl--cl-floor (number &optional (divisor 1))
-  (sxcl--quotient number divisor #'elisp:floor))
-
-(defun sxcl--cl-ceiling (number &optional (divisor 1))
-  (sxcl--quotient number divisor #'elisp:ceiling))
-
-(defun sxcl--cl-truncate (number &optional (divisor 1))
-  (sxcl--quotient number divisor #'elisp:truncate))

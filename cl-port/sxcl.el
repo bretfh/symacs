@@ -358,9 +358,6 @@ Top-level and ordinary evaluation must see the same symbol macros."
                 (now :eval)))
       (and execute mode))))
 
-(defun sxcl--divide (&rest args)
-  (let ((common-lisp-slash t)) (apply '/ args)))
-
 ;; First-class CL operations use the same return slot as compiled calls.
 ;; In particular, handing #'values to a higher-order function must not
 ;; accidentally hand it the editor's alias for LIST.
@@ -507,7 +504,7 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
     (if (eq value absent) (values default nil) (values value t))))
 
 (defconst sxcl-library
-  '("core" "sequences" "places" "lambda" "expand" "emit" "control" "recovery" "classes"
+  '("core" "sequences" "places" "lambda" "expand" "emit" "control" "arithmetic" "recovery" "classes"
     "methods" "class-syntax" "types" "subtype" "arrays" "conditions" "streams" "printer" "restarts" "editor" "workspace" "headings" "inspector" "debugger"))
 
 (defun sxcl--library-file (name compiled)

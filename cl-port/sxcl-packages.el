@@ -90,7 +90,7 @@
                rest nth nthcdr assoc member append nconc
                gensym make-symbol symbol-name symbolp symbol-value set makunbound boundp fboundp
                keywordp numberp integerp characterp string< char= vector
-               + - * = /= < > <= >= 1+ 1- min max mod zerop evenp oddp abs))
+               + - * = /= < > <= >= 1+ 1- min max zerop evenp oddp abs))
   (sxcl--export-as sxcl--cl (symbol-name sym) sym))
 (dolist (sym '(interactive while buffer marker extent with-current-buffer current-buffer buffer-name
                save-current-buffer save-excursion save-restriction save-window-excursion
@@ -108,6 +108,7 @@
 (dolist (name '("defclass" "defgeneric" "defmethod" "define-method-combination" "standard" "with-slots" "with-accessors"
                 "restart" "restart-bind" "with-simple-restart" "abort" "continue" "cerror"
                 "warn" "muffle-warning" "assert" "control-error" "style-warning"
+                "mod" "rem" "ffloor" "fceiling" "fround" "ftruncate"
                 "map" "reduce" "some" "every" "notany" "notevery" "find" "find-if"
                 "find-if-not" "position" "position-if" "position-if-not" "count" "count-if"
                 "count-if-not" "remove" "remove-if" "remove-if-not" "delete" "delete-if"
@@ -120,7 +121,7 @@
                 "vector-push-extend" "simple-array" "simple-vector-p" "simple-string-p"
                 "bit-vector" "simple-bit-vector" "bit-vector-p" "simple-bit-vector-p"
                 "svref" "char" "schar" "sbit"
-                "stream" "string-stream" "stream-error" "stream-error-stream" "end-of-file"
+                "stream" "string-stream" "stream-error" "stream-error-stream" "end-of-file" "parse-error" "reader-error"
                 "streamp" "input-stream-p" "output-stream-p" "open-stream-p" "stream-element-type"
                 "make-string-input-stream" "make-string-output-stream" "get-output-stream-string"
                 "close" "with-open-stream" "with-output-to-string" "with-input-from-string"

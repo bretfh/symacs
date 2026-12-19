@@ -510,3 +510,29 @@
       (format out \"~S ~A\" (make-instance 'sxcl-stream-check)
               (make-instance 'sxcl-stream-check))))"
  '("same same"))
+
+;; Every path must retain the CL operator and the original argument list.
+(sxcl-object-check
+ "(let ((seen nil))
+    (dolist (op '(/ mod rem floor ceiling round truncate ffloor fceiling fround ftruncate))
+      (handler-case (funcall op 9 0)
+        (division-by-zero (c)
+          (when (and (eq op (arithmetic-error-operation c))
+                     (equal '(9 0) (arithmetic-error-operands c)))
+            (push op seen)))))
+    (values (length seen)
+            (handler-case (/ 0) (arithmetic-error (c) (arithmetic-error-operands c)))
+            (handler-case (/ 18 2 0 3)
+              (division-by-zero (c) (arithmetic-error-operands c)))
+            (elisp:/ 7 2)))"
+ '(11 (0) (18 2 0 3) 3))
+(sxcl-object-check
+ "(with-input-from-string (s \")\")
+    (handler-case (read s nil :clean-end)
+      (reader-error (c)
+        (values (eq s (stream-error-stream c))
+                (plusp (length (princ-to-string c)))))))"
+ '(t t))
+(sxcl-object-check
+ "(handler-case (apply #'car nil) (program-error () :arity))"
+ '(:arity))

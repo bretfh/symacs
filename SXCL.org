@@ -1601,7 +1601,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 215 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 222 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.
@@ -1683,7 +1683,10 @@ suspended computation exits, including on nonlocal transfer.
 [[file:cl-port/streams.sxcl][String streams]] use the editor's reader, package resolver and native
 strings. =read-from-string= returns the next index. =read= and
 =read-preserving-whitespace= advance a live stream. Incomplete forms
-raise =end-of-file= even with a supplied end marker. Output streams
+raise =end-of-file= even with a supplied end marker. Invalid reader
+syntax raises =reader-error=, a subtype of =parse-error= and =stream-error=.
+Its =stream-error-stream= points to the original SXCL input stream.
+Output streams
 snapshot each piece as it is written. =get-output-stream-string= drains
 the collected text. Both kinds of stream can be dynamically bound.
 
@@ -1818,7 +1821,22 @@ library has only been tested for a subset of inputs.
 
 =floor=, =ceiling=, =round= and =truncate= accept an optional divisor
 and return the quotient and remainder. =(round 5 2)= returns 2 and 1.
+The [[file:cl-port/arithmetic.sxcl][arithmetic module]] also implements =ffloor=, =fceiling=, =fround= and
+=ftruncate=. Only the quotient is coerced to a float. =mod= returns
+the remainder from =floor= and =rem= the one from =truncate=.
 Use =elisp:round= for the editor's one-argument convention.
+
+#+begin_src lisp
+(handler-case (/ 42 3 0)
+  (division-by-zero (c)
+    (values (arithmetic-error-operation c)
+            (arithmetic-error-operands c))))
+#+end_src
+
+The result is =/= and =(42 3 0)=. The CL wrappers check the divisors
+before entering the editor's arithmetic primitives. The check includes
+a one-argument reciprocal. The underlying Elisp operations retain their
+original behavior.
 
 ** Places, classes and methods
 

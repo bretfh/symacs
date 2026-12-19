@@ -165,6 +165,8 @@
          (entry (handler-case
                     (sxcl--read-substring (sxcl--input-text in) errorp value
                                           (sxcl--input-position in) (sxcl--input-end in) preserve)
+                  (elisp:invalid-read-syntax (failure)
+                    (error 'reader-error :stream in :message (princ-to-string failure)))
                   (elisp:end-of-file ()
                     (setf (sxcl--input-position in) (sxcl--input-end in))
                     (error 'end-of-file :stream in)))))
