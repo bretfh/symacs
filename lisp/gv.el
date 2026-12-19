@@ -93,6 +93,14 @@ Return code that evaluates PLACE's arguments once, in order."
     ;; Only the selected branch evaluates its place and value expressions.
     (list 'if test (gv-get then do) (gv-get else do))))
 
+(gv-define-expander cond
+  (lambda (do &rest clauses)
+    (let (forms)
+      (dolist (clause clauses)
+        (unless (cdr clause) (error "Missing place in cond clause %S" clause))
+        (push (append (butlast clause) (list (gv-get (car (last clause)) do))) forms))
+      (cons 'cond (nreverse forms)))))
+
 (defmacro gv-delay-error (place)
   "Read PLACE normally. Delay an invalid store until it is attempted."
   place)
@@ -105,6 +113,21 @@ Return code that evaluates PLACE's arguments once, in order."
        (lexical-let ((reason (cdr problem)))
          (funcall do place (lambda (_)
                              (list 'signal ''gv-invalid-place (list 'quote reason)))))))))
+
+(defmacro gv-ref (place)
+  "Make a reader and writer for a generalized PLACE, evaluating it once."
+  (gv-letplace (getter setter) place
+    (let ((val (make-symbol "value")))
+      `(cons (lambda () ,getter) (lambda (,val) ,(funcall setter val))))))
+
+(defun gv-deref (ref)
+  "Read a reference produced by gv-ref."
+  (funcall (car ref)))
+
+(defun gv--set-deref (ref value)
+  (funcall (cdr ref) value))
+
+(defsetf gv-deref gv--set-deref)
 
 (provide 'gv)
 ;;; gv.el ends here

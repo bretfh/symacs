@@ -26,12 +26,13 @@
 ;;;###autoload
 (defmacro oclosure-define (name &optional doc &rest slots)
   "Declare a callable type NAME and its exposed lexical SLOTS.
-Support a :predicate, one :parent and slots with :mutable and :type."
-  (let ((options (cdr-safe name)) parent predicate layout defs)
+Support :predicate, :copier, one :parent and slots with :mutable and :type."
+  (let ((options (cdr-safe name)) parent predicate copiers layout defs)
     (when (consp name) (setq name (car name)))
     (unless (or (null doc) (stringp doc)) (push doc slots) (setq doc nil))
     (dolist (option options)
       (cond ((eq (car option) :predicate) (setq predicate (cadr option)))
+            ((eq (car option) :copier) (push (cdr option) copiers))
             ((memq (car option) '(:parent :include))
              (when (or parent (cddr option)) (error "Expected one parent"))
              (setq parent (cadr option)))
@@ -50,6 +51,12 @@ Support a :predicate, one :parent and slots with :mutable and :type."
              (mutable (plist-get options :mutable)))
         (when (assq key layout) (error "Duplicate slot: %S" key))
         (setq layout (append layout (list (list key mutable (plist-get options :type)))))))
+    (dolist (copier copiers)
+      (let ((args (cadr copier)) (object (make-symbol "object")))
+        (dolist (arg args)
+          (unless (assq arg layout) (error "Unknown slot for copier: %S" arg)))
+        (push `(defun ,(car copier) (,object ,@args)
+                 (oclosure--copy ,object ',name ',args (list ,@args))) defs)))
     (when predicate
       (push `(defun ,predicate (object) (oclosure--is-a object ',name)) defs))
     (let ((i 0))
@@ -64,6 +71,7 @@ Support a :predicate, one :parent and slots with :mutable and :type."
     `(progn
        (eval-and-compile
          (put ',name 'oclosure-layout ',(cons parent layout))
+         (put ',name 'oclosure-copiers ,(and copiers t))
          (put ',name 'oclosure-documentation ,doc))
        ,@(nreverse defs)
        ',name)))
@@ -73,7 +81,23 @@ Support a :predicate, one :parent and slots with :mutable and :type."
     (signal 'wrong-type-argument (list type object)))
   (setcar (aref (sxcl--closure-properties object) index) value))
 
-(defun oclosure--emit (form scope)
+(defun oclosure--copy (object type names values)
+  "Rebind public slots and preserve the private captures of OBJECT."
+  (unless (oclosure--is-a object type)
+    (signal 'wrong-type-argument (list type object)))
+  (let* ((actual (oclosure-type object))
+         (props (sxcl--closure-properties object))
+         (factory (aref props (1- (length props))))
+         (changes (mapcar* #'cons names values))
+         (i 0) fields)
+    (dolist (slot (cdr (get actual 'oclosure-layout)))
+      (setq i (1+ i))
+      (let ((update (assq (car slot) changes)))
+        (push (if update (cdr update) (oclosure--get object actual i (cadr slot)))
+              fields)))
+    (apply factory factory (nreverse fields))))
+
+(defun oclosure--emit (form scope &optional factory)
   (let* ((type (caadr form))
          (class (get type 'oclosure-layout))
          (slots (cdr class))
@@ -103,6 +127,7 @@ Support a :predicate, one :parent and slots with :mutable and :type."
         (push (list (cddr entry) (list lexical--access (list flags) (cadr field))) bindings)))
     (dolist (slot slots)
       (push (cddr (assq (car slot) scope)) fields))
+    (when factory (push (lexical--emit factory outer) fields))
     (let ((fn (lexical--lambda (nth 2 form) (nthcdr 3 form) scope nil nil
                                (cons 'vector (cons (list 'quote type) (nreverse fields))))))
       (dolist (slot slots)
@@ -113,7 +138,36 @@ Support a :predicate, one :parent and slots with :mutable and :type."
 ;;;###autoload
 (defmacro oclosure-lambda (type-and-slots args &rest body)
   "Make a typed lexical function with public ARGS and private captures."
-  (cons 'oclosure--function (cons type-and-slots (cons args body))))
+  (let* ((type (car type-and-slots)) (parent type))
+    (while (and parent (not (get parent 'oclosure-copiers)))
+      (setq parent (car (get parent 'oclosure-layout))))
+    (if (null parent)
+        (cons 'oclosure--function (cons type-and-slots (cons args body)))
+      ;; Compile the body once inside a function of the slot values.
+      ;; The factory closes over the original lexical scope.  Its first
+      ;; parameter lets copies retain that factory without a global table.
+      (let ((factory (make-symbol "factory")) (self (make-symbol "self"))
+            (slots (cdr (get type 'oclosure-layout))) temps init params)
+        (dolist (field (cdr type-and-slots))
+          (let ((temp (make-symbol "value")))
+            (unless (assq (car field) slots) (error "Unknown slot: %S" field))
+            (when (or (assq (car field) temps) (cddr field))
+              (error "Invalid slot binding: %S" field))
+            (push (cons (car field) temp) temps)
+            (push (list temp (cadr field)) init)))
+        (dolist (slot slots)
+          (push (list (car slot) (make-symbol "slot")) params))
+        (setq params (nreverse params))
+        `(let ((,factory (lambda (,self ,@(mapcar #'cadr params))
+                          (oclosure--copyable ,self (,type ,@params) ,args ,@body)))
+               ,@(nreverse init))
+           (funcall ,factory ,factory
+                    ,@(mapcar (lambda (slot) (cdr (assq (car slot) temps))) slots)))))))
+
+(defun oclosure--emit-copyable (form scope)
+  (oclosure--emit (cons 'oclosure--function (cddr form)) scope (cadr form)))
+
+(lexical-register-emitter 'oclosure--copyable 'oclosure--emit-copyable)
 
 (lexical-register-emitter 'oclosure--function 'oclosure--emit)
 (provide 'oclosure)
