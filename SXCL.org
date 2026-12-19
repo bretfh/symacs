@@ -5,7 +5,8 @@
 * What are we trying to build?
 
 SXCL is the working name for this editor and its developing Common Lisp
-implementation. The source tree and executable still use SXEmacs names.
+implementation. The public command is [[file:sxcl][sxcl]]. Its underlying binary
+and much of the source tree still use SXEmacs names.
 
 The goal is an Emacs built around Common Lisp. Editing, the
 compiler and the debugger should all be accessible from the running Lisp.
@@ -48,16 +49,55 @@ layout, including the correspondence between text and buffer positions.
 
 * Try it on Guix
 
-From a terminal in the checkout, build and test the Harbor view on Wayland.
-The [[*Harbor display experiment][current implementation]] runs in the terminal editor and draws its
-split windows. Keep the terminal open. Set =SXCL_HARBOR= to a trusted Harbor checkout if
-it is outside =~/git/cl/harbor= in this layout.
+Build once in the checkout. Set =SXCL_HARBOR= to a trusted Harbor
+checkout if it is outside =~/git/cl/harbor=. The [[file:sxcl][sxcl executable]]
+selects Wayland when =WAYLAND_DISPLAY= is set and otherwise uses the
+terminal. It uses the prebuilt view, never invoking Guix at launch.
+If a library unit is missing or stale it starts the library from source.
 
 #+begin_src sh
 cl-port/build --wayland
-cl-port/check --wayland
-cl-port/run --wayland
+./sxcl --batch -f sxcl-compile-library
+./sxcl SXCL.org
+./sxcl -nw +12 cl-port/emit.sxcl
+./sxcl --eval '(values (+ 40 2) 1/3)'
+./sxcl --batch -eval '(prin1 (buffer-name))'
 #+end_src
+
+The workstation's Guix Home command forwards arguments to the
+checkout. Once that generation is active, =sxcl= works from any
+directory. The command still needs the checkout and its build tree.
+Closing the standalone window uses =save-buffers-kill-emacs=. A
+modified file prompts for a save. =C-g= cancels the exit. Ordinary
+scratch buffers follow the editor's existing discard policy. The
+development command =cl-port/run --wayland= still detaches the view
+and leaves the terminal running.
+
+Interactive startup reads =$XDG_CONFIG_HOME/sxcl/init.sxcl=, falling
+back to =~/.config/sxcl/init.sxcl=. The file is optional. Use =-Q=
+to bypass it. Batch evaluation and scripts skip it too. Neither the
+GNU Emacs init file nor its package directory is on the startup path.
+
+Use =sxcl --script FILE ARG...= for SXCL source or a compiled unit.
+The remaining arguments are strings in =*script-args*=, including
+arguments beginning with a dash. A source script may start with a
+shebang. This script prints the heading paths in the supplied files.
+
+#+begin_src lisp
+#!/usr/bin/env -S sxcl --script
+(dolist (file *script-args*)
+  (with-temp-buffer
+    (insert-file-contents file)
+    (dolist (entry (headings:index))
+      (princ (car entry))
+      (terpri))))
+#+end_src
+
+Run =cl-port/check-launch= for the launcher and
+~SXCL_TEST_LAUNCHER=2 cl-port/check --wayland --editing~ for a
+graphical launch with a private terminal under headless Sway. The
+editing test visits a file, edits, undoes, searches, saves, kills
+the buffer, reopens it and exercises the close prompt.
 
 To open the [[file:cl-port/tour.sxcl][five examples]] in an editable buffer with the first
 expression already evaluated, run the following command. Each launch
@@ -94,15 +134,16 @@ cl-port/check
 cl-port/run
 #+end_src
 
-To start with the 14 SXCL library modules compiled to disk, use the
-following commands. The default launcher still loads source.
+To start with the 16 SXCL library modules compiled to disk, use the
+following commands. The development launcher =cl-port/run= defaults to
+source. The public =sxcl= command picks current bytecode automatically.
 
 #+begin_src sh
 cl-port/run -batch -f sxcl-compile-library
 cl-port/run --compiled
 #+end_src
 
-The [[file:cl-port/run][launcher]] opens =*SXCL*= with point after a form. Type =C-j=.
+The [[file:cl-port/run][development launcher]] opens =*SXCL*= with point after a form. Type =C-j=.
 The printed values should include =42=, =3/2= and the buffer itself.
 Type =C-c C-k=, then =M-x count-up=. Try =C-u 4 M-x count-up=. Edit the
 function, put point inside it, and use =C-M-x= to replace it while the
@@ -385,8 +426,9 @@ Ordinary Elisp =.elc= files still lack this package information.
 
 The launcher uses =-vanilla= and clears inherited GNU Emacs load paths.
 [[file:cl-port/build][The build script]] copies tracked working files, including unstaged
-edits, to =cl-port/.build/source= and builds in the sibling =tty= or =x11=
-directory. Set =SXCL_BUILD_ROOT= to an absolute path for a separate build
+edits, to =cl-port/.build/source= and builds in the sibling =tty=
+directory. The Wayland build adds a native view under =harbor/wayland=.
+Set =SXCL_BUILD_ROOT= to an absolute path for a separate build
 and use that same environment for the launcher and graphical tests.
 Include new C sources in that snapshot before relying on them. The
 language files under =cl-port/= load directly from the checkout.
@@ -477,7 +519,7 @@ syntax are another separate problem.
 
 Both reads enter [[file:src/lread.c][lread.c]]. The SXCL path is selected for the buffer being
 read. An Elisp =(sxcl ...)= already has a form, so it joins at package
-resolution. Follow [[file:cl-port/sxcl-source.el][sxcl--top-level]] and [[file:cl-port/sxcl.el][sxcl--emit-form]] to see what the
+resolution. Follow [[file:cl-port/sxcl-source.el][sxcl--top-level]] and [[file:cl-port/emit.sxcl][sxcl--emit-form]] to see what the
 evaluator and byte compiler receive. In-memory bytecode goes straight to
 the VM. [[file:cl-port/sxcl-compile.el][File compilation]] also records how to find symbols again.
 
@@ -507,11 +549,11 @@ Start at the first line of [[file:cl-port/sxcl.el][sxcl.el]]. Elisp loads the pa
 ordinary lambda lists, debugging support, emitter and file compiler.
 The =sxcl-defun= macro already uses that emitter to define
 =sxcl--apply-expander=. This is a little piece of SXCL in the
-bootstrap file. The library loop loads fourteen modules, beginning
+bootstrap file. The library loop loads sixteen modules, beginning
 with [[file:cl-port/core.sxcl][core.sxcl]]. With =--compiled=, the same Elisp bootstrap loads
 the corresponding =.sxclc= units through =sxcl--link-unit=.
 
-The first interesting turn is at =sxcl--expand=. It calls a macro
+The first interesting turn is at [[file:cl-port/expand.sxcl][sxcl--expand]]. It calls a macro
 written in SXCL. [[file:cl-port/methods.sxcl::(defmacro defmethod][defmethod]] generates a call to =sxcl--ensure-generic=
 and another to =sxcl--register-method=. The generic's closure calls
 =sxcl--dispatch=. This is how ordinary library code extends what
@@ -539,6 +581,9 @@ an SXCL closure in that function cell. There is one source to maintain.
 
 #+begin_src sh
 cl-port/check-parser
+cl-port/check-expand
+cl-port/check-emit
+cl-port/check-chain
 cl-port/run --compiled -batch -eval "(prin1 (symbol-function 'sxcl--parse-parameters))"
 #+end_src
 
@@ -547,8 +592,29 @@ invalid lambda lists and checks supplied-p and duplicate keyword
 behavior. Two more editor processes each load the previous result,
 check that the compiler calls the installed parser and rebuild it.
 With a fixed gensym counter the two files match byte for byte.
-The helper functions, expander, emitter and byte compiler still
-depend on Elisp. The VM and collector are C.
+
+The same process now covers [[file:cl-port/expand.sxcl][macro expansion]] and the main
+[[file:cl-port/emit.sxcl][form emitter]]. The former resolves lexical function and symbol
+macros, including a macro that expands to nil. The latter takes a
+form, a multiple-value destination and a lexical scope. It selects
+the lowering for each expression. During source startup this module
+is compiled in memory. Interpreting every arm of the recursive
+=cond= exhausted the default evaluation depth on its own source.
+For a live reload use =(sxcl-load-file (sxcl--library-file "emit" nil) t)=
+from Elisp. The final pass in [[file:lisp/lexical.el][lexical.el]], several lowering helpers,
+editor backquotes and byte compilation still depend on Elisp.
+The VM and collector are C.
+
+[[file:cl-port/check-chain][check-chain]] loads the three seeds together, produces library A,
+starts an editor with A to compile B and another with B to compile C.
+For A and B the only observed difference is the number in private
+symbol names. The interpreted seeds allocate extra temporaries.
+The comparison removes only the decimal suffix in a printed definition
+like ~#8=#:G1655~. Reader labels, references and instructions must still
+match. B and C must agree byte for byte across all 16 units. A fourth
+editor starts from C and exercises functions, workspace commands,
+packages, objects and method dispatch. Every startup still needs the
+host bootstrap.
 
 ** Follow the fourth example in the tour
 
@@ -796,9 +862,9 @@ argument, error cases, and what gets changed in the buffer.
 3. Follow real packages into macro expansion, generalized variables
    (=gv=), structures and generic dispatch. Check argument evaluation
    order, setters and method selection before sharing implementations.
-4. Repeat the lambda list experiment for =sxcl--expand= and then
-   =sxcl--emit-form=. Compare the forms and diagnostics as well as
-   rebuilding each stage in a fresh editor.
+4. Shrink the seed by moving individual lowering helpers behind
+   [[file:cl-port/check-chain][the whole-library rebuild test]]. Keep the comparisons of A against
+   B and B against C as each helper moves.
 5. Keep SXEmacs forms as the common target until we can name a case
    they handle badly. A lower intermediate representation would need
    to carry lexical cells, dynamic bindings, exits, value destinations
@@ -808,9 +874,11 @@ argument, error cases, and what gets changed in the buffer.
 
 Use [[file:cl-port/probe-packages][probe-packages]] with trusted package entry files followed by =--= and
 their dependency directories. It runs each load in a fresh editor,
-ignores GNU bytecode, stages GNU =format-spec=, =subr-x=, =map=,
-=seq= and =cl-generic= sources and exits nonzero on any loading
-failure. With =--loaddefs= it first loads the entry's own sibling
+ignores GNU bytecode and [[file:cl-port/stage-gnu][stages selected GNU sources]] including
+=map=, =seq=, =cl-generic= and parts of Gnus and ERT. The probe loads
+=macroexp= and registers the two toolbar autoloads used by Help.
+It exits nonzero on any loading failure. With =--loaddefs= it first
+loads the entry's own sibling
 =NAME-loaddefs.el= when present. Without it, a bare load of Org
 stops at =org-release=, an autoload in =org-loaddefs.el=.
 
@@ -819,7 +887,7 @@ cl-port/probe-packages --loaddefs "$org/org.el" "$transient/transient.el" "$magi
   "$compat" "$cond_let" "$dash" "$llama" "$with_editor" "$transient"
 #+end_src
 
-On 2026-12-18 the Guix sources used GNU Emacs 30.2, Compat 31.0.0.1,
+On 2026-12-18 the Guix sources used GNU Emacs 30.2, Compat 30.1.0.1 or 31.0.0.1,
 cond-let 1.1.2, Dash 2.20.0, llama 1.0.4 and with-editor 3.5.0.
 The first run hit =?0= in the =pcase= inside =format-spec--parse-flags=.
 Character literals and integer codes now match in [[file:lisp/pcase.el][pcase]]. The same
@@ -838,27 +906,78 @@ version and editor version of an option remain separate.
 cl-port/check-declarations
 cl-port/check-custom
 cl-port/check-versions
+cl-port/check-keymaps
+cl-port/check-load
+cl-port/check-oclosure
+cl-port/check-generic
+cl-port/check --timer
+cl-port/check-plist
+cl-port/check-defalias
+cl-port/check-gv
+cl-port/check --fundoc
+cl-port/check --alist
+cl-port/check --lexical-alist
 cl-port/check --libraries
 #+end_src
 
+The whole comparison suite runs with =cl-port/check --compat=. The
+tests below the package boundary pass independently of the external
+package probes. These are the first failures with Compat 30.1.0.1.
+
 | Unmodified entry | First remaining failure | Useful end-to-end check |
 |------------------+-------------------------+-------------------------|
-| Org 9.8.3 | oclosure-define | Visit this document, fold a subtree, change a TODO, save and reopen a copy |
-| Transient 0.13.1 | compat-25 | Open a prefix, change an infix, invoke a suffix, cancel and restore the old maps |
-| Magit 4.5.0 | compat-25 | Show status in a disposable repository, stage one hunk, refresh and unstage |
+| Org 9.8.3 | sort-coding-systems | Visit this document, fold a subtree, change a TODO, save and reopen a copy |
+| Transient 0.13.1 | face-attribute | Open a prefix, change an infix, invoke a suffix, cancel and restore the old maps |
+| Magit 4.5.0 | face-attribute | Show status in a disposable repository, stage one hunk, refresh and unstage |
 
-Org reaches =cl-generic.el= through =map= and =seq=. At line 815
-GNU Emacs 30.2 defines a callable type for the case where there is
-no next method. Test closure identity, metadata and calling behavior
-before trying to share any machinery with SXCL's method dispatch.
+Org's compile-time load of =gnus-sum= reaches =mm-util=. It wants a
+list of encodings in priority order. Transient and Magit reach the
+toolbar in GNU Help through ERT. Its icon code asks for the foreground
+and background of the toolbar face. Each needs a real adapter to the
+editor's coding systems or faces. These failures occur during load,
+before any of the workflows in the last column.
 
 [[file:cl-port/elisp-version.el][The version parser]] agrees with GNU Emacs 30.2 on 207 comparisons
 and examples. For the running SXEmacs banner it reads the release
 tag, 22.1.17. Compat 31 requests =compat-25= for a pre-25.1 editor
-and ships only layers 26 through 31. Compat 30.1.0.1 gets further
-and exposes another difference in =plist-get= on lists with an odd
-tail. Its third argument is a default in SXEmacs and a predicate
-in GNU Emacs.
+and ships only layers 26 through 31. With Compat 31 both Transient
+and Magit stop there. Org still reaches =sort-coding-systems=.
+
+*** What runs underneath them
+
+[[file:cl-port/check-generic][check-generic]] loads GNU Emacs 30.2's own =cl-generic.el=, =seq.el=
+and =map.el= from source. It runs [[file:cl-port/generic-tests.el][the same client]] in GNU Emacs and
+in SXCL, then compiles the client in SXCL and loads it in a fresh
+process. Methods specialize on numbers, tagged lists, inherited
+structures and typed closures. The test calls the next method,
+collects garbage, repeats dispatch in reverse order, writes through
+=seq-elt= and =map-elt=, and destructures the results.
+
+- [[file:lisp/cl-lib.el][cl--find-class]] keeps Elisp descriptors on the shared heap. GNU
+  dispatch asks for their ordered parents. SXCL's [[file:cl-port/classes.sxcl][class definitions]]
+  follow Common Lisp rules. This does not provide EIEIO or a full MOP.
+- [[file:lisp/oclosure.el][oclosure-define]] exposes declared slots on a callable lexical closure.
+  A mutable slot and the function body share one binding. Only single
+  inheritance is covered. GNU uses this for a missing next method.
+- [[file:lisp/gv.el][Generalized variables]] handle generic setters, declared expanders
+  and deferred errors for places that can be updated in place.
+  [[file:lisp/pcase.el][pcase-defmacro]] lets the GNU libraries define their own patterns.
+- In Elisp =symbol-function= returns nil for an unbound name. Calling
+  it still signals =void-function=. The optional third argument of
+  =plist-get= now selects a predicate. For the old default-value
+  convention use =plist-get-default= or =getf=.
+- [[file:lisp/timer.el][Timers]] use the existing command loop and its millisecond timeouts.
+  Both languages can schedule closures and cancel repetitions. Numeric
+  delays, nil and absolute =current-time= lists are supported. Idle
+  timers and calendar strings are still open.
+
+The combined-method cache in GNU =cl-generic= uses weak values with
+mutable keys. The old collector moved keys during pruning. Changed
+hashes could move dead entries into slots already scanned. In one
+440-entry example 246 dead pairs survived and the next collection
+could follow freed memory. [[file:src/elhash.c][Pruning]] now scans the original slots before
+rehashing survivors. The [[file:tests/automated/hash-table-tests.el][regression test]] holds one live value through
+two collections and checks that only its entry remains.
 
 These are the first failures in this load path. Each package must
 eventually pass from its source and from bytecode compiled here.
@@ -1280,6 +1399,7 @@ off.
 #+begin_src sh
 cl-port/check                    # local tests, no Miser needed
 cl-port/check --all              # also run SXEmacs's batch suite
+cl-port/check --compat           # GNU Emacs source and bytecode comparisons
 cl-port/check --reference        # optional standalone result comparison
 cl-port/check --editing          # compare editor effects with GNU Emacs
 cl-port/check --cl-lib           # same .el file in both editors, then their own .elc
@@ -1365,6 +1485,23 @@ These are separate from the overnight totals below.
 #+begin_src sh
 SXCL_STRESS_GC=1 cl-port/check-generated 1200000 250
 #+end_src
+
+*** 2026-12-18 launcher and library checks
+
+The batch suite passed 86,666 assertions. Eleven files ran no tests.
+The three compiler stages agreed under the comparisons described
+[[*Who compiles the compiler?][above]]. The 750 additional cases starting at 202612680 matched
+SBCL in source, memory and file execution. On the separate reference
+corpus 86 results agreed with Miser and interpreted SBCL. The optional
+capture case still differs between interpreted and compiled SBCL.
+
+Under private Sway the standalone launcher passed the file-editing
+sequence from a terminal and from a process without one. The view
+tests exercised the two scrollbars, splits, inspector, debugger,
+paste and an 80,000-character clipboard transfer. One compiled run
+measured 20 ms each for opening M-x, an invalid command and Escape,
+16 ms for Find File and 24 ms to visit README. These timings include
+the event pump and vary with the phase of the timer.
 
 *** 2026-12-18 overnight checks
 
@@ -1843,7 +1980,9 @@ used Harbor revision =385894b=.
 Use =C-x C-e= at the initial expression or =M-:= for a new one.
 Try =M-x sxcl-harbor-inspect= and follow =tree= with =RET=. This is the
 Harbor pane that is currently drawing the inspector. It contains a
-column with the menu bar, toolbar, editor viewport and echo area. Closing the graphical view leaves the terminal running.
+column with the menu bar, toolbar, editor viewport and echo area.
+Closing this development view leaves the terminal running. The
+[[file:sxcl][standalone command]] asks the editor to save and exit.
 =M-x sxcl-harbor-open= can reopen it. Exiting SXEmacs closes both.
 
 *** What runs where
