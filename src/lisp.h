@@ -3643,7 +3643,7 @@ EXFUN(Fsub1, 1);
 EXFUN(Fsubr_max_args, 1);
 EXFUN(Fsubr_min_args, 1);
 EXFUN(Fsubsidiary_coding_system, 2);
-EXFUN(Fsubstitute_command_keys, 1);
+EXFUN(Fsubstitute_command_keys, 3);
 EXFUN(Fsubstitute_in_file_name, 1);
 EXFUN(Fsubstring, 3);
 EXFUN(Fsymbol_function, 1);

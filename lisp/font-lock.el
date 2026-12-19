@@ -1351,6 +1351,21 @@ This can take a while for large buffers."
 (defun font-lock-unfontify-buffer ()
   (funcall font-lock-unfontify-buffer-function))
 
+(defun decompose-region (beg end)
+  "Remove composition properties between BEG and END."
+  (with-silent-modifications
+    (remove-text-properties beg end '(composition nil))))
+
+(defun font-lock-flush (&optional beg end)
+  "Refresh the visible faces between BEG and END when Font Lock is active."
+  (when font-lock-mode
+    (font-lock-fontify-region (or beg (point-min)) (or end (point-max)))))
+
+(defun font-lock-ensure (&optional beg end)
+  "Ensure that the accessible region or BEG through END is fontified."
+  (when font-lock-mode
+    (font-lock-fontify-region (or beg (point-min)) (or end (point-max)))))
+
 (defun font-lock-fontify-region (beg end &optional loudly)
   (funcall font-lock-fontify-region-function beg end loudly))
 

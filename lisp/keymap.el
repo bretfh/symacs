@@ -481,6 +481,11 @@ Optional arg NO-MICE means that button events are not allowed."
 	    ;; so let's use the list/symbol form whenever there's
 	    ;; any ambiguity.
 	    (setq c (event-to-character ce))
+	    ;; An ASCII character cannot preserve Shift on a named key.
+	    ;; In particular, S-TAB must not overwrite TAB in a mode map.
+	    (when (and c (key-press-event-p ce) (symbolp (event-key ce))
+		       (memq 'shift (event-modifiers ce)))
+	      (setq c nil))
 	    (if (and c
 		     character-set-property
 		     (key-press-event-p ce))
@@ -671,6 +676,12 @@ The characters must be from the [-_a-zA-Z0-9].  Reading is terminated
 (defun listify-key-sequence (keys)
   "Return a list of the events in string or vector KEYS."
   (append keys nil))
+
+(defun make-mode-line-mouse-map (mouse function)
+  "Return a mode line keymap binding MOUSE to FUNCTION."
+  (let ((map (make-sparse-keymap)))
+    (define-key map (vector 'mode-line mouse) function)
+    map))
 
 (provide 'keymap)
 

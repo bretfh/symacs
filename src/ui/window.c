@@ -1258,6 +1258,10 @@ defaults to point in WINDOW's buffer; WINDOW, to the selected window.
 		posint = XINT(pos);
 	}
 
+	/* Stream frames have no display or modeline font cache. */
+	if (FRAME_STREAM_P(WINDOW_XFRAME(w)))
+		return Qnil;
+
 	if (posint < top || posint > BUF_ZV(buf))
 		return Qnil;
 

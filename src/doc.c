@@ -644,7 +644,7 @@ have_doc:
 #endif
 
 		GCPRO1(doc);
-		doc = Fsubstitute_command_keys(doc);
+		doc = Fsubstitute_command_keys(doc, Qnil, Qnil);
 		UNGCPRO;
 	}
 	return doc;
@@ -684,7 +684,7 @@ translation.
 	}
 #endif
 	if (NILP(raw) && STRINGP(doc))
-		doc = Fsubstitute_command_keys(doc);
+		doc = Fsubstitute_command_keys(doc, Qnil, Qnil);
 	UNGCPRO;
 	return doc;
 }
@@ -1043,7 +1043,7 @@ Writes to stderr if not.
 	return NILP(Fcdr(closure)) ? Qt : Qnil;
 }
 
-DEFUN("substitute-command-keys", Fsubstitute_command_keys, 1, 1, 0,	/*
+DEFUN("substitute-command-keys", Fsubstitute_command_keys, 1, 3, 0,	/*
 Substitute key descriptions for command names in STRING.
 Return a new string which is STRING with substrings of the form \\=\\[COMMAND]
 replaced by either:  a keystroke sequence that will invoke COMMAND,
@@ -1054,8 +1054,10 @@ Substrings of the form \\=\\<MAPVAR> specify to use the value of MAPVAR
 as the keymap for future \\=\\[COMMAND] substrings.
 \\=\\= quotes the following character and is discarded;
 thus, \\=\\=\\=\\= puts \\=\\= into the output, and \\=\\=\\=\\[ puts \\=\\[ into the output.
+Optional NO-FACE and INCLUDE-MENUS are accepted for compatibility.
+The editor emits plain text and uses its native binding lookup.
 */
-      (string))
+      (string, no_face, include_menus))
 {
 	/* This function can GC */
 	Bufbyte *buf;

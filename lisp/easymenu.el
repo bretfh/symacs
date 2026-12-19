@@ -160,6 +160,13 @@ is a list of menu items, as above."
 		    (setq zmacs-region-stays 't)
 		    (popup-menu ,symbol)))))
 
+(defun easy-menu-binding (menu &optional item-name)
+  "Return a mouse command which opens MENU at the current event."
+  (list 'lambda '(event) (or item-name (car-safe menu) "Popup menu")
+        '(interactive "@e")
+        '(run-hooks 'activate-menubar-hook)
+        (list 'popup-menu (list 'quote menu))))
+
 (defun easy-menu-change (&rest args)
   (when (featurep 'menubar)
     (apply 'add-menu args)))

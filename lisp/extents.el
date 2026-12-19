@@ -200,6 +200,25 @@ EXTENT, until no more children can be found."
           (push ov found))))
     found))
 
+(defun get-char-property-and-overlay (position prop &optional object)
+  "Return (VALUE . OVERLAY) for PROP at POSITION in OBJECT."
+  (let* ((source (if (windowp object) (window-buffer object) object))
+         (extent (extent-at position source prop)))
+    (cons (get-char-property position prop source)
+          (and (overlayp extent) extent))))
+
+(defun next-single-char-property-change (position prop &optional object limit)
+  "Find the next change in PROP, including overlay properties."
+  (next-single-property-change position prop object
+    (or limit (if (stringp object) (length object)
+                (with-current-buffer (or object (current-buffer)) (point-max))))))
+
+(defun previous-single-char-property-change (position prop &optional object limit)
+  "Find the preceding change in PROP, including overlay properties."
+  (previous-single-property-change position prop object
+    (or limit (if (stringp object) 0
+                (with-current-buffer (or object (current-buffer)) (point-min))))))
+
 (defun overlays-at (pos &optional sorted)
   "Return overlays covering POS. Sort numeric priorities highest first if SORTED."
   (let (found)

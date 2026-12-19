@@ -778,6 +778,51 @@ In Unix-syntax, this function just removes the final slash.
 
 static unsigned int temp_name_rand;
 
+DEFUN("sxcl--create-temporary", Fsxcl_create_temporary, 3, 3, 0, /*
+Create local NAME exclusively, as a directory if DIRECTORY is non-nil.
+Return nil on collision.  Write optional TEXT through the original descriptor.
+*/
+      (name, directory, text))
+{
+	const char *path;
+	CHECK_STRING(name);
+	if (!NILP(text))
+		CHECK_STRING(text);
+	path = (const char *)XSTRING_DATA(name);
+	if (memchr(path, 0, XSTRING_LENGTH(name))) {
+		errno = EINVAL;
+		report_file_error("Invalid temporary name", list1(name));
+	}
+	if (!NILP(directory)) {
+		if (!mkdir(path, 0700))
+			return Qt;
+	} else {
+		int fd = open(path, O_CREAT | O_EXCL | O_WRONLY | OPEN_BINARY, 0600);
+		if (fd >= 0) {
+			Bytecount offset = 0;
+			while (!NILP(text) && offset < XSTRING_LENGTH(text)) {
+				ssize_t n = write(fd, XSTRING_DATA(text) + offset,
+						  XSTRING_LENGTH(text) - offset);
+				if (n < 0 && errno == EINTR)
+					continue;
+				if (n <= 0) {
+					int saved = n ? errno : EIO;
+					close(fd);
+					errno = saved;
+					report_file_error("Writing temporary file", list1(name));
+				}
+				offset += n;
+			}
+			if (close(fd) < 0)
+				report_file_error("Closing temporary file", list1(name));
+			return Qt;
+		}
+	}
+	if (errno == EEXIST)
+		return Qnil;
+	report_file_error("Creating temporary file or directory", list1(name));
+}
+
 DEFUN("make-temp-name", Fmake_temp_name, 1, 1, 0,	/*
 Generate a temporary file name starting with PREFIX.
 The Emacs process number forms part of the result, so there is no
@@ -3900,6 +3945,7 @@ void syms_of_fileio(void)
 	DEFSUBR(Ffile_name_as_directory);
 	DEFSUBR(Fdirectory_file_name);
 	DEFSUBR(Fmake_temp_name);
+	DEFSUBR(Fsxcl_create_temporary);
 	DEFSUBR(Fexpand_file_name);
 	DEFSUBR(Ffile_truename);
 	DEFSUBR(Fsubstitute_in_file_name);

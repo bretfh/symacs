@@ -2320,7 +2320,9 @@ these features.
 			NGCPRO1(c);
 
 			cmd = keymap_lookup_1(keymap, &raw_key1, 0);
-			if (NILP(cmd)) {
+			/* suppress-keymap installs undefined on printing keys.
+			   A later explicit prefix must be able to replace it. */
+			if (NILP(cmd) || EQ(cmd, Qundefined)) {
 				cmd = Fmake_sparse_keymap(Qnil);
 				XKEYMAP(cmd)->name	/* for debugging */
 				    = list2(make_key_description(&raw_key1, 1),

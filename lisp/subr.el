@@ -530,6 +530,79 @@ SYMBOL's value, function, and property lists."
       (setplist new (copy-list (symbol-plist symbol))))
     new))
 
+(defmacro letrec (bindings &rest body)
+  "Bind all variables to nil before evaluating their initializers in order."
+  (let (vars forms)
+    (dolist (binding bindings)
+      (push (if (consp binding) (car binding) binding) vars)
+      (when (cdr-safe binding)
+        (push (list 'setq (car binding) (cadr binding)) forms)))
+    (cons 'let (cons (nreverse vars) (append (nreverse forms) body)))))
+(put 'letrec 'lisp-indent-function 1)
+
+(defvar load-suffixes '(".elc" ".el")
+  "Suffixes of loadable Lisp files, in order of preference.")
+
+(defun sxcl--suffixed-library (file nosuffix)
+  "Find a suffixed library or an explicitly named file for MUST-SUFFIX."
+  (if (or (file-name-directory file)
+          (string-match "\\.elc?\\'" file))
+      file
+    (and (not nosuffix)
+         (locate-file file load-path (if load-ignore-elc-files '(".el") load-suffixes)))))
+
+(defun assoc-string (key list &optional ignore-case)
+  "Find KEY in LIST of strings, symbols, or entries keyed by them."
+  (when (symbolp key) (setq key (symbol-name key)))
+  (when ignore-case (setq key (downcase key)))
+  (catch 'match
+    (dolist (entry list)
+      (let ((name (if (consp entry) (car entry) entry)))
+        (when (symbolp name) (setq name (symbol-name name)))
+        (when (and (stringp name)
+                   (string= key (if ignore-case (downcase name) name)))
+          (throw 'match entry))))))
+
+(defun buffer-chars-modified-tick (&optional buffer)
+  "Return BUFFER's text modification counter.
+SXCL stores display properties on extents outside the text."
+  (buffer-modified-tick buffer))
+
+(defun number-sequence (from &optional to inc)
+  "Return numbers from FROM through TO, stepping by INC (default one)."
+  (cond ((or (null to) (= from to)) (list from))
+        ((and inc (= inc 0)) (error "Zero increment in number-sequence"))
+        (t
+         (let ((step (or inc 1)) (i 0) (n from) result)
+           (while (if (> step 0) (<= n to) (>= n to))
+             (push n result)
+             (setq i (1+ i) n (+ from (* i step))))
+           (nreverse result)))))
+
+(defun string-search (needle haystack &optional start)
+  "Find the first literal NEEDLE in HAYSTACK at or after START."
+  (save-match-data
+    (let ((case-fold-search nil))
+      (string-match (regexp-quote needle) haystack (or start 0)))))
+
+(defun def-edebug-elem-spec (name spec)
+  "Store a named element for use in Edebug specifications."
+  (when (or (string-match "\\`[&:]" (symbol-name name)) (not (consp spec)))
+    (error "Invalid Edebug element %S: %S" name spec))
+  (put name 'edebug-elem-spec spec))
+
+(defun buffer-local-value (variable buffer)
+  "Return VARIABLE's value in BUFFER, signaling if it is void."
+  (with-current-buffer buffer (symbol-value variable)))
+
+(defun memql (item list)
+  "Return the tail of LIST beginning with the first element eql to ITEM."
+  (if (floatp item)
+      (while (and list (not (eql item (car list))))
+        (setq list (cdr list)))
+    (setq list (memq item list)))
+  list)
+
 (defun set-symbol-value-in-buffer (sym val buffer)
   "Set the value of SYM to VAL in BUFFER.  Useful with buffer-local variables.
 If SYM has a buffer-local value in BUFFER, or will have one if set, this
@@ -1887,6 +1960,10 @@ If FUNCTION is not interactive, nil will be returned."
 	(t
 	 (error "Non-funcallable object: %s" function))))
 
+(defun func-arity (function)
+  "Return (MIN . MAX) for FUNCTION, using many for a variable maximum."
+  (cons (function-min-args function) (or (function-max-args function) 'many)))
+
 (defun function-allows-args (function n)
   "Return whether FUNCTION can be called with N arguments."
   (and (<= (function-min-args function) n)
@@ -2026,7 +2103,18 @@ one is kept."
 
 ;; assq-del-all in obsolete.el.
 
-;; (defun make-temp-file (prefix &optional dir-flag suffix) #### doesn't exist.
+(defun make-temp-file (prefix &optional dir-flag suffix text)
+  "Create a private temporary file and return its absolute name.
+Resolve PREFIX under 'temporary-file-directory', and append SUFFIX.
+With DIR-FLAG create a directory.  Otherwise initialize the file with TEXT."
+  (let ((base (expand-file-name prefix temporary-file-directory))
+        name)
+    (when (and suffix (string-match "[/\000]" suffix))
+      (error "Invalid temporary file suffix"))
+    (while (not (sxcl--create-temporary
+                 (setq name (concat (make-temp-name base) suffix))
+                 dir-flag text)))
+    name))
 
 ;; add-minor-mode in modeline.el.
 

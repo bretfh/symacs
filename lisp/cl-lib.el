@@ -6,6 +6,22 @@
 ;; cl.el, cl-extra.el and cl-seq.el are already part of the dumped editor.
 (require 'cl)
 
+(defun cl-evenp (integer)
+  "Return non-nil if INTEGER is even."
+  (zerop (logand integer 1)))
+
+(defun cl-oddp (integer)
+  "Return non-nil if INTEGER is odd."
+  (not (cl-evenp integer)))
+
+(defun cl-mapcar (function sequence &rest sequences)
+  "Map FUNCTION over corresponding elements up to the shortest sequence."
+  (apply #'mapcar* function (mapcar #'cl-lib--input (cons sequence sequences))))
+
+(defun cl-mapcan (function sequence &rest sequences)
+  "Map FUNCTION across SEQUENCE and SEQUENCES and concatenate the lists."
+  (apply #'nconc (apply #'cl-mapcar function sequence sequences)))
+
 ;; GNU Elisp passes character codes to a predicate on a string.  Leave
 ;; lists and vectors alone, including the identity of their elements.
 (defun cl-lib--input (sequence)

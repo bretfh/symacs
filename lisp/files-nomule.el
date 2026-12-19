@@ -77,7 +77,7 @@ Optional seventh argument CODING-SYSTEM is meaningful only if support
   (interactive "r\nFWrite region to file: ")
   (write-region-internal start end filename append visit lockname nil))
 
-(defun load (file &optional noerror nomessage nosuffix)
+(defun load (file &optional noerror nomessage nosuffix must-suffix)
   "Execute a file of Lisp code named FILE.
 First try FILE with `.elc' appended, then try with `.el',
  then try FILE unmodified.
@@ -88,7 +88,12 @@ Print messages at start and end of loading unless
  optional third arg NOMESSAGE is non-nil (ignored in -batch mode).
 If optional fourth arg NOSUFFIX is non-nil, don't try adding
  suffixes `.elc' or `.el' to the specified name FILE.
+If MUST-SUFFIX is non-nil, require a Lisp suffix for bare library names.
 Return t if file exists."
-  (load-internal file noerror nomessage nosuffix nil nil))
+  (if must-suffix
+      (let ((path (sxcl--suffixed-library file nosuffix)))
+        (cond (path (load path noerror nomessage nosuffix))
+              ((not noerror) (signal 'file-error (list "Cannot open load file" file)))))
+    (load-internal file noerror nomessage nosuffix nil nil)))
 
 ;;; files-nomule.el ends here

@@ -420,6 +420,7 @@ Lisp_Object Vlast_highlighted_extent;
 Fixnum mouse_highlight_priority;
 
 Lisp_Object Qextentp;
+static Lisp_Object Qsxcl_overlay_plist;
 Lisp_Object Qextent_live_p;
 
 Lisp_Object Qall_extents_closed;
@@ -5640,6 +5641,15 @@ See `set-extent-property' for the built-in property names.
 	else {
 		Lisp_Object value = external_plist_get(extent_plist_addr(e),
 						       property, 0, ERROR_ME);
+		/* GNU overlays keep application metadata in a separate plist.
+		   Include it in extent searches, and thus get-char-property,
+		   without turning arbitrary keys into structural extent flags. */
+		if (UNBOUNDP(value) && !EQ(property, Qsxcl_overlay_plist)) {
+			Lisp_Object props = external_plist_get(extent_plist_addr(e),
+							       Qsxcl_overlay_plist, 0, ERROR_ME);
+			if (!UNBOUNDP(props))
+				return Fplist_get(props, property, default_);
+		}
 		return UNBOUNDP(value) ? default_ : value;
 	}
 }
@@ -6236,6 +6246,22 @@ See also `get-text-property'.
       (pos, prop, object, at_flag))
 {
 	return get_text_property_1(pos, prop, object, at_flag, 0);
+}
+
+DEFUN("invisible-p", Finvisible_p, 1, 1, 0, /*
+Test a position or an invisible property against buffer-invisibility-spec.
+Return nil for visible text, 2 for an ellipsis, or t for hidden text.
+*/
+      (pos_or_prop))
+{
+	Lisp_Object value = pos_or_prop;
+	if (INTP(value) || MARKERP(value))
+		value = Fget_char_property(value, Qinvisible, Qnil, Qnil);
+	if (NILP(value))
+		return Qnil;
+	if (EXTENT_PROP_MEANS_INVISIBLE_WITH_ELLIPSIS(current_buffer, value))
+		return make_int(2);
+	return EXTENT_PROP_MEANS_INVISIBLE(current_buffer, value) ? Qt : Qnil;
 }
 
 /* About start/end-open/closed:
@@ -6864,6 +6890,7 @@ void syms_of_extents(void)
 	defsymbol(&Qcopy_function, "copy-function");
 
 	defsymbol(&Qtext_prop, "text-prop");
+	defsymbol(&Qsxcl_overlay_plist, "sxcl-overlay-plist");
 	defsymbol(&Qtext_prop_extent_paste_function,
 		  "text-prop-extent-paste-function");
 
@@ -6926,6 +6953,7 @@ void syms_of_extents(void)
 
 	DEFSUBR(Fget_text_property);
 	DEFSUBR(Fget_char_property);
+	DEFSUBR(Finvisible_p);
 	DEFSUBR(Fput_text_property);
 	DEFSUBR(Fput_nonduplicable_text_property);
 	DEFSUBR(Fadd_text_properties);

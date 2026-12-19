@@ -15,6 +15,13 @@ check=$(cat <<'ELISP'
       (let ((code (read (concat "?\\" key))))
         (prin1 (if (integerp code) code (char-int code))))))
   (terpri)
+  (let ((map (make-sparse-keymap)))
+    (dolist (binding '(("TAB" . cycle) ("S-TAB" . global-cycle)
+                       ("RET" . newline) ("S-RET" . insert-heading)))
+      (define-key map (kbd (car binding)) (cdr binding)))
+    (dolist (key '("TAB" "S-TAB" "RET" "S-RET"))
+      (prin1 (lookup-key map (kbd key))))
+    (terpri))
   (defun sxcl-test-insert () (interactive) (insert "ok"))
   (defvar-keymap sxcl-test-base
     :doc "Parent documentation."

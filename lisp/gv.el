@@ -43,6 +43,14 @@ The native setf method supplies temporaries for the place arguments."
   (list* 'defsetf name (cdr arglist) (list (car arglist)) body))
 
 ;;;###autoload
+(defmacro gv-define-simple-setter (name setter &optional fix-return)
+  "Set NAME by passing the place arguments and new value to SETTER."
+  (let ((args (make-symbol "args")) (val (make-symbol "value")))
+    `(gv-define-setter ,name (,val &rest ,args)
+       (let ((call (cons ',setter (append ,args (list ,val)))))
+         ,(if fix-return `(list 'progn call ,val) 'call)))))
+
+;;;###autoload
 (defmacro gv-define-expander (name handler)
   "Register HANDLER for generalized references to NAME.
 HANDLER takes a continuation followed by NAME's unevaluated arguments."

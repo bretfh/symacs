@@ -405,6 +405,10 @@ struct re_pattern_buffer {
 
 	int external_to_internal_register_size;
 
+	/* Earlier alternatives for an explicitly numbered register.
+	   Internal register operands in the bytecode occupy one byte. */
+	unsigned char previous_register[256];
+
 /* [[[end pattern_buffer]]] */
 };
 

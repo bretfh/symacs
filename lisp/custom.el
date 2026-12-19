@@ -42,6 +42,9 @@
 ;; it is now safe to put the `provide' anywhere.  if an error occurs while
 ;; loading, all provides (and fsets) will be undone.  put it first to
 ;; prevent require/provide loop with custom and cus-face.
+(defvar customize-package-emacs-version-alist nil
+  "Map package versions to the versions of Emacs that introduced them.")
+
 (provide 'custom)
 
 (eval-when-compile

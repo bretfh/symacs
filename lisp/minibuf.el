@@ -753,6 +753,14 @@ See also the variable `completion-highlight-first-word-only' for
         (when (= (length candidate) (length string)) (throw 'match t)))
       nil)))
 
+(defmacro lazy-completion-table (variable function)
+  "Populate VARIABLE by calling FUNCTION on its first completion request."
+  (let ((input (make-symbol "input")) (pred (make-symbol "pred"))
+        (action (make-symbol "action")))
+    `(lambda (,input ,pred ,action)
+       (setq ,variable (funcall ,function))
+       (complete-with-action ,action ,variable ,input ,pred))))
+
 (defun complete-with-action (action table string pred)
   "Perform the completion operation ACTION for STRING in TABLE."
   (cond ((functionp table) (funcall table string pred action))

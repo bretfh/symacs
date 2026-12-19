@@ -249,7 +249,7 @@ charsets."
 		)))
 	)))
 
-(defun load (file &optional noerror nomessage nosuffix)
+(defun load (file &optional noerror nomessage nosuffix must-suffix)
   "Execute a file of Lisp code named FILE.
 First tries FILE with .elc appended, then tries with .el,
  then tries FILE unmodified.  Searches directories in load-path.
@@ -259,8 +259,13 @@ Print messages at start and end of loading unless
  optional third arg NOMESSAGE is non-nil.
 If optional fourth arg NOSUFFIX is non-nil, don't try adding
  suffixes .elc or .el to the specified name FILE.
+If MUST-SUFFIX is non-nil, require a Lisp suffix for bare library names.
 Return t if file exists."
-  (let* ((filename (substitute-in-file-name file))
+  (if must-suffix
+      (let ((path (sxcl--suffixed-library file nosuffix)))
+        (cond (path (load path noerror nomessage nosuffix))
+              ((not noerror) (signal 'file-error (list "Cannot open load file" file)))))
+    (let* ((filename (substitute-in-file-name file))
 	 (handler (find-file-name-handler filename 'load))
 	 (path nil))
     (cond (handler
@@ -314,7 +319,7 @@ Return t if file exists."
 		 (declare-fboundp (load-module path)))
 	     (signal 'file-error '("This SXEmacs does not support modules"))))
 	  ((null noerror)
-	   (signal 'file-error (list "Cannot open load file" filename))))))
+	   (signal 'file-error (list "Cannot open load file" filename)))))))
 
 (defvar insert-file-contents-access-hook nil
   "A hook to make a file accessible before reading it.

@@ -96,6 +96,11 @@ If CODE is invalid, return nil."
 	 (if end2b (write-char ?8))
 	 (if prefix (write-char ?p)))))))
 
+(defun string-to-syntax (description)
+  "Convert a syntax descriptor to a syntax-table property value."
+  (let ((code (syntax-string-to-code description)))
+    (if (consp code) code (cons code nil))))
+
 (defun syntax-string-to-code (string)
   "Return the internal syntax code equivalent to STRING.
 STRING should be something acceptable as the second argument to

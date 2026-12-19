@@ -2141,6 +2141,7 @@ regex_compile(re_char * pattern, int size, reg_syntax_t syntax,
 	/* Always count groups, whether or not bufp->no_sub is set.  */
 	bufp->re_nsub = 0;
 	bufp->re_ngroups = 0;
+	memset(bufp->previous_register, 0, sizeof(bufp->previous_register));
 
 	/* Allocate index translation array if needed. */
 	if (bufp->external_to_internal_register == 0) {
@@ -2793,66 +2794,47 @@ regex_compile(re_char * pattern, int size, reg_syntax_t syntax,
 
 			      handle_open:
 				{
-					regnum_t r;
-					int shy = 0;
+					regnum_t r = ++regnum;
+					int external = bufp->re_nsub + 1;
 
 					if (!(syntax & RE_NO_SHY_GROUPS)
 					    && p != pend && *p == '?') {
 						p++;
-						PATFETCH(c);
-						switch (c) {
-						case ':':
-							/* shy groups */
-							shy = 1;
-							break;
-
-							/* All others are
-							   reserved for future
-							   constructs. */
-						default:
+						external = 0;
+						if (p != pend && *p != ':') {
+							while (p != pend && *p >= '0' && *p <= '9') {
+								external = external * 10 + (*p++ - '0');
+								if (external > MAX_REGNUM) {
+									free_stack();
+									return REG_ESUBREG;
+								}
+							}
+							if (!external) {
+								free_stack();
+								return REG_BADPAT;
+							}
+						}
+						if (p == pend || *p++ != ':') {
 							free_stack();
 							return REG_BADPAT;
 						}
 					}
 
-					r = ++regnum;
 					bufp->re_ngroups++;
-					if (!shy) {
-						/* Record the translation from capturing group index to
-						   register number, reallocating table as needed. */
-						bufp->re_nsub++;
-						while (bufp->
-						       external_to_internal_register_size
-						       <= bufp->re_nsub) {
-							int i;
-							int old_size =
-							    bufp->
-							    external_to_internal_register_size;
-							bufp->
-							    external_to_internal_register_size
-							    += 5;
-							RETALLOC(bufp->
-								 external_to_internal_register,
-								 bufp->
-								 external_to_internal_register_size,
-								 int);
-							/* debugging */
-							for (i = old_size;
-							     i <
-							     bufp->
-							     external_to_internal_register_size;
-							     i++)
-								bufp->
-								    external_to_internal_register
-								    [i] =
-								    (int)
-								    0xDEADBEEF;
+					if (external) {
+						/* Allocate a distinct internal register per group.
+						   Alternatives can use the same public number. */
+						if (bufp->external_to_internal_register_size <= external) {
+							bufp->external_to_internal_register_size = external + 5;
+							RETALLOC(bufp->external_to_internal_register,
+								 external + 5, int);
 						}
-
-						bufp->
-						    external_to_internal_register
-						    [bufp->re_nsub] =
-						    bufp->re_ngroups;
+						while (bufp->re_nsub < external)
+							bufp->external_to_internal_register[++bufp->re_nsub] = 0;
+						if (r <= MAX_REGNUM)
+							bufp->previous_register[r] =
+								bufp->external_to_internal_register[external];
+						bufp->external_to_internal_register[external] = r;
 					}
 
 					if (COMPILE_STACK_FULL) {
@@ -3374,6 +3356,10 @@ regex_compile(re_char * pattern, int size, reg_syntax_t syntax,
 				/* Convert external to internal as soon
 				   as possible. */
 				reg = bufp->external_to_internal_register[reg];
+				if (!reg || reg > MAX_REGNUM) {
+					free_stack();
+					return REG_ESUBREG;
+				}
 
 				/* Can't back reference to a
 				   subexpression if inside it. */
@@ -3583,14 +3569,25 @@ static re_bool
 at_begline_loc_p(re_char *pattern, re_char *p, reg_syntax_t syntax)
 {
 	re_char *prev = p - 2;
-	re_bool prev_prev_backslash = prev > pattern && prev[-1] == '\\';
+	re_char *start;
+	re_bool escaped;
 
-	return
-	    /* After a subexpression?  */
-	    (*prev == '(' && (syntax & RE_NO_BK_PARENS || prev_prev_backslash))
-	    /* After an alternative?  */
-	    || (*prev == '|'
-		&& (syntax & RE_NO_BK_VBAR || prev_prev_backslash));
+	/* A shy or explicitly numbered group ends its introducer in a
+	   colon.  Its first atom uses the same anchor rules as a plain open. */
+	if (!(syntax & RE_NO_SHY_GROUPS) && *prev == ':') {
+		start = prev;
+		while (start > pattern && start[-1] >= '0' && start[-1] <= '9')
+			start--;
+		if (start - pattern >= 2 && start[-1] == '?' && start[-2] == '(')
+			prev = start - 2;
+	}
+
+	start = prev;
+	while (start > pattern && start[-1] == '\\')
+		start--;
+	escaped = (prev - start) & 1;
+	return (*prev == '(' && (syntax & RE_NO_BK_PARENS ? !escaped : escaped))
+	    || (*prev == '|' && (syntax & RE_NO_BK_VBAR ? !escaped : escaped));
 }
 
 /* The dual of at_begline_loc_p.  This one is for $.  We assume there is
@@ -5036,7 +5033,10 @@ re_match_2_internal(struct re_pattern_buffer *bufp, re_char * string1,
 					     mcnt++) {
 						int ireg = bufp->external_to_internal_register[mcnt];
 
-						if (REG_UNSET (regstart[ireg]) || REG_UNSET (regend[ireg]))
+						while (ireg && ireg <= MAX_REGNUM &&
+						       (REG_UNSET(regstart[ireg]) || REG_UNSET(regend[ireg])))
+							ireg = bufp->previous_register[ireg];
+						if (!ireg || ireg > MAX_REGNUM)
 							regs->start[mcnt] = regs->end[mcnt] = -1;
 						else {
 							regs->start[mcnt]
@@ -5458,8 +5458,10 @@ re_match_2_internal(struct re_pattern_buffer *bufp, re_char * string1,
 
 				/* Can't back reference a group which we've
 				   never matched.  */
-				if (REG_UNSET(regstart[regno])
-				    || REG_UNSET(regend[regno]))
+				while (regno && (REG_UNSET(regstart[regno]) ||
+						 REG_UNSET(regend[regno])))
+					regno = bufp->previous_register[regno];
+				if (!regno)
 					goto fail;
 
 				/* Where in input to try to start matching.  */

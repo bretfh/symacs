@@ -5136,23 +5136,42 @@ Lisp_Object top_level_value(Lisp_Object symbol)
 	return XSYMBOL(symbol)->value;
 }
 
-#if 0
-
-Lisp_Object top_level_set(Lisp_Object symbol, Lisp_Object newval)
+/* Only ordinary dynamic bindings save a value.  A buffer-local unwind
+   entry owns a buffer or a pair, and must never be used as a value cell. */
+static struct specbinding *outermost_default_binding(Lisp_Object symbol)
 {
-	REGISTER struct specbinding *ptr = specpdl;
-
+	struct specbinding *ptr;
 	CHECK_SYMBOL(symbol);
-	for (; ptr != specpdl_ptr; ptr++) {
-		if (EQ(ptr->symbol, symbol)) {
-			ptr->old_value = newval;
-			return newval;
-		}
-	}
-	return Fset(symbol, newval);
+	for (ptr = specpdl; ptr != specpdl_ptr; ptr++)
+		if (EQ(ptr->symbol, symbol) && !ptr->func)
+			return ptr;
+	return NULL;
 }
 
-#endif				/* 0 */
+DEFUN("default-toplevel-value", Fdefault_toplevel_value, 1, 1, 0, /*
+Return SYMBOL's default value outside dynamic bindings.
+*/
+      (symbol))
+{
+	struct specbinding *binding = outermost_default_binding(symbol);
+	if (!binding)
+		return Fdefault_value(symbol);
+	if (UNBOUNDP(binding->old_value))
+		return Fsignal(Qvoid_variable, list1(symbol));
+	return binding->old_value;
+}
+
+DEFUN("set-default-toplevel-value", Fset_default_toplevel_value, 2, 2, 0, /*
+Set SYMBOL's top-level default to VALUE, preserving active let bindings.
+*/
+      (symbol, value))
+{
+	struct specbinding *binding = outermost_default_binding(symbol);
+	if (!binding)
+		return Fset_default(symbol, value);
+	binding->old_value = value;
+	return value;
+}
 
 /************************************************************************/
 /*			      Backtraces				*/
@@ -5462,6 +5481,8 @@ void syms_of_eval(void)
 	DEFSUBR(Fdefun);
 	DEFSUBR(Fdefmacro);
 	DEFSUBR(Fdefvar);
+	DEFSUBR(Fdefault_toplevel_value);
+	DEFSUBR(Fset_default_toplevel_value);
 	DEFSUBR(Fdefconst);
 	DEFSUBR(Fuser_variable_p);
 	DEFSUBR(Flet);

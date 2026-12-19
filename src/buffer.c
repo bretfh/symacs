@@ -1054,10 +1054,10 @@ No argument or nil as argument means do this for the current buffer.
 	return Qnil;
 }
 
-DEFUN("kill-buffer", Fkill_buffer, 1, 1, "bKill buffer: ",	/*
+DEFUN("kill-buffer", Fkill_buffer, 0, 1, "bKill buffer: ",	/*
 Kill the buffer BUFFER.
 The argument may be a buffer or may be the name of a buffer.
-An argument of nil means kill the current buffer.
+Omit BUFFER or pass nil to kill the current buffer.
 
 Value is t if the buffer is actually killed, nil if user says no.
 
