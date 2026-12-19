@@ -8,6 +8,8 @@ unset EMACSLOADPATH EMACSNATIVELOADPATH
 case ${1:-} in
     --wayland) shift; exec "$port/harbor/test" "$@" ;;
     --packages)
+        (unset SXCL_EVIL_DIR SXCL_COMPLETION_DIR
+         "$port/run" -batch -l "$port/extension-tests.el" </dev/null)
         "$port/check-completion"
         "$port/check-dirvish"
         "$port/check-evil"

@@ -64,11 +64,15 @@
             (setenv "GNU_EMACS" (which "emacs"))
             (invoke "bash" "cl-port/stage-dired"
                     (string-append (getenv "SXCL_BUILD_ROOT") "/gnu-dired"))
+            (invoke "bash" "cl-port/stage-editor"
+                    (string-append (getenv "SXCL_BUILD_ROOT") "/gnu-editor"))
             (invoke "bash" "cl-port/harbor/build" "--inside")))
         (replace 'check
           (lambda* (#:key tests? #:allow-other-keys)
             (when tests?
-              (invoke "bash" "cl-port/check"))))
+              (invoke "bash" "cl-port/check")
+              (invoke "bash" "cl-port/run" "-batch" "-l"
+                      (string-append (getcwd) "/cl-port/extension-tests.el")))))
         (replace 'install
           (lambda* (#:key inputs #:allow-other-keys)
             (invoke "bash" "cl-port/install-image" #$output)

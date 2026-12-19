@@ -9,12 +9,14 @@ if [[ $# -gt 1 || (${1:-} && $1 != --wayland) ]]; then
 fi
 pkg=${SXCL_PACKAGE:-$(guix build -f guix.scm)}
 test -x "$pkg/bin/sxcl"
+tests=$PWD/cl-port/extension-tests.el
 home=${SXCL_BUILD_ROOT:-$PWD/cl-port/.build}/package-test/home
 mkdir -p "$home"
 (
     cd /tmp
     installed() { env -i PATH="$pkg/bin" HOME="$home" sxcl "$@"; }
     installed --version
+    installed --batch -l "$tests"
     installed --batch -eval '
       (let ((dir (expand-file-name "gnu-dired/" (getenv "SXCL_BUILD_ROOT"))))
         (dired dir)
@@ -55,6 +57,8 @@ mkdir -p "$home"
 if [[ ${1:-} == --wayland ]]; then
     export SXCL_TEST_EXECUTABLE=$pkg/bin/sxcl SXCL_TEST_LAUNCHER=2
     export XDG_CONFIG_HOME=$home/.config
+    cl-port/check --wayland --evil
+    cl-port/check --wayland --completion
     cl-port/check --wayland --geometry
     cl-port/check --wayland --editing
     cl-port/check --wayland --clipboard

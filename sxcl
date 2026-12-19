@@ -51,7 +51,7 @@ HELP
             fi
             shift
             exec "$port/run" "$library" -batch -l "$port/entry.el" -f sxcl-run-script -- "$@" ;;
-        --tower) args+=(-l "$port/tower.el") ;;
+        --tower) args+=(-l "$port/tower.el" -f sxcl-tower) ;;
         --tty|-nw) view=--tty ;;
         --wayland) view=--wayland ;;
         --batch|-batch) batch=-batch ;;

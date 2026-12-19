@@ -7,9 +7,13 @@
 (defvar sxcl-probe-saved nil)
 (defvar sxcl-probe-editing (getenv "SXCL_EDITING"))
 (when (getenv "SXCL_PROBE_EVIL")
+  (when (featurep 'evil) (error "Expected a fresh editor"))
   (switch-to-buffer "Evil fixture"))
 (defun sxcl-probe-command ()
-  (when (and (getenv "SXCL_PROBE_EVIL") (equal (buffer-name) "Evil fixture"))
+  (when (and (getenv "SXCL_PROBE_COMPLETION")
+             (bound-and-true-p vertico-mode) (memq 'orderless completion-styles))
+    (sxcl-probe-log "vertico enabled"))
+  (when (and (getenv "SXCL_PROBE_EVIL") (boundp 'evil-state) (equal (buffer-name) "Evil fixture"))
     (sxcl-probe-log (format "evil %s %d %s" evil-state (point) (buffer-string))))
   (when (and sxcl-probe-editing (equal buffer-file-name sxcl-probe-editing))
     (sxcl-probe-log (format "edit %s %d %d"
@@ -141,7 +145,7 @@
   (add-timeout 0.01 'sxcl-probe-frame nil 0.01))
 
 (when (getenv "SXCL_PROBE_COMPLETION")
-  (unless (bound-and-true-p vertico-mode) (error "Vertico was not enabled"))
+  (when (featurep 'vertico) (error "Expected a fresh editor"))
   (defun sxcl-probe-rotate-alpha () (interactive) (sxcl-probe-log "ran alpha"))
   (defun sxcl-probe-rotate-beta () (interactive) (sxcl-probe-log "ran beta"))
   (defvar sxcl-probe-last-rows nil)

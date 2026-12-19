@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# GNU source dependencies of the bundled interactive editor packages.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+port=$(cd "$(dirname "$0")" && pwd)
+exec bash "$port/stage-gnu" "${1:?destination directory}" \
+    subr-x macroexp cl-generic nadvice crm rx inline map seq image time-date \
+    format-spec ring ert-x ert backtrace debug find-func help-mode tool-bar \
+    button icons ewoc pp color tabulated-list windmove files-x flyspell \
+    ispell shell reveal ffap comint ansi-color ansi-osc pcomplete advice \
+    thingatpt calc calc-macs calc-loaddefs url-parse url-vars auth-source \
+    password-cache epg epg-config eieio eieio-core rfc6068 json recentf tree-widget

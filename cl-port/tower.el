@@ -88,4 +88,4 @@
   (search-forward "(tower-name (current-buffer))")
   (sxcl-eval-other-window))
 
-(sxcl-tower)
+(provide 'sxcl-tower)

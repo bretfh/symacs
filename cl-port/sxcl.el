@@ -487,5 +487,7 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
     (sxcl-load-file path (equal module "emit"))))
 (load (expand-file-name "sxcl-dired.el" sxcl-directory) nil t)
 (when (getenv "SXCL_COMPLETION_DIR")
-  (load (expand-file-name "sxcl-completion.el" sxcl-directory) nil t))
+  (load (expand-file-name "sxcl-extensions.el" sxcl-directory) nil t)
+  (when (sxcl--extension-override "SXCL_COMPLETION_DIR")
+    (sxcl-enable-completion)))
 (provide 'sxcl)

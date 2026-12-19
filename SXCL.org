@@ -948,6 +948,23 @@ the full init remain separate work.
 
 *** Packages from the daily configuration
 
+A normal session registers [[file:cl-port/sxcl-extensions.el][these commands]] before loading your init file.
+The checkout and Guix package include the same [[file:cl-port/vendor/README.org][upstream sources]].
+
+| M-x command | First use |
+|-------------+-----------|
+| =vertico-mode= | Toggle vertical completion. The first load sets Orderless matching. |
+| =sxcl-enable-orderless= | Match terms in any order with the current completion UI. |
+| =evil-mode= | Toggle modal editing globally. |
+| =evil-local-mode= | Toggle modal editing in this buffer. |
+| =dired= | Open the GNU directory editor. |
+| =dirvish= | Browse a directory in one pane. Ordinary Dired stays independent. |
+| =dirvish-override-dired-mode= | Toggle Dirvish for subsequent Dired visits. |
+| =sxcl-tower= | Inspect the compiler and follow links into the running sources. |
+
+For example, use =M-x vertico-mode= and then type =M-x tower sxcl=.
+To repeat the checks from the source tree, run
+
 #+begin_src sh
 cl-port/check --compat
 cl-port/check --packages
@@ -955,10 +972,8 @@ SXCL_TEST_LAUNCHER=2 cl-port/check --wayland --editing
 #+end_src
 
 The first command includes the [[file:cl-port/editor-api-tests.el][editor API comparisons]], Dired and
-[[file:cl-port/check-process][process tests]]. The second uses local Guix sources for Compat 30.1.0.1,
-Orderless 1.6, Vertico 2.8 and Dirvish 2.3.0. For other locations set
-=SXCL_COMPAT_DIR=, =SXCL_ORDERLESS_DIR=, =SXCL_VERTICO_DIR= and
-=SXCL_DIRVISH_SOURCE= (the last points to dirvish.el).
+[[file:cl-port/check-process][process tests]]. The second checks discovery and interactive dispatch in
+a fresh process, then compares the bundled packages with GNU Emacs.
 
 - [[file:cl-port/check-dirvish][Dirvish]] enables its Dired override, opens a real directory in one
   pane, selects fixture.txt and binds =q= to =dirvish-quit=. The
@@ -970,13 +985,8 @@ Orderless 1.6, Vertico 2.8 and Dirvish 2.3.0. For other locations set
   paints the minibuffer overlays. The Wayland test selects a command
   by two out-of-order words, moves down, executes it, cancels a second
   prompt and visits a file through =C-x C-f=. Partial completion is
-  incomplete. To opt in from the checkout, run
+  incomplete. The Wayland test activates Vertico through =M-x=.
 
-  #+begin_src sh
-  cl-port/stage-completion "$PWD/cl-port/.build/completion"
-  SXCL_COMPLETION_DIR="$PWD/cl-port/.build/completion" ./sxcl cl-port/
-  SXCL_TEST_LAUNCHER=2 cl-port/check --wayland --completion
-  #+end_src
 - [[file:lisp/process.el][Process filters and sentinels]] use the editor event loop. Tests
   include separate stderr, a 64 KiB write, process properties and
   a compiled SXCL callback across GC. These are prerequisites for
@@ -1063,13 +1073,8 @@ an auxiliary prompt and checks that the binding survives both changes.
 Harbor sends decoded Escape events, so the adapter disables Evil's
 terminal interceptor. Terminal sequences and leader maps remain open.
 
-#+begin_src sh
-cl-port/stage-evil "$PWD/cl-port/.build/evil/gnu"
-SXCL_EVIL_DIR="$PWD/cl-port/.build/evil/gnu" ./sxcl cl-port/classes.sxcl
-SXCL_TEST_LAUNCHER=2 cl-port/check --wayland --evil
-#+end_src
-
-The Wayland test types =ialpha beta=, Escape, =0llh=, =iX= and Escape
+The Wayland test invokes =M-x evil-mode=, then types =ialpha beta=,
+Escape, =0llh=, =iX= and Escape
 in an empty buffer. The editor must finish in normal state at point 2
 with =aXlpha beta= and no warnings window.
 

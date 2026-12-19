@@ -23,15 +23,12 @@ if sum((mini_only, clipboard_only, editing_only, geometry_only, completion_only,
 compiled = '--compiled' in sys.argv
 use_wtype = '--wtype' in sys.argv
 if '--inside' not in sys.argv:
+    # Start as an ordinary user. No preloaded modes or staged test libraries.
+    os.environ.pop('SXCL_EVIL_DIR', None)
+    os.environ.pop('SXCL_COMPLETION_DIR', None)
     if evil_only:
-        staging = Path(os.environ.get('SXCL_BUILD_ROOT', root / 'cl-port/.build')) / 'wayland-evil'
-        subprocess.run(['cl-port/stage-evil', staging], check=True)
-        os.environ['SXCL_EVIL_DIR'] = str(staging.resolve())
         os.environ['SXCL_PROBE_EVIL'] = '1'
     if completion_only:
-        staging = Path(os.environ.get('SXCL_BUILD_ROOT', root / 'cl-port/.build')) / 'wayland-completion'
-        subprocess.run(['cl-port/stage-completion', staging], check=True)
-        os.environ['SXCL_COMPLETION_DIR'] = str(staging.resolve())
         os.environ['SXCL_PROBE_COMPLETION'] = '1'
     if not installed:
         subprocess.run(['cl-port/harbor/build', '--if-needed'], check=True)
@@ -141,7 +138,12 @@ def drag(x, y, to_x, to_y):
 def click(x, y):
     point_device(f'm {x} {y} + -')
 
+def execute_extended(name, *events):
+    expect(lambda: chord('M-x', '-M', 'alt', '-k', 'x', '-m', 'alt'), 'minibuffer')
+    expect(lambda: type_keys(name, '-k', 'Return'), *events)
+
 def completion_test():
+    execute_extended('vertico-mode', 'vertico enabled')
     expect(lambda: chord('M-x', '-M', 'alt', '-k', 'x', '-m', 'alt'), 'minibuffer')
     expect(lambda: type_keys('rotate probe'), 'candidate sxcl-probe-rotate-beta',
            'current sxcl-probe-rotate-alpha')
@@ -430,6 +432,7 @@ try:
         assert seen('device tty tty tty tty'), 'expected a terminal mirror'
     snapshot('scratch')
     if evil_only:
+        execute_extended('evil-mode', 'evil normal 1 ')
         expect(lambda: type_keys('ialpha beta'), 'evil insert 11 alpha beta')
         expect(lambda: type_keys('-k', 'Escape'), 'evil normal 10 alpha beta')
         expect(lambda: type_keys('0llh'), 'evil normal 2 alpha beta')
@@ -462,8 +465,8 @@ try:
         sys.exit(0)
     if mini_only:
         minibuffer_test()
-        chord('M-:', '-M','alt','-k','colon','-m','alt')
-        type_keys('(load (expand-file-name "tower.el" sxcl-directory))','-k','Return')
+        chord('M-x', '-M','alt','-k','x','-m','alt')
+        type_keys('sxcl-tower','-k','Return')
         wait_for(lambda: seen('windows (*SXCL Tower* *SXCL Values*)'), 'live method')
         shot('tower')
         snapshot('tower')
