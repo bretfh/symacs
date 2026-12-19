@@ -2769,6 +2769,12 @@ copier, a `NAME-p' predicate, and setf-able `NAME-SLOT' accessors."
 			  (list 'quote (list type (eq named t))))
 		    (list 'put (list 'quote name) '(quote cl-struct-include)
 			  (list 'quote include))
+		    ;; An ordinary GNU struct has a private vector tag.  An
+		    ;; explicit :type instead exposes every sequence element.
+		    (list 'put (list 'quote name) '(quote cl--struct-sequence-type)
+			  (list 'quote (and (or (not gnu) (not named) (eq named t))
+					    type)))
+		    (list 'put (list 'quote name) '(quote cl--struct-index-table) nil)
 		    (list 'put (list 'quote name) '(quote cl-struct-print)
 			  print-auto)
 		    ;; TYPEP must work even when :predicate renamed or
@@ -2787,6 +2793,61 @@ copier, a `NAME-p' predicate, and setf-able `NAME-SLOT' accessors."
 			    side-eff))
 	     forms)
     (cons 'progn (nreverse (cons (list 'quote name) forms)))))
+
+;; Use the metadata published by cl--expand-struct itself.  Class
+;; descriptors may still be under construction when these functions run.
+(defun cl--struct-defining-name (struct)
+  (let ((name (if (symbolp struct) struct (cl--class-name struct))))
+    (unless (get name 'cl-struct-type)
+      (error "%s is not a struct name" name))
+    name))
+
+(defun cl-struct-sequence-type (struct)
+  "Return the explicit sequence type of STRUCT, or nil for an ordinary struct."
+  (get (cl--struct-defining-name struct) 'cl--struct-sequence-type))
+
+(defun cl-struct-slot-info (struct)
+  "Return a fresh list of (NAME INITFORM . OPTIONS) entries for STRUCT.
+An ordinary structure starts with the private marker (cl-tag-slot).
+Explicit sequence structures include their tag and padding as slots."
+  (let* ((name (cl--struct-defining-name struct))
+         (slots (get name 'cl-struct-slots))
+         result)
+    (unless (cl-struct-sequence-type name)
+      (push (list 'cl-tag-slot) result)
+      (setq slots (cdr slots)))
+    (dolist (slot slots)
+      (let ((options (cddr slot)) (type t) props)
+        (while options
+          (let ((key (pop options)) (value (pop options)))
+            (if (eq key :type)
+                (setq type value)
+              (push key props)
+              (push value props))))
+        (setq props (nreverse props))
+        (unless (eq type t) (setq props (cons :type (cons type props))))
+        (push (cons (car slot) (cons (cadr slot) props)) result)))
+    (nreverse result)))
+
+(defun cl--struct-index-table (name)
+  "Return the slot offsets shared with the descriptor of struct NAME."
+  (or (get name 'cl--struct-index-table)
+      (let ((index (make-hash-table :test 'eq))
+            (slots (get name 'cl-struct-slots))
+            (position 0))
+        (unless (cl-struct-sequence-type name)
+          (setq slots (cdr slots) position 1))
+        (dolist (slot slots)
+          (puthash (car slot) position index)
+          (setq position (1+ position)))
+        (put name 'cl--struct-index-table index))))
+
+(define-error 'cl-struct-unknown-slot "Struct has no slot")
+
+(defun cl-struct-slot-offset (struct slot)
+  "Return the zero-based offset of SLOT in STRUCT, including padding."
+  (or (gethash slot (cl--struct-index-table (cl--struct-defining-name struct)))
+      (signal 'cl-struct-unknown-slot (list struct slot))))
 
 (defun cl--struct-type-error (name value)
   (list 'signal '(quote wrong-type-argument)
