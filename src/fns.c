@@ -1012,8 +1012,9 @@ Lisp_Object safe_copy_tree(Lisp_Object arg, Lisp_Object vecp, int depth)
 	return arg;
 }
 
-DEFUN("substring", Fsubstring, 2, 3, 0,	/*
+DEFUN("substring", Fsubstring, 1, 3, 0,	/*
 Return the substring of STRING starting at START and ending before END.
+START defaults to zero.
 END may be nil or omitted; then the substring runs to the end of STRING.
 If START or END is negative, it counts from the end.
 Relevant parts of the string-extent-data are copied to the new string.
@@ -1025,6 +1026,8 @@ Relevant parts of the string-extent-data are copied to the new string.
 	Lisp_Object val;
 
 	CHECK_STRING(string);
+	if (NILP(start))
+		start = Qzero;
 	CHECK_INT(start);
 	get_string_range_char(string, start, end, &ccstart, &ccend,
 			      GB_HISTORICAL_STRING_BEHAVIOR);

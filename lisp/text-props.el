@@ -209,6 +209,27 @@ This returns all properties on all extents.
 See also `text-properties-at'."
   (extent-properties-at-1 position object nil))
 
+(defun substring-no-properties (string &optional start end)
+  "Return the substring of STRING from START to END without text properties."
+  (let ((copy (substring string start end)))
+    (set-text-properties 0 (length copy) nil copy)
+    copy))
+
+(defun add-face-text-property (start end face &optional append object)
+  "Add FACE to the existing faces from START to END in OBJECT.
+APPEND puts FACE after the existing faces, giving them precedence."
+  (while (< start end)
+    (let* ((next (next-single-property-change start 'face object end))
+           (old (get-text-property start 'face object))
+           (faces (if (and (consp old) (not (keywordp (car old))))
+                      old (list old))))
+      (put-text-property start next 'face
+                         (cond ((null old) face)
+                               (append (append faces (list face)))
+                               (t (cons face faces)))
+                         object)
+      (setq start next))))
+
 (defun text-properties-at (position &optional object)
   "Return the properties of the character at the given position in OBJECT.
 OBJECT is either a string or a buffer. The properties of overlapping

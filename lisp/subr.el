@@ -865,6 +865,39 @@ Otherwise treat `\\' in NEWTEXT as special:
 	      str newstr))
       str)))
 
+(defun string-prefix-p (prefix string &optional ignore-case)
+  "Return t when STRING starts with PREFIX, optionally ignoring case."
+  (and (<= (length prefix) (length string))
+       (let ((head (substring string 0 (length prefix))))
+         (if ignore-case (equal (downcase prefix) (downcase head))
+           (equal prefix head)))))
+
+(defun string-suffix-p (suffix string &optional ignore-case)
+  "Return t when STRING ends with SUFFIX, optionally ignoring case."
+  (and (<= (length suffix) (length string))
+       (let ((tail (substring string (- (length string) (length suffix)))))
+         (if ignore-case (equal (downcase suffix) (downcase tail))
+           (equal suffix tail)))))
+
+(defun string-empty-p (string)
+  "Return non-nil for the empty string."
+  (equal string ""))
+
+(defun string-match-p (regexp string &optional start)
+  "Like `string-match', preserving match data."
+  (save-match-data (string-match regexp string start)))
+
+(defun ensure-list (object)
+  "Return OBJECT if a list, otherwise a one-element list containing it."
+  (if (listp object) object (list object)))
+
+(defun apply-partially (function &rest args)
+  "Return a closure applying FUNCTION to ARGS followed by later arguments."
+  (sxcl--make-closure
+   (function (lambda (env _slot &rest tail)
+               (apply (aref env 0) (append (aref env 1) tail))))
+   (vector function args) '(0)))
+
 (defun replace-regexp-in-string (regexp rep string &optional
 					fixedcase literal subexp start)
   "Replace all matches for REGEXP with REP in STRING.
@@ -1502,6 +1535,13 @@ Run THEN on success or ELSE with the remaining bindings set to nil."
   "Run BODY when all BINDINGS yield non-nil values."
   (list 'if-let* bindings (cons 'progn body)))
 
+(defmacro while-let (bindings &rest body)
+  "Run BODY repeatedly while every binding in BINDINGS succeeds."
+  (list 'while
+        (list 'if-let* bindings (cons 'progn (append body (list t))))))
+
+(put 'while-let 'lisp-indent-function 1)
+
 (defmacro when-let (bindings &rest body)
   "Like when-let*, also accepting a single (NAME FORM) pair."
   (list 'if-let bindings (cons 'progn body)))
@@ -1944,6 +1984,18 @@ FILE should be the name of a library, with no directory name."
 ;; END SYNC WITH FSF 21.2
 
 ;; BEGIN SYNC WITH FSF 22.0.50.1 (CVS)
+(defun delete-consecutive-dups (list &optional circular)
+  "Destructively collapse runs of equal elements in LIST.
+If CIRCULAR is non-nil, also compare the first and last elements."
+  (let ((tail list) before)
+    (while (cdr tail)
+      (if (equal (car tail) (cadr tail))
+          (setcdr tail (cddr tail))
+        (setq before tail tail (cdr tail))))
+    (when (and circular before (equal (car tail) (car list)))
+      (setcdr before nil)))
+  list)
+
 (defun delete-dups (list)
   "Destructively remove `equal' duplicates from LIST.
 Store the result in LIST and return it.  LIST must be a proper list.

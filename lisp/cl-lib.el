@@ -149,6 +149,14 @@
   (require 'cl-macs)
   (list 'function* function))
 
+(defmacro cl-letf (bindings &rest body)
+  "Bind generalized places in parallel until BODY exits."
+  (cons 'letf (cons bindings body)))
+
+(defmacro cl-letf* (bindings &rest body)
+  "Bind generalized places in order until BODY exits."
+  (cons 'letf* (cons bindings body)))
+
 (defmacro cl-flet (bindings &rest body)
   "Bind names in function position in BODY, including #'NAME.
 Each definition sees the outer scope.  A binding (NAME VARIABLE)

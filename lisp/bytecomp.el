@@ -3028,7 +3028,7 @@ If FORM is a lambda or a macro, byte-compile it as a function."
 (byte-defop-compiler aref		2)
 (byte-defop-compiler get		2+1)
 (byte-defop-compiler nth		2)
-(byte-defop-compiler substring		2-3)
+(byte-defop-compiler substring)
 (byte-defop-compiler (move-marker byte-set-marker) 2-3)
 (byte-defop-compiler set-marker		2-3)
 (byte-defop-compiler match-beginning	1)
@@ -3116,6 +3116,13 @@ If FORM is a lambda or a macro, byte-compile it as a function."
     (1 (byte-compile-two-args (append form '(nil))))
     (2 (byte-compile-two-args form))
     (t (byte-compile-subr-wrong-args form "1-2"))))
+
+(defun byte-compile-substring (form)
+  ;; The existing opcode consumes three stack slots.
+  (case (length (cdr form))
+    (1 (byte-compile-three-args (append form '(nil nil))))
+    ((2 3) (byte-compile-two-or-three-args form))
+    (t (byte-compile-subr-wrong-args form "1-3"))))
 
 (defun byte-compile-two-or-three-args (form)
   (case (length (cdr form))

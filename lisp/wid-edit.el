@@ -1156,6 +1156,19 @@ Recommended as a parent keymap for modes using widgets.")
   (define-key widget-field-keymap "\C-e" 'widget-end-of-line)
   (define-key widget-field-keymap "\C-t" 'widget-transpose-chars))
 
+(defun widget-key-sequence-read-event (event)
+  "Insert the description of EVENT in a key field."
+  (interactive (list (next-command-event)))
+  (unless (or (bolp) (eq (char-before) ?\ )) (insert " "))
+  (insert (key-description (vector event)) " "))
+
+(defvar widget-key-sequence-map
+  (let ((map (make-sparse-keymap)))
+    (set-keymap-parents map widget-field-keymap)
+    (define-key map "\C-q" 'widget-key-sequence-read-event)
+    map)
+  "Keymap for editable key sequences.")
+
 (defvar widget-text-keymap nil
   "Keymap used inside a text field.")
 
