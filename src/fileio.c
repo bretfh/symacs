@@ -3411,7 +3411,7 @@ Next attempt to save will certainly not complain of a discrepancy.
 
 DEFUN("visited-file-modtime", Fvisited_file_modtime, 0, 0, 0,	/*
 Return the current buffer's recorded visited file modification time.
-The value is a list of the form (HIGH . LOW), like the time values
+The value is a list of the form (HIGH LOW), like the time values
 that `file-attributes' returns.
 */
       ())

@@ -1244,7 +1244,8 @@ Lisp_Object time_to_lisp(time_t the_time);
 Lisp_Object time_to_lisp(time_t the_time)
 {
 	unsigned int item = (unsigned int)the_time;
-	return Fcons(make_int(item >> 16), make_int(item & 0xffff));
+	/* Match file-attributes.  GNU Lisp uses (TICKS . HZ) for a ratio. */
+	return list2(make_int(item >> 16), make_int(item & 0xffff));
 }
 
 size_t emacs_strftime(char *string, size_t max, const char *format,
