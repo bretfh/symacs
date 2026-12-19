@@ -1,6 +1,12 @@
 ;;;; conversions.sxcl --- CL type and sequence conversions
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
+(defun string (designator)
+  (cond ((stringp designator) designator)
+        ((characterp designator) (elisp:string designator))
+        ((symbolp designator) (sxcl--designator designator))
+        (t (error 'type-error :datum designator :expected-type '(or string character symbol)))))
+
 (defun char-code (character) (elisp:char-ucs character))
 (defun code-char (code) (elisp:ucs-char code))
 (defun char-upcase (character) (elisp:upcase character))
@@ -22,8 +28,10 @@
 
 (deftype standard-char () '(and character (satisfies standard-char-p)))
 ;; The editor exposes one native floating point format.
-(deftype single-float () 'float)
-(deftype double-float () 'float)
+(deftype short-float (&optional low high) (list 'float low high))
+(deftype single-float (&optional low high) (list 'float low high))
+(deftype double-float (&optional low high) (list 'float low high))
+(deftype long-float (&optional low high) (list 'float low high))
 
 (defun realp (object) (typep object 'real))
 
@@ -69,7 +77,7 @@
              (if (and (stringp text) (= (length text) 1) (typep (char text 0) type))
                  (char text 0)
                (error 'type-error :datum value :expected-type type))))
-          ((and (realp value) (memq op '(single-float double-float float))) (float value))
+          ((and (realp value) (memq op '(short-float single-float double-float long-float float))) (float value))
           ((and (eq op 'complex) (numberp value))
            (let ((part (if (and (consp type) (cdr type)) (cadr type) '*)))
              (if (eq part '*) (complex (realpart value) (imagpart value))

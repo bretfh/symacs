@@ -655,7 +655,7 @@ For A and B the only observed difference is the number in private
 symbol names. The interpreted seeds allocate extra temporaries.
 The comparison removes only the decimal suffix in a printed definition
 like ~#8=#:G1655~. Reader labels, references and instructions must still
-match. B and C must agree byte for byte across all 31 units. A fourth
+match. B and C must agree byte for byte across all 33 units. A fourth
 editor starts from C and exercises functions, workspace commands,
 packages, objects and method dispatch. Every startup still needs the
 host bootstrap.
@@ -1417,8 +1417,8 @@ The default SXCL installation has no dependency on that checkout.
 
 At =bd780c8= the [[file:cl-port/miser-surface.el][inventory]] reads the 978 external names in
 =src/kernel/common-lisp.lisp= as data and asks the running CL package
-which it exports. This pass went from 496 to 641 names. The remaining
-337 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
+which it exports. This pass went from 641 to 669 names. The remaining
+309 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
 options in an exported operation need independent behavioral tests.
 
 The [[file:cl-port/miser-tests.el][client]] loads the original files from Miser's =src/compiler/= directory.
@@ -1476,13 +1476,29 @@ numeric applications.
 ** An editor command built with Alexandria
 
 Run =cl-port/check-alexandria /path/to/alexandria= with a trusted
-checkout. Tested with =20240503-8514d8e=. The [[file:cl-port/alexandria-tests.el][driver]] loads six unedited
-=alexandria-1= files in order, compiles each in a second process and
-loads the compiled units in a third. The input files are =package=,
-=definitions=, =binding=, =strings=, =conditions= and =arrays=. This
-exercises selected files directly. Loading the whole ASDF system is
-still open. The first =declaim (inline ...)= in =symbols.lisp= currently
-fails during evaluation.
+checkout. Tested with =20240503-8514d8e=. The [[file:cl-port/alexandria-tests.el][driver]] reads the first
+=defsystem= in =alexandria.asd= as data. Its adapter understands this
+release's two modules, files and declared dependencies. It loads all
+22 library files unchanged, plus an editor command. It does not implement
+ASDF or run Alexandria's upstream test system.
+
+| Fresh process | Client exercised | Units compiled |
+|---------------+------------------+----------------|
+| Source | All definitions interpreted | 0 |
+| Build | Dependencies compiled and loaded before their clients | 23 |
+| Cached | Same build inputs, all units loaded from cache | 0 |
+| Load | Just the saved order and bytecode, no system description | 0 |
+
+Each process checks 20 examples across the two modules, including
+generated numeric predicates, composition, plist edits, array indices
+and threading macros. It also checks macro documentation and the editor
+command. Loading every definition leaves untested calls in those bodies.
+
+=macros.lisp= and the second package definition use =#.=. The driver
+binds =*read-eval*= to true around trusted source loading and compilation.
+It defaults to nil in SXCL. Skipping a feature branch consumes the form
+without evaluating it. Only open trusted source and bytecode. Disabling
+read-time evaluation still permits arbitrary code at load time.
 
 [[file:cl-port/trail-demo.lisp][The example]] uses =define-constant=, =string-designator=, =required-argument=,
 =copy-array=, =if-let= and =when-let*=. Its commands appear in =M-x=
@@ -1491,16 +1507,50 @@ buffer, redefines a command just before a deliberate error, then reloads
 the original file. The saved vector survives because =defvar= leaves the
 live binding alone. After GC the command visits the moved marker.
 
-To try it in a running development editor after the check, evaluate
-this in an SXCL buffer from the root of the checkout. Use =M-x
+In the development editor use =M-x sxcl-load-system= and select the
+checkout's =cl-port/.build/alexandria/= directory. Use =M-x
 trail-demo:remember=, enter a label, edit before the saved point and
 switch buffers. =M-x trail-demo:visit= returns to the location.
+The equivalent in a CL-USER buffer at the checkout root is
 
 #+begin_src lisp
-(dolist (name '("package" "definitions" "binding" "strings"
-                "conditions" "arrays" "trail-demo"))
-  (load (format nil "cl-port/.build/alexandria/~A.sxclc" name)))
+(sxcl-load-system "cl-port/.build/alexandria")
+(alexandria-2:line-up-first 6 (+ 1) (* 6))
 #+end_src
+
+** Building a system from CL
+
+The [[file:cl-port/systems.sxcl][builder]] accepts a list of units. Give each a name, a source pathname
+string and the names of every prerequisite, including macro providers.
+Use one dedicated output directory per system. For example, with
+=syntax.lisp= and =command.lisp= in the current directory, evaluate
+
+#+begin_src lisp
+(sxcl-build-system '(("command" "command.lisp" "syntax")
+                     ("syntax" "syntax.lisp"))
+                   "build/my-command")
+#+end_src
+
+The result lists the recompiled units in dependency order. A build loads
+every unit, including cache hits, so top-level effects run again. Use
+=:mode :source= to load source or =:force t= to rebuild everything.
+Changes to the input text, compiler library, feature list, read policy
+or a prerequisite's input key invalidate a unit. The builder also checks
+the output against the recorded contents. Use =:force t= after changing
+other inputs, such as a macro that reads an external file.
+
+The [[file:cl-port/system-tests.el][live test]] changes a macro, rebuilds its wrapper and command, skips
+an unrelated unit, then recovers the previous command after a reader
+error. Publication is per file. Already executed forms remain in effect
+on error. The system manifest records load order after a successful
+build. It does not provide rollback across a group of files.
+
+[[file:cl-port/declarations.sxcl][Declarations]] install global special bindings, type and optimization
+metadata and compiler macros. The emitter tries compiler macros on
+direct calls during compilation. It respects lexical function bindings,
+=notinline= and expanders returning the original form. Source evaluation
+and =macroexpand= use ordinary macros. Type and optimization declarations
+are hints. The compiler still emits editor bytecode.
 
 * Lexical functions in the running editor
 
@@ -1729,9 +1779,12 @@ circular.
 
 ** Compiling an SXCL library
 
-Recompile existing =.sxclc= files from source for format 9. The loader
-rejects older bindings before running any top-level form. Source and
-compiled units now use UTF-8, including strings of bytecode instructions.
+Recompile existing =.sxclc= files from source for format 10. CL =string=
+accepts string designators and has its own function cell. Earlier
+compiled files can still refer to the Elisp character constructor. The
+loader rejects older bindings before running any top-level form.
+
+Format 9 moved source and compiled units to UTF-8, including strings of bytecode instructions.
 Mule assigns supplementary character slots in encounter order. Persisting
 a slot number could change a character after a restart. The [[file:cl-port/compiled-tests.el][reload test]]
 allocates a different character first and verifies both Unicode scalar
@@ -1882,7 +1935,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 301 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 309 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.
@@ -3027,12 +3080,13 @@ the reference checkouts. Each migration needs a runnable client.
 | Use the GNU ecosystem | GNU cl-lib, Elpaca, Org, Dired, Magit and completion | Resolve a real dependency from a fresh local checkout, restart from cache and exercise the command in a Wayland frame. Check overlays, marks, undo and process output |
 | Ship the daily driver | Guix image, native Wayland and TTY | Repeat the full edit session from the standalone executable. Check fractional scaling, small splits, IME, primary selection and mouse coordinates alongside startup, RSS and input latency |
 
-The IR client, structure literals, the first [[*Running Miser's library tests][16 library groups]] and
-[[*An editor command built with Alexandria][a multi-file Alexandria client]] run today. Extend the client in declared
-dependency order. Handle global declarations starting with =symbols.lisp=,
-then record which units depend on each macro. Edit a macro and rebuild
-the dependent command, checking that saved locations survive and that
-the newly compiled command also works from a fresh start.
+The IR client, structure literals, [[*Running Miser's library tests][16 Miser groups]], [[*An editor command built with Alexandria][both Alexandria modules]]
+and [[*Building a system from CL][incremental builds]] run today. Next measure the actual Alexandria
+test corpus with the upstream regression test protocol. Separate missing
+test infrastructure from failures inside the library. Then run another
+system depending on Alexandria and test invalidation across systems.
+Track macro dependencies declared by callers separately from those
+observed by the compiler.
 
 The rows have different dependencies. Run editor and package checks
 during language changes. Track compile-time dependencies before caching

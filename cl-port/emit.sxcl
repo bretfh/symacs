@@ -52,7 +52,7 @@
     (list 'throw (lexical--emit (cadr entry) scope) (nth 2 entry))))
 
 (defun sxcl--emit-form (form slot scope)
-  (setq form (sxcl--expand form scope))
+  (setq form (sxcl--expand-code form scope))
   ;; Emission returns one form. Keep recursive calls out of the multiple
   ;; value protocol so nested expressions use the regular editor stack.
   (identity
@@ -78,12 +78,14 @@
        (list 'sxcl--define-function (list 'quote name)
              (sxcl--lambda (nth 2 form) (nthcdr 3 form) scope
                            (if (consp (cadr form)) (cadr (cadr form)) name) name)
-             (list 'quote (nth 2 form)))))
+             (list 'quote (nth 2 form))
+             (when (and (nthcdr 4 form) (stringp (nth 3 form))) (nth 3 form)))))
     ((eq (car form) 'defmacro)
      (unless (cddr form) (error "Incomplete macro definition"))
      (list 'sxcl--define-macro (list 'quote (cadr form))
            (sxcl--macro-lambda (cdr form) scope)
-           (list 'quote (nth 2 form))))
+           (list 'quote (nth 2 form))
+           (when (and (nthcdr 4 form) (stringp (nth 3 form))) (nth 3 form))))
     ((eq (car form) 'sxcl--expander-lambda)
      (sxcl--macro-lambda (cdr form) scope))
     ((memq (car form) '(macrolet symbol-macrolet locally))

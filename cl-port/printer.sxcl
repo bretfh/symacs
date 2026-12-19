@@ -10,6 +10,13 @@
 (defvar sxcl--scanning nil)
 (defvar sxcl--print-label 0)
 
+(defmacro with-standard-io-syntax (&body body)
+  ;; Keep the caller's read-time evaluation policy.
+  `(let ((*package* (find-package :cl-user)) (*readtable* (copy-readtable nil))
+         (*read-suppress* nil) (*print-escape* t) (*print-readably* t)
+         (*print-circle* nil) (*print-level* nil) (*print-length* nil))
+     ,@body))
+
 (defun sxcl--unreadable (object stream show-type identity body)
   (when *print-readably*
     (error 'print-not-readable :object object))

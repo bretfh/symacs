@@ -54,7 +54,8 @@ A generated accessor points at the DEFCLASS form that created it."
             (sxcl--top-level-body (cddr sxcl-form) sxcl-scope sxcl-next)
           '(nil))))
      (t
-      (let ((sxcl-code (lexical--finish (sxcl--collect sxcl-form sxcl-scope))))
+      (let* ((sxcl--compiling (not (eq sxcl-mode :eval)))
+             (sxcl-code (lexical--finish (sxcl--collect sxcl-form sxcl-scope))))
         (cond ((eq sxcl-mode :eval) (eval sxcl-code))
               ((eq sxcl-mode :bytecode) (funcall (byte-compile (list 'lambda nil sxcl-code))))
               (t (sxcl--compile-unit sxcl-form sxcl-code sxcl-mode))))))))
@@ -280,6 +281,18 @@ With SXCL-COMPILE, run the byte compiler before executing the form."
   (let ((entry (sxcl--next-item)))
     (unless entry (signal 'end-of-file nil))
     (cdr entry)))
+
+(defvar *read-eval* nil)
+(put '*read-eval* 'sxcl-special t)
+
+(defun sxcl--read-evaluated ()
+  ;; Only trusted callers opt in. A discarded feature branch must
+  ;; consume exactly one object without running it.
+  (unless (or *read-eval* *read-suppress*)
+    (signal 'invalid-read-syntax '("Read-time evaluation is disabled")))
+  (let ((form (sxcl--required-item)))
+    (unless *read-suppress*
+      (car (sxcl-eval-values form nil nil sxcl--read-resolved)))))
 
 (defun sxcl--read-feature (sign)
   ;; Preserve the outer label scope on the chosen branch. Names and

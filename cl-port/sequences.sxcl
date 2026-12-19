@@ -156,7 +156,7 @@
   (dolist (seq (cons first others))
     (when (listp seq) (unless (list-length seq) (error "Circular sequence"))))
   (if (memq type '(nil list vector string))
-      (apply #'elisp:map type function (sxcl--sequence-value first)
+      (apply #'elisp:map (if (eq type 'string) 'elisp:string type) function (sxcl--sequence-value first)
              (sxcl--native-sequences others))
     (let* ((sources (cons first others))
            (size (apply #'min (mapcar #'length sources))))
@@ -164,7 +164,7 @@
 
 (defun concatenate (type &rest sequences)
   (if (memq type '(list vector string simple-string))
-      (apply #'elisp:concatenate (if (eq type 'simple-string) 'string type)
+      (apply #'elisp:concatenate (if (memq type '(simple-string string)) 'elisp:string type)
              (sxcl--native-sequences sequences))
     (let ((out (make-sequence type (apply #'+ (mapcar #'length sequences)))) (start 0))
       (dolist (seq sequences out)

@@ -16,7 +16,7 @@ if [[ -n ${SXCL_TEST_EXECUTABLE:-} ]]; then
 fi
 export HOME=$SXCL_ALEXANDRIA_OUTPUT/home
 mkdir -p "$HOME"
-for mode in source compile reload; do
+for mode in source build cached load; do
     SXCL_ALEXANDRIA_MODE=$mode "${SXCL_TEST_EXECUTABLE:-$port/../sxcl}" -Q --batch \
         -l "$port/alexandria-tests.el" </dev/null
 done

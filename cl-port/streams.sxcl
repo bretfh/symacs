@@ -289,7 +289,7 @@
         (setq n q)
         (when (zerop n) (return))))
     (when (< number 0) (push #\- digits))
-    (apply #'string digits)))
+    (apply #'elisp:string digits)))
 
 (defun sxcl--format-parts (stream parts args)
   (dolist (part parts args)

@@ -1,0 +1,82 @@
+;;;; declarations.sxcl --- Global declarations and compiler macro definitions
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+
+(defconstant most-positive-fixnum elisp:most-positive-fixnum)
+(defconstant most-negative-fixnum elisp:most-negative-fixnum)
+(defconstant array-dimension-limit most-positive-fixnum)
+(defconstant array-total-size-limit most-positive-fixnum)
+(defconstant lambda-list-keywords
+  (if (boundp 'lambda-list-keywords) (symbol-value 'lambda-list-keywords)
+    '(&optional &rest &key &allow-other-keys &aux &body &whole &environment)))
+
+(defun proclaim (spec)
+  (unless (consp spec) (error "Expected a declaration specifier"))
+  (let ((kind (car spec)) (args (cdr spec)))
+    (case kind
+      (special
+       (dolist (name args)
+         (put (sxcl--writable (sxcl--variable name)) 'sxcl-special t)))
+      ((inline notinline)
+       (dolist (name args)
+         (put (sxcl--function-name name) 'sxcl-inline-policy kind)))
+      (ftype
+       (dolist (name (cdr args))
+         (put (sxcl--function-name name) 'sxcl-ftype (car args))))
+      (type
+       (dolist (name (cdr args))
+         (put (sxcl--variable name) 'sxcl-declared-type (car args))))
+      (declaration
+       (dolist (name args) (put name 'sxcl-declaration t)))
+      (optimize
+       (dolist (quality args)
+         (let ((entry (if (consp quality) quality (list quality 3))))
+           (unless (and (= (length entry) 2) (typep (cadr entry) '(integer 0 3)))
+             (error "Invalid optimization quality %S" quality))
+           (put (car entry) 'sxcl-optimization (cadr entry)))))
+      (otherwise
+       (unless (get kind 'sxcl-declaration)
+         (error "Unsupported proclamation %S" spec)))))
+  nil)
+
+(defmacro declaim (&rest declarations)
+  `(eval-when (:compile-toplevel :load-toplevel :execute)
+     ,@(mapcar (lambda (spec) `(proclaim ',spec)) declarations)))
+
+;; Compiler macros have independent function cells. The bytecode emitter
+;; may always decline an optimization and call the ordinary definition.
+(defun compiler-macro-function (name &optional environment)
+  (sxcl--compiler-macro (sxcl--function-name name) environment))
+
+(defun (setf compiler-macro-function) (function name &optional environment)
+  (when environment (error "Cannot alter a lexical environment"))
+  (put (sxcl--function-name name) 'sxcl-compiler-macro function)
+  function)
+
+(defmacro define-compiler-macro (name params &body body)
+  (let ((block (if (consp name) (cadr name) name)))
+    `(eval-when (:compile-toplevel :load-toplevel :execute)
+       (setf (compiler-macro-function ',name)
+             (sxcl--expander-lambda ,block ,params ,@body))
+       ',name)))
+
+(defun documentation (name kind)
+  (case kind
+    (function (get (sxcl--function-name name) 'sxcl-function-doc))
+    (variable (get name 'variable-documentation))
+    (otherwise nil)))
+
+(defun (setf documentation) (text name kind)
+  (case kind
+    (function (put (sxcl--function-name name) 'sxcl-function-doc text))
+    (variable (put name 'variable-documentation text))
+    (otherwise (error "Unsupported documentation type %S" kind)))
+  text)
+
+(defun sxcl--external-symbols (package)
+  (let ((result nil))
+    (elisp:maphash (lambda (key entry) (declare (ignore key)) (push (car entry) result))
+                   (sxcl--namespace-exports (sxcl--namespace (sxcl--require-package package))))
+    result))
+
+(defmacro do-external-symbols ((var &optional (package '*package*) result) &body body)
+  `(dolist (,var (sxcl--external-symbols ,package) ,result) ,@body))

@@ -154,6 +154,7 @@
       (find-class
        (cond ((null object) 'null)
              ((integerp object) 'integer)
+             ((elisp:stringp object) 'string)
              ((and (elisp:vectorp object) (packagep object)) 'package)
              ((and (elisp:vectorp object) (= (length object) 2)
                    (eq (aref object 0) 'sxcl-class)
@@ -179,7 +180,8 @@
              (t t)))))
 
 (defun sxcl-type-of (object)
-  (cond ((or (sxcl--instance-class object) (elisp:recordp object) (elisp:bit-vector-p object))
+  (cond ((elisp:stringp object) 'string)
+        ((or (sxcl--instance-class object) (elisp:recordp object) (elisp:bit-vector-p object))
          (class-name (class-of object)))
         ((or (elisp:vectorp object) (functionp object))
          (let ((name (class-name (class-of object))))

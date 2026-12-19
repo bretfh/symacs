@@ -15,7 +15,8 @@
 ;; Versions 7 and 8 added graph and structure literals.
 ;; Version 9 uses UTF-8 for all units and CL bindings for list operations.
 ;; Mule's supplementary character slots are local to each editor process.
-(defconst sxcl--file-version 9)
+;; Version 10 separates CL strings and declaration bindings from Elisp.
+(defconst sxcl--file-version 10)
 
 (defun sxcl--split-constants (fn)
   ;; The host bytecode printer already labels uninterned symbols. Give
@@ -234,8 +235,8 @@ selected by EVAL-WHEN. Ordinary effects run at load time."
     (goto-char (point-min))
     (let ((header (read (current-buffer))) units)
       (when (and (eq (car-safe header) 'sxcl-bytecode)
-                 (memq (cadr header) '(3 4 5 6 7 8)))
-        (error "Recompile %s from source: SXCL format 9 requires UTF-8 and current CL bindings" file))
+                 (memq (cadr header) '(3 4 5 6 7 8 9)))
+        (error "Recompile %s from source: SXCL format 10 requires UTF-8 and current CL bindings" file))
       (unless (and (eq (car-safe header) 'sxcl-bytecode)
                    (eq (cadr header) sxcl--file-version)
                    (equal (nth 2 header) emacs-version)

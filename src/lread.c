@@ -2944,6 +2944,8 @@ retry:
 					return Qunbound;
 				goto retry;
 			}
+			if (c == '.')
+				return call0(intern("sxcl--read-evaluated"));
 			if (c == 'C' || c == 'c') {
 				Lisp_Object parts = read0(readcharfun);
 				struct gcpro gcpro1;

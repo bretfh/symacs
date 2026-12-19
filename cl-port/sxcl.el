@@ -109,15 +109,52 @@
     (let ((last (sxcl--emit (car forms) slot scope)))
       (if prefix (cons 'progn (nreverse (cons last prefix))) last))))
 
+(defun sxcl--inline-scope (decl scope)
+  (dolist (name (cdr decl) scope)
+    (push (cons (cons 'sxcl-inline (sxcl--function-name name)) (car decl)) scope)))
+
+(defun sxcl--compiler-macro (name scope)
+  (let ((fn (get name 'sxcl-compiler-macro)))
+    (when (and fn (not (assoc (cons 'function name) scope))
+               (not (eq (or (cdr (assoc (cons 'sxcl-inline name) scope))
+                            (get name 'sxcl-inline-policy)) 'notinline)))
+      fn)))
+
+(defvar sxcl--compiling nil)
+(defun sxcl--expand-code (form scope)
+  ;; MACROEXPAND and source interpretation only see ordinary macros.
+  ;; Returning the identical call declines expansion.
+  (setq form (sxcl--expand form scope))
+  (when sxcl--compiling
+    (let ((depth 0) macro next)
+      (while (and (consp form) (symbolp (car form))
+                  (setq macro (sxcl--compiler-macro (car form) scope))
+                  (not (eq form (setq next (sxcl--apply-expander macro form scope)))))
+        (when (> (setq depth (1+ depth)) 100) (error "Recursive compiler macro"))
+        (setq form (sxcl--expand next scope)))))
+  form)
+
+;; The interpreter and byte compiler can conservatively decline type,
+;; optimization and allocation hints. Keep rejecting unknown declarations.
+(defun sxcl--declaration-hint-p (spec)
+  (let ((kind (car-safe spec)))
+    (and kind (symbolp kind)
+         (or (memq kind '(ignore ignorable type ftype dynamic-extent
+                           inline notinline optimize))
+             (get kind 'sxcl-declaration) (get kind 'sxcl-class)
+             (get kind 'sxcl-type-expander)))))
+
 (defun sxcl--bind (bindings body slot scope sequential
                             &optional emitted-inits block-name formals)
-  (let ((outer scope) specials seen emitted)
+  (let ((outer scope) specials policies seen emitted)
     ;; Support local SPECIAL declarations on the bindings of this form.
     (while (eq (car-safe (car body)) 'declare)
       (dolist (spec (cdar body))
         (cond ((eq (car-safe spec) 'special)
                (setq specials (append (cdr spec) specials)))
-              ((memq (car-safe spec) '(ignore ignorable)))
+              ((memq (car-safe spec) '(inline notinline))
+               (push spec policies))
+              ((sxcl--declaration-hint-p spec))
               (t (error "Unsupported declaration: %S" spec))))
       (setq body (cdr body)))
     (dolist (binding bindings)
@@ -138,6 +175,7 @@
         (push name seen)
         (push (cons name (and var (cons flags var))) scope)
         (push (list (or var name) flags init) emitted)))
+    (dolist (policy (nreverse policies)) (setq scope (sxcl--inline-scope policy scope)))
     (dolist (name specials)
       (unless (memq name seen) (error "SPECIAL needs a local binding: %S" name)))
     (let ((code (if block-name (sxcl--block block-name body slot scope)
@@ -311,14 +349,16 @@
               scope)))
     scope))
 
-(defun sxcl--define-function (name function params)
+(defun sxcl--define-function (name function params &optional doc)
+  (put name 'sxcl-function-doc doc)
   (sxcl--remember-definition function params)
   (put name 'sxcl-macro nil)
   (defalias name function)
   (sxcl--publish-command name function)
   name)
 
-(defun sxcl--define-macro (name function params)
+(defun sxcl--define-macro (name function params &optional doc)
+  (put name 'sxcl-function-doc doc)
   (sxcl--remember-definition function params)
   (put name 'sxcl-macro function)
   name)
@@ -381,7 +421,9 @@ Top-level and ordinary evaluation must see the same symbol macros."
                (dolist (name (cdr decl))
                  (when (memq name seen) (error "Special symbol macro: %S" name))
                  (push (list (sxcl--variable name)) scope)))
-              ((memq (car-safe decl) '(ignore ignorable)))
+              ((memq (car-safe decl) '(inline notinline))
+               (setq scope (sxcl--inline-scope decl scope)))
+              ((sxcl--declaration-hint-p decl))
               (t (error "Unsupported declaration: %S" decl)))))
     (cons scope body)))
 
@@ -548,7 +590,7 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
 
 (defconst sxcl-library
   '("core" "sequences" "places" "lambda" "expand" "emit" "control" "lists" "arithmetic" "recovery" "classes"
-    "methods" "class-syntax" "types" "subtype" "arrays" "conversions" "conditions" "bits" "packages" "structures" "streams" "files" "readtable" "printer" "restarts" "editor" "workspace" "headings" "inspector" "debugger"))
+    "methods" "class-syntax" "types" "subtype" "arrays" "conversions" "conditions" "bits" "packages" "declarations" "structures" "streams" "files" "readtable" "printer" "restarts" "systems" "editor" "workspace" "headings" "inspector" "debugger"))
 
 (defun sxcl--library-file (name compiled)
   (if compiled

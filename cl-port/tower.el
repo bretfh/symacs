@@ -5,13 +5,14 @@
      ("cl-port/files.sxcl" "open" "with-open-file" "finish-output")
      ("cl-port/streams.sxcl" "read-sequence" "sxcl--read-stream")
      ("cl-port/readtable.sxcl" "copy-readtable" "sxcl--feature-p" "set-macro-character" "sxcl--reader-call")
-     ("cl-port/sxcl-source.el" "sxcl--invoke-reader" "sxcl--read-feature" "sxcl--resolve-structure" "sxcl--next-item" "sxcl--read-next" "sxcl--map-source")
+     ("cl-port/sxcl-source.el" "sxcl--invoke-reader" "sxcl--read-feature" "sxcl--read-evaluated" "sxcl--resolve-structure" "sxcl--next-item" "sxcl--read-next" "sxcl--map-source")
      ("cl-port/sxcl-source.el" "sxcl-eval-values" "sxcl--top-level")
      ("cl-port/sxcl-packages.el" "sxcl--read-symbol")
      ("cl-port/packages.sxcl" "make-package" "use-package" "sxcl--change-symbols"))
     ("Expand the method"
      ("cl-port/expand.sxcl" "sxcl--expand" "sxcl--macro-function" "sxcl--symbol-macro")
-     ("cl-port/sxcl.el" "sxcl--apply-expander")
+     ("cl-port/sxcl.el" "sxcl--apply-expander" "sxcl--expand-code" "sxcl--compiler-macro")
+     ("cl-port/declarations.sxcl" "proclaim" "declaim" "define-compiler-macro" "compiler-macro-function")
      ("cl-port/core.sxcl" "defconstant" "constantp")
      ("cl-port/methods.sxcl" "defmethod" "sxcl--generic-form" "sxcl--register-method"))
     ("Lower and compile"
@@ -21,6 +22,7 @@
      ("cl-port/lambda.sxcl" "sxcl--parse-parameters")
      ("lisp/lexical.el" "lexical--finish")
      ("cl-port/sxcl-compile.el" "sxcl--compile-unit" "sxcl--split-constants" "sxcl--join-constants" "sxcl--link-unit")
+     ("cl-port/systems.sxcl" "sxcl--system-order" "sxcl-build-system" "sxcl-load-system")
      ("lisp/bytecomp.el" "byte-compile"))
     ("Execute and dispatch"
      ("src/bytecode.c" "execute_optimized_program" "execute_optimized_program(")

@@ -78,7 +78,9 @@
 ;; This is the current language surface. Additional SXEmacs functions are
 ;; always accessible as elisp:name without importing the global obarray.
 (dolist (sym '(nil t &optional &rest &key &allow-other-keys &aux &body &whole &environment
-               *package* *readtable* *features* *read-suppress*
+               *package* *readtable* *features* *read-suppress* *read-eval*
+               inline notinline ftype type optimize dynamic-extent declaration
+               speed safety debug space compilation-speed maphash
                *load-pathname* *load-truename* *compile-file-pathname* *compile-file-truename*
                defpackage in-package defun defvar defparameter defmacro
                lambda function quote let let* flet labels macrolet symbol-macrolet locally declare special ignore ignorable
@@ -93,7 +95,7 @@
                adjoin mapc mapl maplist mapcan mapcon identity
                getf standard-object inspect
                number real rational integer ratio float character sequence array
-               string symbol hash-table
+               symbol hash-table
                setf psetf rotatef shiftf defsetf define-setf-expander get-setf-expansion
                get make-hash-table remhash clrhash hash-table-count
                list listp cons consp car cdr caar cadr caddr cddr first second third
@@ -102,7 +104,7 @@
                keywordp integerp characterp floatp string< char= vector
                + - * = /= < > <= >= 1+ 1- min max zerop evenp oddp abs))
   (sxcl--export-as sxcl--cl (symbol-name sym) sym))
-(dolist (sym '(interactive while buffer marker extent with-current-buffer current-buffer buffer-name
+(dolist (sym '(sxcl-build-system sxcl-load-system interactive while buffer marker extent with-current-buffer current-buffer buffer-name
                save-current-buffer save-excursion save-restriction save-window-excursion
                save-match-data with-temp-buffer widen narrow-to-region buffer-substring
                make-local-variable local-variable-p add-hook remove-hook copy-marker set-marker
@@ -115,7 +117,11 @@
 ;; EIEIO installs definitions and compatibility aliases in the global
 ;; Elisp obarray.  CLOS functions and macros need independent function
 ;; cells, including the SETF names linked into compiled files.
-(dolist (name '("special-operator-p" "rplaca" "rplacd" "cdar" "caaar" "caadr" "cadar" "cdaar"
+(dolist (name '("declaim" "proclaim" "define-compiler-macro" "compiler-macro-function"
+                "with-standard-io-syntax" "short-float" "long-float"
+                "array-dimension-limit" "array-total-size-limit"
+                "documentation" "do-external-symbols" "most-positive-fixnum" "most-negative-fixnum"
+                "lambda-list-keywords" "special-operator-p" "rplaca" "rplacd" "cdar" "caaar" "caadr" "cadar" "cdaar"
                 "cdadr" "cddar" "cdddr" "caaaar" "caaadr" "caadar" "caaddr" "cadaar" "cadadr"
                 "caddar" "cadddr" "cdaaar" "cdaadr" "cdadar" "cdaddr" "cddaar" "cddadr" "cdddar"
                 "cddddr" "fifth" "sixth" "seventh" "eighth" "ninth" "tenth" "endp" "list-length"
@@ -137,7 +143,7 @@
                 "logorc2" "logtest" "logbitp" "boole" "byte" "byte-size" "byte-position" "ldb"
                 "ldb-test" "mask-field" "dpb" "deposit-field"
                 "mod" "rem" "ffloor" "fceiling" "fround" "ftruncate"
-                "coerce" "make-sequence" "merge" "equalp" "char-code" "code-char"
+                "string" "coerce" "make-sequence" "merge" "equalp" "char-code" "code-char"
                 "char<" "char>" "char-upcase" "char-downcase" "standard-char" "standard-char-p"
                 "realp" "single-float" "double-float" "complex" "complexp" "realpart" "imagpart"
                 "remove-duplicates" "delete-duplicates" "substitute" "substitute-if"
