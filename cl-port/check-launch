@@ -23,6 +23,11 @@ sxcl --version | grep '^SXCL '
 export WAYLAND_DISPLAY=not-a-display
 [[ $(sxcl --eval '(values 42 7)') = '42  7' ]]
 [[ $(sxcl --batch --eval '(+ 40 2)') = 42 ]]
+timer='(let ((cell (list 1)))
+          (run-with-timer 0 nil (lambda (n) (setf (car cell) (+ (car cell) n))) 41)
+          (sleep-for 0.05)
+          (car cell))'
+[[ $(sxcl --eval "$timer") = 42 ]]
 [[ $(sxcl --eval "(fboundp 'sxcl-init-example)") = nil ]]
 cat > 'first script.sxcl' <<'EOF'
 #!/usr/bin/env -S sxcl --script
@@ -58,6 +63,7 @@ if SXCL_BUILD_ROOT="$out/missing" probe --compiled >/dev/null 2>&1; then
 fi
 sxcl --source --batch -f sxcl-compile-library
 [[ $(probe) = t && $(probe --source) = nil ]]
+[[ $(sxcl --compiled --eval "$timer") = 42 ]]
 touch -d 2000-01-01 "$out/core.sxclc"
 [[ $(probe) = nil && $(probe --compiled) = t ]]
 echo 'SXCL launch passed paths, +LINE, init, scripts, batch evaluation and library selection.'
