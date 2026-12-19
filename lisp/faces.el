@@ -451,6 +451,15 @@ See `set-face-property' for more information."
   (interactive (face-interactive "font"))
   (set-face-property face 'font font locale tag-set how-to-add))
 
+(defun face--color-spec (specifier locale device)
+  ;; Use the canonical list.  The short form of a specifier can be a
+  ;; color, a tagged pair or several alternatives for the same locale.
+  (let ((entries (cdar (specifier-spec-list specifier locale))))
+    (while (and entries
+                (not (device-matches-specifier-tag-set-p device (caar entries))))
+      (setq entries (cdr entries)))
+    (cdar entries)))
+
 (defun face--color-attribute (face property frame inherit visited)
   ;; A batch stream has no color instances. Its specifications are still
   ;; meaningful to packages constructing icon and menu descriptions.
@@ -459,8 +468,10 @@ See `set-face-property' for more information."
   (when (memq face visited) (error "Circular face inheritance"))
   (let* ((global (eq frame t))
          (domain (unless global (or frame (selected-frame))))
-         (value (or (and domain (face-property face property domain))
-                    (face-property face property 'global)))
+         (device (if domain (frame-device domain) (selected-device)))
+         (spec (face-property face property))
+         (value (or (and domain (face--color-spec spec domain device))
+                    (face--color-spec spec 'global device)))
          (parent (and (vectorp value) (= (length value) 1) (aref value 0))))
     (cond
      ((stringp value) value)
@@ -1350,21 +1361,38 @@ See `defface' for information about SPEC."
 	(pop frames))
       (init-face-from-resources face))))
 
+(defun face--spec-attributes (entry)
+  ;; Older Custom specs wrap the entire plist in one more list.
+  (if (cddr entry) (cdr entry) (cadr entry)))
+
+(defun face--spec-match (spec frame)
+  "Return (DISPLAY . ATTRIBUTES) for SPEC on FRAME, or nil."
+  (let (defaults match)
+    (while (and spec (not match))
+      (let* ((entry (pop spec))
+             (display (car entry))
+             (atts (face--spec-attributes entry)))
+        (cond ((eq display 'default) (setq defaults atts))
+              ((face-spec-set-match-display display frame)
+               (setq match (cons display (append defaults atts)))))))
+    (or match (and defaults (cons 'default defaults)))))
+
+(defun face-spec-choose (spec &optional frame no-match-retval)
+  "Choose the attributes from SPEC for FRAME.
+Prefix the first matching clause with any preceding default attributes.
+Return NO-MATCH-RETVAL if there are no defaults and no matching clause."
+  (let ((match (face--spec-match spec frame)))
+    (if match (cdr match) no-match-retval)))
+
 (defun face-display-set (face spec &optional frame tags)
-  "Set FACE to the attributes to the first matching entry in SPEC.
-Iff optional FRAME is non-nil, set it for that frame only.
-See `defface' for information about SPEC."
-  (while spec
-    (let ((display (caar spec))
-	  (atts (cadar spec)))
-      (pop spec)
-      (when (face-spec-set-match-display display frame)
-	;; Avoid creating frame local duplicates of the global face.
-	(unless (and frame (eq display (get face 'custom-face-display)))
-	  (apply 'face-custom-attributes-set face frame tags atts))
-	(unless frame
-	  (put face 'custom-face-display display))
-	(setq spec nil)))))
+  "Apply the first matching clause and defaults of SPEC to FACE on FRAME."
+  (let ((match (face--spec-match spec frame)))
+    (when match
+      ;; Avoid creating frame local duplicates of the global face.
+      (unless (and frame (eq (car match) (get face 'custom-face-display)))
+        (apply 'face-custom-attributes-set face frame tags (cdr match)))
+      (unless frame
+        (put face 'custom-face-display (car match))))))
 
 (defvar default-custom-frame-properties nil
   "The frame properties used for the global faces.
@@ -1395,7 +1423,7 @@ have the entries from the new plist and return the new spec."
   (mapcar
    (lambda (e)
      (let ((entries (car e))
-	   (options (cadr e))
+	   (options (copy-sequence (face--spec-attributes e)))
 	   (match t)
 	   dplist
 	   (new-options plist)
@@ -1404,7 +1432,7 @@ have the entries from the new plist and return the new spec."
 	 (mapc (lambda (arg)
 		 (setq dplist (plist-put dplist (car arg) (cadr arg))))
 	       display))
-       (unless (eq entries t)
+       (unless (memq entries '(default t))
 	 (mapc (lambda (arg)
 		 (setq match (and match (eq (cadr arg)
 					    (plist-get-default

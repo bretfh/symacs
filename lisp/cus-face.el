@@ -143,9 +143,15 @@ If FRAME is nil, set the default face."
 	   (value (nth 1 atts))
 	   (fun (nth 2 (assq name custom-face-attributes))))
       (setq atts (cdr (cdr atts)))
-      (condition-case nil
-	  (funcall fun face value frame tags)
-	(error nil)))))
+      ;; Native faces have binary bold and italic attributes.
+      (cond ((and (eq name :weight) (memq value '(bold normal)))
+             (setq fun 'custom-set-face-bold value (eq value 'bold)))
+            ((and (eq name :slant) (memq value '(italic oblique normal)))
+             (setq fun 'custom-set-face-italic value (not (eq value 'normal)))))
+      (when fun
+        (condition-case nil
+            (funcall fun face value frame tags)
+          (error nil))))))
 
 (defun face-custom-attributes-get (face frame)
   "For FACE on FRAME get the attributes [KEYWORD VALUE]....

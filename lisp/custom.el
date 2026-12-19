@@ -332,7 +332,8 @@ The following KEYWORDs are defined:
 :group  VALUE should be a customization group.
 	Add FACE to that group.
 
-SPEC should be an alist of the form ((DISPLAY ATTS)...).
+SPEC accepts (DISPLAY ATTS) and (DISPLAY . ATTS) clauses.
+A leading default clause adds attributes before the matching clause.
 
 ATTS is a list of face attributes and their values.  The possible
 attributes are defined in the variable `custom-face-attributes'.

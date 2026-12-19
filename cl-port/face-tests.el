@@ -1,13 +1,26 @@
 ;;; face-tests.el --- Frame and global color lookup -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (defun sxcl-test-face ()
+  (defface sxcl-test-modern
+    '((default :background "blue" :weight bold)
+      (((type nonexistent)) :foreground "green")
+      (t :foreground "red"))
+    "Exercise default attributes and a flat plist." :group (quote faces))
   (make-face 'sxcl-test-color)
   (make-face 'sxcl-test-ancestor)
   (set-face-foreground 'sxcl-test-color "red")
   (set-face-foreground 'sxcl-test-color "green" (selected-frame))
   (set-face-background 'sxcl-test-ancestor "blue")
   (dolist (value
-           (list (face-attribute 'sxcl-test-color :foreground)
+           (list (face-spec-choose '((default :slant italic) (t :weight bold)))
+                 (face-spec-choose '((default (:weight bold)) (t (:weight normal))))
+                 (face-spec-choose '((default :weight bold)))
+                 (face-spec-choose '((t nil)) nil 'miss)
+                 (face-spec-choose '((((type nonexistent)) :weight bold)) nil 'miss)
+                 (face-spec-choose '((t :weight normal) (default :slant italic)))
+                 (face-attribute 'sxcl-test-modern :foreground)
+                 (face-attribute 'sxcl-test-modern :background)
+                 (face-attribute 'sxcl-test-color :foreground)
                  (face-attribute 'sxcl-test-color :foreground (selected-frame))
                  (face-attribute 'sxcl-test-color :foreground t)
                  (face-attribute 'sxcl-test-color :background)
