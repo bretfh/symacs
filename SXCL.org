@@ -2365,8 +2365,8 @@ Closing this development view leaves the terminal running. The
 *** Cancelling a completion
 
 [[file:lisp/minibuf.el::(defun temp-minibuffer-message][temp-minibuffer-message]] waits up to two seconds in =sit-for=. The
-old wait checked unread input only on entry. A filter or timer can
-enqueue a key during the wait. [[file:src/events/event-stream.c::DEFUN("sit-for"][Fsit_for]] now returns nil and leaves
+wait checks both replayed keys and the command event queue. A filter
+or timer can enqueue a fresh key while the prompt is visible. [[file:src/events/event-stream.c::DEFUN("sit-for"][Fsit_for]] now returns nil and leaves
 that key for the command loop. Only a real command event taken off
 the stream needs requeueing. Graphical Escape follows =C-g= in the
 minibuffer. The terminal ESC prefix keeps its ordinary meaning.

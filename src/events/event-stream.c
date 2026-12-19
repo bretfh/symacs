@@ -2886,6 +2886,38 @@ DONE_LABEL:
 	return Qnil;
 }
 
+/* Test only queued input. The next stream event still needs to be
+   read and possibly requeued by sit-for itself. */
+static int queued_command_input_p(void)
+{
+	Lisp_Object event;
+
+	/* The unread-command-events count as pending input */
+	if (!NILP(Vunread_command_events) || !NILP(Vunread_command_event)) {
+		return 1;
+	}
+
+	/* If the command-builder already has user-input on it (not eval events)
+	   then that means we're done too.
+	 */
+	if (!EQ_EMPTY_P()) {
+#if defined(EF_USE_ASYNEQ)
+		EQ_TRAVERSE(
+			asyneq, event,
+			if (command_event_p(event)) {
+				RETURN_FROM_EQ_TRAVERSE(asyneq, 1);
+			});
+#else
+		EVENT_CHAIN_LOOP(event, command_event_queue) {
+			if (command_event_p(event))
+				return 1;
+		}
+#endif
+	}
+
+	return 0;
+}
+
 DEFUN("sit-for", Fsit_for, 1, 2, 0,	/*
 Perform redisplay, then wait SECONDS seconds or until user input is available.
 SECONDS may be a float, meaning a fractional part of a second.
@@ -2907,28 +2939,8 @@ event (either synchronous or asynchronous) it will return immediately.
 	int id;
 	int count;
 
-	/* The unread-command-events count as pending input */
-	if (!NILP(Vunread_command_events) || !NILP(Vunread_command_event)) {
+	if (queued_command_input_p())
 		return Qnil;
-	}
-
-	/* If the command-builder already has user-input on it (not eval events)
-	   then that means we're done too.
-	 */
-	if (!EQ_EMPTY_P()) {
-#if defined(EF_USE_ASYNEQ)
-		EQ_TRAVERSE(
-			asyneq, event,
-			if (command_event_p(event)) {
-				RETURN_FROM_EQ_TRAVERSE(asyneq, Qnil);
-			});
-#else
-		EVENT_CHAIN_LOOP(event, command_event_queue) {
-			if (command_event_p(event))
-				return Qnil;
-		}
-#endif
-	}
 
 	/* If we're in a macro, or noninteractive, or early in temacs, then
 	   don't wait. */
@@ -2967,7 +2979,7 @@ event (either synchronous or asynchronous) it will return immediately.
 	while (1) {
 		/* A timer or process filter can supply typeahead while we
 		   wait. Leave it in place and retire the internal event. */
-		if (!NILP(Vunread_command_events) || !NILP(Vunread_command_event)) {
+		if (queued_command_input_p()) {
 			result = Qnil;
 			goto DONE_LABEL;
 		}
@@ -2988,9 +3000,11 @@ event (either synchronous or asynchronous) it will return immediately.
 		   less likely that the filter will actually be aborted. */
 		QUIT;
 
-		/* We're a generator of the command_event_queue, so we can't be
-		   a consumer as well.  In fact, we know there's nothing on the
-		   command_event_queue that we didn't just put there. */
+		/* A pre-idle hook can also queue input during redisplay. */
+		if (queued_command_input_p()) {
+			result = Qnil;
+			goto DONE_LABEL;
+		}
 		next_event_internal(event, 0);	/* blocks */
 		/* See the comment in accept-process-output about Vquit_flag */
 
