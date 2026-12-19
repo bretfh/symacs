@@ -158,7 +158,8 @@
                         "(values (aref (read-from-string \"#2A((#xA #2q3))\") 0 1)
                                  (read-from-string \"#| outer #| inner |# |# #x2a\"))"
                         compiled)
-                       '((* 2 3) 42))
+                       ;; Multiplication now has its own CL function cell.
+                       (list (list (car (sxcl--exported sxcl--cl "*")) 2 3) 42))
                 'custom-dispatch-keeps-native-syntax)
     (sxcl-check (equal (sxcl-eval-string
                         "(handler-case (read-from-string \"%invalid\")

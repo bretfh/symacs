@@ -84,7 +84,7 @@
                *load-pathname* *load-truename* *compile-file-pathname* *compile-file-truename*
                defpackage in-package defun defvar defparameter defmacro
                lambda function quote let let* flet labels macrolet symbol-macrolet locally declare special ignore ignorable
-               if progn eval-when load-time-value when unless cond and or not null eq eql equal atom
+               if progn eval-when load-time-value when unless cond and or not null eq eql atom
                the block return return-from catch throw unwind-protect progv setq psetq tagbody go
                handler-bind handler-case restart-case restart-name compute-restarts
                invoke-restart find-restart
@@ -94,17 +94,17 @@
                do do* prog prog* prog1 prog2 case ecase otherwise loop loop-finish fourth plusp minusp
                adjoin mapc mapl maplist mapcan mapcon identity
                getf standard-object inspect
-               number real rational integer ratio float sequence array
+               number real integer ratio float sequence array
                symbol hash-table
                setf psetf rotatef shiftf defsetf define-setf-expander get-setf-expansion
                get clrhash hash-table-count hash-table-size
                hash-table-rehash-size hash-table-rehash-threshold hash-table-p
-               *random-state* make-random-state random-state-p sqrt log exp
+               *random-state* make-random-state random-state-p
                list listp cons consp car cdr caar cadr caddr cddr first second third
                rest nth append nconc
                gensym *gensym-counter* make-symbol symbolp symbol-value boundp fboundp
                keywordp integerp characterp floatp vector
-               * = /= < > <= >= 1+ 1- min max zerop evenp oddp abs))
+               < > <= >= 1+ 1- min max evenp oddp))
   (sxcl--export-as sxcl--cl (symbol-name sym) sym))
 (dolist (sym '(sxcl-build-system sxcl-load-system sxcl-build-project sxcl-open-project
                sxcl-rebuild-project sxcl-save-and-rebuild-project sxcl-reload-project sxcl-project-status
@@ -137,6 +137,12 @@
                 "most-positive-double-float" "most-positive-long-float" "most-negative-short-float"
                 "most-negative-single-float" "most-negative-double-float" "most-negative-long-float"
                 "broadcast-stream" "make-broadcast-stream" "broadcast-stream-streams"
+                "two-way-stream" "make-two-way-stream" "two-way-stream-input-stream" "two-way-stream-output-stream"
+                "echo-stream" "make-echo-stream" "echo-stream-input-stream" "echo-stream-output-stream"
+                "concatenated-stream" "make-concatenated-stream" "concatenated-stream-streams"
+                "synonym-stream" "make-synonym-stream" "synonym-stream-symbol"
+                "read-byte" "write-byte" "read-char-no-hang" "clear-input" "interactive-stream-p"
+                "stream-external-format" "file-string-length" "delete-file"
                 "declaim" "proclaim" "define-compiler-macro" "compiler-macro-function"
                 "with-standard-io-syntax" "short-float" "long-float"
                 "array-dimension-limit" "array-total-size-limit"
@@ -165,7 +171,24 @@
                 "mod" "rem" "ffloor" "fceiling" "fround" "ftruncate"
                 "string" "coerce" "make-sequence" "merge" "equalp" "char-code" "code-char"
                 "char<" "char>" "char-upcase" "char-downcase" "standard-char" "standard-char-p"
-                "realp" "single-float" "double-float" "complex" "complexp" "realpart" "imagpart"
+                "float-radix" "float-digits" "float-precision" "float-sign"
+                "decode-float" "integer-decode-float" "scale-float"
+                "least-positive-double-float" "least-negative-double-float"
+                "least-positive-normalized-double-float" "least-negative-normalized-double-float"
+                "double-float-epsilon" "double-float-negative-epsilon"
+                "least-positive-short-float" "least-negative-short-float"
+                "least-positive-normalized-short-float" "least-negative-normalized-short-float"
+                "short-float-epsilon" "short-float-negative-epsilon"
+                "least-positive-single-float" "least-negative-single-float"
+                "least-positive-normalized-single-float" "least-negative-normalized-single-float"
+                "single-float-epsilon" "single-float-negative-epsilon"
+                "least-positive-long-float" "least-negative-long-float"
+                "least-positive-normalized-long-float" "least-negative-normalized-long-float"
+                "long-float-epsilon" "long-float-negative-epsilon"
+                "rationalp" "numerator" "denominator" "isqrt" "gcd" "lcm" "signum" "conjugate"
+                "rational" "rationalize" "bignum" "keyword" "log" "exp" "asin" "acos"
+                "asinh" "acosh" "atanh" "pi" "phase" "cis" "sin" "cos" "tan" "sinh" "cosh" "tanh" "atan"
+                "complement" "realp" "single-float" "double-float" "complex" "complexp" "realpart" "imagpart"
                 "remove-duplicates" "delete-duplicates" "substitute" "substitute-if"
                 "substitute-if-not" "nsubstitute" "nsubstitute-if" "nsubstitute-if-not"
                 "map" "reduce" "some" "every" "notany" "notevery" "find" "find-if"
@@ -180,6 +203,8 @@
                 "vector-push-extend" "simple-array" "simple-vector-p" "simple-string-p"
                 "bit-vector" "simple-bit-vector" "bit-vector-p" "simple-bit-vector-p"
                 "svref" "char" "schar" "sbit"
+                "bit-and" "bit-ior" "bit-xor" "bit-eqv" "bit-nand" "bit-nor"
+                "bit-andc1" "bit-andc2" "bit-orc1" "bit-orc2" "bit-not"
                 "pathname" "pathnamep" "namestring" "file-namestring" "directory-namestring"
                 "pathname-name" "pathname-type" "pathname-directory" "*default-pathname-defaults*"
                 "merge-pathnames" "probe-file" "truename" "open" "file-stream"
@@ -229,6 +254,13 @@
 ;; A separate symbol preserves direct access to elisp:intern and friends.
 (dolist (binding '((/ . sxcl--divide)
                    (numberp . sxcl--cl-numberp)
+                   (equal . sxcl--cl-equal)
+                   (* . sxcl--cl-multiply)
+                   (= . sxcl--cl-numeric-equal)
+                   (/= . sxcl--cl-distinct)
+                   (zerop . sxcl--cl-zerop)
+                   (abs . sxcl--cl-abs)
+                   (sqrt . sxcl--cl-sqrt)
                    (+ . sxcl--cl-add)
                    (- . sxcl--cl-subtract)
                    (make-hash-table . sxcl--cl-make-hash-table)

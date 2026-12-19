@@ -32,6 +32,47 @@
 (defun sxcl--cl-numberp (value)
   (or (numberp value) (sxcl--complex-p value)))
 
+(defun sxcl--cl-equal (a b)
+  ;; A displaced string or bit vector has a descriptor, but EQUAL
+  ;; compares the active elements just as it does for a native vector.
+  (cond ((eq a b) t)
+        ((and (consp a) (consp b))
+         (while (and (consp a) (consp b) (sxcl--cl-equal (car a) (car b)))
+           (setq a (cdr a) b (cdr b)))
+         (if (and (consp a) (consp b)) nil (sxcl--cl-equal a b)))
+        ((or (sxcl--array-header a) (sxcl--array-header b))
+         (and (or (and (sxcl--cl-stringp a) (sxcl--cl-stringp b))
+                  (and (sxcl--bit-vector-p a) (sxcl--bit-vector-p b)))
+              (sxcl--equal-vector-elements a b)))
+        (t (equal a b))))
+
+(defun sxcl--cl-multiply (&rest numbers)
+  (if (some 'sxcl--complex-p numbers)
+      (sxcl--complex-product numbers)
+    (apply '* numbers)))
+
+(defun sxcl--cl-zerop (value)
+  (if (sxcl--complex-p value)
+      (and (zerop (aref value 1)) (zerop (aref value 2)))
+    (zerop value)))
+
+(defun sxcl--cl-numeric-equal (first &rest rest)
+  (if (or (sxcl--complex-p first) (some 'sxcl--complex-p rest))
+      (sxcl--complex-equal first rest)
+    (apply '= first rest)))
+
+(defun sxcl--cl-distinct (first &rest rest)
+  ;; CL compares every pair. The editor compares adjacent values.
+  (catch 'duplicate
+    (while rest
+      (dolist (other rest)
+        (when (sxcl--cl-numeric-equal first other) (throw 'duplicate nil)))
+      (setq first (pop rest)))
+    t))
+
+(defun sxcl--cl-abs (value)
+  (if (sxcl--complex-p value) (sxcl--magnitude value) (abs value)))
+
 (defun sxcl--cl-add (&rest numbers)
   (if (some 'sxcl--complex-p numbers)
       (sxcl--complex-sum '+ numbers)
@@ -623,25 +664,44 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
   (let ((entry (sxcl--symbol-entry name package t)))
     (values (car entry) (cdr entry))))
 
-(defvar sxcl--equalp-tables (make-hash-table :test 'eq :weakness 'key))
+(defvar sxcl--structural-tables (make-hash-table :test 'eq :weakness 'key))
 
 (defun sxcl--cl-make-hash-table (&rest options)
   ;; Keep native tables so MAPHASH visits the original keys and values.
   (let ((test (plist-get options :test))
         (pred (car (sxcl--exported sxcl--cl "equalp"))))
-    (if (or (eq test pred) (and test (fboundp pred) (eq test (indirect-function pred))))
-        (let ((table (apply 'make-hash-table (plist-put (copy-sequence options) :test 'eq))))
-          (puthash table pred sxcl--equalp-tables)
-          table)
-      (apply 'make-hash-table options))))
+    (cond ((or (eq test pred) (and test (fboundp pred) (eq test (indirect-function pred))))
+           (let ((table (apply 'make-hash-table (plist-put (copy-sequence options) :test 'eq))))
+             (puthash table pred sxcl--structural-tables)
+             table))
+          ((or (eq test (car (sxcl--exported sxcl--cl "equal")))
+               (eq test 'sxcl--cl-equal)
+               (eq test (symbol-function 'sxcl--cl-equal)))
+           (apply 'make-hash-table (plist-put (copy-sequence options) :test 'equal)))
+          (t (apply 'make-hash-table options)))))
 
 (defun sxcl--cl-hash-table-test (table)
-  (or (gethash table sxcl--equalp-tables) (hash-table-test table)))
+  (or (gethash table sxcl--structural-tables)
+      (if (eq (hash-table-test table) 'equal)
+          (car (sxcl--exported sxcl--cl "equal"))
+        (hash-table-test table))))
+
+(defun sxcl--indirect-key-p (key)
+  (catch 'indirect
+    (while (consp key)
+      (when (sxcl--indirect-key-p (car key)) (throw 'indirect t))
+      (setq key (cdr key)))
+    (sxcl--array-header key)))
 
 (defun sxcl--hash-key (key table)
-  ;; The editor has no EQUALP hash function. Only these tables need the
-  ;; linear fallback. Resolve the same representative on reads and writes.
-  (let ((predicate (gethash table sxcl--equalp-tables)))
+  ;; Native EQUAL sees the descriptor of a displaced string or bit
+  ;; vector. Once a table sees one, resolve equivalent views by content
+  ;; as for EQUALP. Keep ordinary EQUAL lookups on the native path.
+  (let ((predicate (gethash table sxcl--structural-tables)))
+    (when (and (not predicate) (eq (hash-table-test table) 'equal)
+               (sxcl--indirect-key-p key))
+      (setq predicate (car (sxcl--exported sxcl--cl "equal")))
+      (puthash table predicate sxcl--structural-tables))
     (if (not predicate) key
       (catch 'sxcl--found
         (maphash (lambda (other value)

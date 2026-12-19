@@ -11,18 +11,20 @@ test -r "$MISER_SOURCE/src/compiler/ir.lisp" || { echo "usage: cl-port/check-mis
 editor=("${SXCL_TEST_EXECUTABLE:-$port/../sxcl}" -Q --batch)
 "${editor[@]}" -l "$port/miser-surface.el"
 # The rest of numbers.lisp depends on Miser's private VM representation.
-# Select two complete top-level forms verbatim, in a CL-only test package.
+# Select complete top-level forms verbatim, in a CL-only test package.
 awk '
     BEGIN {
         print "(defpackage :sxcl-integer-tests (:use :cl :miser-internal/tests/lisp/harness))"
         print "(in-package :sxcl-integer-tests)"
     }
     /^\(/ { take = 0 }
+    /^\(deftest public-numeric-bindings$/ { take = 1; bindings++ }
+    /^\(deftest bit-array-operations$/ { take = 1; bits++ }
     /^\(deftest integer-logic-and-fields$/ { take = 1; logic++ }
     /^\(deftest byte-field-evaluation$/ { take = 1; fields++ }
     take { print }
-    END { if (logic != 1 || fields != 1) exit 1 }
-' "$MISER_SOURCE/tests/lisp/numbers.lisp" > "$out/integer-tests.lisp"
+    END { if (logic != 1 || fields != 1 || bits != 1 || bindings != 1) exit 1 }
+' "$MISER_SOURCE/tests/lisp/numbers.lisp" "$MISER_SOURCE/tests/lisp/arrays.lisp" > "$out/integer-tests.lisp"
 # Keep the original package and four complete character and string groups.
 awk '
     /^\(deftest printing$/ { stop=1 }
@@ -30,6 +32,21 @@ awk '
     !stop && /^\(deftest / { count++ }
     END { if (!stop || count != 4) exit 1 }
 ' "$MISER_SOURCE/tests/lisp/strings.lisp" > "$out/string-tests.lisp"
+# The group writes and deletes *file*. Give it a private directory.
+fixture=$(mktemp -d "$out/stream-XXXXXX")
+export SXCL_STREAM_FILE=$fixture/bytes
+awk '
+    BEGIN {
+        print "(defpackage :sxcl-stream-tests (:use :cl :miser-internal/tests/lisp/harness))"
+        print "(in-package :sxcl-stream-tests)"
+        print "(defparameter *file* (elisp:getenv \"SXCL_STREAM_FILE\"))"
+    }
+    /^\(/ { take = 0 }
+    /^\(defun %bytes / { take = 1; helper++ }
+    /^\(deftest composite-streams$/ { take = 1; group++ }
+    take { print }
+    END { if (helper != 1 || group != 1) exit 1 }
+' "$MISER_SOURCE/tests/lisp/streams.lisp" > "$out/stream-tests.lisp"
 for mode in source compile reload; do
     SXCL_IR_MODE=$mode "${editor[@]}" -l "$port/miser-tests.el"
     SXCL_IR_MODE=$mode "${editor[@]}" -l "$port/miser-library-tests.el"

@@ -1,4 +1,4 @@
-;;;; streams.sxcl --- Character streams on the editor heap
+;;;; streams.sxcl --- Character and octet streams on the editor heap
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defclass stream ()
@@ -8,8 +8,58 @@
 (defclass broadcast-stream (stream)
   ((outputs :initarg :outputs :reader broadcast-stream-streams)))
 
+(defclass synonym-stream (stream)
+  ((name :initarg :name :reader synonym-stream-symbol)))
+(defclass concatenated-stream (stream)
+  ((inputs :initarg :inputs :accessor sxcl--remaining-inputs)))
+(defclass sxcl-paired-stream (stream)
+  ((input :initarg :input :reader sxcl--paired-input)
+   (output :initarg :output :reader sxcl--paired-output)))
+(defclass two-way-stream (sxcl-paired-stream) ())
+(defclass echo-stream (sxcl-paired-stream)
+  ((repeat :initform nil :accessor sxcl--echo-repeat)))
+
+(defun make-synonym-stream (symbol)
+  (check-type symbol symbol)
+  (make-instance 'synonym-stream :direction :dynamic :name symbol))
+
+(defun sxcl--resolve-stream (stream)
+  ;; Follow dynamic bindings at each operation, including after rebinding.
+  (let ((seen nil))
+    (while (typep stream 'synonym-stream)
+      (when (or (not (open-stream-p stream)) (memq stream seen))
+        (error 'stream-error :stream stream))
+      (push stream seen)
+      (setq stream (symbol-value (synonym-stream-symbol stream))))
+    stream))
+
+(defun sxcl--component (stream direction)
+  (unless (and (streamp stream)
+               (if (eq direction :input) (input-stream-p stream) (output-stream-p stream)))
+    (error 'type-error :datum stream :expected-type
+           (if (eq direction :input) '(satisfies input-stream-p) '(satisfies output-stream-p))))
+  stream)
+
+(defun make-two-way-stream (input output)
+  (make-instance 'two-way-stream :direction :io
+                 :input (sxcl--component input :input) :output (sxcl--component output :output)))
+(defun make-echo-stream (input output)
+  (make-instance 'echo-stream :direction :io
+                 :input (sxcl--component input :input) :output (sxcl--component output :output)))
+
+(defun two-way-stream-input-stream (stream) (check-type stream two-way-stream) (sxcl--paired-input stream))
+(defun two-way-stream-output-stream (stream) (check-type stream two-way-stream) (sxcl--paired-output stream))
+(defun echo-stream-input-stream (stream) (check-type stream echo-stream) (sxcl--paired-input stream))
+(defun echo-stream-output-stream (stream) (check-type stream echo-stream) (sxcl--paired-output stream))
+
+(defun make-concatenated-stream (&rest inputs)
+  (dolist (in inputs) (sxcl--component in :input))
+  (make-instance 'concatenated-stream :direction :input :inputs inputs))
+
+(defun concatenated-stream-streams (stream) (copy-list (sxcl--remaining-inputs stream)))
+
 (defun make-broadcast-stream (&rest outputs)
-  (dolist (out outputs) (sxcl--require-stream out :output))
+  (dolist (out outputs) (sxcl--component out :output))
   (make-instance 'broadcast-stream :direction :output :outputs outputs))
 
 (defclass string-stream (stream) ())
@@ -34,24 +84,54 @@
 (defvar *standard-input* nil)
 
 (defun streamp (object) (typep object 'stream))
-(defun input-stream-p (stream) (eq (sxcl--stream-direction stream) :input))
-(defun output-stream-p (stream) (eq (sxcl--stream-direction stream) :output))
-(defun stream-element-type (stream) (check-type stream stream) 'character)
+(defun input-stream-p (stream)
+  (and (memq (sxcl--stream-direction (sxcl--resolve-stream stream)) '(:input :io)) t))
+(defun output-stream-p (stream)
+  (and (memq (sxcl--stream-direction (sxcl--resolve-stream stream)) '(:output :io)) t))
+(defun interactive-stream-p (stream)
+  (and (typep (sxcl--resolve-stream stream) 'sxcl-editor-output) (not elisp:noninteractive)))
+
+(defun stream-element-type (stream)
+  (check-type stream stream)
+  (setq stream (sxcl--resolve-stream stream))
+  (cond ((typep stream 'broadcast-stream)
+         (let ((last (car (last (broadcast-stream-streams stream)))))
+           (if last (stream-element-type last) t)))
+        ((typep stream 'concatenated-stream)
+         (let ((next (car (sxcl--remaining-inputs stream))))
+           (if next (stream-element-type next) t)))
+        ((typep stream 'sxcl-paired-stream) (stream-element-type (sxcl--paired-input stream)))
+        ((and (typep stream 'file-stream) (sxcl--binary-file-p stream)) '(unsigned-byte 8))
+        (t 'character)))
+
+(defun stream-external-format (stream)
+  (check-type stream stream)
+  (setq stream (sxcl--resolve-stream stream))
+  (cond ((typep stream 'broadcast-stream)
+         (let ((last (car (last (broadcast-stream-streams stream)))))
+           (if last (stream-external-format last) :default)))
+        ((and (typep stream 'file-stream) (not (sxcl--binary-file-p stream))) :utf-8)
+        (t :default)))
 
 (defun close (stream &key abort)
   (when (open-stream-p stream)
     (unwind-protect
-        (when (and (output-stream-p stream) (typep stream 'file-stream))
+        (when (and (typep stream 'file-stream) (output-stream-p stream))
           (unless abort (finish-output stream))
           (setf (sxcl--output-chunks stream) nil))
       (setf (open-stream-p stream) nil)))
   t)
 
 (defun sxcl--require-stream (stream direction)
+  (setq stream (sxcl--resolve-stream stream))
   (unless (and (streamp stream) (open-stream-p stream)
-               (eq (sxcl--stream-direction stream) direction))
+               (memq (sxcl--stream-direction stream) (list direction :io)))
     (error 'stream-error :stream stream))
-  stream)
+  (cond ((and (eq direction :output) (typep stream 'sxcl-paired-stream))
+         (sxcl--require-stream (sxcl--paired-output stream) direction))
+        ((typep stream 'two-way-stream)
+         (sxcl--require-stream (sxcl--paired-input stream) direction))
+        (t stream)))
 
 (defmacro with-open-stream ((name expression) &body body)
   (let ((finished (gensym)))
@@ -91,6 +171,8 @@
   (check-type string string)
   (let* ((out (sxcl--output stream))
          (limit (sxcl--sequence-end string start end)))
+    (when (and (typep out 'file-stream) (sxcl--binary-file-p out))
+      (error 'stream-error :stream out))
     (when (< start limit)
       ;; SUBSTRING copies the characters. A caller can immediately reuse
       ;; or mutate the source without changing previously written output.
@@ -132,41 +214,118 @@
 (defun sxcl--input (stream)
   (sxcl--require-stream (or stream *standard-input*) :input))
 
-(defun listen (&optional stream)
-  (let ((in (sxcl--input stream)))
-    (< (sxcl--input-position in) (sxcl--input-end in))))
-
 (defun sxcl--end-of-input (stream errorp value)
   (if errorp (error 'end-of-file :stream stream) value))
 
+(defun write-byte (byte stream)
+  (check-type byte (unsigned-byte 8))
+  (let ((out (sxcl--output stream)))
+    (cond ((typep out 'broadcast-stream)
+           (dolist (target (broadcast-stream-streams out)) (write-byte byte target)))
+          ((and (typep out 'file-stream) (sxcl--binary-file-p out))
+           (push (elisp:char-to-string (elisp:int-to-char byte)) (sxcl--output-chunks out)))
+          (t (error 'stream-error :stream out))))
+  byte)
+
+(defun sxcl--take-unit (in peek binary)
+  ;; NIL is never a character or an octet. Only advance a concatenation
+  ;; after an attempt to read past the last element of a component.
+  (cond
+   ((typep in 'concatenated-stream)
+    (loop
+      (let ((inputs (sxcl--remaining-inputs in)))
+        (unless inputs (return nil))
+        (let ((item (sxcl--take-unit (sxcl--input (car inputs)) peek binary)))
+          (when item (return item)))
+        (setf (sxcl--remaining-inputs in) (cdr inputs)))))
+   ((typep in 'echo-stream)
+    (let ((item (sxcl--take-unit (sxcl--input (sxcl--paired-input in)) peek binary)))
+      (when (and item (not peek))
+        (cond ((sxcl--echo-repeat in) (setf (sxcl--echo-repeat in) nil))
+              (binary (write-byte item (sxcl--paired-output in)))
+              (t (write-char item (sxcl--paired-output in)))))
+      item))
+   (t
+    (unless (eq binary (and (typep in 'file-stream) (sxcl--binary-file-p in)))
+      (error 'stream-error :stream in))
+    (let ((at (sxcl--input-position in)))
+      (when (< at (sxcl--input-end in))
+        (let ((ch (aref (sxcl--input-text in) at)))
+          (unless peek
+            (setf (sxcl--input-position in) (1+ at) (sxcl--input-previous in) ch))
+          (if binary (elisp:char-to-int ch) ch)))))))
+
+(defun listen (&optional stream)
+  (let ((in (sxcl--input stream)))
+    (and (sxcl--take-unit in t (equal (stream-element-type in) '(unsigned-byte 8))) t)))
+
+(defun read-byte (stream &optional (errorp t) value)
+  (let ((in (sxcl--input stream)))
+    (or (sxcl--take-unit in nil t) (sxcl--end-of-input in errorp value))))
+
 (defun read-char (&optional stream (errorp t) value recursive)
   (declare (ignore recursive))
-  (let* ((in (sxcl--input stream)) (at (sxcl--input-position in)))
-    (if (>= at (sxcl--input-end in)) (sxcl--end-of-input in errorp value)
-      (let ((ch (aref (sxcl--input-text in) at)))
-        (setf (sxcl--input-position in) (1+ at) (sxcl--input-previous in) ch)
-        ch))))
+  (let ((in (sxcl--input stream)))
+    (or (sxcl--take-unit in nil nil) (sxcl--end-of-input in errorp value))))
+
+(defun read-char-no-hang (&optional stream (errorp t) value recursive)
+  ;; All current input leaves are in-memory snapshots.
+  (read-char stream errorp value recursive))
+
+(defun clear-input (&optional stream)
+  ;; No pending terminal input on a file or a string stream.
+  (sxcl--input stream)
+  nil)
 
 (defun unread-char (character &optional stream)
   (let ((in (sxcl--input stream)))
-    (unless (and (characterp character) (eql character (sxcl--input-previous in))) (error 'stream-error :stream in))
-    (decf (sxcl--input-position in))
-    (setf (sxcl--input-previous in) nil)))
+    (cond ((typep in 'echo-stream)
+           (unread-char character (sxcl--paired-input in))
+           (setf (sxcl--echo-repeat in) t))
+          ((typep in 'concatenated-stream)
+           (unless (sxcl--remaining-inputs in) (error 'stream-error :stream in))
+           (unread-char character (car (sxcl--remaining-inputs in))))
+          (t
+           (unless (and (characterp character) (eql character (sxcl--input-previous in)))
+             (error 'stream-error :stream in))
+           (decf (sxcl--input-position in))
+           (setf (sxcl--input-previous in) nil))))
+  nil)
 
 (defun peek-char (&optional peek-type stream (errorp t) value recursive)
   (declare (ignore recursive))
-  (let* ((in (sxcl--input stream)) (at (sxcl--input-position in))
-         (end (sxcl--input-end in)) (text (sxcl--input-text in)))
-    (while (and (< at end) peek-type
-                (if (eq peek-type t) (<= (char-to-int (aref text at)) 32)
-                  (not (char= peek-type (aref text at)))))
-      (incf at))
-    (setf (sxcl--input-position in) at (sxcl--input-previous in) nil)
-    (if (< at end) (aref text at) (sxcl--end-of-input in errorp value))))
+  (let ((in (sxcl--input stream)))
+    (loop
+      (let ((ch (sxcl--take-unit in t nil)))
+        (cond ((null ch) (return (sxcl--end-of-input in errorp value)))
+              ((or (null peek-type)
+                   (if (eq peek-type t) (not (sxcl--white-char-p ch)) (char= peek-type ch)))
+               (return ch))
+              (t (sxcl--take-unit in nil nil)))))))
+
+(defun sxcl--character-input (stream)
+  (let ((in (sxcl--input stream)))
+    (when (equal (stream-element-type in) '(unsigned-byte 8))
+      (error 'stream-error :stream in))
+    in))
 
 (defun read-line (&optional stream (errorp t) value recursive)
   (declare (ignore recursive))
-  (let* ((in (sxcl--input stream)) (start (sxcl--input-position in))
+  (let ((in (sxcl--character-input stream)))
+    (unless (typep in 'sxcl-text-input)
+      (let ((chars nil))
+        (loop
+          (let ((ch (sxcl--take-unit in nil nil)))
+            (when (or (null ch) (char= ch #\Newline))
+              (return-from read-line
+                (values (if (or ch chars) (coerce (nreverse chars) 'string)
+                          (sxcl--end-of-input in errorp value))
+                        (null ch))))
+            (push ch chars)))))
+    (sxcl--read-text-line in errorp value)))
+
+(defun sxcl--read-text-line (in errorp value)
+  (let* ((start (sxcl--input-position in))
          (end (sxcl--input-end in)) (text (sxcl--input-text in)))
     (cond
      ((= start end) (values (sxcl--end-of-input in errorp value) t))
@@ -187,7 +346,25 @@
               (sxcl--input-previous in) nil)
         (values (substring text start (or newline end)) (null newline)))))))
 
+(defun sxcl--remaining-text (stream)
+  (let ((in (sxcl--character-input stream)))
+    (cond ((typep in 'echo-stream) (sxcl--remaining-text (sxcl--paired-input in)))
+          ((typep in 'concatenated-stream)
+           (mapconcat #'sxcl--remaining-text (sxcl--remaining-inputs in) ""))
+          (t (subseq (sxcl--input-text in) (sxcl--input-position in) (sxcl--input-end in))))))
+
 (defun sxcl--read-stream (stream errorp value preserve &optional recursive delimiter)
+  ;; The native reader needs a contiguous snapshot. Commit only the
+  ;; consumed prefix through the original streams so echo and subsequent
+  ;; reads see the same cursor, even if a form spans several components.
+  (let ((in (sxcl--character-input stream)))
+    (unless (typep in 'sxcl-text-input)
+      (let ((view (make-string-input-stream (sxcl--remaining-text in))))
+        (return-from sxcl--read-stream
+          (unwind-protect
+              (handler-case (sxcl--read-stream view errorp value preserve recursive delimiter)
+                (end-of-file () (error 'end-of-file :stream in)))
+            (dotimes (i (sxcl--input-position view)) (sxcl--take-unit in nil nil)))))))
   ;; A partial form always signals EOF. Replace the native reader's
   ;; temporary scratch buffer with the stream that the caller can use.
   (let* ((in (sxcl--input stream))
@@ -217,17 +394,37 @@
 
 (defun read-sequence (sequence stream &key (start 0) end)
   (let* ((in (sxcl--input stream))
-         (stop (sxcl--sequence-end sequence start end))
-         (at (sxcl--input-position in))
-         (count (min (- stop start) (- (sxcl--input-end in) at))))
-    (when (plusp count)
-      (replace sequence (sxcl--input-text in) :start1 start :end1 (+ start count)
-               :start2 at :end2 (+ at count))
-      (setf (sxcl--input-position in) (+ at count) (sxcl--input-previous in) nil))
-    (+ start count)))
+         (stop (sxcl--sequence-end sequence start end)))
+    (unless (and (typep in 'sxcl-text-input) (eq (stream-element-type in) 'character))
+      (let ((binary (equal (stream-element-type in) '(unsigned-byte 8))))
+        (while (< start stop)
+          (let ((unit (sxcl--take-unit in nil binary)))
+            (unless unit (return-from read-sequence start))
+            (setf (elt sequence start) unit)
+            (incf start)))
+        (return-from read-sequence start)))
+    (let* ((at (sxcl--input-position in))
+           (count (min (- stop start) (- (sxcl--input-end in) at))))
+      (when (plusp count)
+        (replace sequence (sxcl--input-text in) :start1 start :end1 (+ start count)
+                 :start2 at :end2 (+ at count))
+        (setf (sxcl--input-position in) (+ at count) (sxcl--input-previous in) nil))
+      (+ start count))))
 
 (defun write-sequence (sequence stream &key (start 0) end)
   (let ((out (sxcl--output stream)) (stop (sxcl--sequence-end sequence start end)))
+    (when (typep out 'broadcast-stream)
+      (dolist (target (broadcast-stream-streams out))
+        (write-sequence sequence target :start start :end stop))
+      (return-from write-sequence sequence))
+    (when (and (typep out 'file-stream) (sxcl--binary-file-p out))
+      (let ((chunk (elisp:make-string (- stop start) #\Space)))
+        (dotimes (i (length chunk))
+          (let ((byte (elt sequence (+ start i))))
+            (check-type byte (unsigned-byte 8))
+            (setf (aref chunk i) (elisp:int-to-char byte))))
+        (push chunk (sxcl--output-chunks out)))
+      (return-from write-sequence sequence))
     (if (stringp sequence)
         (write-string sequence out :start start :end stop)
       (let ((text (elisp:make-string (- stop start) #\Space))

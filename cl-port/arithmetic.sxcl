@@ -4,9 +4,14 @@
 ;; Only the last call enters the editor's numeric tower. Check the CL
 ;; operands before the host can turn a zero divisor into an infinity.
 (defun sxcl--divide (number &rest divisors)
+  (dolist (operand (cons number divisors))
+    (unless (numberp operand)
+      (error 'type-error :datum operand :expected-type 'number)))
   (dolist (divisor (or divisors (list number)))
     (when (zerop divisor)
       (error 'division-by-zero :operation '/ :operands (cons number divisors))))
+  (when (or (sxcl--complex-p number) (elisp:some #'sxcl--complex-p divisors))
+    (return-from sxcl--divide (sxcl--complex-quotient number divisors)))
   (let ((elisp:common-lisp-slash t))
     (declare (special elisp:common-lisp-slash))
     (apply #'elisp:/ number divisors)))

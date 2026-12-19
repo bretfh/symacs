@@ -1,11 +1,12 @@
-;;;; files.sxcl --- Unix pathnames and buffered character files
+;;;; files.sxcl --- Unix pathnames and buffered character and octet files
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defclass pathname ()
   ((text :initarg :text :reader sxcl--path-text)))
 
 (defclass file-stream (stream)
-  ((path :initarg :path :reader sxcl--stream-path)))
+  ((path :initarg :path :reader sxcl--stream-path)
+   (binary :initarg :binary :initform nil :reader sxcl--binary-file-p)))
 
 (defclass sxcl-file-input (file-stream sxcl-text-input)
   ((cursor :initform nil :accessor sxcl--file-cursor)))
@@ -81,6 +82,11 @@
 (defun truename (path)
   (or (probe-file path) (sxcl--file-fail (pathname path) "No such file")))
 
+(defun delete-file (filespec)
+  (let ((path (merge-pathnames filespec)))
+    (handler-case (progn (elisp:delete-file (namestring path)) t)
+      (elisp:file-error (e) (sxcl--file-fail path (princ-to-string e))))))
+
 (defun open (filespec &key (direction :input) (element-type 'character)
                        (if-exists :error)
                        (if-does-not-exist
@@ -91,12 +97,13 @@
                        (external-format :default))
   (let* ((path (merge-pathnames filespec))
          (name (namestring path))
+         (binary (equal element-type '(unsigned-byte 8)))
          (exists (elisp:file-exists-p name)))
     (unless (and (memq direction '(:input :output :probe))
-                 (memq element-type '(character :default))
+                 (or binary (memq element-type '(character :default)))
                  (memq external-format '(:default :utf-8))
                  (memq if-does-not-exist '(nil :error :create)))
-      (sxcl--file-fail path "Expected a UTF-8 character input, output or probe stream"))
+      (sxcl--file-fail path "Expected a UTF-8 character or unsigned byte stream"))
     (when (and exists (not (elisp:file-regular-p name)))
       (sxcl--file-fail path "Expected a regular file"))
     (when (eq direction :output)
@@ -115,9 +122,9 @@
           (unless (elisp:file-writable-p name)
             (sxcl--file-fail path "Cannot write file"))
           (let* ((mode (if exists if-exists :create))
-                 (original (when (memq mode '(:append :overwrite)) (sxcl--file-input name))))
+                 (original (when (memq mode '(:append :overwrite)) (sxcl--file-input name binary))))
             (make-instance 'sxcl-file-output :path (if exists (truename path) path)
-                           :direction :output :mode mode
+                           :direction :output :mode mode :binary binary
                            :offset (if (eq mode :append) (length original) 0)
                            :original (when (eq mode :overwrite) original))))
          (t
@@ -125,8 +132,8 @@
           (if (eq direction :probe)
               (let ((s (make-instance 'file-stream :path path :direction :probe)))
                 (close s) s)
-            (let ((text (sxcl--file-input name)))
-              (make-instance 'sxcl-file-input :path path :direction :input
+            (let ((text (sxcl--file-input name binary)))
+              (make-instance 'sxcl-file-input :path path :direction :input :binary binary
                              :text text :start 0 :end (length text))))))
       (elisp:file-error (e) (sxcl--file-fail path (princ-to-string e))))))
 
@@ -140,7 +147,11 @@
 (defun file-position (stream &optional (where nil supplied))
   (unless (and (streamp stream) (open-stream-p stream))
     (error 'stream-error :stream stream))
+  (setq stream (sxcl--resolve-stream stream))
   (cond
+   ((typep stream 'broadcast-stream)
+    (let ((last (car (last (broadcast-stream-streams stream)))))
+      (if last (if supplied (file-position last where) (file-position last)) 0)))
    ((typep stream 'sxcl-text-input)
     (if (not supplied) (sxcl--input-position stream)
       (let* ((start (sxcl--input-start stream)) (end (sxcl--input-end stream))
@@ -153,7 +164,20 @@
    ((typep stream 'sxcl-string-output)
     (unless supplied (sxcl--pending-count stream)))))
 
+(defun file-string-length (stream string)
+  (setq stream (sxcl--resolve-stream stream))
+  (if (typep stream 'broadcast-stream)
+      (let ((last (car (last (broadcast-stream-streams stream)))))
+        (if last (file-string-length last string) 1))
+    (progn
+      (check-type stream file-stream)
+      (unless (sxcl--binary-file-p stream) (if (characterp string) 1 (length string))))))
+
 (defun file-length (stream)
+  (setq stream (sxcl--resolve-stream stream))
+  (when (typep stream 'broadcast-stream)
+    (let ((last (car (last (broadcast-stream-streams stream)))))
+      (return-from file-length (if last (file-length last) 0))))
   (check-type stream file-stream)
   (unless (open-stream-p stream) (error 'stream-error :stream stream))
   (if (input-stream-p stream) (sxcl--input-end stream)
@@ -178,7 +202,7 @@
                                (concat (subseq original 0 offset) text
                                        (if suffix (subseq original stop) ""))
                              text)))
-            (handler-case (sxcl--file-output (namestring path) contents mode)
+            (handler-case (sxcl--file-output (namestring path) contents mode (sxcl--binary-file-p out))
               (elisp:file-error (e) (sxcl--file-fail path (princ-to-string e))))
             (setf (sxcl--file-original out) (when suffix contents)
                   (sxcl--file-offset out) stop (sxcl--output-chunks out) nil

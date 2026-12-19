@@ -1086,8 +1086,18 @@ cl-port/check-magit
 cl-port/check --wayland --magit
 #+end_src
 
-Next exercise the commit transient and With-Editor's return path.
-Commit editing, remote operations and conflict resolution are unverified.
+From status, stage a change with =s=, then type =c c=. Git opens
+=COMMIT_EDITMSG= in SXCL through With-Editor. Type the subject and
+press =C-c C-c= to save, finish Git and return to the refreshed status
+buffer. =C-c C-k= cancels and leaves the index staged. Magit can show
+a Git error on cancellation because the editor tells Git to abort.
+
+The Wayland test creates a commit through the Transient menu and checks
+the subject, file contents, clean worktree and return to status. The
+batch test cancels first, then commits only the staged file and compares
+the resulting tree against the saved index. The local subprocess runs
+with the Git VC backend. Remote operations and conflict resolution
+remain unverified.
 
 **** Transient and the compiler
 
@@ -1218,7 +1228,7 @@ The following results use Compat 30.1.0.1.
 |------------------+-------------------------+-------------------------|
 | Org 9.8.3 | The minimal probe lacks mm-url. The shipped editor includes it. | Both the notebook round trip and the Wayland task edit pass |
 | Transient 0.13.1 | The shipped editor runs the SXCL prefix | Toggle compilation, execute a suffix and restore the old maps on exit and cancel |
-| Magit 4.5.0 | Status, refresh and file and hunk staging pass with GNU VC sources | Create a commit through the Transient menu and return to status |
+| Magit 4.5.0 | Local status, staging, cancellation and commit pass | Resolve a merge conflict and return to status |
 | Evil 1.15.0 | Minimal probe lacks shell. Staged Evil passes Wayland input tests | Use SPC F, mark names and enter WDired with R |
 | Dirvish 2.3.0 | Loads and visits a directory in one pane | Test the side window and preview layout |
 
@@ -1417,8 +1427,8 @@ The default SXCL installation has no dependency on that checkout.
 
 At =bd780c8= the [[file:cl-port/miser-surface.el][inventory]] reads the 978 external names in
 =src/kernel/common-lisp.lisp= as data and asks the running CL package
-which it exports. This pass went from 709 to 745 names. The remaining
-233 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
+which it exports. This pass went from 745 to 836 names. The remaining
+142 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
 options in an exported operation need independent behavioral tests.
 
 The [[file:cl-port/miser-tests.el][client]] loads the original files from Miser's =src/compiler/= directory.
@@ -1444,7 +1454,7 @@ independent of Miser's instruction set and register allocator.
 The same command runs the [[file:cl-port/miser-library-tests.el][upstream harness]] from =tests/lisp/harness.lisp=.
 The only VM primitive it needs is =%exit=. Here that throws a status back
 to the batch driver. Test registration, assertions and reporting all run
-in SXCL. All 20 groups below pass from source and in a new process that
+in SXCL. All 23 groups below pass from source and in a new process that
 loads the compiled tests.
 
 | Upstream input | Groups | What runs here |
@@ -1452,7 +1462,9 @@ loads the compiled tests.
 | =lists.lisp= | 7 | The entire file, including destructive tree edits, modify macros and place evaluation order |
 | =sequences.lisp= | 7 | The entire file, including Unicode, type errors, mapping, sorting and coercion |
 | =strings.lisp= | 4 | Unchanged characters, character names, strings and string streams. The remaining groups exercise printer and formatting conventions |
-| =numbers.lisp= | 2 | The unedited =integer-logic-and-fields= and =byte-field-evaluation= forms in a local test package. Other groups use Miser's private numeric representation |
+| =numbers.lisp= | 3 | Public numeric bindings, integer logic and byte field evaluation |
+| =arrays.lisp= | 1 | All bit operations, displaced input and destination arrays, in-place complement and rank-two arrays |
+| =streams.lisp= | 1 | Composite streams, including byte I/O in a private fixture directory |
 
 [[file:cl-port/strings.sxcl][String comparisons]] return character indices in the original string.
 Case conversion works in place on adjustable strings and on selected
@@ -1474,11 +1486,24 @@ editor cons. The result is =(13 5)=.
 #+end_src
 
 [[file:cl-port/conversions.sxcl][Conversions]] use one floating point format for the CL exponent markers.
+The Guix build stores binary64 values for all four float formats.
+[[file:src/ent/floatfns.c][The native float operations]] split a value with =frexp= and scale with
+=ldexp=. [[file:cl-port/numbers.sxcl][The CL layer]] computes the precision of subnormal values, handles
+signed zero and distinguishes exact =rational= conversion from
+=rationalize=. The latter adapts Miser's simplest fraction calculation.
+
 Complex components live in an editor record. =#C(2 -3)= round trips
-through the reader, printer and file compiler. Construction, type tests,
-coercion, component access, addition and subtraction work. Complex
-multiplication and division remain open. Test those operations against SBCL before relying on this for
-numeric applications.
+through the reader, printer and file compiler. Rational components stay
+exact across products and quotients. Scaling the denominator lets
+=(* z (/ z))= and =(/ z z)= work with large finite components. The
+portable corpus exercises complex roots, powers, trigonometric functions
+and their inverses. Extreme values, branch cuts and floating point
+exceptions still need wider coverage.
+
+Bit operations use the entire array shape, including elements beyond
+a fill pointer. Results are staged before writing through displaced
+views. =equal= follows string and bit-vector contents, including in
+compound hash keys. =equalp= compares array elements in row-major order.
 
 ** An editor command built with Alexandria
 
@@ -2137,7 +2162,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 328 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 343 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.
@@ -2245,7 +2270,24 @@ streams write to the editor. Bind =*standard-input*= or pass a string
 stream explicitly for input. Terminal input, a full CL printer
 and the rest of FORMAT remain open.
 
-*** Local text files
+A synonym stream follows the current special binding on each call.
+Two-way and echo streams pair an input with an output. Unreading a
+character suppresses the duplicate echo. Closing a composite leaves
+its components open. For example, a single form can span two inputs.
+
+#+begin_src lisp
+(let ((in (make-concatenated-stream (make-string-input-stream "(+ 40")
+                                    (make-string-input-stream " 2) 7"))))
+  (values (read in) (read in)))
+#+end_src
+
+=read= on a composite snapshots the remaining text and advances the
+underlying streams by the consumed prefix. A reader macro sees that
+temporary stream. For large inputs, repeated reads can copy the same
+text many times. Character and sequence operations use the components
+directly.
+
+*** Local text and binary files
 
 The [[file:cl-port/files.sxcl][file module]] shares reader state and sequence operations with
 [[file:cl-port/streams.sxcl][string streams]]. The file and string classes are distinct. A callback
@@ -2267,15 +2309,17 @@ editor buffer's directory. =merge-pathnames= handles Unix directories
 and inherited file names and types. Logical hosts, wildcards and
 versioned filesystems are outside this subset.
 
-- Input is a UTF-8 text snapshot. =file-position= and =file-length=
-  count characters. Input can seek to a position, =:start= or =:end=.
+- Input is a snapshot. For UTF-8 text, =file-position= and =file-length=
+  count characters. With =:element-type '(unsigned-byte 8)= they count
+  octets. Use =read-byte= and =write-byte= for individual octets, or
+  =read-sequence= and =write-sequence= for a range. Input can seek to a position, =:start= or =:end=.
   =read-sequence= returns the index of the first untouched element.
   [[file:src/fns.c][sxcl--file-line]] scans the immutable snapshot for the next newline.
   After a seek or a different read, =read-line= recalculates its byte
   offset from the current character position.
-- Output accumulates copied text until =finish-output=, =force-output=
+- Output accumulates copied data until =finish-output=, =force-output=
   or a normal close. =clear-output= drops pending writes. A nonlocal
-  exit from =with-open-file= discards unflushed text. Earlier flushes
+  exit from =with-open-file= discards unflushed data. Earlier flushes
   remain visible.
 - New files are published at flush time using an exclusive hard link.
   A competing creator wins. Replacement uses a temporary file in the
@@ -2285,7 +2329,7 @@ versioned filesystems are outside this subset.
 - The default output policy rejects an existing name. =:supersede=,
   =:new-version= and =:rename-and-delete= replace the file. =:overwrite=
   retains the untouched suffix. The implementation supports =:probe=,
-  =:input= and =:output=. Bidirectional streams, binary elements,
+  =:input= and =:output=. Bidirectional files, other element widths,
   output seeking and backup renaming remain open.
 - [[file:cl-port/file-tests.el][Editor tests]] cover aborted replacement, competing writers, UTF-8 bytes,
   reader macros, cycles and compiling a generated source file. The
@@ -3282,7 +3326,7 @@ the reference checkouts. Each migration needs a runnable client.
 | Use the GNU ecosystem | GNU cl-lib, Elpaca, Org, Dired, Magit and completion | Resolve a real dependency from a fresh local checkout, restart from cache and exercise the command in a Wayland frame. Check overlays, marks, undo and process output |
 | Ship the daily driver | Guix image, native Wayland and TTY | Repeat the full edit session from the standalone executable. Check fractional scaling, small splits, IME, primary selection and mouse coordinates alongside startup, RSS and input latency |
 
-The IR client, structure literals, [[*Running Miser's library tests][20 Miser groups]], [[*An editor command built with Alexandria][both Alexandria modules]]
+The IR client, structure literals, [[*Running Miser's library tests][22 Miser groups]], [[*An editor command built with Alexandria][both Alexandria modules]]
 and [[*Upstream tests and a second library][parse-float plus both upstream test suites]] run today.
 [[*Work on a live project][Project builds]] track compile-time calls, constants, macro uses and
 generic dispatch across output directories. [[file:cl-port/system-tests.el][The project tests]] keep

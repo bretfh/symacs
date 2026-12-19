@@ -314,7 +314,7 @@ If optional argument PRECISION is non-nil, its value
 		d = atan(XFLOAT_DATA(number));
 		return make_float(d);
 	} else if (FLOATP(number)) {
-		number = ent_lift(number2, FLOAT_T, NULL);
+		number2 = ent_lift(number2, FLOAT_T, NULL);
 
 		if (FLOATP(number2)) {
 			fpfloat d;
@@ -1513,6 +1513,39 @@ Return the floating point number numerically equal to NUMBER.
 #endif  /* HAVE_FPFLOAT */
 
 #ifdef HAVE_FPFLOAT
+DEFUN("sxcl--float-parts", Fsxcl_float_parts, 1, 1, 0, /*
+Return (SIGNIFICAND EXPONENT SIGN) for a finite native float.
+Preserve the sign of zero and normalize subnormal inputs.
+*/
+      (number))
+{
+	int exponent;
+	double fraction;
+	Lisp_Object parts[3];
+	struct gcpro gcpro1;
+
+	CHECK_FLOAT(number);
+	fraction = frexp(XFLOAT_DATA(number), &exponent);
+	parts[0] = make_float(fabs(fraction));
+	parts[1] = make_int(exponent);
+	parts[2] = Qnil;
+	GCPROn(parts, 3);
+	parts[2] = make_float(signbit(fraction) ? -1.0 : 1.0);
+	RETURN_UNGCPRO(Flist(3, parts));
+}
+
+DEFUN("sxcl--scale-float", Fsxcl_scale_float, 2, 2, 0, /*
+Scale native float NUMBER by two raised to EXPONENT in one rounding.
+*/
+      (number, exponent))
+{
+	CHECK_FLOAT(number);
+	CHECK_INT(exponent);
+	if (XINT(exponent) > INT_MAX || XINT(exponent) < INT_MIN)
+		args_out_of_range(number, exponent);
+	return make_float(ldexp(XFLOAT_DATA(number), (int)XINT(exponent)));
+}
+
 DEFUN("logb", Flogb, 1, 1, 0,	/*
 Return largest integer <= the base 2 log of the magnitude of NUMBER.
 This is the same as the exponent of a float.
@@ -2380,6 +2413,8 @@ void syms_of_floatfns(void)
 	DEFSUBR(Fabs);
 #ifdef HAVE_FPFLOAT
 	DEFSUBR(Ffloat);
+	DEFSUBR(Fsxcl_float_parts);
+	DEFSUBR(Fsxcl_scale_float);
 	DEFSUBR(Flogb);
 #endif				/* HAVE_FPFLOAT */
 	DEFSUBR(Fceiling);

@@ -193,6 +193,63 @@
 (defsetf bit sxcl--store-bit)
 (defsetf sbit sxcl--store-sbit)
 
+;; Validate dimensions before writing. A displaced destination can
+;; overlap either input at a different offset, so stage its result.
+(defun sxcl--bit-array-operation (operation a b destination)
+  (sxcl--require-bit-array a nil)
+  (let* ((dims (array-dimensions a)) (size (array-total-size a))
+         (target (if (eq destination t) a destination)))
+    (dolist (operand (append (when operation (list b)) (when target (list target))))
+      (sxcl--require-bit-array operand nil)
+      (unless (equal dims (array-dimensions operand))
+        (error "Bit array dimensions differ")))
+    ;; The low bits of BOOLE(1100,1010) give the truth table
+    ;; indexed by 2*x+y. Compute that once for the entire array.
+    (let ((result (make-array dims :element-type 'bit))
+          (truth (when b (boole operation 12 10))))
+      (dotimes (i size)
+        (let ((x (row-major-aref a i)))
+          (setf (row-major-aref result i)
+                (if b (elisp:logand 1 (elisp:ash truth (- (+ (* 2 x) (row-major-aref b i)))))
+                  (- 1 x)))))
+      (if target
+          (dotimes (i size target)
+            (setf (row-major-aref target i) (row-major-aref result i)))
+        result))))
+
+(defun bit-and (a b &optional destination)
+  (sxcl--bit-array-operation boole-and a b destination))
+
+(defun bit-ior (a b &optional destination)
+  (sxcl--bit-array-operation boole-ior a b destination))
+
+(defun bit-xor (a b &optional destination)
+  (sxcl--bit-array-operation boole-xor a b destination))
+
+(defun bit-eqv (a b &optional destination)
+  (sxcl--bit-array-operation boole-eqv a b destination))
+
+(defun bit-nand (a b &optional destination)
+  (sxcl--bit-array-operation boole-nand a b destination))
+
+(defun bit-nor (a b &optional destination)
+  (sxcl--bit-array-operation boole-nor a b destination))
+
+(defun bit-andc1 (a b &optional destination)
+  (sxcl--bit-array-operation boole-andc1 a b destination))
+
+(defun bit-andc2 (a b &optional destination)
+  (sxcl--bit-array-operation boole-andc2 a b destination))
+
+(defun bit-orc1 (a b &optional destination)
+  (sxcl--bit-array-operation boole-orc1 a b destination))
+
+(defun bit-orc2 (a b &optional destination)
+  (sxcl--bit-array-operation boole-orc2 a b destination))
+
+(defun bit-not (a &optional destination)
+  (sxcl--bit-array-operation nil a nil destination))
+
 (defun array-has-fill-pointer-p (array)
   (let ((h (sxcl--array-descriptor array)))
     (if (and h (elisp:aref h 5)) t nil)))

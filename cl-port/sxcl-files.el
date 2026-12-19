@@ -1,4 +1,4 @@
-;;; sxcl-files.el --- Local filesystem operations for SXCL character streams
+;;; sxcl-files.el --- Local filesystem operations for SXCL streams
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defun sxcl--file-coding ()
@@ -7,16 +7,16 @@
     (load (expand-file-name "unicode.el" sxcl-directory) nil t))
   'utf-8-unix)
 
-(defun sxcl--file-input (name)
-  (let ((coding-system-for-read (sxcl--file-coding)))
+(defun sxcl--file-input (name &optional binary)
+  (let ((coding-system-for-read (if binary 'binary (sxcl--file-coding))))
     (with-temp-buffer
       (insert-file-contents name)
       (buffer-substring-no-properties (point-min) (point-max)))))
 
-(defun sxcl--file-output (name text mode)
+(defun sxcl--file-output (name text mode &optional binary)
   ;; Stage replacements beside their destination. For a new file, link
   ;; without replacement so a competing creator wins even at close time.
-  (let ((coding-system-for-write (sxcl--file-coding))
+  (let ((coding-system-for-write (if binary 'binary (sxcl--file-coding)))
         (write-region-annotate-functions nil))
     (with-temp-buffer
       (insert text)
