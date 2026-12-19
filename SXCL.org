@@ -655,7 +655,7 @@ For A and B the only observed difference is the number in private
 symbol names. The interpreted seeds allocate extra temporaries.
 The comparison removes only the decimal suffix in a printed definition
 like ~#8=#:G1655~. Reader labels, references and instructions must still
-match. B and C must agree byte for byte across all 34 units. A fourth
+match. B and C must agree byte for byte across all 36 units. A fourth
 editor starts from C and exercises functions, workspace commands,
 packages, objects and method dispatch. Every startup still needs the
 host bootstrap.
@@ -1417,8 +1417,8 @@ The default SXCL installation has no dependency on that checkout.
 
 At =bd780c8= the [[file:cl-port/miser-surface.el][inventory]] reads the 978 external names in
 =src/kernel/common-lisp.lisp= as data and asks the running CL package
-which it exports. This pass went from 669 to 709 names. The remaining
-269 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
+which it exports. This pass went from 709 to 745 names. The remaining
+233 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
 options in an exported operation need independent behavioral tests.
 
 The [[file:cl-port/miser-tests.el][client]] loads the original files from Miser's =src/compiler/= directory.
@@ -1444,14 +1444,21 @@ independent of Miser's instruction set and register allocator.
 The same command runs the [[file:cl-port/miser-library-tests.el][upstream harness]] from =tests/lisp/harness.lisp=.
 The only VM primitive it needs is =%exit=. Here that throws a status back
 to the batch driver. Test registration, assertions and reporting all run
-in SXCL. All 16 groups below pass from source and in a new process that
+in SXCL. All 20 groups below pass from source and in a new process that
 loads the compiled tests.
 
 | Upstream input | Groups | What runs here |
 |----------------+--------+----------------|
 | =lists.lisp= | 7 | The entire file, including destructive tree edits, modify macros and place evaluation order |
 | =sequences.lisp= | 7 | The entire file, including Unicode, type errors, mapping, sorting and coercion |
+| =strings.lisp= | 4 | Unchanged characters, character names, strings and string streams. The remaining groups exercise printer and formatting conventions |
 | =numbers.lisp= | 2 | The unedited =integer-logic-and-fields= and =byte-field-evaluation= forms in a local test package. Other groups use Miser's private numeric representation |
+
+[[file:cl-port/strings.sxcl][String comparisons]] return character indices in the original string.
+Case conversion works in place on adjustable strings and on selected
+ranges. The reader and =name-char= share the control names and hexadecimal
+Unicode spelling. Case and alphabetic coverage depend on the editor's
+case tables, with extra Latin-1 letters. Full Unicode properties remain open.
 
 [[file:cl-port/lists.sxcl][List operations]] and [[file:cl-port/bits.sxcl][integer fields]] adapt Miser's algorithms to editor
 conses and arbitrary precision integers. The CL =member= and =assoc=
@@ -1567,12 +1574,66 @@ alexandria-1.definitions -> control-flow -> features
 #+end_example
 
 The dependency between libraries is declared at package granularity.
-Each client build has its own directory. There is no cross-project cache
-or automatic discovery of calls to external macros. The =equalp= table
+This two-library fixture uses one output directory. The project builder
+below can share a separate library directory across client builds.
+Macro use tracking covers units in the current build graph. The =equalp= table
 adapter scans keys on lookup and update. Decimal =format= handles the
 fixed and exponential controls used here, with limited scale parameters.
 General compiler diagnostics and compiling arbitrary existing closures
 remain open.
+
+** Work on a live project
+
+Open a trusted [[file:cl-port/examples/outline/project.sxcl-project][example project]] from the checkout. Its [[file:cl-port/examples/outline/library/library.sxcl-project][library]] and
+[[file:cl-port/examples/outline/commands.sxcl][commands]] compile to separate directories. Opening a project executes
+its code. Use =M-x sxcl-open-project= in an existing session or start it
+from the shell.
+
+#+begin_src sh
+./sxcl --project cl-port/examples/outline/project.sxcl-project
+#+end_src
+
+Visit a buffer with star headings. =M-x outline-tools:demote= adds a
+star and =M-x outline-tools:promote= removes one. Use
+=outline-tools:next-heading= and =outline-tools:previous-heading= to move.
+The status buffer shows each unit's declared prerequisites, followed by
+the ordinary and compiler macros actually consulted in the build.
+
+| In the project buffer | Action |
+|-----------------------+--------|
+| RET | Visit a source file, macro definition or search match |
+| M-, | Return to the earlier location |
+| f | Complete a unit name and open its source |
+| s | Search all units by regexp, using open buffers including unsaved edits |
+| g | Rebuild saved files, with a prefix to force compilation |
+| r | Reload the last published build, even with broken edits on disk |
+
+While editing CL, =C-c C-l= rebuilds the active project and =C-c C-p=
+opens its status. The corresponding commands are =sxcl-rebuild-project=
+and =sxcl-project-status=. The current project belongs to the editor
+session. Opening another replaces the active project without unloading
+the earlier definitions.
+
+A project file contains one property list. Paths are relative to the
+file. =:requires= lists project descriptions to visit before the units
+in =:units=. Unit names must be unique across the graph. Give each
+project its own =:output= directory. A shared dependency builds once.
+Declared edges establish initial order. The compiler can discover uses
+of earlier units, including an expander that declined an optimization.
+It cannot discover a later macro that was still undefined on the first
+build. Declare providers explicitly when order matters.
+
+#+begin_src lisp
+(:output "build"
+ :requires ("../library/library.sxcl-project")
+ :units (("commands" "commands.sxcl" "outline-package")))
+#+end_src
+
+A client can load the whole build with =sxcl-load-system= on the root
+output directory. Its manifest refers to sibling outputs by relative
+path. The loader checks all recorded output digests before running the
+first definition, so an independently rebuilt library requires a client
+rebuild. Keep custom inputs such as external data files explicit.
 
 ** Building a system from CL
 
@@ -1597,9 +1658,12 @@ other inputs, such as a macro that reads an external file.
 
 The [[file:cl-port/system-tests.el][live test]] changes a macro, rebuilds its wrapper and command, skips
 an unrelated unit, then recovers the previous command after a reader
-error. Publication is per file. Already executed forms remain in effect
-on error. The system manifest records load order after a successful
-build. It does not provide rollback across a group of files.
+error. Compilation and loading use temporary artifacts until all units
+succeed. An error in the last client leaves the previous artifacts and
+manifests in place. Live definitions and other effects already executed
+remain until explicitly changed. =sxcl-reload-project= reinstalls saved
+definitions. It cannot undo arbitrary effects. Each rename is atomic.
+An interruption during publication can still require a rebuild.
 
 [[file:cl-port/declarations.sxcl][Declarations]] install global special bindings, type and optimization
 metadata and compiler macros. The emitter tries compiler macros on
@@ -1920,8 +1984,8 @@ have run. Source locations still refer to the original file.
   and initializers run at load time unless selected for compilation by
   =eval-when=. Only compile and load
   trusted code. A runtime error can leave earlier definitions installed.
-- Bytecode version 11 links the CL arithmetic, symbol, character and
-  hash table adapters. The loader checks a format version
+- Bytecode version 12 adds CL string comparison and construction to
+  the arithmetic, symbol, character and hash table adapters. The loader checks a format version
   and the editor version. Recompile after changing the compiler, macros
   or library sources. TTY and Wayland read the same
   =cl-port/.build/*.sxclc= files in source order. The Elisp bootstrap
@@ -1997,7 +2061,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 325 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 328 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.
@@ -3142,12 +3206,12 @@ the reference checkouts. Each migration needs a runnable client.
 | Use the GNU ecosystem | GNU cl-lib, Elpaca, Org, Dired, Magit and completion | Resolve a real dependency from a fresh local checkout, restart from cache and exercise the command in a Wayland frame. Check overlays, marks, undo and process output |
 | Ship the daily driver | Guix image, native Wayland and TTY | Repeat the full edit session from the standalone executable. Check fractional scaling, small splits, IME, primary selection and mouse coordinates alongside startup, RSS and input latency |
 
-The IR client, structure literals, [[*Running Miser's library tests][16 Miser groups]], [[*An editor command built with Alexandria][both Alexandria modules]]
-and [[*Upstream tests and a second library][parse-float plus both upstream test suites]] run today. Next record
-macro providers actually consulted during compilation. Compare these
-with the declared graph, including a missing edge and an unrelated edit.
-Then use a command in a separate client directory to exercise the cache
-across a live redefinition, a failed build and a fresh editor restart.
+The IR client, structure literals, [[*Running Miser's library tests][20 Miser groups]], [[*An editor command built with Alexandria][both Alexandria modules]]
+and [[*Upstream tests and a second library][parse-float plus both upstream test suites]] run today.
+[[*Work on a live project][Project builds]] track observed macro uses across output directories.
+Next track compile-time constants and helper calls, and distinguish a
+removed definition from one inherited from an earlier editor session.
+Use the project buffer to surface stale inputs and failed source locations.
 
 The rows have different dependencies. Run editor and package checks
 during language changes. Track compile-time dependencies before caching

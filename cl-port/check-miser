@@ -23,6 +23,13 @@ awk '
     take { print }
     END { if (logic != 1 || fields != 1) exit 1 }
 ' "$MISER_SOURCE/tests/lisp/numbers.lisp" > "$out/integer-tests.lisp"
+# Keep the original package and four complete character and string groups.
+awk '
+    /^\(deftest printing$/ { stop=1 }
+    !stop { print }
+    !stop && /^\(deftest / { count++ }
+    END { if (!stop || count != 4) exit 1 }
+' "$MISER_SOURCE/tests/lisp/strings.lisp" > "$out/string-tests.lisp"
 for mode in source compile reload; do
     SXCL_IR_MODE=$mode "${editor[@]}" -l "$port/miser-tests.el"
     SXCL_IR_MODE=$mode "${editor[@]}" -l "$port/miser-library-tests.el"

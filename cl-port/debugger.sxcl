@@ -38,7 +38,7 @@
                                        (buffer-substring-no-properties start (min (point) (+ start 160))))
                                rows)
                          (when (and (= number line) (< column 160))
-                           (push (concat (make-string (+ column 10) #\Space) "^") rows))
+                           (push (concat (elisp:make-string (+ column 10) #\Space) "^") rows))
                          (forward-line 1)))
               (concat header "\n" (mapconcat #'identity (nreverse rows) "\n")))))))))
 

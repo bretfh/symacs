@@ -1,0 +1,3 @@
+(:output "../../.build/outline/commands"
+ :requires ("library/library.sxcl-project")
+ :units (("outline-commands" "commands.sxcl" "outline-package")))

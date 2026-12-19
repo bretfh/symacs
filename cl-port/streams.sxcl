@@ -347,9 +347,9 @@
                 (let* ((power (parse-integer raw :start (+ split 2)))
                        (part (elisp:number-to-string power)))
                   (concat mantissa (elisp:string marker (char raw (1+ split)))
-                          (make-string (max 0 (- (or places 1) (length part))) #\0) part))
+                          (elisp:make-string (max 0 (- (or places 1) (length part))) #\0) part))
               mantissa))
-      (if (and width overflow (> (length text) width)) (make-string width overflow) text))))
+      (if (and width overflow (> (length text) width)) (elisp:make-string width overflow) text))))
 
 (defun sxcl--format-parts (stream parts args)
   (dolist (part parts args)
@@ -357,7 +357,7 @@
       (destructuring-bind (code width pad &optional body) part
         (cond
          ((string= code "^") (unless args (return nil)))
-         ((string= code "~") (write-string (make-string (or width 1) #\~) stream))
+         ((string= code "~") (write-string (elisp:make-string (or width 1) #\~) stream))
          ((string= code "%") (dotimes (i (or width 1)) (terpri stream)))
          ((string= code "&") (fresh-line stream))
          ((string= code "*") (setq args (nthcdr (or width 1) args)))
@@ -405,9 +405,9 @@
                              (t (elisp:error "Unsupported FORMAT directive %s" code))))
                  (padding (max 0 (- (or width 0) (length text))))
                  (after (or (string= code "a") (string= code "s"))))
-            (unless (or after (zerop padding)) (write-string (make-string padding pad) stream))
+            (unless (or after (zerop padding)) (write-string (elisp:make-string padding pad) stream))
             (write-string text stream)
-            (when (and after (> padding 0)) (write-string (make-string padding pad) stream)))))))))
+            (when (and after (> padding 0)) (write-string (elisp:make-string padding pad) stream)))))))))
 
 (defun format (destination control &rest arguments)
   (let ((out (cond ((null destination) (make-string-output-stream))

@@ -20,7 +20,8 @@
     (elisp:copy-seq seq)))
 
 (defun sxcl--cl-string-equal (x y &key (start1 0) (start2 0) end1 end2)
-  (let ((a (sxcl--sequence-value x)) (b (sxcl--sequence-value y)))
+  (let ((a (if (elisp:stringp x) x (sxcl--sequence-value (string x))))
+        (b (if (elisp:stringp y) y (sxcl--sequence-value (string y)))))
     (elisp:string= (if (and (= start1 0) (not end1)) a (subseq a start1 end1))
                    (if (and (= start2 0) (not end2)) b (subseq b start2 end2)))))
 

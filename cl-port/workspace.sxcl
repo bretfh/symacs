@@ -109,6 +109,8 @@
     (define-key map "\C-j" 'sxcl-eval-print-last-sexp)
     (define-key map "\C-x\C-e" 'sxcl-eval-last-sexp)
     (define-key map "\e\C-x" 'sxcl-eval-defun)
+    (define-key map "\C-c\C-p" 'sxcl-project-status)
+    (define-key map "\C-c\C-l" 'sxcl-rebuild-project)
     (define-key map "\C-c\C-k" 'sxcl-eval-buffer)
     (define-key map "\C-c\C-r" 'sxcl-eval-region)
     (define-key map "\C-c\C-d" 'sxcl-debug-defun)

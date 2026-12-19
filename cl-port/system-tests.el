@@ -75,3 +75,73 @@
     (sxcl--file-output syntax "(defmacro sxcl-offset (x) (list '+ x 2))" :supersede)
     (sxcl-check (null (sxcl-build-system graph out)) 'restored-source)))
 (princ "SXCL trusted reader, system rebuild, live macro client and recovery passed.\n")
+
+;; Keep host aliases out of the status display. The syntax file and
+;; compiler macro file are deliberately absent from the client's edges.
+(save-window-excursion
+  (let* ((root (expand-file-name "systems/project with spaces/" (getenv "SXCL_BUILD_ROOT")))
+         (sxcl-current-project nil)
+         (lib (expand-file-name "syntax.project" root))
+         (app (expand-file-name "commands.project" root))
+         (syntax (expand-file-name "offset.sxcl" root))
+         (opt (expand-file-name "opt.sxcl" root))
+         (client (expand-file-name "commands.sxcl" root))
+         (other (expand-file-name "other.sxcl" root))
+         (body "(defun sxcl-project-answer () (interactive) (sxcl-shift (sxcl-fold 20)))")
+         (write 'sxcl--file-output))
+    (make-directory root t)
+    (funcall write lib
+             "(:output \"lib\" :units ((\"syntax\" \"offset.sxcl\") (\"opt\" \"opt.sxcl\")))"
+             :supersede)
+    (funcall write app
+             "(:requires (\"syntax.project\") :output \"app\"
+               :units ((\"commands\" \"commands.sxcl\") (\"other\" \"other.sxcl\")))"
+             :supersede)
+    (funcall write syntax "(defmacro sxcl-shift (x) (list '+ x 1))" :supersede)
+    (funcall write opt
+             "(defun sxcl-fold (x) (* x 2))
+              (define-compiler-macro sxcl-fold (x) (* x 2))" :supersede)
+    (funcall write client body :supersede)
+    (funcall write other
+             "(defun sxcl-local-shadow () (macrolet ((sxcl-shift (x) x)) (sxcl-shift 7)))"
+             :supersede)
+    (dolist (command '(sxcl-open-project sxcl-project-status sxcl-rebuild-project
+                       sxcl-reload-project sxcl-project-search sxcl-project-find-file))
+      (sxcl-check (commandp command) command))
+    (sxcl-open-project app)
+    (sxcl-check (and (= (call-interactively 'sxcl-project-answer) 41)
+                     (search-forward "compiler macro sxcl-fold" nil t)) 'project-open)
+    (command-execute (key-binding "\r"))
+    (sxcl-check (and (equal buffer-file-name opt) (looking-at "(define-compiler-macro"))
+                'project-compiler-macro-source)
+    (sxcl-pop-definition)
+    (sxcl-check (null (sxcl-rebuild-project)) 'project-warm)
+    (funcall write syntax "(defmacro sxcl-shift (x) (list '+ x 2))" :supersede)
+    (sxcl-check (and (equal (sxcl-rebuild-project) '("syntax" "commands"))
+                     (= (sxcl-project-answer) 42) (= (sxcl-local-shadow) 7))
+                'project-observed-macro)
+    (funcall write opt
+             "(defun sxcl-fold (x) (* x 3))
+              (define-compiler-macro sxcl-fold (x) (* x 3))" :supersede)
+    (sxcl-check (and (equal (sxcl-rebuild-project) '("opt" "commands"))
+                     (= (sxcl-project-answer) 62)) 'project-observed-compiler-macro)
+    (funcall write syntax "(defmacro sxcl-shift (x) (list '+ x 10))" :supersede)
+    (funcall write client (concat body "\n(error \"broken client\")") :supersede)
+    (sxcl-check (condition-case nil (progn (sxcl-rebuild-project) nil) (error t))
+                'project-broken-client)
+    (sxcl-reload-project)
+    (sxcl-check (and (= (sxcl-project-answer) 62)
+                     (equal (sxcl-eval-string "(sxcl-shift 1)") '(3)))
+                'project-recover-library-and-client)
+    (funcall write client body :supersede)
+    (sxcl-check (equal (sxcl-rebuild-project) '("syntax" "commands")) 'project-retry)
+    (sxcl-project-search "defun sxcl-project-answer")
+    (sxcl-project-visit)
+    (sxcl-check (and (equal buffer-file-name client) (looking-at "defun sxcl-project-answer"))
+                'project-search-source)
+    (sxcl-check (and (null (sxcl-rebuild-project)) (equal buffer-file-name client))
+                'project-keep-source-selected)
+    (funcall write lib "(:output \"lib\" :requires (\"commands.project\"))" :supersede)
+    (sxcl-check (condition-case nil (progn (sxcl-rebuild-project) nil) (error t))
+                'project-cycle)))
+(princ "Project macro tracking, navigation, scoped rebuild and recovery passed.\n")

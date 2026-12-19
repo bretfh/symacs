@@ -17,7 +17,10 @@
     (let ((entry (sxcl--assoc-equal (cons 'function op) scope)))
       (if entry
           (unless (symbolp (cdr entry)) (cdr entry))
-        (get op 'sxcl-macro)))))
+        (let ((fn (get op 'sxcl-macro)))
+          (if (and fn sxcl--observed-macros)
+              (sxcl--observe-expander op fn :macro)
+            fn))))))
 
 (defun sxcl--expand (form scope &optional report)
   "Expand outer macros. With :once or :all, return (FORM . EXPANDED-P)."

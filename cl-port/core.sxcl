@@ -29,6 +29,11 @@
 (defmacro destructuring-bind (pattern expression &body forms)
   `(let* ,(sxcl--destructure pattern expression) ,@forms))
 
+;; Elisp CHAR= takes exactly two arguments and observes case-fold-search.
+(defun char= (first &rest rest)
+  (while (and rest (eq first (car rest))) (setq rest (cdr rest)))
+  (null rest))
+
 (defun special-operator-p (name)
   (if (memq name '(block catch eval-when flet function go if labels let let*
                    locally load-time-value macrolet multiple-value-call multiple-value-prog1

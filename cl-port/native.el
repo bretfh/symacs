@@ -55,6 +55,12 @@
     ["Evaluation Menu..." sxcl-dispatch]
     ["Compiler Index" sxcl-compiler-index]
     "---"
+    ["Open Project..." sxcl-open-project]
+    ["Project Status" sxcl-project-status :active sxcl-current-project]
+    ["Build Project" sxcl-rebuild-project :active sxcl-current-project]
+    ["Reload Last Build" sxcl-reload-project :active sxcl-current-project]
+    ["Search Project..." sxcl-project-search :active sxcl-current-project]
+    "---"
     ["Compile Definition" sxcl-compile-defun]
     ["Compile Buffer" sxcl-compile-buffer]
     ["Compile File..." sxcl-compile-file]

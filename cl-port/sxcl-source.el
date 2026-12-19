@@ -7,6 +7,25 @@
 (defvar sxcl--origin nil)
 (defvar sxcl--class-source nil)
 
+;; Adapted from Miser's kernel/character-names.lisp. Keep bootstrap
+;; character syntax and CL:NAME-CHAR on a single table.
+(defconst sxcl--character-names
+  '((0 "Nul" "Null") (7 "Bell") (8 "Backspace" "Bs") (9 "Tab")
+    (10 "Newline" "Linefeed" "Lf") (12 "Page" "Ff") (13 "Return" "Cr")
+    (27 "Escape" "Esc") (32 "Space" "Sp") (127 "Rubout" "Delete" "Del")))
+
+(defun sxcl--named-character (text)
+  (let ((name (upcase text)) (case-fold-search nil))
+    (if (string-match "\\`U[+]?[0-9A-F]+\\'" name)
+        (let ((code (string-to-number (substring name (if (eq (aref name 1) ?+) 2 1)) 16)))
+          (when (and (< code #x110000) (or (< code #xd800) (> code #xdfff)))
+            (ucs-char code)))
+      (catch 'found
+        (dolist (row sxcl--character-names)
+          (dolist (alias (cdr row))
+            (when (string= (upcase alias) name)
+              (throw 'found (ucs-char (car row))))))))))
+
 (defun sxcl-definition (object)
   "Return (PARAMETERS MARKER FILE POSITION [CLASS]) for an SXCL definition.
 For a symbol, prefer its callable definition to a class with the same name.
@@ -23,6 +42,21 @@ A generated accessor points at the DEFCLASS form that created it."
                                (append sxcl--origin (list sxcl--class-source))
                              sxcl--origin))
            sxcl--definitions))
+
+(defvar sxcl--observed-macros nil)
+(defvar sxcl--provider-files nil)
+
+(defun sxcl--observe-expander (name fn kind)
+  ;; Record the callable that actually won lexical and package lookup.
+  ;; File origins survive loading bytecode in a fresh editor.
+  (when (and sxcl--observed-macros fn)
+    (let* ((origin (sxcl-definition fn))
+           (provider (gethash (nth 2 origin) sxcl--provider-files)))
+      (when provider
+        (let ((use (list provider kind (symbol-name name) (nth 3 origin))))
+          (unless (member use (cdr sxcl--observed-macros))
+            (push use (cdr sxcl--observed-macros)))))))
+  fn)
 
 (defun sxcl--top-level-body (sxcl-forms sxcl-scope sxcl-mode)
   ;; Install definitions before expanding the next sibling.

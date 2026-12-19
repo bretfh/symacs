@@ -226,7 +226,7 @@
 
 (defun sxcl--allocate-elements (kind size value)
   (case kind
-    (character (make-string size value))
+    (character (elisp:make-string size value))
     (bit (make-bit-vector size value))
     (otherwise (make-vector size value))))
 

@@ -2543,13 +2543,9 @@ sxcl_source_p(Lisp_Object stream)
 static Lisp_Object
 sxcl_read_character(Lisp_Object stream)
 {
-	static const struct { const char *name; Emchar code; } names[] = {
-		{"space", ' '}, {"newline", '\n'}, {"linefeed", '\n'},
-		{"tab", '\t'}, {"return", '\r'}, {"page", '\f'},
-		{"backspace", '\b'}, {"rubout", 127}
-	};
 	char name[16];
-	size_t i, len = 0;
+	size_t len = 0;
+	Lisp_Object result;
 	Emchar first = readchar(stream), c = first;
 
 	if (first < 0)
@@ -2574,9 +2570,10 @@ sxcl_read_character(Lisp_Object stream)
 	if (len <= 1)
 		return make_char(first);
 	name[len] = '\0';
-	for (i = 0; i < sizeof(names) / sizeof(names[0]); ++i)
-		if (!strcmp(name, names[i].name))
-			return make_char(names[i].code);
+	/* Share names with NAME-CHAR, including during library bootstrap. */
+	result = call1(intern("sxcl--named-character"), build_string(name));
+	if (CHARP(result))
+		return result;
 	return continuable_read_syntax_error("Unknown SXCL character name");
 }
 

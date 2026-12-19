@@ -18,6 +18,12 @@
 (defun sxcl--decode-argument (argument)
   (decode-coding-string argument (sxcl--file-coding)))
 
+(defun sxcl-run-project ()
+  "Open only the project explicitly named by --project."
+  (let ((path (sxcl--decode-argument (getenv "SXCL_PROJECT_FILE"))))
+    (setenv "SXCL_PROJECT_FILE" nil)
+    (sxcl-open-project path)))
+
 (defun sxcl-run-expression ()
   "Read the launcher's UTF-8 CL expression and print all its values."
   (let ((terminal-coding-system (sxcl--file-coding)))

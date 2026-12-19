@@ -129,6 +129,7 @@ static void help(void)
 	     "       sxcl --batch [-L DIR] [-l FILE] [-eval ELISP]\n\n"
 	     "  --wayland       Open Harbor (default on Wayland)\n"
 	     "  --tty, -nw      Edit in a terminal\n"
+	     "  --project FILE  Build and open a trusted SXCL project\n"
 	     "  --tower         Explore the running compiler\n"
 	     "  --compiled      Require the compiled SXCL library\n"
 	     "  --source        Use library sources instead of automatic selection\n"
@@ -143,7 +144,7 @@ static void help(void)
 int sxcl_start(int *argc, char ***argv)
 {
 	int i, n = 0, count = 0, batch = 0, init = 1, script = 0, show_version = 0;
-	const char *wayland = getenv("WAYLAND_DISPLAY"), *library = "auto";
+	const char *wayland = getenv("WAYLAND_DISPLAY"), *library = "auto", *project = NULL;
 	char **args, **out, **original = *argv, *form = NULL;
 	if (!image())
 		return 0;
@@ -172,7 +173,11 @@ int sxcl_start(int *argc, char ***argv)
 			init = 0;
 		else if (IS("--batch") || IS("-batch"))
 			batch = 1;
-		else if (IS("--tower")) {
+		else if (IS("--project")) {
+			if (project || ++i == *argc)
+				fail("expected one --project FILE");
+			project = original[i];
+		} else if (IS("--tower")) {
 			args[count++] = "-l";
 			args[count++] = join(port, "/tower.el");
 			args[count++] = "-f";
@@ -244,19 +249,21 @@ int sxcl_start(int *argc, char ***argv)
 		LOAD("/native.el");
 		if (wayland && *wayland)
 			LOAD("/harbor/view.el");
-		if (init) {
-			LOAD("/entry.el");
-			CALL("sxcl-load-init");
-		}
-		if (!count)
-			CALL("sxcl-scratch");
-	} else if (script) {
+	}
+	if ((!batch && init) || project || script || form)
 		LOAD("/entry.el");
+	if (!batch && init)
+		CALL("sxcl-load-init");
+	if (project) {
+		env("SXCL_PROJECT_FILE", project);
+		CALL("sxcl-run-project");
+	} else if (!batch && !count)
+		CALL("sxcl-scratch");
+	if (script) {
 		CALL("sxcl-run-script");
 		out[n++] = "--";
 	} else if (form) {
 		env("SXCL_INPUT", form);
-		LOAD("/entry.el");
 		CALL("sxcl-run-expression");
 	}
 	for (i = 0; i < count; i++)

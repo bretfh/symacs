@@ -103,10 +103,11 @@
                list listp cons consp car cdr caar cadr caddr cddr first second third
                rest nth append nconc
                gensym *gensym-counter* make-symbol symbolp symbol-value boundp fboundp
-               keywordp integerp characterp floatp string< char= vector
+               keywordp integerp characterp floatp vector
                * = /= < > <= >= 1+ 1- min max zerop evenp oddp abs))
   (sxcl--export-as sxcl--cl (symbol-name sym) sym))
-(dolist (sym '(sxcl-build-system sxcl-load-system interactive while buffer marker extent with-current-buffer current-buffer buffer-name
+(dolist (sym '(sxcl-build-system sxcl-load-system sxcl-build-project sxcl-open-project
+               sxcl-rebuild-project sxcl-reload-project sxcl-project-status interactive while buffer marker extent with-current-buffer current-buffer buffer-name
                save-current-buffer save-excursion save-restriction save-window-excursion
                save-match-data with-temp-buffer widen narrow-to-region buffer-substring
                make-local-variable local-variable-p add-hook remove-hook copy-marker set-marker
@@ -121,6 +122,14 @@
 ;; cells, including the SETF names linked into compiled files.
 (dolist (name '("eval" "compile" "expt" "random" "random-state" "digit-char-p" "parse-integer"
                 "string-trim" "string-left-trim" "string-right-trim"
+                "char-code-limit" "char-int" "char-name" "name-char" "digit-char"
+                "upper-case-p" "lower-case-p" "both-case-p" "alpha-char-p" "alphanumericp" "graphic-char-p"
+                "char=" "char/=" "char<=" "char>=" "char-not-equal" "char-lessp" "char-greaterp"
+                "char-not-greaterp" "char-not-lessp" "make-string"
+                "string/=" "string<" "string>" "string<=" "string>=" "string-equal" "string-not-equal"
+                "string-lessp" "string-greaterp" "string-not-greaterp" "string-not-lessp"
+                "string-upcase" "string-downcase" "string-capitalize"
+                "nstring-upcase" "nstring-downcase" "nstring-capitalize"
                 "char-equal" "constantly" "base-string" "simple-base-string" "base-char"
                 "*read-default-float-format*" "most-positive-short-float" "most-positive-single-float"
                 "most-positive-double-float" "most-positive-long-float" "most-negative-short-float"

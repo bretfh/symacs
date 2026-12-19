@@ -1,0 +1,195 @@
+;;;; projects.sxcl --- Build libraries and navigate the live editor project
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+
+(defun sxcl--project-plan (file)
+  ;; Compute the complete graph first. Shared prerequisites are visited once,
+  ;; including in a diamond. Names identify units across project boundaries.
+  (let ((seen (make-hash-table :test 'equal)) (outputs (make-hash-table :test 'equal))
+        (directories (make-hash-table :test 'equal)) (groups nil))
+    (labels ((visit (path)
+               (let* ((path (elisp:file-truename path)) (cached (gethash path seen)))
+                 (cond
+                  ((eq cached :visiting) (error "Circular project dependency at %s" path))
+                  (cached cached)
+                  (t
+                   (puthash path :visiting seen)
+                   (let* ((base (elisp:file-name-directory path))
+                          (spec (sxcl--system-data path))
+                          (out (elisp:file-truename (elisp:expand-file-name (getf spec :output) base)))
+                          (units (sxcl--absolute-units (getf spec :units) base))
+                          (all nil))
+                     (when (gethash out directories) (error "Shared output directory %s" out))
+                     (puthash out path directories)
+                     (dolist (child (getf spec :requires))
+                       (dolist (unit (cdr (visit (elisp:expand-file-name child base))))
+                         (pushnew unit all :test #'eq)))
+                     (dolist (unit units)
+                       (when (gethash (car unit) outputs) (error "Duplicate project unit %s" (car unit)))
+                       (puthash (car unit) out outputs))
+                     (let* ((order (sxcl--system-order (append (nreverse all) units)))
+                            (group (cons out order)))
+                       (push group groups)
+                       (puthash path group seen)
+                       group)))))))
+      (let ((root (visit file)))
+        (values root outputs (nreverse groups))))))
+
+(defun sxcl-build-project (file &key force)
+  "Compile a trusted SXCL project description and its prerequisites.
+Return changed unit names and the root output directory."
+  (multiple-value-bind (root outputs groups) (sxcl--project-plan file)
+    ;; Rebuilding from an editor buffer must not make its local package
+    ;; the initial package of unrelated compilation units.
+    (let ((*package* (find-package :cl-user)))
+      (values (sxcl--build-graph (cdr root) outputs groups force) (car root)))))
+
+(defvar sxcl-current-project nil)
+(defvar sxcl-project-map
+  (let ((map (make-sparse-keymap)))
+    (set-keymap-name map 'sxcl-project-map)
+    (define-key map "\r" 'sxcl-project-visit)
+    (define-key map [return] 'sxcl-project-visit)
+    (define-key map "g" 'sxcl-rebuild-project)
+    (define-key map "r" 'sxcl-reload-project)
+    (define-key map "s" 'sxcl-project-search)
+    (define-key map "f" 'sxcl-project-find-file)
+    (define-key map "q" 'quit-window)
+    (define-key map "\e," 'sxcl-pop-definition)
+    map))
+
+(defun sxcl--project-field (key)
+  (unless sxcl-current-project (error "Use M-x sxcl-open-project first"))
+  (getf sxcl-current-project key))
+
+(defun sxcl--project-buffer ()
+  (unless (eq (current-buffer) (get-buffer-create "*SXCL Project*"))
+    (switch-to-buffer "*SXCL Project*"))
+  (use-local-map sxcl-project-map)
+  (setq major-mode 'sxcl-project-mode mode-name "SXCL Project"
+        buffer-read-only t)
+  (erase-buffer)
+  (insert (elisp:format "%s\n" (sxcl--project-field :file))
+          "RET source    g build    r reload    f file    s search    q quit\n\n"))
+
+(defun sxcl--project-row (text source position)
+  (let ((start (point)))
+    (insert text "\n")
+    (elisp:put-text-property start (point) 'sxcl-project-location
+                             (cons source (or position 1)))))
+
+(defun sxcl--project-finish ()
+  (goto-char (point-min))
+  (forward-line 3)
+  (set-buffer-modified-p nil))
+
+(defun sxcl-project-status ()
+  "Show the latest project build and the macro providers used by each unit."
+  (interactive)
+  (let* ((records (sxcl--project-field :records))
+         (changed (sxcl--project-field :changed))
+         (root (elisp:file-name-directory (sxcl--project-field :file)))
+         (inhibit-read-only t))
+    (declare (special inhibit-read-only))
+    (sxcl--project-buffer)
+    (dolist (entry records)
+      (let ((name (getf entry :name)) (file (getf entry :source)))
+        (sxcl--project-row
+         (elisp:format "%-8s %-20s %s"
+                       (cond ((sxcl--project-field :reload) "loaded")
+                             ((elisp:member name changed) "built") (t "cached"))
+                       name (elisp:file-relative-name file root)) file 1)
+        (when (getf entry :needs)
+          (insert "         requires  " (mapconcat #'identity (getf entry :needs) ", ") "\n"))
+        (dolist (use (getf entry :macros))
+          (let ((provider (find (car use) records :test #'equal
+                                :key (lambda (item) (getf item :name)))))
+            (sxcl--project-row
+             (elisp:format "         %s %s    %s"
+                           (if (eq (second use) :macro) "macro" "compiler macro")
+                           (third use) (car use))
+             (getf provider :source) (fourth use))))))
+    (sxcl--project-finish)))
+
+(defun sxcl--project-activate (file directory changed reload)
+  (setq sxcl-current-project
+        (list :file file :output directory :records (sxcl--system-records directory)
+              :changed changed :reload reload))
+  (when (get-buffer "*SXCL Project*")
+    (with-current-buffer "*SXCL Project*"
+      (sxcl-project-status))))
+
+(defun sxcl-open-project (file)
+  "Build and open a trusted SXCL project. This executes project code."
+  (interactive "fOpen trusted SXCL project: ")
+  (let ((path (elisp:expand-file-name file)))
+    (multiple-value-bind (changed directory) (sxcl-build-project path)
+      (sxcl--project-activate path directory changed nil)
+      (sxcl-project-status))))
+
+(defun sxcl-rebuild-project (&optional force)
+  "Rebuild saved project sources in this editor. A prefix forces every unit."
+  (interactive "P")
+  (let ((file (sxcl--project-field :file)))
+    (multiple-value-bind (changed directory) (sxcl-build-project file :force force)
+      (sxcl--project-activate file directory changed nil)
+      (message "SXCL rebuilt %d of %d units" (length changed) (length (sxcl--project-field :records)))
+      changed)))
+
+(defun sxcl-reload-project ()
+  "Reinstall the last published project without compiling current edits."
+  (interactive)
+  (let* ((directory (sxcl--project-field :output))
+         (names (sxcl-load-system directory)))
+    (sxcl--project-activate (sxcl--project-field :file) directory nil t)
+    (message "SXCL reloaded %d units" (length names))
+    names))
+
+(defun sxcl--project-go (source position)
+  (let ((where (point-marker)) (live (elisp:get-file-buffer source)))
+    (push where sxcl-definition-history)
+    (switch-to-buffer (or live (find-file-noselect source)))
+    (unless (or live (eq major-mode 'sxcl-mode)) (sxcl-mode))
+    (goto-char position)))
+
+(defun sxcl-project-visit ()
+  "Visit the unit, expander or search match under point."
+  (interactive)
+  (let ((location (elisp:get-text-property (point) 'sxcl-project-location)))
+    (unless location (error "No project location here"))
+    (sxcl--project-go (car location) (cdr location))))
+
+(defun sxcl-project-find-file ()
+  "Complete a project unit name and open its source."
+  (interactive)
+  (let ((files (mapcar (lambda (entry) (cons (getf entry :name) (getf entry :source)))
+                       (sxcl--project-field :records))))
+    (sxcl--project-go (cdr (elisp:assoc (completing-read "Project unit: " files nil t) files)) 1)))
+
+(defun sxcl-project-search (pattern)
+  "Find matching lines in project units using the editor's regexp syntax."
+  (interactive "sSearch project (regexp): ")
+  (let ((records (sxcl--project-field :records)) (inhibit-read-only t)
+        (results nil))
+    (declare (special inhibit-read-only))
+    (dolist (entry records)
+      (let* ((file (getf entry :source)) (live (elisp:get-file-buffer file))
+             (buffer (or live (generate-new-buffer " *sxcl search*"))))
+        (unwind-protect
+            (with-current-buffer buffer
+              (save-excursion
+                (save-restriction
+                  (widen)
+                  (unless live (insert (sxcl--file-input file)))
+                  (goto-char (point-min))
+                  (while (and (not (eobp)) (re-search-forward pattern nil t))
+                    (let ((position (match-beginning 0)))
+                      (goto-char position)
+                      (beginning-of-line)
+                      (push (list (elisp:format "%s:%d  %s" (getf entry :name) (line-number)
+                                                (buffer-substring (point) (line-end-position)))
+                                  file position) results)
+                      (forward-line 1))))))
+          (unless live (kill-buffer buffer)))))
+    (sxcl--project-buffer)
+    (dolist (row (nreverse results)) (apply #'sxcl--project-row row))
+    (sxcl--project-finish)))

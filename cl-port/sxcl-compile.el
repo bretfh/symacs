@@ -17,7 +17,8 @@
 ;; Mule's supplementary character slots are local to each editor process.
 ;; Version 10 separates CL strings and declaration bindings from Elisp.
 ;; Version 11 links CL character conversions and numeric operations.
-(defconst sxcl--file-version 11)
+;; Version 12 gives CL string comparisons and MAKE-STRING their own cells.
+(defconst sxcl--file-version 12)
 
 (defun sxcl--split-constants (fn)
   ;; The host bytecode printer already labels uninterned symbols. Give
@@ -255,13 +256,15 @@ selected by EVAL-WHEN. Ordinary effects run at load time."
       (unless (eobp) (error "Trailing data in %s" file))
       (cons (nth 3 header) (nreverse units)))))
 
-(defun sxcl-load-compiled-file (file)
-  "Load trusted SXCL bytecode FILE. Return the last form's values."
+(defun sxcl-load-compiled-file (file &optional logical-file)
+  "Load trusted SXCL bytecode FILE. Return the last form's values.
+A staged build uses LOGICAL-FILE for the public load pathname."
   (interactive "fLoad compiled SXCL file: ")
-  (let ((sxcl-file-data (sxcl--read-compiled file))
-        (*load-pathname* (sxcl--file-context file))
-        (*load-truename* (sxcl--file-context (file-truename file)))
-        (*package* *package*) (*readtable* *readtable*) sxcl-results)
+  (let* ((sxcl-file-data (sxcl--read-compiled file))
+         (file (or logical-file file))
+         (*load-pathname* (sxcl--file-context file))
+         (*load-truename* (sxcl--file-context (file-truename file)))
+         (*package* *package*) (*readtable* *readtable*) sxcl-results)
     (dolist (sxcl-unit (cdr sxcl-file-data))
       (let* ((sxcl-linked (sxcl--link-unit sxcl-unit))
              (sxcl--origin (list nil (car sxcl-file-data) (car sxcl-linked)))

@@ -46,76 +46,147 @@
          (mapcar #'sxcl--file-key
                  (elisp:directory-files sxcl-directory t "^sxcl.*\\.el\\'")))))
 
-(defun sxcl--publish-unit (source target)
-  ;; Keep the previous artifact usable after a reader or compiler error.
-  (let ((temp (elisp:make-temp-file (concat target "."))))
-    (unwind-protect
-        (progn
-          (sxcl-compile-file source temp)
-          (elisp:rename-file temp target t)
-          (setq temp nil))
-      (when temp (elisp:delete-file temp)))))
+(defun sxcl--system-data (path)
+  (let* ((text (sxcl--file-input path)) (read (elisp:read-from-string text)))
+    (when (elisp:string-match "[^ \t\r\n]" text (cdr read))
+      (error "Extra data in %s" path))
+    (car read)))
 
-(defun sxcl--compile-unit-if-needed (file target key force)
-  (let ((stamp (concat target ".inputs")))
-    ;; Check the output too. A failed load or an interrupted publication
-    ;; can leave an artifact belonging to another generation at TARGET.
-    (if (and (not force) (elisp:file-readable-p stamp) (elisp:file-readable-p target)
-             (equal (sxcl--file-input stamp) (concat key (sxcl--file-key target))))
-        (progn (sxcl-load-compiled-file target) nil)
-      (progn
-        (sxcl--publish-unit file target)
-        (sxcl-load-compiled-file target)
-        (sxcl--file-output stamp (concat key (sxcl--file-key target)) :supersede)
-        t))))
+(defun sxcl--manifest-path (directory)
+  (elisp:expand-file-name "system.units" directory))
+
+(defun sxcl--system-records (directory)
+  (let* ((path (sxcl--manifest-path directory)) (text (sxcl--file-input path)))
+    (if (and (plusp (length text)) (char= (char text 0) #\())
+        (let ((data (car (elisp:read-from-string text))))
+          (unless (eq (car data) :sxcl-system-2) (error "Unknown system manifest %s" path))
+          (cdr data))
+      ;; Older manifests contain one local unit name per line.
+      (mapcar (lambda (name)
+                (unless (sxcl--unit-name-p name) (error "Invalid unit in %s" path))
+                (list :name name :artifact (concat name ".sxclc")))
+              (elisp:split-string text "\n" t)))))
 
 (defun sxcl-load-system (directory)
-  "Load trusted compiled units from DIRECTORY in their recorded order."
+  "Load a trusted compiled system and its libraries in the recorded order."
   (interactive "DLoad compiled SXCL system from directory: ")
-  (let* ((manifest (elisp:expand-file-name "system.units" directory))
-         (names (elisp:split-string (sxcl--file-input manifest) "\n" t)))
-    (unless (every #'sxcl--unit-name-p names) (error "Invalid system manifest"))
-    (dolist (name names)
-      (sxcl-load-compiled-file (elisp:expand-file-name (concat name ".sxclc") directory)))
-    names))
+  (let ((records (sxcl--system-records directory)) (paths nil))
+    ;; Check the entire set before installing even the first definition.
+    (dolist (entry records)
+      (let ((path (elisp:expand-file-name (getf entry :artifact) directory))
+            (digest (getf entry :digest)))
+        (unless (and (sxcl--unit-name-p (getf entry :name))
+                     (elisp:file-readable-p path)
+                     (or (null digest) (equal digest (sxcl--file-key path))))
+          (error "Rebuild system before loading changed or missing unit %s" path))
+        (push path paths)))
+    (dolist (path (nreverse paths)) (sxcl-load-compiled-file path))
+    (mapcar (lambda (entry) (getf entry :name)) records)))
 
-(defun sxcl--check-destinations (order directory)
-  ;; No unit, stamp or manifest may replace another unit's source.
-  (let ((sources (mapcar (lambda (unit) (elisp:file-truename (cadr unit))) order)))
-    (dolist (name (cons "system.units"
-                        (mapcan (lambda (unit)
-                                  (let ((name (concat (car unit) ".sxclc")))
-                                    (list name (concat name ".inputs"))))
-                                order)))
-      (let ((path (elisp:file-truename (elisp:expand-file-name name directory))))
-        (when (elisp:member path sources) (error "Refusing to overwrite source %s" path))))))
+(defun sxcl--build-key (base needs uses keys)
+  ;; A compiler macro that declined a call may accept it after an edit.
+  (let ((names (copy-list needs)) (dependencies nil))
+    (dolist (use uses) (pushnew (car use) names :test #'equal))
+    (dolist (name names)
+      (let ((key (gethash name keys)))
+        (unless key (return-from sxcl--build-key nil))
+        (push (list name key) dependencies)))
+    (sxcl--input-key (list base dependencies))))
+
+(defun sxcl--build-unit (unit target compiler keys old pending)
+  (let* ((name (car unit)) (source (cadr unit)) (needs (cddr unit))
+         (base (list compiler name source (sxcl--file-key source) needs))
+         (uses (getf old :macros))
+         (key (sxcl--build-key base needs uses keys)))
+    (if (and key (equal key (getf old :key))
+             (elisp:file-readable-p target)
+             (equal (getf old :digest) (sxcl--file-key target)))
+        (progn (sxcl-load-compiled-file target) old)
+      (let ((temp (elisp:make-temp-file (concat target ".")))
+            (elisp:sxcl--observed-macros (list nil)))
+        (declare (special elisp:sxcl--observed-macros))
+        (push (cons temp target) (cdr pending))
+        (sxcl-compile-file source temp)
+        (setq uses (remove name (nreverse (cdr elisp:sxcl--observed-macros))
+                           :key #'car :test #'equal)
+              key (sxcl--build-key base needs uses keys))
+        (unless key
+          (error "A macro provider for %s must load first, declare it as a prerequisite" name))
+        (sxcl-load-compiled-file temp target)
+        (list :name name :source source :needs needs :key key
+              :digest (sxcl--file-key temp) :macros uses)))))
+
+(defun sxcl--write-manifest (directory members records targets)
+  (let ((entries nil) (elisp:print-length nil) (elisp:print-level nil))
+    (declare (special elisp:print-length elisp:print-level))
+    (dolist (unit members)
+      (let* ((name (car unit)) (target (gethash name targets))
+             (path (elisp:file-relative-name target (elisp:file-name-as-directory directory))))
+        (let ((entry (copy-list (gethash name records))))
+          (setf (getf entry :artifact) path)
+          (push entry entries))))
+    (sxcl--file-output (sxcl--manifest-path directory)
+                       (concat (elisp:prin1-to-string (cons :sxcl-system-2 (nreverse entries))) "\n")
+                       :supersede)))
+
+(defun sxcl--build-graph (order outputs groups force)
+  ;; GROUPS pairs each output directory with its complete load order.
+  (let ((keys (make-hash-table :test 'equal)) (previous (make-hash-table :test 'equal))
+        (records (make-hash-table :test 'equal)) (targets (make-hash-table :test 'equal))
+        (sources (make-hash-table :test 'equal)) (destinations nil)
+        (elisp:sxcl--provider-files (make-hash-table :test 'equal))
+        (compiler (sxcl--compiler-key)) (pending (list nil)) (changed nil))
+    (declare (special elisp:sxcl--provider-files))
+    (dolist (unit order)
+      (let* ((name (car unit)) (file (cadr unit)) (source (elisp:file-truename file))
+             (target (elisp:expand-file-name (concat name ".sxclc") (gethash name outputs))))
+        (when (gethash source sources) (error "Duplicate system source %s" source))
+        (puthash source name sources)
+        (puthash file name elisp:sxcl--provider-files)
+        (puthash name target targets)
+        (push target destinations)))
+    (dolist (group groups) (push (sxcl--manifest-path (car group)) destinations))
+    (dolist (path destinations)
+      (when (gethash (elisp:file-truename path) sources)
+        (error "Refusing to overwrite source %s" path)))
+    (dolist (group groups)
+      (let ((dir (car group)))
+        (elisp:make-directory dir t)
+        (when (and (not force) (elisp:file-readable-p (sxcl--manifest-path dir)))
+          (dolist (entry (sxcl--system-records dir))
+            ;; Only the owning system's manifest can validate a cache hit.
+            (let ((name (getf entry :name)))
+              (when (and (getf entry :source) (equal dir (gethash name outputs)))
+                (puthash name entry previous)))))))
+    (unwind-protect
+        (progn
+          (dolist (unit order)
+            (let* ((name (car unit)) (old (gethash name previous))
+                   (entry (sxcl--build-unit unit (gethash name targets) compiler keys old pending)))
+              (unless (eq old entry) (push name changed))
+              (puthash name (getf entry :key) keys)
+              (puthash name entry records)))
+          ;; A failed compile or load anywhere leaves all public files alone.
+          (dolist (item (cdr pending)) (elisp:rename-file (car item) (cdr item) t))
+          (dolist (group groups)
+            (sxcl--write-manifest (car group) (cdr group) records targets))
+          (nreverse changed))
+      (dolist (item (cdr pending))
+        (when (elisp:file-exists-p (car item)) (elisp:delete-file (car item)))))))
+
+(defun sxcl--absolute-units (units base)
+  (mapcar (lambda (unit)
+            (list* (car unit) (elisp:expand-file-name (cadr unit) base) (cddr unit)))
+          units))
 
 (defun sxcl-build-system (units directory &key (mode :build) force)
   "Load trusted UNITS of (name source &rest dependencies) in dependency order.
-All fields are strings. Use a dedicated output DIRECTORY. :BUILD loads
-each unit, compiling stale inputs first. Return the recompiled names.
-:SOURCE loads source alone. FORCE also recompiles unchanged inputs."
-  (let* ((order (sxcl--system-order units))
-         (keys (make-hash-table :test 'equal))
-         (compiler (when (eq mode :build) (sxcl--compiler-key)))
-         (changed nil))
-    (when compiler
-      (elisp:make-directory directory t)
-      (sxcl--check-destinations order directory))
-    (dolist (unit order)
-      (let* ((name (car unit))
-             (file (elisp:expand-file-name (cadr unit)))
-             (target (elisp:expand-file-name (concat name ".sxclc") directory)))
-        (ecase mode
-          (:source (sxcl-load-file file))
-          (:build
-           (let ((key (sxcl--input-key
-                       (list compiler name file (sxcl--file-key file)
-                             (mapcar (lambda (dep) (gethash dep keys)) (cddr unit))))))
-             (when (sxcl--compile-unit-if-needed file target key force)
-               (push name changed))
-             (puthash name key keys))))))
-    (when compiler
-      (sxcl--file-output (elisp:expand-file-name "system.units" directory)
-                         (elisp:mapconcat #'car order "\n") :supersede))
-    (nreverse changed)))
+Return the names recompiled. :SOURCE loads source alone. FORCE recompiles all."
+  (let* ((order (sxcl--absolute-units (sxcl--system-order units) elisp:default-directory))
+         (out (elisp:expand-file-name directory))
+         (outputs (make-hash-table :test 'equal)))
+    (ecase mode
+      (:source (dolist (unit order) (sxcl-load-file (cadr unit))))
+      (:build
+       (dolist (unit order) (puthash (car unit) out outputs))
+       (sxcl--build-graph order outputs (list (cons out order)) force)))))

@@ -1,0 +1,18 @@
+(in-package :outline-tools)
+
+(defun heading-level ()
+  (save-excursion
+    (beginning-of-line)
+    (when (elisp:looking-at "^\\(\\*+\\)[ \t]")
+      (- (elisp:match-end 1) (elisp:match-beginning 1)))))
+
+(defmacro with-heading ((level) &body body)
+  `(let ((,level (heading-level)))
+     (unless ,level (error "Move to a heading first"))
+     (save-excursion (beginning-of-line) ,@body)))
+
+(defun heading-prefix (level)
+  (make-string level :initial-element #\*))
+
+(define-compiler-macro heading-prefix (&whole call level)
+  (if (and (integerp level) (<= 0 level 32)) (make-string level :initial-element #\*) call))

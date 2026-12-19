@@ -128,7 +128,7 @@
     (when (and fn (not (assoc (cons 'function name) scope))
                (not (eq (or (cdr (assoc (cons 'sxcl-inline name) scope))
                             (get name 'sxcl-inline-policy)) 'notinline)))
-      fn)))
+      (sxcl--observe-expander name fn :compiler-macro))))
 
 (defvar sxcl--compiling nil)
 (defun sxcl--expand-code (form scope)
@@ -652,7 +652,7 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
 
 (defconst sxcl-library
   '("core" "sequences" "places" "lambda" "expand" "emit" "control" "lists" "arithmetic" "recovery" "classes"
-    "methods" "class-syntax" "types" "subtype" "arrays" "conversions" "conditions" "bits" "packages" "declarations" "numbers" "structures" "streams" "files" "readtable" "printer" "restarts" "systems" "editor" "workspace" "headings" "inspector" "debugger"))
+    "methods" "class-syntax" "types" "subtype" "arrays" "conversions" "conditions" "bits" "packages" "declarations" "numbers" "strings" "structures" "streams" "files" "readtable" "printer" "restarts" "systems" "editor" "workspace" "projects" "headings" "inspector" "debugger"))
 
 (defun sxcl--library-file (name compiled)
   (if compiled

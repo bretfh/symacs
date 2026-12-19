@@ -1,0 +1,30 @@
+(in-package :outline-tools)
+
+(defun demote ()
+  "Add one star to the current heading."
+  (interactive)
+  (with-heading (level)
+    (insert (heading-prefix 1))))
+
+(defun promote ()
+  "Remove one star from the current heading."
+  (interactive)
+  (with-heading (level)
+    (when (= level 1) (error "Already at the top level"))
+    (delete-region (point) (1+ (point)))))
+
+(defun next-heading ()
+  (interactive)
+  (let ((start (point)))
+    (elisp:end-of-line)
+    (if (elisp:re-search-forward "^\\*+[ \t]" nil t)
+        (beginning-of-line)
+      (progn (goto-char start) (message "Last heading")))))
+
+(defun previous-heading ()
+  (interactive)
+  (let ((start (point)))
+    (beginning-of-line)
+    (unless (elisp:re-search-backward "^\\*+[ \t]" nil t)
+      (goto-char start)
+      (message "First heading"))))
