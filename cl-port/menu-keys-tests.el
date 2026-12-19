@@ -79,6 +79,12 @@
         (push (list (lookup-key copy [a]) (lookup-key one [a])) results))
       (define-key both [a] 'local)
       (push (list (lookup-key both [a]) (lookup-key one [a])) results))
+    (let ((map (make-sparse-keymap))
+          (events '([down-mouse-1] [C-down-mouse-1] [C-mouse-1] [S-down-mouse-1]
+                    [M-down-mouse-1] [C-M-mouse-12] [s-mouse-32])))
+      (dolist (key events)
+        (define-key map key (aref key 0)))
+      (push (mapcar (lambda (key) (lookup-key map key)) events) results))
     (with-temp-buffer
       (special-mode)
       (push (list major-mode mode-name buffer-read-only

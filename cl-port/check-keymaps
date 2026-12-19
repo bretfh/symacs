@@ -65,4 +65,14 @@ ELISP
 expected=$("${gnu[@]}" -Q --batch --eval "$check")
 actual=$(cl-port/run -batch -eval "$check")
 diff -u <(printf '%s\n' "$expected") <(printf '%s\n' "$actual")
+cl-port/run -batch -eval '
+  (let ((map (make-sparse-keymap)))
+    (define-key map [C-down-mouse-1] (quote press))
+    (define-key map [(control button1up)] (quote release))
+    (define-key map [C-M-down-mouse-12] (quote other))
+    (unless (and (eq (lookup-key map [(control button1)]) (quote press))
+                 (eq (lookup-key map [C-mouse-1]) (quote release))
+                 (eq (lookup-key map [(control meta button12)]) (quote other))
+                 (null (lookup-key map [down-mouse-1])))
+      (error "Modified mouse events lost their native binding")))'
 echo "Keymap declarations and interactive bindings agree with GNU Emacs."

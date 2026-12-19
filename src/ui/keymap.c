@@ -1520,6 +1520,46 @@ define_key_check_and_coerce_keysym(Lisp_Object spec,
 	}
 }
 
+/* GNU keymaps encode the modifiers on a mouse event in its symbol.
+   Strip them only for button names that the existing canonicalizer
+   can map to a native press or release. */
+static int mouse_symbol_modifiers(Lisp_Object *key)
+{
+	const char *name = (const char *)string_data(XSYMBOL(*key)->name);
+	const char *number;
+	int modifiers = 0, button;
+
+	while (name[0] && name[1] == '-') {
+		switch (name[0]) {
+		case 'C': modifiers |= XEMACS_MOD_CONTROL; break;
+		case 'S': modifiers |= XEMACS_MOD_SHIFT; break;
+		case 'M': modifiers |= XEMACS_MOD_META; break;
+		case 'A': modifiers |= XEMACS_MOD_ALT; break;
+		case 'H': modifiers |= XEMACS_MOD_HYPER; break;
+		case 's': modifiers |= XEMACS_MOD_SUPER; break;
+		default: return 0;
+		}
+		name += 2;
+	}
+	if (!modifiers)
+		return 0;
+	if (!strncmp(name, "down-mouse-", 11))
+		number = name + 11;
+	else if (!strncmp(name, "mouse-", 6))
+		number = name + 6;
+	else
+		return 0;
+	if (*number < '1' || *number > '9')
+		return 0;
+	button = *number++ - '0';
+	if (*number >= '0' && *number <= '9')
+		button = button * 10 + *number++ - '0';
+	if (*number || button > 32)
+		return 0;
+	*key = intern(name);
+	return modifiers;
+}
+
 /* Given any kind of key-specifier, return a keysym and modifier mask.
    Proper canonicalization is performed:
 
@@ -1712,9 +1752,11 @@ static void define_key_parser(Lisp_Object spec, struct key_data *returned_value)
 		/* Be nice, allow = to mean (=) */
 		if (bucky_sym_to_bucky_bit(spec) != 0)
 			signal_simple_error("Key is a modifier name", spec);
-		define_key_check_and_coerce_keysym(spec, &spec, 0);
-		returned_value->keysym = spec;
-		returned_value->modifiers = 0;
+		Lisp_Object keysym = spec;
+		int modifiers = mouse_symbol_modifiers(&keysym);
+		define_key_check_and_coerce_keysym(spec, &keysym, modifiers);
+		returned_value->keysym = keysym;
+		returned_value->modifiers = modifiers;
 	} else if (CONSP(spec)) {
 		int modifiers = 0;
 		Lisp_Object keysym = Qnil;
@@ -2104,6 +2146,8 @@ the key sequence `control-c control-a' is represented by these forms:
 
 Mouse button clicks work just like keypresses: (control button1) means
 pressing the left mouse button while holding down the control key.
+GNU mouse symbols such as [C-down-mouse-1] and [C-mouse-1] also
+denote the modified press and release, respectively.
 \[(control c) (shift button3)] means control-c, hold shift, click right.
 
 Commands may be bound to the mouse-button up-stroke rather than the down-
