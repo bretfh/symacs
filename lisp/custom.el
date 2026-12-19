@@ -487,6 +487,8 @@ Fourth argument TYPE is the custom option type."
 	 (put symbol 'custom-tag value))
 	((eq keyword :set-after)
 	 (custom-add-dependencies symbol value))
+	((eq keyword :risky)
+	 (put symbol 'risky-local-variable value))
 	(t
 	 (signal 'error (list "Unknown keyword" keyword)))))
 

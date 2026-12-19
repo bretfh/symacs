@@ -13,8 +13,9 @@ check=$(cat <<'ELISP'
     (set-default name value))
   (defcustom sxcl-late-option (+ 17 25) "Initialize after startup."
     :type 'integer :group 'emacs :initialize #'custom-initialize-delay
-    :set #'sxcl-record-option)
-  (prin1 (list sxcl-late-option sxcl-option-writes))
+    :set #'sxcl-record-option :risky t)
+  (prin1 (list sxcl-late-option sxcl-option-writes
+               (get 'sxcl-late-option 'risky-local-variable)))
   (terpri)
   (let ((definition-prefixes (make-hash-table :test 'equal)))
     (register-definition-prefixes "org" '("org-" "org-list-"))

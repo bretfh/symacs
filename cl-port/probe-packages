@@ -25,7 +25,9 @@ for dir in "$@"; do
     SXCL_EXTRA+="$(realpath "$dir"):"
 done
 SXCL_EXTRA+="$out"
-"$port/stage-gnu" "$out" format-spec subr-x macroexp map seq cl-generic image time-date ring
+"$port/stage-gnu" "$out" format-spec subr-x macroexp map seq cl-generic image time-date ring \
+    gnus-sum gnus mm-util mail-prsvr nnheader gnus-util ert-x ert backtrace ewoc \
+    debug find-func help-mode calendar thingatpt eieio tool-bar
 status=0
 for entry in "${entries[@]}"; do
     printf '%s\n' "$entry"
@@ -38,6 +40,9 @@ for entry in "${entries[@]}"; do
             (progn
               ;; cl-generic expects the host macro expander to be preloaded.
               (require (quote macroexp))
+              ;; GNU help-mode calls these autoloads when building its map.
+              (autoload (quote tool-bar-local-item) "tool-bar")
+              (autoload (quote tool-bar-local-item-from-menu) "tool-bar")
               (when (and (equal "yes" (getenv "SXCL_LOADDEFS")) (file-exists-p defs))
                 (princ (format "Loading %s\n" (file-name-nondirectory defs)))
                 (load defs nil t t))
