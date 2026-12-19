@@ -49,7 +49,23 @@ layout, including the correspondence between text and buffer positions.
 
 * Try it on Guix
 
-Build once in the checkout. Set =SXCL_HARBOR= to a trusted Harbor
+From this checkout, [[file:guix.scm][the Guix package]] builds an editor you can run
+from any directory. It uses the working contents of files known to
+Git and four source files from the sibling Harbor checkout. Set
+=SXCL_HARBOR= before building if Harbor lives elsewhere.
+
+#+begin_src sh
+guix shell -f guix.scm -- sxcl SXCL.org
+app=$(guix build -f guix.scm)
+"$app/bin/sxcl" --eval '(do ((n 10 (1- n)) (a 0 b) (b 1 (+ a b))) ((zerop n) (values a b)))'
+cl-port/check-package --wayland
+#+end_src
+
+The loop returns 55 and 89. The installed command uses the store for
+the editor, its compiled library and Harbor. Neither checkout is needed
+at run time. The shell command leaves the user's profile alone.
+
+For development, build in the checkout. Set =SXCL_HARBOR= to a trusted Harbor
 checkout if it is outside =~/git/cl/harbor=. The [[file:sxcl][sxcl executable]]
 selects Wayland when =WAYLAND_DISPLAY= is set and otherwise uses the
 terminal. It uses the prebuilt view, never invoking Guix at launch.
@@ -917,6 +933,8 @@ cl-port/check-gv
 cl-port/check --fundoc
 cl-port/check --alist
 cl-port/check --lexical-alist
+cl-port/check --face
+cl-port/check-coding
 cl-port/check --libraries
 #+end_src
 
@@ -926,24 +944,38 @@ package probes. These are the first failures with Compat 30.1.0.1.
 
 | Unmodified entry | First remaining failure | Useful end-to-end check |
 |------------------+-------------------------+-------------------------|
-| Org 9.8.3 | sort-coding-systems | Visit this document, fold a subtree, change a TODO, save and reopen a copy |
-| Transient 0.13.1 | face-attribute | Open a prefix, change an infix, invoke a suffix, cancel and restore the old maps |
-| Magit 4.5.0 | face-attribute | Show status in a disposable repository, stage one hunk, refresh and unstage |
+| Org 9.8.3 | Cannot open epa | Visit this document, fold a subtree, change a TODO, save and reopen a copy |
+| Transient 0.13.1 | define-key-after | Open a prefix, change an infix, invoke a suffix, cancel and restore the old maps |
+| Magit 4.5.0 | define-key-after | Show status in a disposable repository, stage one hunk, refresh and unstage |
 
-Org's compile-time load of =gnus-sum= reaches =mm-util=. It wants a
-list of encodings in priority order. Transient and Magit reach the
-toolbar in GNU Help through ERT. Its icon code asks for the foreground
-and background of the toolbar face. Each needs a real adapter to the
-editor's coding systems or faces. These failures occur during load,
-before any of the workflows in the last column.
+Org's mail dependencies now reach EasyPG. The probe stages =epg= and
+=epg-config= and still needs =epa=. Transient and Magit reach ordered
+key insertion in the GNU toolbar code. SXEmacs keymaps need to preserve
+menu order for =define-key-after=. All three failures occur during load,
+before the workflows in the last column.
 
 [[file:cl-port/elisp-version.el][The version parser]] agrees with GNU Emacs 30.2 on 207 comparisons
 and examples. For the running SXEmacs banner it reads the release
 tag, 22.1.17. Compat 31 requests =compat-25= for a pre-25.1 editor
 and ships only layers 26 through 31. With Compat 31 both Transient
-and Magit stop there. Org still reaches =sort-coding-systems=.
+and Magit stop there. Org still requests =epa=.
 
 *** What runs underneath them
+
+The library checks load GNU =mm-util=, =gnus-util=, =nnheader=, =range=,
+=mail-utils=, =time-date= and =text-property-search=. The adapters use
+the editor's coding systems for aliases, priority, end-of-line variants
+and MIME metadata. Decoded time setters update the original list.
+Inline functions can declare generalized variable setters. Character
+tables support indexed reads and writes and =set-char-table-range=
+for a single character, an inclusive pair or the whole table.
+
+=face-attribute= covers foreground and background, including inherited
+colors. Basic list completion considers text on both sides of point.
+GNU completion styles and categories need separate checks. Obsolete
+variable warnings distinguish reads and writes. =executable-find=
+searches local programs and startup chooses the temporary directory
+in the running editor.
 
 [[file:cl-port/check-generic][check-generic]] loads GNU Emacs 30.2's own =cl-generic.el=, =seq.el=
 and =map.el= from source. It runs [[file:cl-port/generic-tests.el][the same client]] in GNU Emacs and
@@ -1226,6 +1258,17 @@ or several bytecode records. Each retains the original form's location.
 - =block=, =return-from=, =catch=, =throw= and =unwind-protect= use the
   shared catch stack. The target catch receives secondary values. A
   cleanup clause can supersede the pending transfer.
+- [[file:cl-port/emit.sxcl][The compiler]] records =tagbody= labels before lowering the body.
+  Each invocation creates its own catch tag. A closure that executes
+  =go= transfers to its lexical target while the target is active.
+  Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
+  [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
+  and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
+  [[file:cl-port/check-conformance][The control tests]] compare 42 cases in interpreted and compiled SBCL
+  with source, in-memory bytecode and freshly loaded bytecode in SXCL.
+  Run them with =cl-port/check --reference=. The emitter tests also
+  reject malformed transfers and catch jumps to expired targets.
+  =progv= and =multiple-values-limit= remain open.
 - [[file:cl-port/recovery.sxcl][Recovery]] uses the existing =call-with-condition-handler= primitive.
   =handler-bind= sees signalling frames. =handler-case= and =restart-case=
   transfer control before running their recovery clauses. Conditions
@@ -1891,6 +1934,13 @@ when its inputs change and configures one terminal editor under Guix.
 Set =SXCL_BUILD_ROOT= to a fresh absolute directory for a clean build
 and use the same environment for the launcher and tests.
 
+The development build and Guix share [[file:cl-port/configure-flags][one configure option list]].
+[[file:cl-port/install-image][Installation]] stages the executable, dump, Lisp, module, editor data and
+the source files used by the compiler tour. Guix compiles the library
+in place and checks the result from /tmp. [[file:cl-port/check-package][The package test]] gives
+the batch command only its own bin directory on PATH, follows the
+source links and optionally runs the installed editor under Sway.
+
 Before replacing Autotools, separate the generated headers, Lisp
 autoloads, dump and module build into explicit dependencies. Test a
 small Guix and Make build against the same batch suite and interactive
@@ -1967,8 +2017,8 @@ function's calling convention.
    overlays, text properties and undo across multiple commands. Match
    data and inactive marks deserve explicit coverage before assuming
    GNU package compatibility.
-5. Give Wayland its own frame geometry. Exercise primary selection,
-   resizing and input methods.
+5. Give Wayland a native redisplay device. Exercise very small splits,
+   fractional scaling, primary selection and input methods.
    Check cursor position against mouse hit testing across fonts.
 
 ** Harbor display experiment
@@ -2002,7 +2052,7 @@ Closing this development view leaves the terminal running. The
   of invisible text. While redisplay catches up after an edit, the view
   can temporarily draw bounded lines from the buffer.
 - [[file:cl-port/harbor/paint.el][Painting and left clicks]] use the same rectangles. The painter scales
-  the terminal layout into the surface, clips each window and uses a
+  the terminal layout in the development view, clips each window and uses a
   small palette for editor face properties. A click selects the window
   and moves point. Stale targets are ignored. Each leaf has a raised
   modeline and two scrollbars. The arrows scroll a line or column, the
@@ -2049,6 +2099,8 @@ and exercises nested splits, the debugger, inspector, resize and close. The
 cl-port/check --wayland
 cl-port/check --wayland --compiled
 cl-port/check --wayland --wtype
+cl-port/check --wayland --geometry
+SXCL_TEST_LAUNCHER=2 cl-port/check --wayland --geometry
 cl-port/harbor/test --minibuffer
 cl-port/harbor/test --minibuffer --compiled
 #+end_src
@@ -2058,11 +2110,19 @@ screenshots. In =us/split-vertical.png= the same buffer appears twice.
 One window can say Bottom while the other says All. Each needs the
 modeline produced by its own redisplay.
 
+The standalone window runs on a private terminal. It measures Cairo
+cells and calls =set-frame-size= with PRETEND so the Wayland surface
+determines wrapping. In the geometry test a 1120 by 720 surface had
+109 columns and 30 rows with a 57 by 14 terminal, a 162 by 48 terminal
+and no controlling terminal. With three panes, resizing from 900 by
+600 to 1270 by 799 changed the grid from 84 by 23 to 121 by 33 while
+the cells stayed 10 by 20 pixels.
+
 *** What remains
 
-The single surface still depends on the terminal frame for wrapping
-and the number of visible rows. A standalone graphical device needs
-its own metrics, glyphs and redisplay output. Primary selection, font
+The private terminal still runs the command loop and supplies redisplay
+rows. Very tight splits may clip. A native display device needs its own
+glyphs and redisplay output. Primary selection, font
 fallback, Compose, AltGr, input methods, HiDPI and full
 text shaping still need work or testing. File prompts use the editor
 minibuffer. There is no graphical file dialog or general adapter for
