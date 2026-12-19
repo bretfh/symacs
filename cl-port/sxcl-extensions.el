@@ -62,6 +62,9 @@
 (dolist (fn '(define-fringe-bitmap fringe-bitmap-p destroy-fringe-bitmap))
   (autoload fn (expand-file-name "sxcl-fringe" sxcl-directory)))
 
+(autoload 'magit-status (expand-file-name "sxcl-magit" sxcl-directory)
+  "Show Git status for the current repository." t)
+
 (autoload 'sxcl-compiler-index (expand-file-name "sxcl-index" sxcl-directory)
   "Browse the compiler by stage using Magit sections." t)
 

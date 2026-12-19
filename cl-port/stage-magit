@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Only package source belongs on SXCL's load path. Magit Section, Llama
+# and Transient already ship with the compiler browser and command menu.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+port=$(cd "$(dirname "$0")" && pwd)
+out=${1:?destination directory}
+mkdir -p "$out"
+sources=("${@:2}")
+if [[ ${#sources[@]} == 0 ]]; then
+    stores=$(guix build emacs-magit emacs-with-editor emacs-dash)
+    readarray -t sources <<< "$stores"
+fi
+for store in "${sources[@]}"; do
+    for lib in "$store"/share/emacs/site-lisp/*/*.el; do
+        case ${lib##*/} in
+            magit-section.el|*-pkg.el|*-autoloads.el) continue ;;
+            magit*.el|git-*.el|with-editor.el|dash.el) install -m644 "$lib" "$out/" ;;
+        esac
+    done
+done
+for lib in magit magit-status git-commit with-editor dash; do
+    test -s "$out/$lib.el" || { echo "Missing $lib.el in Guix sources" >&2; exit 1; }
+done
+exec bash "$port/stage-gnu" "$out" \
+    add-log autorevert diff diff-mode elp filenotify imenu log-edit newcomment \
+    pcvs-util server smerge-mode track-changes uniquify vc vc-dir vc-dispatcher \
+    vc-git vc-hooks which-func

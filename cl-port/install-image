@@ -13,7 +13,7 @@ install -m644 "$build"/gnu-dired/*.el "$port/.build/gnu-dired/"
 mkdir -p "$port/.build/gnu-editor" "$port/vendor"
 install -m644 "$build"/gnu-editor/*.el "$port/.build/gnu-editor/"
 install -m644 cl-port/vendor/{*.el,README.org} "$port/vendor/"
-cp -R "$build/org-runtime" "$port/.build/"
+cp -R "$build/org-runtime" "$build/magit-runtime" "$port/.build/"
 bash cl-port/make-image "$build/tty/src" "$tty/src/sxcl" "$port" "$port/.build" \
     "$(basename "$prefix")" "${2:?Harbor sources}" "${3:?coreutils bin}"
 # Keep the editor's in-tree lookup of DOC, lisp and lib-src.

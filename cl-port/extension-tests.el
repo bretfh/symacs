@@ -4,11 +4,11 @@
 ;; Use the lookup table and predicate read-extended-command uses. Do not
 ;; load a package first, even when checking the installed editor from /tmp.
 (load (expand-file-name "native.el" sxcl-directory) nil t)
-(dolist (package '(evil vertico orderless dirvish org transient magit-section sxcl-tower))
+(dolist (package '(evil vertico orderless dirvish org transient magit magit-section sxcl-tower))
   (when (featurep package) (error "Loaded %S before M-x" package)))
 (dolist (name '("evil-mode" "evil-local-mode" "vertico-mode" "sxcl-enable-orderless"
                 "sxcl-enable-completion" "sxcl-enable-evil" "dirvish" "dirvish-dwim"
-                "dirvish-override-dired-mode" "sxcl-tower" "sxcl-compiler-index" "sxcl-dispatch" "org-mode" "dired" "dired-jump"))
+                "dirvish-override-dired-mode" "sxcl-tower" "sxcl-compiler-index" "sxcl-dispatch" "magit-status" "org-mode" "dired" "dired-jump"))
   (unless (member name (all-completions name obarray 'commandp))
     (error "Missing M-x %s" name)))
 

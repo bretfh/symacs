@@ -25,6 +25,7 @@ flock 9
 cl-port/stage-dired "$out/gnu-dired"
 cl-port/stage-editor "$out/gnu-editor"
 cl-port/stage-org "$out/org-runtime"
+cl-port/stage-magit "$out/magit-runtime"
 unset PHAMMER HAMMER EMACSLOADPATH EMACSNATIVELOADPATH
 stage() {
     local log="$out/$1.log"

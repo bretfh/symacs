@@ -13,6 +13,7 @@ case ${1:-} in
          mkdir -p "$HOME"
          "$port/run" -batch -l "$port/extension-tests.el" </dev/null)
         "$port/check-org"
+        "$port/check-magit"
         "$port/check-completion"
         "$port/check-dirvish"
         "$port/check-evil"

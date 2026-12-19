@@ -6,8 +6,8 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
 os.chdir(root)
-if set(sys.argv[1:]) - {'--inside', '--compiled', '--wtype', '--clipboard', '--minibuffer', '--editing', '--geometry', '--completion', '--evil', '--org', '--transient'}:
-    sys.exit('usage: cl-port/harbor/test [--compiled] [--wtype] [--clipboard] [--minibuffer] [--editing] [--geometry] [--completion] [--evil] [--org] [--transient]')
+if set(sys.argv[1:]) - {'--inside', '--compiled', '--wtype', '--clipboard', '--minibuffer', '--editing', '--geometry', '--completion', '--evil', '--org', '--transient', '--magit'}:
+    sys.exit('usage: cl-port/harbor/test [--compiled] [--wtype] [--clipboard] [--minibuffer] [--editing] [--geometry] [--completion] [--evil] [--org] [--transient] [--magit]')
 mini_only = '--minibuffer' in sys.argv
 clipboard_only = '--clipboard' in sys.argv
 editing_only = '--editing' in sys.argv
@@ -16,11 +16,12 @@ completion_only = '--completion' in sys.argv
 evil_only = '--evil' in sys.argv
 org_only = '--org' in sys.argv
 transient_only = '--transient' in sys.argv
-launcher = transient_only or org_only or evil_only or geometry_only or completion_only or ((editing_only or clipboard_only or mini_only) and os.environ.get('SXCL_TEST_LAUNCHER') in ('1', '2'))
+magit_only = '--magit' in sys.argv
+launcher = magit_only or transient_only or org_only or evil_only or geometry_only or completion_only or ((editing_only or clipboard_only or mini_only) and os.environ.get('SXCL_TEST_LAUNCHER') in ('1', '2'))
 no_tty = launcher and os.environ.get('SXCL_TEST_LAUNCHER') == '2'
 installed = launcher and os.environ.get('SXCL_TEST_EXECUTABLE')
 standalone = launcher or os.environ.get('SXCL_EXIT_ON_CLOSE') == '1'
-if sum((mini_only, clipboard_only, editing_only, geometry_only, completion_only, evil_only, org_only, transient_only)) > 1:
+if sum((mini_only, clipboard_only, editing_only, geometry_only, completion_only, evil_only, org_only, transient_only, magit_only)) > 1:
     sys.exit('Choose one scenario per run')
 compiled = '--compiled' in sys.argv
 use_wtype = '--wtype' in sys.argv
@@ -44,6 +45,8 @@ if '--inside' not in sys.argv:
                        __file__, '--inside', *sys.argv[1:]])
 
 profile = ('wtype' if use_wtype else 'us') + ('-compiled' if compiled else '')
+if magit_only:
+    profile += '-magit'
 if transient_only:
     profile += '-transient'
 if org_only:
@@ -387,6 +390,23 @@ try:
     home = (out if editing_only or launcher else build) / 'home'
     home.mkdir(exist_ok=True)
     os.environ['HOME'] = str(home)
+    if magit_only:
+        for name in list(os.environ):
+            if name.startswith('GIT_'):
+                del os.environ[name]
+        os.environ.update(GIT_CONFIG_NOSYSTEM='1', TMPDIR=str(home),
+                          XDG_CONFIG_HOME=str(home / '.config'))
+        repo = Path(tempfile.mkdtemp(prefix='work-', dir=home))
+        def git(*args):
+            return run('git', '-C', repo, *args)
+        git('init', '-q', '-b', 'main')
+        sample = repo / 'sample.txt'
+        sample.write_text('original\n')
+        git('add', 'sample.txt')
+        git('-c', 'user.name=SXCL', '-c', 'user.email=test@example.invalid',
+            'commit', '-qm', 'first revision')
+        sample.write_text('changed\n')
+        os.environ['SXCL_PROBE_MAGIT'] = str(repo)
     if transient_only:
         os.environ.update(SXCL_PROBE_TRANSIENT='1', XDG_CONFIG_HOME=str(home / '.config'))
     if org_only:
@@ -458,6 +478,34 @@ try:
     else:
         assert seen('device tty tty tty tty'), 'expected a terminal mirror'
     snapshot('scratch')
+    if magit_only:
+        try:
+            expect(lambda: chord('C-x C-f', '-M','ctrl','-k','x','-k','f','-m','ctrl'),
+                   'find-file prompt')
+            type_keys('~/' + repo.name + '/sample.txt', '-k', 'Return')
+            wait_for(lambda: seen('selected sample.txt'), 'visit repository')
+            expect(lambda: chord('M-x', '-M','alt','-k','x','-m','alt'), 'minibuffer')
+            type_keys('magit-status', '-k', 'Return')
+            wait_for(lambda: seen('magit status ready'), 'magit-status', timeout=45)
+            shot('status')
+            type_keys('n')
+            wait_for(lambda: seen('magit file sample.txt'), 'section navigation')
+            expect(lambda: type_keys('-k', 'Tab'), 'magit toggle')
+            shot('toggle')
+            expect(lambda: type_keys('-k', 'Tab'), 'magit toggle')
+            type_keys('s')
+            wait_for(lambda: git('show', ':sample.txt') == 'changed\n', 'stage')
+            shot('staged')
+            type_keys('u')
+            wait_for(lambda: git('show', ':sample.txt') == 'original\n', 'unstage')
+            assert sample.read_text() == 'changed\n'
+            shot('unstaged')
+        except RuntimeError:
+            shot('error')
+            raise
+        close_editor()
+        print('Wayland M-x magit-status, section navigation, stage and unstage passed', profile)
+        sys.exit(0)
     if transient_only:
         try:
             execute_extended('sxcl-dispatch', 'dispatch active')

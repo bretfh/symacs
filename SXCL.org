@@ -1021,8 +1021,40 @@ it beside the index. The scratch buffer and editable tour stay separate.
 
 [[file:cl-port/harbor/paint.el][Harbor]] reads left-fringe bitmap specifications on overlay before-strings.
 The index reserves a 14 pixel strip for them. The section code owns the
-fold and chooses the bitmap. Other fringe positions and full Magit
-status, staging and refresh still need work.
+fold and chooses the bitmap. Other fringe positions still need work.
+
+**** Git status in the editor
+
+Visit a tracked file and run =M-x magit-status=. Use =n= to move to a
+file, =TAB= to open its diff and =g= to refresh. On the file heading
+=s= stages the file. Inside a hunk it stages that hunk. Use =u= on
+the staged entry to undo that index change.
+
+[[file:cl-port/stage-magit][stage-magit]] takes Magit 4.5.0, With-Editor 3.5.0 and Dash 2.20.0
+source from Guix. [[file:cl-port/sxcl-magit.el][The loader]] shares Magit Section, Llama and Transient
+with the compiler browser. The first visit loads GNU VC and Magit.
+The shipped executable can find Git even with an empty user profile.
+SXCL still reports 22.1.17. Magit's GNU Emacs 28.1 version warning
+is logged in =*Warnings*= without taking over a window at load time.
+
+The file and hunk sections own their maps. [[file:src/ui/keymap.c][key-binding and event dispatch]]
+resolve the section's command remapping once. The [[file:src/lread.c][reader]] recognizes
+the escaped space in Magit's diff scanner. [[file:src/search.c][replace-match]] can replace
+just the filename capture in a patch header, keeping the three dashes.
+
+[[file:cl-port/check-magit][cl-port/check-magit]] stages one of two changes to =work file.txt=,
+checks the index contents, unstages the hunk, then repeats with the file.
+An unrelated staged file and an untracked file survive. Git compares
+the index tree and worktree patch before and after. The private Wayland
+test types the command and keys, then reads the index with Git.
+
+#+begin_src sh
+cl-port/check-magit
+cl-port/check --wayland --magit
+#+end_src
+
+Next exercise the commit transient and With-Editor's return path.
+Commit editing, remote operations and conflict resolution are unverified.
 
 **** Transient and the compiler
 
@@ -1153,7 +1185,7 @@ The following results use Compat 30.1.0.1.
 |------------------+-------------------------+-------------------------|
 | Org 9.8.3 | The minimal probe lacks mm-url. The shipped editor includes it. | Both the notebook round trip and the Wayland task edit pass |
 | Transient 0.13.1 | The shipped editor runs the SXCL prefix | Toggle compilation, execute a suffix and restore the old maps on exit and cancel |
-| Magit 4.5.0 | Magit Section works in the compiler index. Loading all of Magit reaches GNU VC dependencies | Show status in a disposable repository, stage one hunk, refresh and unstage |
+| Magit 4.5.0 | Status, refresh and file and hunk staging pass with GNU VC sources | Create a commit through the Transient menu and return to status |
 | Evil 1.15.0 | Minimal probe lacks shell. Staged Evil passes Wayland input tests | Use SPC F, mark names and enter WDired with R |
 | Dirvish 2.3.0 | Loads and visits a directory in one pane | Test the side window and preview layout |
 

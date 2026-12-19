@@ -10,6 +10,15 @@
   (when (featurep 'evil) (error "Expected a fresh editor"))
   (switch-to-buffer "Evil fixture"))
 (defun sxcl-probe-command ()
+  (when (and (getenv "SXCL_PROBE_MAGIT") (eq major-mode 'magit-status-mode)
+             (file-equal-p default-directory (getenv "SXCL_PROBE_MAGIT")))
+    (sxcl-probe-log "magit status ready")
+    (when (eq this-command 'magit-section-toggle) (sxcl-probe-log "magit toggle"))
+    (sxcl-probe-log (format "magit %s %s" this-command
+                            (buffer-substring (line-beginning-position) (line-end-position))))
+    (when (eq (key-binding "s") 'magit-stage)
+      (when (looking-at ".*sample.txt")
+        (sxcl-probe-log "magit file sample.txt"))))
   (when (and (getenv "SXCL_PROBE_TRANSIENT") (eq major-mode 'magit-section-mode))
     (sxcl-probe-log (format "index %s %s"
                             (if (invisible-p 73) "folded" "open")
