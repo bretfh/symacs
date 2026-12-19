@@ -155,6 +155,15 @@ Supports literals, bindings, backquoted conses, and, or, guard, let, pred and ap
     code))
 
 ;;;###autoload
+(defmacro pcase-dolist (spec &rest body)
+  "For each element of LIST in (PATTERN LIST), bind PATTERN and run BODY.
+The list expression is evaluated once.  Each iteration destructures a
+fresh element as in `pcase-let'."
+  (let ((item (make-symbol "element")))
+    (list 'dolist (cons item (cdr spec))
+          (cons 'pcase-let (cons (list (list (car spec) item)) body)))))
+
+;;;###autoload
 (defmacro pcase-lambda (arguments &rest body)
   "Make a function whose ARGUMENTS may include destructuring patterns."
   (let (params bindings)
@@ -172,6 +181,7 @@ Supports literals, bindings, backquoted conses, and, or, guard, let, pred and ap
 (put 'pcase-defmacro 'lisp-indent-function 2)
 (put 'pcase-let 'lisp-indent-function 1)
 (put 'pcase-let* 'lisp-indent-function 1)
+(put 'pcase-dolist 'lisp-indent-function 1)
 (put 'pcase-lambda 'lisp-indent-function 'defun)
 (provide 'pcase)
 ;;; pcase.el ends here

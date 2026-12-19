@@ -83,6 +83,12 @@
                   (pcase 2 ((and 1 (let 'ignored (cl-incf count))) 'bad)
                     ((let (or 'rest 'key) mandatory) 'bad) (_ 'fallback))
                   count))
+          (let ((n 0) (x 'outside) pairs)
+            (list 'pattern-iteration
+                  (pcase-dolist (`(,x . ,y) (progn (cl-incf n) '((a . 1) (b . 2))))
+                    (push (list x y) pairs))
+                  (pcase-dolist (item nil) (error "Should not visit %S" item))
+                  n x (nreverse pairs)))
           (list 'guard
                 (pcase 'word ((pred (not numberp)) 'word) (_ 'bad))
                 (pcase 1 ((pred (not numberp)) 'bad) (_ 'number))
