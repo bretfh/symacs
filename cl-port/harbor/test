@@ -413,9 +413,12 @@ try:
         wait_for(lambda: seen('windows (*SXCL Tower* *SXCL Values*)'), 'live method')
         shot('tower')
         snapshot('tower')
-        chord('C-End','-M','ctrl','-k','End','-m','ctrl')
-        type_keys('-k','Up','-M','ctrl','-k','c','-k','s','-m','ctrl')
-        wait_for(lambda: seen('windows (*SXCL Tower* native.el)'), 'source beside tower')
+        # Visit a named definition even if the source index grows.
+        chord('M-:', '-M','alt','-k','colon','-m','alt')
+        type_keys('(progn (goto-char (point-min)) (search-forward ";;   sxcl--migrate"))',
+                  '-k', 'Return')
+        expect(lambda: type_keys('-M','ctrl','-k','c','-k','s','-m','ctrl'),
+               'windows (*SXCL Tower* classes.sxcl)')
         shot('source')
         sys.exit(0)
     shot('workspace')
