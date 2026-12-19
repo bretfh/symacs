@@ -8,11 +8,23 @@ mkdir -p "$out"
 # Avoid exposing the host editor's entire load path or its bytecode.
 gnu=(guix shell emacs-minimal -- emacs)
 if [[ -n ${GNU_EMACS:-} ]]; then gnu=("$GNU_EMACS"); fi
-for lib in "$@"; do
-    dir=$("${gnu[@]}" -Q --batch --eval "(princ (file-name-directory (locate-library \"$lib\")))")
+# Resolve the whole batch in one clean Emacs.  Library names are data,
+# never interpolated in the evaluator expression.
+dirs=$("${gnu[@]}" -Q --batch --eval '
+  (let ((libs command-line-args-left))
+    (setq command-line-args-left nil)
+    (dolist (lib libs)
+      (let ((file (locate-library lib)))
+        (unless file (error "Cannot find GNU library %s" lib))
+        (princ (file-name-directory file))
+        (terpri))))' "$@")
+while IFS= read -r dir; do
+    lib=$1
+    shift
     if [[ -f $dir/$lib.el.gz ]]; then
         gzip -cd "$dir/$lib.el.gz" > "$out/$lib.el"
     else
         cp "$dir/$lib.el" "$out/$lib.el"
     fi
-done
+done <<< "$dirs"
+test "$#" -eq 0

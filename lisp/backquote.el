@@ -94,6 +94,11 @@
 (defconst bq-backtick-marker '\`)	; remnant of the old lossage
 (defconst bq-comma-marker '\,)
 (defconst bq-at-marker '\,@)
+
+;; Let printers use the same symbols as this editor's reader.
+(defconst backquote-backquote-symbol bq-backquote-marker)
+(defconst backquote-unquote-symbol bq-comma-marker)
+(defconst backquote-splice-symbol bq-at-marker)
 (defconst bq-dot-marker '\,\.)
 
 ;;; ----------------------------------------------------------------

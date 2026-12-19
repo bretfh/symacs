@@ -28,7 +28,13 @@ SXCL_EXTRA+="$out"
 "$port/stage-gnu" "$out" format-spec subr-x macroexp map seq cl-generic image time-date ring \
     gnus-sum gnus mm-util mail-prsvr nnheader gnus-util range mail-utils \
     message mailheader gmm-utils mailabbrev mail-parse mml rfc822 \
-    epg epg-config rfc6068 ietf-drums rfc2045 rfc2231 rfc2047 mm-bodies mm-decode mm-encode mml-sec \
+    pp inline button rx password-cache epa epg epg-config \
+    json icons eieio-core eieio-base eieio-custom \
+    url url-parse url-util url-vars url-handlers url-expand url-methods \
+    url-privacy url-cookie url-history url-proxy url-domsuf generate-lisp-file auth-source \
+    mm-view smime mml-smime mm-archive gnus-group dig dns gnutls \
+    gnus-start gnus-win gnus-spec gnus-int gnus-range gnus-undo nnmail shr nnoo \
+    rfc6068 ietf-drums rfc2045 rfc2231 rfc2047 mm-bodies mm-decode mm-encode mml-sec \
     puny rmc yank-media mailcap sendmail text-property-search ert-x ert backtrace ewoc \
     debug find-func help-mode calendar thingatpt eieio tool-bar
 status=0
@@ -43,6 +49,10 @@ for entry in "${entries[@]}"; do
             (progn
               ;; cl-generic expects the host macro expander to be preloaded.
               (require (quote macroexp))
+              (autoload (quote define-inline) "inline" nil nil (quote macro))
+              (autoload (quote define-button-type) "button")
+              (autoload (quote rx-define) "rx" nil nil (quote macro))
+              (autoload (quote rx) "rx" nil nil (quote macro))
               ;; GNU help-mode calls these autoloads when building its map.
               (autoload (quote tool-bar-local-item) "tool-bar")
               (autoload (quote tool-bar-local-item-from-menu) "tool-bar")

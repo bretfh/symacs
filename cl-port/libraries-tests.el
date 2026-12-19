@@ -104,6 +104,11 @@
           (list 'join (mapconcat #'symbol-name '(a b c))
                 (mapconcat #'identity ["ab" "cd"] nil)
                 (mapconcat #'identity nil))
+          (let ((expr (read "`(,x ,@y)")))
+            (list 'reader-markers
+                  (eq (car expr) backquote-backquote-symbol)
+                  (eq (car (car (cadr expr))) backquote-unquote-symbol)
+                  (eq (car (cadr (cadr expr))) backquote-splice-symbol)))
           (list 'guard
                 (pcase 'word ((pred (not numberp)) 'word) (_ 'bad))
                 (pcase 1 ((pred (not numberp)) 'bad) (_ 'number))
