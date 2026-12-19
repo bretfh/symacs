@@ -15,6 +15,11 @@
   (car cell))
 (defun sxcl-lex-store (cell value) (setcar cell value))
 
+(defsubst sxcl-lex-score (entry)
+  (declare (gv-setter sxcl-lex-set-score))
+  (cdr entry))
+(defun sxcl-lex-set-score (entry value) (setcdr entry value))
+
 (defun sxcl-lex-read-special () sxcl-lex-special)
 (defun sxcl-lex-parameter (sxcl-lex-special)
   (list sxcl-lex-special (sxcl-lex-read-special)))
@@ -58,6 +63,10 @@
     (+ start value)))
 
 (defun sxcl-test-lexical ()
+  (let ((entry (cons 'rank 1)) (reads 0))
+    (prin1 (list (setf (sxcl-lex-score (progn (cl-incf reads) entry)) 42)
+                 (sxcl-lex-score entry) reads))
+    (terpri))
   (let* ((sxcl-lex-free 'hidden)
          (pair (sxcl-lex-counter 10))
          (other (sxcl-lex-counter 90))

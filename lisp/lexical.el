@@ -289,6 +289,13 @@ for the shared final pass, including pending reads and writes."
   ;; Install a macro or require a library before expanding its next use.
   (setq lexical--form (lexical--expand lexical--form))
   (cond
+   ;; defsubst expands to (prog1 (defun ...) (proclaim-inline ...)).
+   ;; Run each top-level form through the declaration pass, preserving
+   ;; the definition's result and making setters available immediately.
+   ((and (eq (car-safe lexical--form) 'prog1)
+         (eq (car-safe (cadr lexical--form)) 'defun))
+    (prog1 (lexical--top (cadr lexical--form) lexical--consumer)
+      (dolist (part (cddr lexical--form)) (lexical--top part lexical--consumer))))
    ((eq (car-safe lexical--form) 'defun)
     ;; A setter declaration belongs to the definition, not a call of
     ;; the function. Make it visible to subsequent forms in this file

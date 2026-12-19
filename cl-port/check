@@ -9,14 +9,14 @@ case ${1:-} in
     --wayland) shift; exec "$port/harbor/test" "$@" ;;
     --compat)
         for suite in cl-lib lexical-cl-lib lexical alist lexical-alist fundoc \
-                     libraries properties editing timer; do
+                     libraries properties editing face timer; do
             "$port/check" "--$suite"
         done
-        for suite in load keymaps oclosure plist gv versions custom defalias generic; do
+        for suite in load keymaps oclosure plist gv versions custom defalias generic coding; do
             "$port/check-$suite"
         done
         exit ;;
-    --editing|--timer|--cl-lib|--lexical|--lexical-cl-lib|--alist|--lexical-alist|--fundoc|--libraries|--properties)
+    --editing|--face|--timer|--cl-lib|--lexical|--lexical-cl-lib|--alist|--lexical-alist|--fundoc|--libraries|--properties)
         if [[ -n ${GNU_EMACS:-} ]]; then
             gnu=("$GNU_EMACS")
         else
@@ -100,6 +100,7 @@ case ${1:-} in
         echo "GNU Emacs, SXEmacs Elisp and both SXCL execution paths agree on editing results."
         exit ;;
     --reference)
+        "$port/check-conformance"
         # Optional development check only. No editor subprocess protocol.
         if [ -z "${MISER:-}" ]; then
             MISER="$(guix build -f "$port/miser.scm")/bin/miser"
@@ -123,7 +124,7 @@ case ${1:-} in
         echo "SXCL and SBCL agree on the reader, destructuring and EVAL-WHEN at compile time, compiled load and source load."
         exit ;;
     ""|--all) ;;
-    *) echo "usage: cl-port/check [--wayland|--all|--compat|--reference|--editing|--timer|--cl-lib|--lexical|--lexical-cl-lib|--alist|--lexical-alist|--fundoc|--libraries|--properties]" >&2; exit 2 ;;
+    *) echo "usage: cl-port/check [--wayland|--all|--compat|--reference|--editing|--face|--timer|--cl-lib|--lexical|--lexical-cl-lib|--alist|--lexical-alist|--fundoc|--libraries|--properties]" >&2; exit 2 ;;
 esac
 mkdir -p "$out/home"
 export HOME="$out/home"

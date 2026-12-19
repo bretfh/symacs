@@ -451,6 +451,41 @@ See `set-face-property' for more information."
   (interactive (face-interactive "font"))
   (set-face-property face 'font font locale tag-set how-to-add))
 
+(defun face--color-attribute (face property frame inherit visited)
+  ;; A batch stream has no color instances. Its specifications are still
+  ;; meaningful to packages constructing icon and menu descriptions.
+  (setq face (get-face (if (and (eq face 'tool-bar) (not (find-face face)))
+                           'toolbar face)))
+  (when (memq face visited) (error "Circular face inheritance"))
+  (let* ((global (eq frame t))
+         (domain (unless global (or frame (selected-frame))))
+         (value (or (and domain (face-property face property domain))
+                    (face-property face property 'global)))
+         (parent (and (vectorp value) (= (length value) 1) (aref value 0))))
+    (cond
+     ((stringp value) value)
+     ((color-instance-p value) (color-instance-name value))
+     ((and parent inherit)
+      (face--color-attribute parent property frame inherit (cons face visited)))
+     (parent 'unspecified)
+     (t
+      (let ((instance (and domain (face-property-instance face property domain nil t))))
+        (cond ((color-instance-p instance) (color-instance-name instance))
+              ((and inherit (not (eq (face-name face) 'default)))
+               (face--color-attribute (if (eq inherit t) 'default inherit)
+                                      property frame t (cons face visited)))
+              (t 'unspecified)))))))
+
+(defun face-attribute (face attribute &optional frame inherit)
+  "Read :foreground or :background of FACE on FRAME, or globally if FRAME is t.
+Return unspecified for an unset color. INHERIT follows face parents
+and can name a fallback face. Other attributes use `face-property'."
+  (face--color-attribute face
+                         (cond ((eq attribute :foreground) 'foreground)
+                               ((eq attribute :background) 'background)
+                               (t (error "Unsupported face attribute: %S" attribute)))
+                         frame inherit nil))
+
 (defun face-foreground (face &optional locale tag-set exact-p)
   "Return the foreground of FACE in LOCALE, or nil if it is unspecified.
 

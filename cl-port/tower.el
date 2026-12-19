@@ -10,7 +10,7 @@
      ("cl-port/methods.sxcl" "defmethod" "sxcl--generic-form" "sxcl--register-method"))
     ("Lower and compile"
      ("cl-port/sxcl.el" "sxcl--collect" "sxcl--emit" "sxcl--lambda")
-     ("cl-port/emit.sxcl" "sxcl--emit-form")
+     ("cl-port/emit.sxcl" "sxcl--emit-form" "sxcl--emit-tagbody" "sxcl--emit-go")
      ("cl-port/sxcl-lambda.el" "sxcl--parameters")
      ("cl-port/lambda.sxcl" "sxcl--parse-parameters")
      ("lisp/lexical.el" "lexical--finish")
