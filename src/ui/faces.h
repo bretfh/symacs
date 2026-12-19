@@ -248,6 +248,7 @@ int compute_face_cachel_usage(face_cachel_dynarr * face_cachels,
 
 EXFUN(Fface_name, 1);
 EXFUN(Ffind_face, 1);
+EXFUN(Fmake_face, 3);
 EXFUN(Fget_face, 1);
 
 extern Lisp_Object Qstrikethru, Vbuilt_in_face_specifiers, Vdefault_face;

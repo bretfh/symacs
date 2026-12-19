@@ -32,6 +32,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
 #include "elhash.h"
 #include "lstream.h"
 #include "opaque.h"
+#include "ui/faces.h"
 #ifdef FILE_CODING
 #include "mule/file-coding.h"
 #endif
@@ -2773,78 +2774,54 @@ retry:
 			/* #'x => (function x) */
 		case '\'':
 			return list2(Qfunction, read0(readcharfun));
-#if 0				/* FSFmacs */
-/* When are we going to drop this crap??? -hroptatyr */
+		/* GNU Elisp #("text" BEG END PROPERTIES ...) uses character
+		   positions.  The SXCL reader handled its #(vector) above. */
 		case '(': {
-			Lisp_Object tmp;
-			struct gcpro gcpro1;
+			Lisp_Object form = read_list(readcharfun, ')', 0, 0);
+			Lisp_Object string, spans, value = Qnil;
+			struct gcpro gcpro1, gcpro2;
 
-			/* Read the string itself.  */
-			tmp = read1(readcharfun);
-			if (!STRINGP(tmp)) {
-				if (CONSP(tmp)
-				    && UNBOUNDP(XCAR(tmp)))
-					free_cons(XCONS(tmp));
-				return
-					Fsignal
-					(Qinvalid_read_syntax,
-					 list1(build_string("#")));
+			GCPRO2(form, value);
+			if (!CONSP(form) || !STRINGP(XCAR(form)))
+				goto bad_intervals;
+			string = XCAR(form);
+			spans = XCDR(form);
+			while (CONSP(spans)) {
+				Lisp_Object begin, end, plist;
+				QUIT;
+				begin = XCAR(spans);
+				spans = XCDR(spans);
+				if (!CONSP(spans))
+					goto bad_intervals;
+				end = XCAR(spans);
+				spans = XCDR(spans);
+				if (!CONSP(spans) || !INTP(begin) || !INTP(end)
+				    || XINT(begin) < 0 || XINT(begin) > XINT(end)
+				    || XINT(end) > XSTRING_CHAR_LENGTH(string))
+					goto bad_intervals;
+				plist = XCAR(spans);
+				spans = XCDR(spans);
+				while (CONSP(plist) && CONSP(XCDR(plist))) {
+					QUIT;
+					value = XCAR(XCDR(plist));
+					/* A string constant may precede its defface.
+					   Retain the temporary face through its extent. */
+					if (EQ(XCAR(plist), Qface) && SYMBOLP(value)
+					    && !NILP(value))
+						value = Fmake_face(value, Qnil, Qt);
+					Fput_text_property(begin, end, XCAR(plist),
+							   value, string);
+					plist = XCDR(XCDR(plist));
+				}
+				if (!NILP(plist))
+					goto bad_intervals;
 			}
-			GCPRO1(tmp);
-			/* Read the intervals and their properties.  */
-			while (1) {
-				Lisp_Object beg, end, plist;
-				Emchar ch;
-				int invalid = 0;
-
-				beg = read1(readcharfun);
-				if (CONSP(beg) && UNBOUNDP(XCAR(beg))) {
-					ch = XCHAR(XCDR(beg));
-					free_cons(XCONS(beg));
-					if (ch == ')')
-						break;
-					else
-						invalid = 1;
-				}
-				if (!invalid) {
-					end =
-						read1(readcharfun);
-					if (CONSP(end)
-					    &&
-					    UNBOUNDP(XCAR(end)))
-					{
-						free_cons(XCONS
-							  (end));
-						invalid = 1;
-					}
-				}
-				if (!invalid) {
-					plist =
-						read1(readcharfun);
-					if (CONSP(plist)
-					    &&
-					    UNBOUNDP(XCAR
-						     (plist))) {
-						free_cons(XCONS
-							  (plist));
-						invalid = 1;
-					}
-				}
-				if (invalid) {
-					RETURN_UNGCPRO
-						(Fsignal
-						 (Qinvalid_read_syntax,
-						  list2(build_string
-							("invalid string "
-							 "property list"),
-							XCDR(plist))));
-				}
-				Fset_text_properties(beg, end, plist, tmp);
-			}
-			UNGCPRO;
-			return tmp;
+			if (NILP(spans))
+				RETURN_UNGCPRO(string);
+bad_intervals:
+			RETURN_UNGCPRO(continuable_read_syntax_error
+				       ("invalid string property list"));
 		}
-#endif	/* 0 */
 		case '@': {
 			/* #@NUMBER is used to skip NUMBER following characters.
 			   That's used in .elc files to skip over doc strings
