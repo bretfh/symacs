@@ -126,7 +126,13 @@ or go back to just one window (by deleting all but the selected window)."
   :type 'boolean
   :group 'editing-basics)
 
+(defvar command-error-function #'command-error-default-function
+  "Function called with the error data, context and current command.")
+
 (defun command-error (error-object)
+  (funcall command-error-function error-object nil this-command))
+
+(defun command-error-default-function (error-object &optional context command)
   (let* ((old-debug-on-error debug-on-error)
 	 (inhibit-quit t)
 	 (debug-on-error nil)

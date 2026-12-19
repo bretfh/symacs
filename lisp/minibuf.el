@@ -405,6 +405,11 @@ minibuffer history if its length is less than that value."
      #'(lambda (error-object stream)
 	 (princ (cadr error-object) stream)))
 
+(defvar minibuffer--selected-window nil)
+(defun minibuffer-selected-window ()
+  "Return the window selected upon entering the current minibuffer."
+  (and (active-minibuffer-window) minibuffer--selected-window))
+
 (defun read-from-minibuffer (prompt &optional initial-contents
 				    keymap
 				    readp
@@ -466,6 +471,7 @@ See also the variable `completion-highlight-first-word-only' for
 	))
   (let* ((dir default-directory)
 	 (owindow (selected-window))
+	 (minibuffer--selected-window owindow)
 	 (oframe (selected-frame))
 	 (window (minibuffer-window))
 	 (buffer (if (eq (minibuffer-depth) 0)

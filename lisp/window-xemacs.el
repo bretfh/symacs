@@ -86,6 +86,51 @@ HORIZONTAL selects columns.  IGNORE relaxes the configured window minima."
     (funcall (if pixelwise 'enlarge-window-pixels 'enlarge-window)
              delta horizontal win)))
 
+(defvar window--parameter-table (make-hash-table :test 'eq :weakness 'key)
+  "Parameters held for the lifetime of each native window.")
+(defun window-parameters (&optional window)
+  "Return a copy of the parameters associated with WINDOW."
+  (copy-alist (gethash (or window (selected-window)) window--parameter-table)))
+(defun window-parameter (window parameter)
+  "Return WINDOW's value for PARAMETER."
+  (cdr (assq parameter (gethash (or window (selected-window)) window--parameter-table))))
+(defun set-window-parameter (window parameter value)
+  "Set PARAMETER on WINDOW and return VALUE."
+  (let* ((win (or window (selected-window)))
+         (params (gethash win window--parameter-table))
+         (entry (assq parameter params)))
+    (if entry (setcdr entry value)
+      (puthash win (cons (cons parameter value) params) window--parameter-table))
+    value))
+(defun window-body-height (&optional window pixelwise)
+  "Return the height of WINDOW's text area in lines or pixels."
+  (let ((height (window-text-area-pixel-height window)))
+    (if pixelwise height (/ height (default-line-height)))))
+(defun window-body-width (&optional window pixelwise)
+  "Return the width of WINDOW's text area in columns or pixels."
+  (let ((width (window-text-area-pixel-width window)))
+    (if pixelwise width
+      (/ width (max 1 (/ (window-pixel-width window) (max 1 (window-width window))))))))
+(defun fit-window-to-buffer (&optional window max-height min-height max-width min-width preserve-size)
+  "Fit a vertically split WINDOW to its text, bounded by MAX-HEIGHT and MIN-HEIGHT."
+  (let* ((win (or window (selected-window)))
+         (old (window-height win))
+         (lines (with-current-buffer (window-buffer win)
+                  (max 1 (count-lines (point-min) (point-max)))))
+         (wanted (+ lines (- old (window-body-height win))))
+         (parent (window-parent win))
+         (sibling (or (window-previous-child win) (window-next-child win)))
+         ;; Native enlarge-window may delete a neighbour to satisfy a
+         ;; large request. Never take more than one sibling can spare.
+         (room (if (and sibling (window-live-p sibling))
+                   (max 0 (- (window-height sibling) window-min-height)) 0))
+         (height (min (+ old room)
+                      (max window-min-height (or min-height 1)
+                           (min wanted (or max-height (+ old room)))))))
+    (when (and parent (window-first-vchild parent) (/= height old))
+      (window-resize win (- height old))
+      (/= old (window-height win)))))
+
 (defun window-text-pixel-size (&optional window from to x-limit y-limit
                                          mode-lines ignore-line-at-end)
   "Measure buffer text in WINDOW's fixed-cell grid between FROM and TO.
@@ -412,8 +457,20 @@ If there is only one window, it is split regardless of this value."
   :type 'integer
   :group 'windows)
 
-;; Deiconify the frame containing the window WINDOW, then return WINDOW.
+(defun display-buffer-in-side-window (buffer alist)
+  "Show BUFFER below the selected window without replacing a user's pane.
+This implementation supports the bottom side and the dedicated option."
+  (when (eq (or (cdr (assq 'side alist)) 'bottom) 'bottom)
+    (let ((win (or (get-buffer-window buffer)
+                   (split-window (selected-window)))))
+      (unless (eq (window-buffer win) buffer)
+        (set-window-buffer win buffer))
+      (set-window-parameter win 'window-side 'bottom)
+      (when (cdr (assq 'dedicated alist))
+        (set-window-dedicated-p win t))
+      win)))
 
+;; Deiconify the frame containing the window WINDOW, then return WINDOW.
 (defun display-buffer-1 (window)
   (if (frame-iconified-p (window-frame window))
       (make-frame-visible (window-frame window)))
@@ -463,6 +520,9 @@ Returns the window displaying BUFFER."
 	     (setq old-frame (or (last-nonminibuf-frame) (selected-frame)))
 	     (setq buffer (get-buffer buffer))
 	     (check-argument-type 'bufferp buffer)
+             (when (eq (car-safe not-this-window-p) 'display-buffer-in-side-window)
+               (setq window (display-buffer-in-side-window buffer (cdr not-this-window-p)))
+               (when window (throw 'done window)))
 
 	     (setq explicit-frame
 		   (if pre-display-buffer-function

@@ -2654,14 +2654,20 @@ get_relevant_keymaps(Lisp_Object keys, int max_maps, Lisp_Object maps[])
 		con = XCONSOLE(Vselected_console);
 	}
 
-	if (KEYMAPP(con->overriding_terminal_local_map)
-	    || KEYMAPP(Voverriding_local_map)) {
-		if (KEYMAPP(con->overriding_terminal_local_map))
-			relevant_map_push(con->overriding_terminal_local_map,
-					  &closure);
-		if (KEYMAPP(Voverriding_local_map))
-			relevant_map_push(Voverriding_local_map, &closure);
-	} else if (!EVENTP(terminal) ||
+	/* Temporary maps can be pushed over an ordinary overriding map.
+	   Keep each map live and let the command loop resolve prefixes. */
+	Lisp_Object overrides[] = { con->overriding_terminal_local_map, Voverriding_local_map };
+	for (int i = 0; i < 2; i++) {
+		if (CONSP(overrides[i])) {
+			EXTERNAL_LIST_LOOP_2(map, overrides[i])
+				relevant_map_push(map, &closure);
+		} else
+			relevant_map_push(overrides[i], &closure);
+	}
+	if (closure.nmaps)
+		goto global_maps;
+
+	if (!EVENTP(terminal) ||
 		   (XEVENT(terminal)->event_type != button_press_event
 		    && XEVENT(terminal)->event_type != button_release_event)) {
 		Lisp_Object tem;
@@ -2767,6 +2773,7 @@ get_relevant_keymaps(Lisp_Object keys, int max_maps, Lisp_Object maps[])
 	}
 #endif				/* HAVE_WINDOW_SYSTEM */
 
+global_maps:
 	if (CONSOLE_TTY_P (con))
 		relevant_map_push (Vglobal_tty_map, &closure);
 	else
@@ -3533,8 +3540,9 @@ spaces are put between sequence elements, etc...
 		return Fsingle_key_description(keys);
 	} else if (VECTORP(keys) || STRINGP(keys)) {
 		Lisp_Object string = Qnil;
-		/* Lisp_Object sep = Qnil; */
 		int size = XINT(Flength(keys));
+		if (!size)
+			return build_string("");
 		int i;
 
 		for (i = 0; i < size; i++) {

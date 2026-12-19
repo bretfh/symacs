@@ -203,7 +203,7 @@
                      (let ((key (apply 'sxcl-view-event (cdr event))))
                        (when key (push key input))))))
             (when input
-              (setq unread-command-events (append unread-command-events (nreverse input))))
+              (mapc #'enqueue-command-event (nreverse input)))
             (when (and sxcl-view-size (not input)) (save-match-data (sxcl-view-draw))))
         (error (unless (eq initial-window-system 'wayland)
                  (sxcl-view-detach))

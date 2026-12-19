@@ -183,6 +183,7 @@ Lisp_Object Vlast_command_properties;
 /* If a command sets this, the value goes into
    last-command for the next command. */
 Lisp_Object Vthis_command;
+static Lisp_Object Vthis_original_command;
 
 /* If a command sets this, the value goes into
    last-command-properties for the next command. */
@@ -1607,6 +1608,20 @@ enqueue_magic_eval_event(void (*fun) (Lisp_Object), Lisp_Object object)
 	XEVENT(event)->event.magic_eval.object = object;
 	enqueue_command_event(event);
 	return;
+}
+
+DEFUN("enqueue-command-event", Fenqueue_command_event, 1, 1, 0, /*
+Queue a copy of EVENT as new input from a graphical frontend.
+It participates in key history, key sequences and keyboard macros.
+Use unread-command-events instead to replay previously recorded keys.
+*/
+      (event))
+{
+	CHECK_LIVE_EVENT(event);
+	if (!command_event_p(event))
+		return wrong_type_argument(Qcommand_event_p, event);
+	enqueue_command_event(Fcopy_event(event, Qnil));
+	return Qnil;
 }
 
 DEFUN("enqueue-eval-event", Fenqueue_eval_event, 2, 2, 0,	/*
@@ -4201,6 +4216,7 @@ execute_command_event(struct command_builder *cmd_builder, Lisp_Object event)
 static void
 pre_command_hook(void)
 {
+	Vthis_original_command = Vthis_command;
 	last_point_position = BUF_PT(current_buffer);
 	XSETBUFFER(last_point_position_buffer, current_buffer);
 	/* This function can GC */
@@ -4860,6 +4876,7 @@ void syms_of_event_stream(void)
 	DEFSUBR(Frecent_keys_ring_size);
 	DEFSUBR(Fset_recent_keys_ring_size);
 	DEFSUBR(Finput_pending_p);
+	DEFSUBR(Fenqueue_command_event);
 	DEFSUBR(Fenqueue_eval_event);
 	DEFSUBR(Fnext_event);
 	DEFSUBR(Fnext_command_event);
@@ -5075,6 +5092,11 @@ but can be whatever was found in the keymap, or whatever the variable
 `this-command' was set to by that command.
 							 */ );
 	Vlast_command = Qnil;
+
+	DEFVAR_LISP("this-original-command", &Vthis_original_command /*
+The original command before pre-command hooks changed this-command.
+*/ );
+	Vthis_original_command = Qnil;
 
 	DEFVAR_LISP("this-command", &Vthis_command	/*
 The command now being executed.

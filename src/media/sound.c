@@ -768,11 +768,12 @@ device), but may also be an audio device created by `make-audio-device'.
 		    ("Keyboard macro terminated by a command ringing the bell");
 
 	if (d == last_bell_device && now - last_bell_time < bell_inhibit_time) {
-		return Qnil;
-	} else if (!NILP(Vvisible_bell) && DEVMETH(d, flash, (d))) {
+		RETURN_UNGCPRO(Qnil);
+	} else if (!NILP(Vvisible_bell) && DEVMETH_OR_GIVEN(d, flash, (d), 0)) {
 		;
 	} else if (NILP(sound)) {
-		DEVMETH(d, ring_bell, (d, bell_volume, -1, -1));
+		/* A graphical backend may not have an audio bell. */
+		MAYBE_DEVMETH(d, ring_bell, (d, bell_volume, -1, -1));
 	} else if (!NILP(Ffboundp(Qplay_sound))) {
 		call3(Qplay_sound, sound, Qnil, device);
 	}

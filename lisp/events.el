@@ -68,6 +68,18 @@ Return nil unless both (mouse-event-p EVENT) and
   "Return t if OBJECT is a mouse button-release event."
   (and (event-live-p object) (eq 'button-release (event-type object))))
 
+(defun this-command-keys-vector ()
+  "Return the events that invoked this command as a vector of keys."
+  (vconcat (events-to-keys (this-command-keys))))
+
+(defun event-basic-type (event)
+  "Return the key, mouse button or event type without modifier flags."
+  (cond ((key-press-event-p event) (event-key event))
+        ((button-event-p event) (intern (format "mouse-%d" (event-button event))))
+        ((eventp event) (event-type event))
+        ((consp event) (car event))
+        (t event)))
+
 (defun button-event-p (object)
   "Return t if OBJECT is a mouse button-press or button-release event."
   (and (event-live-p object)

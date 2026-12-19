@@ -383,6 +383,38 @@ With OLP include overriding maps.  POSITION defaults to point."
           (map (and (not overriding-local-map) (not overriding-terminal-local-map)
                     (get-char-property (or position (point)) 'keymap))))
       (if (keymapp map) (cons map maps) maps))))
+
+(defun command-remapping (command &optional position keymaps)
+  "Return the first remapping for COMMAND in KEYMAPS or the active maps."
+  (when command
+    (let ((keys (vector 'remap command)))
+      (catch 'remapped
+        (dolist (map (or keymaps (current-active-maps t position)))
+          (let ((binding (lookup-key map keys)))
+            (when (and binding (not (integerp binding)))
+              (throw 'remapped binding))))))))
+
+;; Preserve the original map (or nil) at the end of the list. The
+;; command loop walks the stack in order, without copying any map.
+(defun internal-push-keymap (map symbol)
+  "Temporarily give MAP priority over the previous maps in SYMBOL."
+  (let ((old (symbol-value symbol)))
+    (unless (keymapp map) (signal 'wrong-type-argument (list 'keymapp map)))
+    (unless (and (consp old) (memq map old))
+      (set symbol (cons map (if (consp old) old (list old)))))))
+
+(defun internal-pop-keymap (map symbol)
+  "Remove a temporary MAP from SYMBOL and restore its original value."
+  (let ((old (symbol-value symbol)))
+    (when (and (consp old) (memq map old))
+      (let ((maps (remq map old)))
+        (set symbol (if (cdr maps) maps (car maps)))))))
+
+(defun map-keymap-internal (function map)
+  "Call FUNCTION on direct bindings in MAP and return its parents."
+  (map-keymap function map)
+  (keymap-parents map))
+
 (defun minor-mode-key-binding (key &optional accept-default)
   "Find the visible minor mode bindings of KEY.
 Return an alist of pairs (MODENAME . BINDING), where MODENAME is
