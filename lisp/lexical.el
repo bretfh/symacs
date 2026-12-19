@@ -174,7 +174,11 @@ for the shared final pass, including pending reads and writes."
 (defun lexical--lambda (args body scope &optional kind name properties)
   ;; A closed function stays an ordinary lambda. Only a function which
   ;; needs its enclosing activation gets a vector and the two hidden args.
-  (let* ((boundary (list nil (make-symbol "env")))
+  (let* ((computed (and (eq (car-safe (car body)) :documentation) (pop body)))
+         ;; The doc expression runs once in the enclosing scope, before
+         ;; the parameters of this lambda exist.
+         (doc-form (and computed (lexical--emit (cadr computed) scope)))
+         (boundary (list nil (make-symbol "env")))
          (scope (cons boundary scope))
          (doc (and (cdr body) (stringp (car body)) (pop body)))
          (spec (and (eq (car-safe (car body)) 'interactive) (pop body)))
@@ -200,7 +204,7 @@ for the shared final pass, including pending reads and writes."
           (push (list var (list 'cons var nil)) cells))))
     (when cells (setq body (list (cons 'let (cons cells body)))))
     (setq body (append (and doc (list doc)) (and spec (list spec)) body))
-    (if (not (or properties (cddr boundary)))
+    (if (not (or computed properties (cddr boundary)))
         (if kind (cons kind (cons name (cons params body)))
           (list 'function (cons 'lambda (cons params body))))
       (let* ((hidden (cons (cadr boundary) (cons (make-symbol "slot") params)))
@@ -208,12 +212,14 @@ for the shared final pass, including pending reads and writes."
              (closure (list 'sxcl--make-closure code
                             (cons 'vector (mapcar 'cdr (cddr boundary)))
                             (list 'quote (cons minimum maximum)))))
+        (when (or computed properties)
+          (setq closure (append closure (list properties doc-form))))
         (if kind
             (list 'progn (list 'defalias (list 'quote name)
                                (if (eq kind 'defmacro)
                                    (list 'cons ''macro closure) closure))
                   (list 'quote name))
-          (if properties (append closure (list properties)) closure))))))
+          closure)))))
 
 (defun lexical--condition-case (form scope)
   (let* ((var (cadr form)) (temp (and var (make-symbol "condition")))

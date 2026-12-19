@@ -2314,18 +2314,20 @@ read_structure(Lisp_Object readcharfun)
 		if (len == 0)
 			RETURN_UNGCPRO(continuable_read_syntax_error
 				       ("structure type not specified"));
+		st = recognized_structure_type(XCAR(list));
+		/* Registered SXEmacs structures have keyword/value syntax.
+		   Other #s literals are positional GNU records. */
+		if (!st) {
+			Lisp_Object fields = make_vector(len, Qnil);
+			for (int i = 0; i < len; i++, list = XCDR(list))
+				XVECTOR_DATA(fields)[i] = XCAR(list);
+			RETURN_UNGCPRO(make_elisp_record(fields));
+		}
 		if (!(len & 1))
 			RETURN_UNGCPRO
 			    (continuable_read_syntax_error
 			     ("structures must have alternating keyword/value pairs"));
 	}
-
-	st = recognized_structure_type(XCAR(list));
-	if (!st)
-		RETURN_UNGCPRO(Fsignal(Qinvalid_read_syntax,
-				       list2(build_translated_string
-					     ("unrecognized structure type"),
-					     XCAR(list))));
 
 	list = Fcdr(list);
 	keyword_count = Dynarr_length(st->keywords);

@@ -1052,6 +1052,16 @@ DECLARE_LRECORD(vector, Lisp_Vector);
 #define vector_data(v) ((v)->contents)
 #define XVECTOR_DATA(s) vector_data (XVECTOR (s))
 
+/* GNU Elisp records have indexed slots but are not sequences. */
+struct elisp_record {
+	struct lcrecord_header header;
+	Lisp_Object fields;
+};
+DECLARE_LRECORD(elisp_record, struct elisp_record);
+#define ELISP_RECORDP(x) RECORDP(x, elisp_record)
+#define XELISP_FIELDS(x) (XRECORD(x, elisp_record, struct elisp_record)->fields)
+Lisp_Object make_elisp_record(Lisp_Object fields);
+
 /*---------------------------- bit vectors -----------------------------*/
 
 #if (SXE_LONGBITS < 16)
@@ -3366,6 +3376,7 @@ Lisp_Object oblookup(Lisp_Object, const Bufbyte *, Bytecount);
 void map_obarray(Lisp_Object, int (*)(Lisp_Object, void *), void *);
 Lisp_Object indirect_function(Lisp_Object, int);
 Lisp_Object sxcl_function_code(Lisp_Object);
+Lisp_Object sxcl_closure_documentation(Lisp_Object);
 Lisp_Object eval_interactive_spec(Lisp_Object, Lisp_Object);
 Lisp_Object symbol_value_in_buffer(Lisp_Object, Lisp_Object);
 void kill_buffer_local_variables(struct buffer *);

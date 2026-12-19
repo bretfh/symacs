@@ -965,7 +965,7 @@ Return the argument, without evaluating it.  `(quote x)' yields `x'.
    caller's result destination.  Neither is visible in its public arity. */
 struct sxcl_closure {
 	struct lcrecord_header header;
-	Lisp_Object code, env, min_args, max_args, properties;
+	Lisp_Object code, env, min_args, max_args, properties, documentation;
 };
 
 DECLARE_LRECORD(sxcl_closure, struct sxcl_closure);
@@ -977,6 +977,12 @@ DECLARE_LRECORD(sxcl_closure, struct sxcl_closure);
 Lisp_Object sxcl_function_code(Lisp_Object fun)
 {
 	return SXCL_CLOSUREP(fun) ? XSXCL_CLOSURE(fun)->code : fun;
+}
+
+/* A computed docstring belongs to the closure, not its shared code. */
+Lisp_Object sxcl_closure_documentation(Lisp_Object fun)
+{
+	return SXCL_CLOSUREP(fun) ? XSXCL_CLOSURE(fun)->documentation : Qnil;
 }
 
 /* Argument expressions run before the command's parameters are bound.
@@ -1002,6 +1008,7 @@ static Lisp_Object mark_sxcl_closure(Lisp_Object object)
 	mark_object(c->min_args);
 	mark_object(c->max_args);
 	mark_object(c->properties);
+	mark_object(c->documentation);
 	return c->env;
 }
 
@@ -1011,6 +1018,7 @@ static const struct lrecord_description sxcl_closure_description[] = {
 	{XD_LISP_OBJECT, offsetof(struct sxcl_closure, min_args)},
 	{XD_LISP_OBJECT, offsetof(struct sxcl_closure, max_args)},
 	{XD_LISP_OBJECT, offsetof(struct sxcl_closure, properties)},
+	{XD_LISP_OBJECT, offsetof(struct sxcl_closure, documentation)},
 	{XD_END}
 };
 
@@ -1036,13 +1044,14 @@ The lexical environment itself remains private.
 	return SXCL_CLOSUREP(function) ? XSXCL_CLOSURE(function)->properties : Qnil;
 }
 
-DEFUN("sxcl--make-closure", Fsxcl_make_closure, 3, 4, 0, /*
+DEFUN("sxcl--make-closure", Fsxcl_make_closure, 3, 5, 0, /*
 Make a callable closure with CODE, a vector ENV and public ARITY.
 ARITY is a fixed count or (MIN . MAX), with nil MAX for unbounded calls.
 CODE receives ENV and the result slot before the ordinary arguments.
 Optional PROPERTIES is data attached to this particular closure.
+Optional DOCUMENTATION is a string computed when the closure was built.
 */
-      (code, env, arity, properties))
+      (code, env, arity, properties, documentation))
 {
 	struct sxcl_closure *c;
 	Lisp_Object result, min_args = arity, max_args = arity;
@@ -1059,12 +1068,14 @@ Optional PROPERTIES is data attached to this particular closure.
 		if (XINT(max_args) < XINT(min_args))
 			error("Invalid closure argument range");
 	}
+	if (!NILP(documentation)) CHECK_STRING(documentation);
 	c = alloc_lcrecord_type(struct sxcl_closure, &lrecord_sxcl_closure);
 	c->code = code;
 	c->env = env;
 	c->min_args = min_args;
 	c->max_args = max_args;
 	c->properties = properties;
+	c->documentation = documentation;
 	XSETRECORD(result, c, sxcl_closure);
 	return result;
 }

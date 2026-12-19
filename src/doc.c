@@ -568,7 +568,11 @@ string is passed through `substitute-command-keys'.
 		if (!NILP(doc))
 			return doc;
 	}
-	fun = sxcl_function_code(Findirect_function(function));
+	fun = Findirect_function(function);
+	doc = sxcl_closure_documentation(fun);
+	fun = sxcl_function_code(fun);
+	if (!NILP(doc))
+		goto have_doc;
 
 	if (SUBRP(fun)) {
 		if (XSUBR(fun)->doc == 0)
@@ -625,6 +629,7 @@ string is passed through `substitute-command-keys'.
 		return Fsignal(Qinvalid_function, list1(fun));
 	}
 
+have_doc:
 	if (NILP(raw)) {
 		struct gcpro gcpro1;
 #ifdef I18N3

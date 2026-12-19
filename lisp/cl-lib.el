@@ -215,6 +215,10 @@ calls the function held in VARIABLE without evaluating it on entry."
   "Check FORM, evaluating message arguments only on failure."
   (cons 'assert (cons form (cons show-args (cons message arguments)))))
 
+(defmacro cl-check-type (place type &optional string)
+  "Check the value of PLACE against TYPE using the native place expander."
+  (list 'check-type place type string))
+
 (defmacro cl-deftype (name args &rest body)
   "Define a type specifier NAME with parameters ARGS."
   (cons 'deftype (cons name (cons args body))))
@@ -226,61 +230,133 @@ work with structures.  The underlying representation is SXEmacs's."
   (require 'cl-macs)
   (cl--expand-struct name slots t))
 
-;; Elisp and Common Lisp have different type hierarchies. In particular
-;; an Elisp string is an array but not a vector, and t has type boolean.
-;; Keep the ordered specializers used by GNU cl-generic on this side.
-(defconst cl--builtin-precedence
-  '((t) (atom t) (sequence t) (list sequence t) (cons list sequence t)
-    (null boolean symbol atom list sequence t) (boolean symbol atom t)
-    (symbol atom t) (number-or-marker atom t) (number number-or-marker atom t)
-    (integer-or-marker number-or-marker atom t)
-    (integer number integer-or-marker number-or-marker atom t)
-    (fixnum integer number integer-or-marker number-or-marker atom t)
-    (bignum integer number integer-or-marker number-or-marker atom t)
-    (float number number-or-marker atom t) (marker integer-or-marker number-or-marker atom t)
-    (array sequence atom t) (vector array sequence atom t)
-    (string array sequence atom t) (bool-vector array sequence atom t)
-    (char-table array sequence atom t) (function atom t) (subr atom t)
-    (primitive-function subr compiled-function function atom t)
-    (compiled-function function atom t) (closure function atom t)
-    (interpreted-function closure function atom t)
-    (byte-code-function compiled-function closure function atom t)
-    (oclosure closure function atom t)
-    (hash-table atom t) (buffer atom t) (frame atom t) (window atom t)
-    (window-configuration atom t) (process atom t) (record atom t)
-    (cl-structure-object record atom t)
-    (cl--class cl-structure-object record atom t)))
+(cl-defstruct (cl--class (:constructor nil) (:copier nil))
+  "The common prefix of Elisp class descriptors."
+  name docstring parents slots index-table)
 
-(defun cl--metaclass (name)
-  (cond ((memq name '(built-in-class cl-structure-class oclosure--class))
-         'cl-structure-class)
-        ((assq name cl--builtin-precedence) 'built-in-class)
-        ((get name 'oclosure-layout) 'oclosure--class)
-        ((and (get name 'cl-struct-test)
-              (eq name (get (intern (format "cl-struct-%s" name)) 'cl--structure-name)))
-         'cl-structure-class)))
+(cl-defstruct (built-in-class (:include cl--class)
+                              (:constructor cl--builtin-new (name parents))
+                              (:copier nil)))
+(cl-defstruct (oclosure--class (:include cl--class)
+                                (:constructor cl--closure-new (name parents))
+                                (:copier nil)))
+(cl-defstruct (cl-structure-class (:include cl--class)
+                                  (:conc-name cl--struct-class-)
+                                  (:predicate cl--struct-class-p)
+                                  (:constructor cl--struct-new (name))
+                                  (:copier nil))
+  tag type named print children-sym)
+(cl-defstruct (cl-structure-object (:constructor nil) (:copier nil)))
+(cl-defstruct (cl-slot-descriptor (:conc-name cl--slot-descriptor-)
+                                  (:constructor nil)
+                                  (:constructor cl--make-slot-descriptor
+                                                (name &optional initform type props))
+                                  (:copier cl--copy-slot-descriptor-1))
+  name initform type props)
+
+(defun cl--copy-slot-descriptor (slot)
+  "Copy SLOT, keeping property edits local to the new descriptor."
+  (let ((new (cl--copy-slot-descriptor-1 slot)))
+    (setf (cl--slot-descriptor-props new)
+          (copy-alist (cl--slot-descriptor-props slot)))
+    new))
+
+;; Elisp's direct parents differ from the CL graph on the same symbols.
+;; Resolve these lazily so the descriptor classes can describe themselves.
+(defconst cl--builtin-parents
+  '((t) (atom t) (sequence t) (list sequence) (cons list)
+    (null boolean list) (boolean symbol) (symbol atom)
+    (number-or-marker atom) (integer-or-marker number-or-marker)
+    (number number-or-marker) (integer number integer-or-marker)
+    (fixnum integer) (bignum integer) (float number) (marker integer-or-marker)
+    (array sequence atom) (vector array) (string array) (bool-vector array)
+    (char-table array) (function atom) (subr compiled-function)
+    (primitive-function subr) (compiled-function function) (closure function)
+    (interpreted-function closure) (byte-code-function compiled-function closure)
+    (oclosure closure) (hash-table atom) (buffer atom) (frame atom)
+    (window atom) (window-configuration atom) (process atom) (record atom)))
+
+(defun cl--describe-slot (spec)
+  (let ((options (cddr spec)) (type t) props)
+    (while options
+      (let ((key (pop options)) (value (pop options)))
+        (if (eq key :type) (setq type value)
+          (push (cons key value) props))))
+    (cl--make-slot-descriptor (car spec) (cadr spec) type (nreverse props))))
+
+(defun cl--refresh-structure-class (name)
+  "Refresh a structure layout in place so existing references stay valid."
+  (require 'cl-macs)
+  (let* ((class (or (get name 'cl--class) (cl--struct-new name)))
+         (parent (or (get name 'cl-struct-include)
+                     (if (eq name 'cl-structure-object) 'record 'cl-structure-object)))
+         (parents (list (cl--find-class parent)))
+         (slots (vconcat (mapcar #'cl--describe-slot (cdr (cl-struct-slot-info name))))))
+    (setf (cl--class-parents class) parents
+          (cl--class-docstring class) (get name 'structure-documentation)
+          (cl--class-slots class) slots
+          (cl--class-index-table class) (cl--struct-index-table name)
+          (cl--struct-class-tag class) name
+          (cl--struct-class-children-sym class) (intern (format "cl-struct-%s-tags" name)))
+    (put name 'cl--class class)))
 
 (defun cl--find-class (name)
-  "Find the Elisp class for NAME. Keep its identity across repeated lookups."
-  (let ((kind (and (symbolp name) name (cl--metaclass name))))
-    (when kind
-      (let ((class (get name 'cl--descriptor)))
-        (if (eq kind (type-of class)) class
-          (put name 'cl--descriptor (cl--make-class-descriptor name kind)))))))
+  "Find the unique Elisp descriptor for NAME, or nil for an unknown type."
+  (and (symbolp name) name
+       (or (get name 'cl--class)
+           (let ((builtin (assq name cl--builtin-parents))
+                 (layout (get name 'oclosure-layout)))
+             (cond (builtin
+                    (put name 'cl--class
+                         (cl--builtin-new name (mapcar #'cl--find-class (cdr builtin)))))
+                   (layout
+                    (put name 'cl--class
+                         (cl--closure-new name (list (cl--find-class
+                                                     (or (car layout) 'oclosure))))))
+                   ((get name 'cl--record-layout) (cl--refresh-structure-class name)))))))
 
-(defun cl--class-allparents (class)
-  "Return the ordered specializers of CLASS, starting with its name."
-  (let ((name (cl--class-name class)) path)
-    (while (not (assq name cl--builtin-precedence))
-      (when (memq name path) (error "Circular class ancestry: %S" name))
-      (push name path)
-      (setq name
-            (cond ((memq name '(built-in-class cl-structure-class oclosure--class))
-                   'cl--class)
-                  ((get name 'oclosure-layout)
-                   (or (car (get name 'oclosure-layout)) 'oclosure))
-                  (t (or (get name 'cl-struct-include) 'cl-structure-object)))))
-    (nconc (nreverse path) (copy-sequence (assq name cl--builtin-precedence)))))
+(defun cl--register-class (name class)
+  (unless (or (null class) (cl--class-p class))
+    (signal 'wrong-type-argument (list 'cl--class-p class)))
+  (put name 'cl--class class))
+
+(defsetf cl--find-class cl--register-class)
+
+(defun cl-find-class (type)
+  "Return the Elisp class named TYPE, or nil."
+  (cl--find-class type))
+
+(defun cl--merge-parents (rows)
+  ;; Each row is fresh.  Pick a head which no other list requires later.
+  (let (result)
+    (while rows
+      (let ((pending rows) head)
+        (while (and pending (not head))
+          (let ((candidate (caar pending)) (others rows))
+            (while (and others (not (memq candidate (cdar others))))
+              (setq others (cdr others)))
+            (unless others (setq head candidate)))
+          (setq pending (cdr pending)))
+        (unless head (error "Inconsistent Elisp class precedence"))
+        (push head result)
+        (let ((tail rows))
+          (while tail
+            (when (eq head (caar tail)) (setcar tail (cdar tail)))
+            (setq tail (cdr tail))))
+        (setq rows (delq nil rows))))
+    (nreverse result)))
+
+(defun cl--class-allparents (class &optional path)
+  "Return CLASS and its ordered ancestor names, resolving live parent slots."
+  (when (memq class path) (error "Circular Elisp class ancestry: %S" (cl--class-name class)))
+  (let (rows)
+    (dolist (parent (cl--class-parents class))
+      (push (cl--class-allparents parent (cons class path)) rows))
+    (cons (cl--class-name class) (cl--merge-parents (nreverse rows)))))
+
+(defun cl-struct-p (object)
+  (and (recordp object) (symbolp (type-of object))
+       (get (type-of object) 'cl--record-layout)))
 
 (defun cl-type-of (object)
   "Return the Elisp type used to select generic methods for OBJECT."
@@ -292,20 +368,24 @@ work with structures.  The underlying representation is SXEmacs's."
         ((eq (type-of object) 'sxcl-closure)
          (if (sxcl--compiled-closure-p object)
              'byte-code-function 'interpreted-function))
-        ((and (vectorp object) (> (length object) 0) (symbolp (aref object 0))
-              (get (aref object 0) 'cl--structure-name))
-         (let ((name (get (aref object 0) 'cl--structure-name)))
-           (if (typep object name) name 'vector)))
         (t (type-of object))))
 
 (defun cl-typep (object type)
   "Return non-nil when OBJECT satisfies TYPE."
-  (cond ((memq type '(built-in-class cl-structure-class oclosure--class cl--class))
-         (and (memq (type-of object) '(built-in-class cl-structure-class oclosure--class))
-              (or (eq type 'cl--class) (eq (type-of object) type))))
+  (cond ((eq type 'record) (recordp object))
+        ((eq type 'cl-structure-object) (cl-struct-p object))
         ((and (symbolp type) (get type 'oclosure-layout))
          (oclosure--is-a object type))
         (t (typep object type))))
+
+(defmacro cl-callf (function place &rest arguments)
+  "Store (FUNCTION PLACE ARGUMENTS...) in PLACE, evaluating it once."
+  (lexical-let ((fn function) (args arguments))
+    (gv-get place
+            (lambda (reader writer)
+              (funcall writer
+                       (if (symbolp fn) (cons fn (cons reader args))
+                         (list* 'funcall (list 'function fn) reader args)))))))
 
 (defmacro cl-callf2 (function first place &rest arguments)
   "Store (FUNCTION FIRST PLACE ARGUMENTS...) in PLACE."

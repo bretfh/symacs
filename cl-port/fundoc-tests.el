@@ -2,6 +2,18 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defun sxcl-test-fundoc ()
+  (let* ((calls 0)
+         (factory (lambda (label)
+                    (lambda (label)
+                      (:documentation (progn (setq calls (1+ calls))
+                                             (concat "Read " label ".")))
+                      label)))
+         (one (funcall factory "one"))
+         (two (funcall factory "two")))
+    (garbage-collect)
+    (prin1 (list (documentation one t) (documentation two t)
+                 (funcall one 42) (funcall two 5) calls))
+    (terpri))
   (let ((print-escape-newlines t))
     (dolist (args '(nil t (item _ignored &optional (limit 3) &rest more)
                     (_ _name &key (base nil supplied)) ((arg integer) &context env)

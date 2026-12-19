@@ -1451,6 +1451,61 @@ and `call-with-condition-handler'."
   (while t
     (signal error-symbol data)))
 
+(defun define-symbol-prop (symbol prop value)
+  "Declare PROP on SYMBOL with VALUE, recording the defining library."
+  (when load-in-progress
+    (push (list 'define-symbol-prop symbol prop) current-load-list))
+  (put symbol prop value))
+
+(defun internal--format-docstring-line (line &rest args)
+  "Format LINE with ARGS and wrap it for a generated documentation string."
+  (save-match-data
+    (when (string-match "\n" line)
+      (error "Expected a single documentation line"))
+    (let ((text (apply 'format line args))
+          (width (max 1 fill-column)) (start 0) (out ""))
+      (while (<= (+ start width) (length text))
+        (let ((end (+ start width)))
+          (while (and (> end start)
+                      (or (= end (length text)) (not (eq (aref text end) ?\ ))))
+            (setq end (1- end)))
+          (if (= end start)
+              (setq out (concat out (substring text start (+ start width)))
+                    start (+ start width))
+            (setq out (concat out (substring text start end) "\n")
+                  start (1+ end)))))
+      (concat out (substring text start)))))
+
+(defmacro if-let* (bindings then &rest else)
+  "Evaluate BINDINGS in order, skipping initializers after the first nil.
+Run THEN on success or ELSE with the remaining bindings set to nil."
+  (let ((ok t) forms)
+    (while bindings
+      (let* ((spec (car bindings))
+             (named (and (consp spec) (cdr spec)))
+             (name (cond (named (car spec)) ((symbolp spec) spec)
+                         (t (make-symbol "test"))))
+             (form (cond (named (cadr spec)) ((symbolp spec) spec) (t (car spec)))))
+        (when (and (consp spec) (cddr spec))
+          (error "Invalid conditional binding %S" spec))
+        (setq forms (cons (list name (list 'and ok form)) forms)
+              ok name bindings (cdr bindings))))
+    (list 'let* (nreverse forms) (cons 'if (cons ok (cons then else))))))
+
+(defmacro if-let (bindings then &rest else)
+  "Like if-let*, also accepting a single (NAME FORM) pair."
+  (cons 'if-let* (cons (if (and bindings (symbolp (car bindings)))
+                           (list bindings) bindings)
+                       (cons then else))))
+
+(defmacro when-let* (bindings &rest body)
+  "Run BODY when all BINDINGS yield non-nil values."
+  (list 'if-let* bindings (cons 'progn body)))
+
+(defmacro when-let (bindings &rest body)
+  "Like when-let*, also accepting a single (NAME FORM) pair."
+  (list 'if-let bindings (cons 'progn body)))
+
 (defun define-error (error-sym doc-string &optional inherits-from)
   "Define a new error, denoted by ERROR-SYM.
 DOC-STRING is an informative message explaining the error, and will be

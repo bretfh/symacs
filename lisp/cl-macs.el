@@ -2580,6 +2580,7 @@ copier, a `NAME-p' predicate, and setf-able `NAME-SLOT' accessors."
 	 (side-eff nil)
 	 (type nil)
 	 (named nil)
+	 (record-layout nil)
 	 (forms nil)
 	 pred-form pred-check)
     (if (stringp (car descs))
@@ -2619,6 +2620,12 @@ copier, a `NAME-p' predicate, and setf-able `NAME-SLOT' accessors."
 				  descs)))
 	      (t
 	       (error "Slot option %s unrecognized" opt)))))
+    ;; Ordinary GNU structures have a type tag at field zero.  Explicit
+    ;; sequence layouts and the original CL package keep their own tags.
+    (setq record-layout (and gnu (not type)
+                             (or (not include)
+                                 (get include 'cl--record-layout))))
+    (when record-layout (setq tag name))
     (if print-func
 	(setq print-func (list 'progn
 			       (list 'funcall (list 'function print-func)
@@ -2666,7 +2673,7 @@ copier, a `NAME-p' predicate, and setf-able `NAME-SLOT' accessors."
 				       (length (memq (assq 'cl-tag-slot descs)
 						     descs)))))
 			   (if (eq type 'vector)
-			       (list 'and '(vectorp cl-x)
+			       (list 'and (if record-layout '(recordp cl-x) '(vectorp cl-x))
 				     (list '>= '(length cl-x) (length descs))
 				     (list 'memq (list 'aref 'cl-x pos)
 					   tag-symbol))
@@ -2751,7 +2758,7 @@ copier, a `NAME-p' predicate, and setf-able `NAME-SLOT' accessors."
 			    slots defaults)))
 	(cl-push (list 'defsubst* name
 		       (list* '&cl-defs (list 'quote (cons nil descs)) args)
-		       (cons type make)) forms)
+		       (cons (if record-layout 'record type) make)) forms)
 	(if (cl-safe-expr-p (cons 'progn (mapcar 'second descs)))
 	    (cl-push (cons name t) side-eff))))
     (if print-auto (nconc print-func (list '(princ ")" cl-s) t)))
@@ -2769,23 +2776,23 @@ copier, a `NAME-p' predicate, and setf-able `NAME-SLOT' accessors."
 			  (list 'quote (list type (eq named t))))
 		    (list 'put (list 'quote name) '(quote cl-struct-include)
 			  (list 'quote include))
-		    ;; An ordinary GNU struct has a private vector tag.  An
+		    ;; An ordinary GNU struct has a private record tag.  An
 		    ;; explicit :type instead exposes every sequence element.
 		    (list 'put (list 'quote name) '(quote cl--struct-sequence-type)
 			  (list 'quote (and (or (not gnu) (not named) (eq named t))
 					    type)))
 		    (list 'put (list 'quote name) '(quote cl--struct-index-table) nil)
+		    (list 'put (list 'quote name) '(quote cl--record-layout)
+			  (and record-layout t))
 		    (list 'put (list 'quote name) '(quote cl-struct-print)
 			  print-auto)
 		    ;; TYPEP must work even when :predicate renamed or
 		    ;; suppressed the public predicate.
 		    (list 'put (list 'quote name) '(quote cl-struct-test)
 			  (list 'quote (and gnu pred-form)))
-		    ;; Included structures inherit the tag slot itself in
-		    ;; NAMED.  An explicit :type with :named uses t instead.
-		    (and gnu named (not (eq named t))
-			 (list 'put (list 'quote tag) '(quote cl--structure-name)
-			       (list 'quote name)))
+		    (and record-layout
+			 (list 'when (list 'get (list 'quote name) '(quote cl--class))
+			       (list 'cl--refresh-structure-class (list 'quote name))))
 		    (mapcar #'(lambda (x)
 				(list 'put (list 'quote (car x))
 				      '(quote side-effect-free)
@@ -2890,7 +2897,9 @@ The type name can then be used in `typecase', `check-type', etc."
 
 (defun cl-make-type-test (val type)
   (if (symbolp type)
-      (cond ((get type 'cl-deftype-handler)
+      (cond ((get type 'cl-deftype-satisfies)
+             (list 'funcall (list 'quote (get type 'cl-deftype-satisfies)) val))
+            ((get type 'cl-deftype-handler)
 	     (cl-make-type-test val (funcall (get type 'cl-deftype-handler))))
 	    ((get type 'cl-struct-test)
 	     (list (list 'lambda '(cl-x) (list 'and (get type 'cl-struct-test) t))

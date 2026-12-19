@@ -694,60 +694,87 @@ Replace the layout and slot bindings of OBJECT with STORAGE.
 	return XSXCL_INSTANCE(object)->storage = storage;
 }
 
-/* GNU generic dispatch asks type-of for the metaclass. Keep these
-   descriptors distinct from both structure vectors and SXCL instances.
-   Name and metaclass are immutable. Lisp resolves the current ancestry. */
-struct elisp_class {
-	struct lcrecord_header header;
-	Lisp_Object name, kind;
-};
-DECLARE_LRECORD(elisp_class, struct elisp_class);
-#define XELISP_CLASS(x) XRECORD(x, elisp_class, struct elisp_class)
-#define ELISP_CLASSP(x) RECORDP(x, elisp_class)
-
-static Lisp_Object mark_elisp_class(Lisp_Object object)
+/* Unlike a vector, a record participates in Elisp dispatch by its
+   first field.  For EIEIO the field is itself a class descriptor, so
+   old instances keep a live reference when the class is redefined. */
+static Lisp_Object mark_elisp_record(Lisp_Object object)
 {
-	mark_object(XELISP_CLASS(object)->name);
-	return XELISP_CLASS(object)->kind;
+	return XELISP_FIELDS(object);
 }
 
-static const struct lrecord_description elisp_class_description[] = {
-	{XD_LISP_OBJECT, offsetof(struct elisp_class, name)},
-	{XD_LISP_OBJECT, offsetof(struct elisp_class, kind)},
+static void print_elisp_record(Lisp_Object object, Lisp_Object stream, int escape)
+{
+	Lisp_Object fields = XELISP_FIELDS(object);
+	write_c_string("#s(", stream);
+	for (size_t i = 0; i < XVECTOR_LENGTH(fields); i++) {
+		if (i) write_c_string(" ", stream);
+		print_internal(XVECTOR_DATA(fields)[i], stream, escape);
+	}
+	write_c_string(")", stream);
+}
+
+static int equal_elisp_record(Lisp_Object a, Lisp_Object b, int depth)
+{
+	return internal_equal(XELISP_FIELDS(a), XELISP_FIELDS(b), depth + 1);
+}
+
+static hcode_t hash_elisp_record(Lisp_Object obj, int depth)
+{
+	return internal_hash(XELISP_FIELDS(obj), depth + 1);
+}
+
+static const struct lrecord_description elisp_record_description[] = {
+	{XD_LISP_OBJECT, offsetof(struct elisp_record, fields)},
 	{XD_END}
 };
 
-DEFINE_LRECORD_IMPLEMENTATION("elisp-class", elisp_class,
-			      mark_elisp_class, 0, 0, 0, 0,
-			      elisp_class_description, struct elisp_class);
+DEFINE_LRECORD_IMPLEMENTATION("record", elisp_record,
+			      mark_elisp_record, print_elisp_record, 0,
+			      equal_elisp_record, hash_elisp_record,
+			      elisp_record_description, struct elisp_record);
 
-DEFUN("cl--make-class-descriptor", Fcl_make_class_descriptor, 2, 2, 0, /*
-Allocate a class descriptor for the Elisp type NAME with metaclass KIND.
-*/
-      (name, kind))
+Lisp_Object make_elisp_record(Lisp_Object fields)
 {
-	struct elisp_class *c;
+	struct elisp_record *rec;
 	Lisp_Object result;
-	CHECK_SYMBOL(name);
-	if (!(EQ(kind, intern("built-in-class"))
-	      || EQ(kind, intern("cl-structure-class"))
-	      || EQ(kind, intern("oclosure--class"))))
-		error("Unknown Elisp metaclass");
-	c = alloc_lcrecord_type(struct elisp_class, &lrecord_elisp_class);
-	c->name = name;
-	c->kind = kind;
-	XSETRECORD(result, c, elisp_class);
+	struct gcpro gcpro1;
+	GCPRO1(fields);
+	rec = alloc_lcrecord_type(struct elisp_record, &lrecord_elisp_record);
+	rec->fields = fields;
+	XSETRECORD(result, rec, elisp_record);
+	UNGCPRO;
 	return result;
 }
 
-DEFUN("cl--class-name", Fcl_class_name, 1, 1, 0, /*
-Return the name of an Elisp class descriptor.
+DEFUN("recordp", Felisp_recordp, 1, 1, 0, /*
+Return t for a GNU Elisp record, including structure and EIEIO instances.
 */
       (object))
 {
-	if (!ELISP_CLASSP(object))
-		error("Expected an Elisp class");
-	return XELISP_CLASS(object)->name;
+	return ELISP_RECORDP(object) ? Qt : Qnil;
+}
+
+DEFUN("record", Felisp_record, 1, MANY, 0, /*
+Make a record with TYPE at index zero followed by the remaining fields.
+*/
+      (int nargs, Lisp_Object *args))
+{
+	return make_elisp_record(Fvector(nargs, args));
+}
+
+DEFUN("make-record", Fmake_elisp_record, 3, 3, 0, /*
+Make a record with TYPE at index zero and SLOTS fields initialized to INIT.
+*/
+      (type, slots, init))
+{
+	Lisp_Object fields;
+	CHECK_NATNUM(slots);
+	if (XINT(slots) >= EMACS_INT_MAX ||
+	    (size_t)XINT(slots) >= (SIZE_MAX - sizeof(Lisp_Vector)) / sizeof(Lisp_Object))
+		args_out_of_range(slots, Qzero);
+	fields = make_vector(1 + XINT(slots), init);
+	XVECTOR_DATA(fields)[0] = type;
+	return make_elisp_record(fields);
 }
 
 DEFUN("type-of", Ftype_of, 1, 1, 0,	/*
@@ -757,8 +784,12 @@ Return a symbol representing the type of OBJECT.
 {
 	switch (XTYPE(object)) {
 	case Lisp_Type_Record:
-		if (ELISP_CLASSP(object))
-			return XELISP_CLASS(object)->kind;
+		if (ELISP_RECORDP(object)) {
+			Lisp_Object tag = XVECTOR_DATA(XELISP_FIELDS(object))[0];
+			if (ELISP_RECORDP(tag) && XVECTOR_LENGTH(XELISP_FIELDS(tag)) > 1)
+				tag = XVECTOR_DATA(XELISP_FIELDS(tag))[1];
+			return tag;
+		}
 		if (XRECORD_LHEADER_IMPLEMENTATION(object)->
 		    lrecord_type_index != lrecord_type_dynacat)
 			return intern(
@@ -921,7 +952,7 @@ function chain of symbols.
 
 DEFUN("aref", Faref, 2, 2, 0,	/*
 Return the element of ARRAY at index INDEX.
-ARRAY may be a vector, bit vector, string, or character table.
+ARRAY may be a vector, bit vector, string, record, or character table.
 For a character table INDEX is a character or its native code.
 */
       (array, index_))
@@ -946,6 +977,8 @@ retry:
 	/* frob the length of ARRAY */
 	if (VECTORP(array))
 		alen = XVECTOR_LENGTH(array);
+	else if (ELISP_RECORDP(array))
+		alen = XVECTOR_LENGTH(XELISP_FIELDS(array));
 	else if (BIT_VECTORP(array))
 		alen = bit_vector_length(XBIT_VECTOR(array));
 	else if (STRINGP(array))
@@ -958,6 +991,8 @@ retry:
 
 	if (VECTORP(array))
 		return XVECTOR_DATA(array)[idx];
+	else if (ELISP_RECORDP(array))
+		return XVECTOR_DATA(XELISP_FIELDS(array))[idx];
 	else if (BIT_VECTORP(array))
 		return make_int(bit_vector_bit(XBIT_VECTOR(array), idx));
 	else if (STRINGP(array))
@@ -981,7 +1016,7 @@ range_error:
 
 DEFUN("aset", Faset, 3, 3, 0,	/*
 Store into the element of ARRAY at index INDEX the value NEWVAL.
-ARRAY may be a vector, bit vector, string, or character table.
+ARRAY may be a vector, bit vector, string, record, or character table.
 For a character table INDEX is a character or its native code.
 */
       (array, index_, newval))
@@ -1009,6 +1044,8 @@ retry:
 	/* frob the length of ARRAY */
 	if (VECTORP(array))
 		alen = XVECTOR_LENGTH(array);
+	else if (ELISP_RECORDP(array))
+		alen = XVECTOR_LENGTH(XELISP_FIELDS(array));
 	else if (BIT_VECTORP(array))
 		alen = bit_vector_length(XBIT_VECTOR(array));
 	else if (STRINGP(array))
@@ -1021,6 +1058,8 @@ retry:
 
 	if (VECTORP(array)) {
 		XVECTOR_DATA(array)[idx] = newval;
+	} else if (ELISP_RECORDP(array)) {
+		XVECTOR_DATA(XELISP_FIELDS(array))[idx] = newval;
 	} else if (BIT_VECTORP(array)) {
 		CHECK_BIT(newval);
 		set_bit_vector_bit(XBIT_VECTOR(array), idx, !ZEROP(newval));
@@ -3049,7 +3088,7 @@ void syms_of_data(void)
 {
 	INIT_LRECORD_IMPLEMENTATION(weak_list);
 	INIT_LRECORD_IMPLEMENTATION(sxcl_instance);
-	INIT_LRECORD_IMPLEMENTATION(elisp_class);
+	INIT_LRECORD_IMPLEMENTATION(elisp_record);
 
 	DEFSYMBOL(Qquote);
 	DEFSYMBOL(Qlambda);
@@ -3134,8 +3173,9 @@ void syms_of_data(void)
 	DEFSUBR(Fsxcl_instance_storage);
 	DEFSUBR(Fsxcl_set_instance_storage);
 	DEFSUBR(Ftype_of);
-	DEFSUBR(Fcl_make_class_descriptor);
-	DEFSUBR(Fcl_class_name);
+	DEFSUBR(Felisp_recordp);
+	DEFSUBR(Felisp_record);
+	DEFSUBR(Fmake_elisp_record);
 	DEFSUBR(Fcar);
 	DEFSUBR(Fcdr);
 	DEFSUBR(Fcar_safe);

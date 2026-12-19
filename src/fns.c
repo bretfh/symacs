@@ -265,10 +265,12 @@ void check_losing_bytecode(const char *function, Lisp_Object seq)
 }
 
 DEFUN("length", Flength, 1, 1, 0,	/*
-Return the length of vector, bit vector, list or string SEQUENCE.
+Return the length of vector, bit vector, list, record or string SEQUENCE.
 */
       (sequence))
 {
+	if (ELISP_RECORDP(sequence))
+		return make_int(XVECTOR_LENGTH(XELISP_FIELDS(sequence)));
 #if 1
 /* that's whither we have to get */
 	if (LIKELY(!NILP(sequence))) {
@@ -653,7 +655,7 @@ with the original.
 }
 
 DEFUN("copy-sequence", Fcopy_sequence, 1, 1, 0,	/*
-Return a copy of list, dllist, vector, bit vector or string SEQUENCE.
+Return a shallow copy of list, dllist, vector, record, bit vector or string SEQUENCE.
 The elements of a list or vector are not copied; they are shared
 with the original. SEQUENCE may be a dotted list.
 */
@@ -668,6 +670,8 @@ with the original. SEQUENCE may be a dotted list.
 		return Fcopy_dllist(sequence);
 	if (STRINGP(sequence))
 		return concat(1, &sequence, c_string, 0);
+	if (ELISP_RECORDP(sequence))
+		return make_elisp_record(Fcopy_sequence(XELISP_FIELDS(sequence)));
 	if (VECTORP(sequence))
 		return concat(1, &sequence, c_vector, 0);
 	if (BIT_VECTORP(sequence))
