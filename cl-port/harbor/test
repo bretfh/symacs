@@ -144,6 +144,11 @@ def execute_extended(name, *events):
 
 def completion_test():
     execute_extended('vertico-mode', 'vertico enabled')
+    # Check visible M-x rows before loading Evil, not just commandp.
+    expect(lambda: chord('M-x', '-M', 'alt', '-k', 'x', '-m', 'alt'), 'minibuffer')
+    expect(lambda: type_keys('evil'), 'current evil-mode', 'candidate evil-local-mode')
+    shot('commands')
+    expect(lambda: chord('C-g', '-M','ctrl','-k','g','-m','ctrl'), 'prompt closed', 'rows closed')
     expect(lambda: chord('M-x', '-M', 'alt', '-k', 'x', '-m', 'alt'), 'minibuffer')
     expect(lambda: type_keys('rotate probe'), 'candidate sxcl-probe-rotate-beta',
            'current sxcl-probe-rotate-alpha')
