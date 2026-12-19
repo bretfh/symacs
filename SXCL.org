@@ -166,7 +166,7 @@ cl-port/check
 cl-port/run
 #+end_src
 
-To start with the 16 SXCL library modules compiled to disk, use the
+To start with the 17 SXCL library modules compiled to disk, use the
 following commands. The development launcher =cl-port/run= defaults to
 source. The public =sxcl= command picks current bytecode automatically.
 
@@ -650,7 +650,7 @@ For A and B the only observed difference is the number in private
 symbol names. The interpreted seeds allocate extra temporaries.
 The comparison removes only the decimal suffix in a printed definition
 like ~#8=#:G1655~. Reader labels, references and instructions must still
-match. B and C must agree byte for byte across all 16 units. A fourth
+match. B and C must agree byte for byte across all 17 units. A fourth
 editor starts from C and exercises functions, workspace commands,
 packages, objects and method dispatch. Every startup still needs the
 host bootstrap.
@@ -1593,7 +1593,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 89 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 101 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.
@@ -1663,7 +1663,7 @@ fields are visible to the editor collector.
 A slot can point directly to an editor object, another instance or the
 instance itself. Elisp sees the native type =sxcl-instance=. SXCL's
 =type-of= returns the class name for these instances. The CL package also
-provides its own =typep= for named classes and a two-value =gethash=.
+provides its own =typep= for classes and compound types and a two-value =gethash=.
 The original Elisp functions remain available through =elisp:=.
 
 - =with-slots= and =with-accessors= evaluate their instance form once.
@@ -1723,6 +1723,31 @@ The original Elisp functions remain available through =elisp:=.
   support reads, writes, unbinding and bound checks while remaining
   absent from the layout. =no-applicable-method= and =no-next-method=
   have default error methods that a more specific method can override.
+
+** Testing and defining types
+
+[[file:cl-port/types.sxcl][The type predicates]] share the class graph used by dispatch. =typep=
+recognizes named classes and class objects, =and=, =or=, =not=, =eql=,
+=member=, =satisfies=, =cons=, integer and real intervals, =mod=,
+signed and unsigned bytes, and simple string and vector size tests.
+=integer-length= counts significant bits on bignums as well as fixnums.
+The width in [[https://www.lispworks.com/documentation/HyperSpec/Body/t_unsgn_.htm][unsigned-byte]] and [[https://www.lispworks.com/documentation/HyperSpec/Body/t_sgn_by.htm][signed-byte]] must be positive.
+
+#+begin_src lisp
+(deftype octet () '(unsigned-byte 8))
+(deftype small-count (&optional upper) (list 'integer 0 upper))
+(typecase 256
+  (octet :byte)
+  ((small-count 512) :count)
+  (otherwise :other))
+#+end_src
+
+The example returns =:count=. A missing optional or keyword initializer
+in a [[https://www.lispworks.com/documentation/HyperSpec/Body/03_dh.htm][deftype lambda list]] defaults to the wildcard symbol. =typecase=
+and =etypecase= evaluate the key once and preserve the selected clause's
+multiple values. General array element type upgrading, =subtypep= and
+a CL condition hierarchy for type errors remain open. The vector tests
+cover native strings and vectors with general elements.
 
 ** Inspect dispatch in the running editor
 

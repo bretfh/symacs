@@ -34,6 +34,7 @@
      ("src/data.c" "Fsxcl_swap_instance_state" "DEFUN(\"sxcl--swap-instance-state\",")
      ("cl-port/classes.sxcl" "class-of" "sxcl--migrate" "sxcl--change-class")
      ("cl-port/methods.sxcl" "sxcl--check-keywords" "sxcl--check-initargs")
+     ("cl-port/types.sxcl" "sxcl-typep" "sxcl--test-type")
      ("cl-port/inspector.sxcl" "sxcl-inspect-dispatch"))))
 
 (defun sxcl-tower-location (file symbol)

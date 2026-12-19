@@ -335,4 +335,28 @@
                       'inspect-dispatch-recompute)
           (command-execute (key-binding "q")))
       (when (buffer-live-p source) (kill-buffer source)))))
+
+(dolist (bad '("(typep 0 '(unsigned-byte 0))"
+               "(typep 0 '(signed-byte -1))"
+               "(typep 2 '(integer 0 2 4))"
+               "(typep 3 '(mod 0))"
+               "(typep 0 '(not integer symbol))"
+               "(typecase 3 (t 1) (integer 2))"
+               "(etypecase 3 (symbol :wrong))"
+               "(deftype integer () 'symbol)"
+               "(deftype sxcl-cycle () 'sxcl-cycle) (typep 1 'sxcl-cycle)"))
+  (sxcl-source-error bad))
+
+(sxcl-object-check
+ "(defpackage :type-client (:use :cl))
+  (in-package :type-client)
+  (deftype octet () '(unsigned-byte 8))
+  (defclass point () ())
+  (defun classify (value)
+    (typecase value (octet :tiny) (point :point) (otherwise :other)))
+  (in-package :cl-user)
+  (values (type-client::classify 255) (type-client::classify 256)
+          (type-client::classify (make-instance 'type-client::point)))"
+ '(:tiny :other :point))
+
 (princ "SXCL place, instance, method and inspector checks passed\n")

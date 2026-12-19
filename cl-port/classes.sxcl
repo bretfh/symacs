@@ -89,6 +89,7 @@
 
 (defun sxcl--install-class (name parents slots builtin)
   (let ((old (find-class name nil)) (plans nil))
+    (when (get name 'sxcl-type-expander) (error "Already a defined type: %S" name))
     (when (and (not builtin) (get name 'sxcl-builtin))
       (error "Cannot redefine built-in class %S" name))
     (dolist (parent parents)
@@ -175,7 +176,7 @@
                name (elisp:type-of object))))
         (t (elisp:type-of object))))
 
-(defun sxcl-typep (object type)
+(defun sxcl--class-typep (object type)
   (let ((name (if (symbolp type) type (class-name type))))
     (if (memq name (get (class-name (class-of object)) 'sxcl-cpl)) t nil)))
 
