@@ -173,3 +173,12 @@
 
 (defun delete-if-not (predicate seq &rest keys)
   (sxcl--delete-elements #'elisp:delete-if-not predicate seq keys))
+
+(defun list* (first &rest others)
+  ;; Allocate the spine and keep the caller's final argument as the tail.
+  (let ((spine nil) (tail first))
+    (dolist (item others)
+      (push tail spine)
+      (setq tail item))
+    (dolist (item spine tail)
+      (push item tail))))

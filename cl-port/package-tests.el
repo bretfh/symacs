@@ -5,6 +5,24 @@
                 (error t))
               (list 'reader-must-reject text)))
 
+(sxcl-eval-string
+ "(defpackage :loc-a (:use :cl) (:export :f))
+  (defpackage :loc-b (:use :cl) (:export :f))
+  (defpackage :client-a (:use :cl) (:local-nicknames (:local :loc-a)))
+  (defpackage :client-b (:use :cl) (:local-nicknames (:local :loc-b)))")
+(sxcl-check
+ (equal (sxcl-eval-string
+         "(in-package :client-a)
+          (defun use-a () 'local:f)
+          (in-package :client-b)
+          (defun use-b () 'local:f)
+          (in-package :cl-user)
+          (values (eq (client-a::use-a) 'loc-a:f)
+                  (eq (client-b::use-b) 'loc-b:f)
+                  (find-package :local))")
+        '(t t nil)) 'package-local-nicknames)
+(sxcl-source-error "(defpackage :bad-client (:local-nicknames (:one :nonexistent)))")
+
 (sxcl-eval-string "(defconstant +sxcl-test+ 42)")
 (sxcl-eval-string "(defconstant +sxcl-test+ 42)")
 (dolist (form '("(setq +sxcl-test+ 3)" "(let ((+sxcl-test+ 9)) +sxcl-test+)"

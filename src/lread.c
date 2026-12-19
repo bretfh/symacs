@@ -2920,6 +2920,23 @@ retry:
 				return read_vector(readcharfun, ')');
 			if (c == '\\')
 				return sxcl_read_character(readcharfun);
+			if (c == '+' || c == '-') {
+				/* The CL reader binds its own feature set. Like
+				   reader macros, excluded forms produce no object. */
+				if (!NILP(call1(intern("sxcl--read-feature"), make_char(c))))
+					return read0(readcharfun);
+				if (allow_skip)
+					return Qunbound;
+				goto retry;
+			}
+			if (c == 'S' || c == 's') {
+				/* Preserve the enclosing label scope. Resolve the
+				   class after all #n# edges have been joined. */
+				Lisp_Object data = read0(readcharfun);
+				struct gcpro gcpro1;
+				GCPRO1(data);
+				RETURN_UNGCPRO(call1(intern("sxcl--reader-structure"), data));
+			}
 			if (c == 'X' || c == 'O' || c == 'B')
 				c += 'a' - 'A';
 		} else if (c == 'X' || c == 'O' || c == 'B') {

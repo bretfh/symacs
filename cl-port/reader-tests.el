@@ -1,6 +1,21 @@
 ;;; reader-tests.el --- Shared reader and pattern bindings
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+(sxcl-check
+ (equal (sxcl-eval-string
+         "(list #+sxcl 1 #-sxcl ignore:me
+                #+(:and :common-lisp (:not :nope)) 2
+                #+nope #S(missing :slot 3) #-sxcl :skip)") '((1 2)))
+ 'conditional-branches)
+(sxcl-check
+ (equal (sxcl-eval-string
+         "(let ((*read-suppress* t)) (read-from-string \"absent:slot\"))") '(nil 11))
+ 'suppressed-package)
+(sxcl-check
+ (equal (sxcl-eval-string
+         "(handler-case (read-from-string \"#+(not a b) 1\") (reader-error () :bad))") '(:bad))
+ 'malformed-feature)
+
 (dolist (compiled '(nil t))
   (sxcl-check
    (equal (sxcl-eval-string

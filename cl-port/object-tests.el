@@ -193,11 +193,22 @@
     (values (eq (type-of (class-of item)) 'structure-class) (sxcl-inspection-fields item)
             (prin1-to-string item)
             (handler-case (sxcl-label-text 1) (type-error () :wrong-type))))"
- '(t (("id" 4 nil) ("text" 7 text)) "#<sxcl-label id=4 text=7>" :wrong-type))
+ '(t (("id" 4 nil) ("text" 7 text)) "#S(sxcl-label :id 4 :text 7)" :wrong-type))
 (sxcl-source-error "(setf (sxcl-label-id (make-sxcl-label)) 0)")
 (sxcl-source-error "(make-sxcl-label :typo 0)")
 (sxcl-source-error "(defstruct sxcl-label other)")
 (sxcl-source-error "(defstruct (sxcl-bad (:type list)) item)")
+(sxcl-source-error "(defstruct (sxcl-bad (:include sxcl-label (id 1 :read-only nil))))")
+(sxcl-source-error "(defstruct (sxcl-bad (:include sxcl-label (missing 1))))")
+(sxcl-source-error "(defstruct (sxcl-bad (:include sxcl-label)) text)")
+(sxcl-source-error "#S(sxcl-label :id 1 :unknown nil)")
+(sxcl-source-error "#S(sxcl-label :id 1 :id 2)")
+(sxcl-object-check
+ "(defstruct (sxcl-base-pair (:conc-name nil)) sxcl-common-x)
+  (defstruct (sxcl-child-pair (:include sxcl-base-pair) (:conc-name nil))
+    sxcl-other-y)
+  (values (sxcl-common-x (make-sxcl-base-pair :sxcl-common-x 1))
+          (sxcl-common-x (make-sxcl-child-pair :sxcl-common-x 2)))" '(1 2))
 
 ;; An accessor leads to its generating class. The inspector can jump to
 ;; that class even when a function shares its name.

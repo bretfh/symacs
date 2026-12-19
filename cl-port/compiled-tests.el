@@ -113,6 +113,16 @@
           (let ((result (sxcl-load-file sxcl-test-output)))
             (garbage-collect)
             (sxcl-file-check
+             (sxcl (let ((item (trail::circle)))
+                     (and (eq item (trail::circle))
+                          (eq item (trail::waypoint-next item))
+                          (= (trail::waypoint-serial item) 1)
+                          (= trail::*defaults* 0)
+                          (let ((pairs (trail::waypoint-target item)))
+                            (and (eq (car pairs) (cadr pairs))
+                                 (eq (caar pairs) 'trail::hidden))))))
+             'linked-structure-graph)
+            (sxcl-file-check
              (sxcl (let ((a (trail::graph)))
                      (and (eq a (trail::graph)) (eq a (aref a 0 1))
                           (eq (aref a 0 0) 'trail::hidden)

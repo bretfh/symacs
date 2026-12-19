@@ -15,6 +15,10 @@
   `(values (where ,item) (hits ,item) *loads*))
 
 (defun new () (make-instance 'stop))
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defparameter *defaults* 0))
+(defstruct waypoint (serial (incf *defaults*)) target next)
+(defun circle () #1=#S(waypoint :target (#2=(hidden) #2#) :next #1#))
 (defun graph () #1=#2A((hidden #1#) (#2=(cl:car) #2#)))
 (defun tag () '(hidden hidden #:hidden #:hidden))
 (defun hidden (x) (incf (hits x)))

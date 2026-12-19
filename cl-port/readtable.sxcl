@@ -1,6 +1,25 @@
 ;;;; readtable.sxcl --- Dynamic reader syntax on editor streams
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;; The feature expression is read in the keyword package. Keep names
+;; out of the package reading the client and out of Elisp's feature list.
+;; Adapted from Miser src/reader/reader.lisp. See MISER-LICENSE.
+(defvar *features* '(:sxcl :common-lisp :unix))
+(defvar *read-suppress* nil)
+
+(defun sxcl--feature-p (expression)
+  (cond ((symbolp expression) (not (null (member expression *features*))))
+        ((consp expression)
+         (case (car expression)
+           (:and (every #'sxcl--feature-p (cdr expression)))
+           (:or (some #'sxcl--feature-p (cdr expression)))
+           (:not (if (= (length expression) 2)
+                     (not (sxcl--feature-p (cadr expression)))
+                   (elisp:signal 'elisp:invalid-read-syntax '("NOT expects one feature"))))
+           (otherwise
+            (elisp:signal 'elisp:invalid-read-syntax '("Invalid feature operator")))))
+        (t (elisp:signal 'elisp:invalid-read-syntax '("Invalid feature expression")))))
+
 (defclass readtable ()
   ((entries :initform (make-hash-table :test 'eql) :reader sxcl--table-entries)))
 

@@ -4,7 +4,7 @@
 ;; Keep the token small enough to print in the editor. The registry maps
 ;; package names to tokens and tokens to their symbol tables.
 (defstruct sxcl--namespace
-  names table imports exports uses definition shadows)
+  names table imports exports uses definition shadows local-names)
 (defvar sxcl--packages (make-hash-table :test 'equal))
 (defvar sxcl--namespaces (make-hash-table :test 'eq))
 
@@ -16,9 +16,17 @@
 
 (defun sxcl--name (x) (upcase (sxcl--designator x)))
 
-(defun sxcl-find-package (name)
+(defun sxcl--global-package (name)
   (if (gethash name sxcl--namespaces) name
     (gethash (sxcl--name name) sxcl--packages)))
+
+(defun sxcl-find-package (name)
+  ;; Local nicknames belong to the referencing package. Bytecode and
+  ;; package registration always use the canonical, global name.
+  (if (gethash name sxcl--namespaces) name
+    (let ((ns (and (boundp '*package*) (gethash *package* sxcl--namespaces))))
+      (or (and ns (cdr (assoc (sxcl--name name) (sxcl--namespace-local-names ns))))
+          (sxcl--global-package name)))))
 
 (defun sxcl--package (name)
   (or (sxcl-find-package name) (error "No package named %S" name)))
@@ -70,7 +78,9 @@
 ;; This is the current language surface. Additional SXEmacs functions are
 ;; always accessible as elisp:name without importing the global obarray.
 (dolist (sym '(nil t &optional &rest &key &allow-other-keys &aux &body &whole &environment
-               *package* *readtable* defpackage in-package defun defvar defparameter defmacro
+               *package* *readtable* *features* *read-suppress*
+               *load-pathname* *load-truename* *compile-file-pathname* *compile-file-truename*
+               defpackage in-package defun defvar defparameter defmacro
                lambda function quote let let* flet labels macrolet symbol-macrolet locally declare special ignore ignorable
                if progn eval-when when unless cond and or not null eq eql equal atom
                block return return-from catch throw unwind-protect progv setq psetq tagbody go
@@ -80,7 +90,7 @@
                multiple-value-call multiple-value-prog1
                push pop incf decf dotimes dolist destructuring-bind
                do do* prog prog* prog1 prog2 case ecase otherwise loop loop-finish fourth realp plusp minusp
-               mapc mapl maplist mapcan mapcon identity
+               adjoin mapc mapl maplist mapcan mapcon identity
                getf standard-object inspect
                number real rational integer ratio float character sequence array
                string symbol hash-table
@@ -105,7 +115,7 @@
 ;; EIEIO installs definitions and compatibility aliases in the global
 ;; Elisp obarray.  CLOS functions and macros need independent function
 ;; cells, including the SETF names linked into compiled files.
-(dolist (name '("defstruct" "copy-structure" "structure-object" "structure-class"
+(dolist (name '("pushnew" "list*" "defstruct" "copy-structure" "structure-object" "structure-class"
                 "defconstant" "constantp" "defclass" "defgeneric" "defmethod" "define-method-combination" "standard" "with-slots" "with-accessors"
                 "restart" "restart-bind" "with-simple-restart" "abort" "continue" "cerror"
                 "warn" "muffle-warning" "assert" "control-error" "style-warning"
@@ -321,9 +331,15 @@
 (defun sxcl--defpackage (name options)
   (let* ((primary (sxcl--name name)) (names (list primary))
          (spec (mapcar (lambda (option)
-                         (cons (car option) (mapcar 'sxcl--name (cdr option))))
+                         (case (car option)
+                           (:documentation option)
+                           (:local-nicknames
+                            (cons :local-nicknames
+                                  (mapcar (lambda (pair) (mapcar 'sxcl--name pair))
+                                          (cdr option))))
+                           (t (cons (car option) (mapcar 'sxcl--name (cdr option))))))
                        options))
-         (existing (sxcl-find-package primary)) uses exports shadows imports)
+         (existing (sxcl--global-package primary)) uses exports shadows imports locals)
     (if existing
         (if (and (equal (sxcl-package-name existing) primary)
                  (equal spec (sxcl--namespace-definition (sxcl--namespace existing))))
@@ -331,13 +347,21 @@
           (error "Package %s already has a different definition" primary))
       (dolist (item spec)
         (cond ((eq (car item) :use) (setq uses (append uses (cdr item))))
+              ((eq (car item) :documentation)
+               (unless (and (= (length item) 2) (stringp (cadr item)))
+                 (error "Invalid package documentation")))
+              ((eq (car item) :local-nicknames)
+               (dolist (pair (cdr item))
+                 (unless (and (= (length pair) 2) (not (assoc (car pair) locals)))
+                   (error "Invalid or repeated local nickname %S" pair))
+                 (push (cons (car pair) (sxcl--package (cadr pair))) locals)))
               ((eq (car item) :nicknames) (setq names (append names (cdr item))))
               ((eq (car item) :export) (setq exports (append exports (cdr item))))
               ((eq (car item) :shadow) (setq shadows (append shadows (cdr item))))
               ((eq (car item) :import-from) (push (cdr item) imports))
               (t (error "Unsupported package option: %S" (car item)))))
       (dolist (alias names)
-        (when (sxcl-find-package alias) (error "Package name in use: %s" alias)))
+        (when (sxcl--global-package alias) (error "Package name in use: %s" alias)))
       (unless (assq :use spec) (setq uses '("CL")))
       (setq uses (mapcar 'sxcl--package uses))
       (when (memq sxcl--elisp uses)
@@ -347,6 +371,7 @@
              (table (sxcl--namespace-imports ns)) registered)
         (unwind-protect
             (progn
+              (setf (sxcl--namespace-local-names ns) locals)
               (dolist (s shadows)
                 (push (sxcl--own-symbol pkg (downcase s)) (sxcl--namespace-shadows ns)))
               (dolist (item imports)
@@ -405,6 +430,8 @@
   (cond ((null object) nil)
         ((symbolp object) (funcall transform object))
         ((gethash object seen))
+        ((sxcl--structure-form-p object)
+         (sxcl--resolve-structure object transform seen reuse))
         ((sxcl--array-header object)
          ;; Literal #nA storage can itself refer to the enclosing array.
          (let* ((header (if reuse (sxcl--array-header object)

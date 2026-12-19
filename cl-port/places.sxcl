@@ -108,6 +108,15 @@
 (defmacro incf (place &optional (delta 1)) (sxcl--modify-place place '+ delta))
 (defmacro decf (place &optional (delta 1)) (sxcl--modify-place place '- delta))
 (defmacro push (item place) (sxcl--modify-place place 'push item))
+(defmacro pushnew (item place &rest keys)
+  (multiple-value-bind (vars inputs stores write read) (get-setf-expansion place)
+    (unless (= (length stores) 1) (error "Expected one store variable"))
+    (let ((value (gensym)) (store (car stores)))
+      `(let* ((,value ,item) ,@(sxcl--place-bindings vars inputs)
+              (,store (adjoin ,value ,read ,@keys)))
+         ,write
+         ,store))))
+
 (defmacro pop (place) (sxcl--modify-place place 'pop nil))
 
 (defun sxcl--rotate (places shifting last-value)

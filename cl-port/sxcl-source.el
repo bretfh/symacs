@@ -72,6 +72,40 @@ With SXCL-COMPILE, run the byte compiler before executing the form."
 
 (defvar sxcl--graph-unit nil)
 (defvar sxcl--array-read nil)
+(defconst sxcl--structure-tag (make-symbol "sxcl-structure-literal"))
+(defvar sxcl--structure-read nil)
+
+(defun sxcl--reader-structure (contents)
+  ;; The native reader shares the outer #n= scope. Defer construction
+  ;; until its placeholders and the surrounding package are known.
+  (setq sxcl--structure-read t)
+  (record sxcl--structure-tag contents))
+
+(defun sxcl--structure-form-p (object)
+  (and (recordp object) (eq (aref object 0) sxcl--structure-tag)))
+
+(defun sxcl--resolve-structure (object transform seen reuse)
+  (let* ((data (aref object 1))
+         (name (and (consp data) (symbolp (car data)) (funcall transform (car data))))
+         (args (cdr-safe data)) (keys nil) (initargs nil))
+    (unless (and name (get name 'sxcl-keyword-constructor))
+      (signal 'invalid-read-syntax (list "Expected a structure with a keyword constructor" name)))
+    (let ((instance (sxcl--blank-instance (get name 'sxcl-class)))
+          (specs (get name 'sxcl-slots)))
+      (puthash object instance seen)
+      (while args
+        (unless (and (consp args) (consp (cdr args)) (symbolp (car args)))
+          (signal 'invalid-read-syntax (list "Malformed #S slot list" name)))
+        (let* ((slot (funcall transform (pop args)))
+               (key (intern (concat ":" (sxcl--designator slot)))))
+          (unless (and (not (memq key keys))
+                       (some (lambda (spec) (memq key (cadr spec))) specs))
+            (signal 'invalid-read-syntax (list "Unknown or repeated #S slot" name key)))
+          (push key keys)
+          (push key initargs)
+          (push (sxcl--map-symbols (pop args) transform seen nil reuse) initargs)))
+      (sxcl--fill-slots instance t (nreverse initargs)))))
+
 (defvar sxcl--labels nil)
 (defvar sxcl--references nil)
 
@@ -102,6 +136,8 @@ With SXCL-COMPILE, run the byte compiler before executing the form."
   (let ((todo (list root)) (seen (make-hash-table :test 'eq)) node edge)
     (while todo
       (setq node (pop todo))
+      (when (sxcl--structure-form-p node)
+        (setq node (aref node 1)))
       (when (sxcl--array-header node)
         (setq node (aref (sxcl--array-header node) 3)))
       (unless (gethash node seen)
@@ -240,12 +276,29 @@ With SXCL-COMPILE, run the byte compiler before executing the form."
            (cons position (nreverse items)))
           (item (cons position (car item))))))
 
+(defun sxcl--required-item ()
+  (let ((entry (sxcl--next-item)))
+    (unless entry (signal 'end-of-file nil))
+    (cdr entry)))
+
+(defun sxcl--read-feature (sign)
+  ;; Preserve the outer label scope on the chosen branch. Names and
+  ;; labels from a discarded branch cannot affect the next object.
+  (let* ((success (let ((*package* sxcl--keyword) sxcl--labels sxcl--references)
+                    (let ((form (sxcl--required-item)))
+                      (and (not *read-suppress*) (sxcl--feature-p (sxcl--resolve-form form))))))
+         (take (if (eq sign ?+) success (not success))))
+    (unless take
+      (let ((*read-suppress* t) sxcl--labels sxcl--references)
+        (sxcl--required-item)))
+    take))
+
 (defun sxcl--read-next (&optional data stream start delimiter)
   "Read one (POSITION . FORM) from this buffer, or nil at a clean EOF."
   (let* ((sxcl--read-buffer (current-buffer))
          (sxcl--reader-macros (sxcl--active-macros))
          (sxcl--reader-stream stream) (sxcl--reader-start (or start 0))
-         sxcl--labels sxcl--references sxcl--array-read
+         sxcl--labels sxcl--references sxcl--array-read sxcl--structure-read
          (entry (sxcl--next-item delimiter)) (object (cdr entry)))
     (when sxcl--references (sxcl--finish-labels object))
     (unless data
@@ -253,7 +306,7 @@ With SXCL-COMPILE, run the byte compiler before executing the form."
       (when (or sxcl--references sxcl--reader-stream)
         (sxcl--check-source-graph object))
       (when (and (eq sxcl--read-buffer (car sxcl--scan-stream))
-                 (or sxcl--labels sxcl--array-read sxcl--reader-stream))
+                 (or sxcl--labels sxcl--array-read sxcl--structure-read sxcl--reader-stream))
         (setq sxcl--graph-unit t)))
     entry))
 
@@ -281,7 +334,8 @@ With SXCL-COMPILE, run the byte compiler before executing the form."
         (setq entry (sxcl--read-next t stream start delimiter))
         (unless (or preserve (eobp) (> (char-after) 32)) (forward-char))
         (setq next (+ start (- (point) (point-min))))))
-    (cons (cond (entry (sxcl--map-symbols (cdr entry) 'sxcl--read-symbol sxcl--read-resolved nil t))
+    (cons (cond ((and entry *read-suppress*) nil)
+                (entry (sxcl--map-symbols (cdr entry) 'sxcl--read-symbol sxcl--read-resolved nil t))
                 (errorp (signal 'end-of-file nil))
                 (t eof-value))
           next)))
@@ -371,15 +425,31 @@ SXCL-SOURCE can be a filename or a live buffer starting at position SXCL-START."
         (with-current-buffer sxcl-source
           (remove-hook 'after-change-functions 'sxcl--note-source-edit t))))))
 
+;; File context is dynamic, including nested loads and unwinding. During
+;; cold startup the earliest compiler modules precede the pathname class.
+(defvar *load-pathname* nil)
+(defvar *load-truename* nil)
+(defvar *compile-file-pathname* nil)
+(defvar *compile-file-truename* nil)
+(dolist (name '(*load-pathname* *load-truename* *compile-file-pathname* *compile-file-truename*))
+  (put name 'sxcl-special t))
+
+(defun sxcl--file-context (file)
+  (let ((fn (car (sxcl--exported sxcl--cl "pathname"))))
+    (when (fboundp fn)
+      (funcall fn (expand-file-name file)))))
+
 (defun sxcl-load-file (file &optional compilep)
   "Load SXCL source or a .sxclc file. A prefix compiles source in memory."
   (interactive "fLoad SXCL file: \nP")
   (let ((file (expand-file-name file)) (*package* *package*) (*readtable* *readtable*))
     (if (sxcl--compiled-file-p file)
         (sxcl-load-compiled-file file)
-      (sxcl-eval-string
-       (with-temp-buffer (insert-file-contents file) (buffer-string))
-       compilep file))))
+      (let ((*load-pathname* (sxcl--file-context file))
+            (*load-truename* (sxcl--file-context (file-truename file))))
+        (sxcl-eval-string
+         (with-temp-buffer (insert-file-contents file) (buffer-string))
+         compilep file)))))
 
 (defun sxcl--source-operator (form)
   ;; Inspect spelling before package resolution. Navigation must not

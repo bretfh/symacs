@@ -84,5 +84,28 @@
                       (values (string= second line) pos (string= (read-line s) line)
                               (multiple-value-list (read-line s))))))" compiled)
               '(t 14 t ("last" t))) 'multibyte-cursor)
+      ;; Keep the caller's directory separate from both modules.
+      (make-directory "modules")
+      (with-temp-buffer
+        (insert "(defparameter *sibling* (file-namestring *load-truename*))")
+        (write-region (point-min) (point-max) "modules/child.sxcl" nil 'silent))
+      (with-temp-buffer
+        (insert "(eval-when (:compile-toplevel)\n"
+                "  (unless (and (pathnamep *compile-file-pathname*)\n"
+                "               (string= (file-namestring *compile-file-truename*) \"parent.sxcl\"))\n"
+                "    (error \"Missing compiler path\")))\n"
+                "#-sxcl (error \"Wrong implementation\")\n"
+                "(load (merge-pathnames \"child.sxcl\" *load-truename*))\n"
+                "(values *sibling* (file-namestring *load-pathname*))")
+        (write-region (point-min) (point-max) "modules/parent.sxcl" nil 'silent))
+      (let ((before *load-pathname*) (compiler *compile-file-pathname*))
+        (sxcl-check
+         (equal (sxcl-load-file "modules/parent.sxcl" compiled)
+                '("child.sxcl" "parent.sxcl")) 'nested-source-load)
+        (sxcl-check
+         (equal (sxcl-load-file (sxcl-compile-file "modules/parent.sxcl"))
+                '("child.sxcl" "parent.sxclc")) 'nested-bytecode-load)
+        (sxcl-check (and (eq *load-pathname* before) (eq *compile-file-pathname* compiler))
+                    'restore-load-context))
       (sxcl-check (not (directory-files default-directory nil "\\.sxcl-")) 'no-staging-files))))
 (message "SXCL file creation, abort, reader and bytecode checks passed")

@@ -34,15 +34,18 @@
   object)
 
 (defmethod print-object ((object structure-object) stream)
-  ;; Until the reader can reconstruct structures, reject readable output.
-  (print-unreadable-object (object stream :type t)
-    (let ((first t))
-      (dolist (spec (sxcl--instance-slots object))
-        (unless first (write-char #\Space stream))
-        (setq first nil)
-        (write-string (symbol-name (car spec)) stream)
-        (write-char #\= stream)
-        (sxcl--write-part (slot-value object (car spec)) stream))))
+  (let ((name (type-of object)))
+    (if (get name 'sxcl-keyword-constructor)
+        (progn
+          (write-string "#S(" stream)
+          (write-string (sxcl--print-editor-object name) stream)
+          (dolist (spec (sxcl--instance-slots object))
+            (write-string " :" stream)
+            (write-string (symbol-name (car spec)) stream)
+            (write-char #\Space stream)
+            (sxcl--write-part (slot-value object (car spec)) stream))
+          (write-char #\) stream))
+      (print-unreadable-object (object stream :type t :identity t))))
   object)
 
 (defmethod print-object ((object condition) stream)

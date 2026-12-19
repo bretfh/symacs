@@ -100,7 +100,7 @@
       (find-class parent)
       ;; Structures share native storage but have their own class hierarchy.
       (unless (or builtin (eq parent 'standard-object)
-                  (and structure (eq parent 'structure-object))
+                  (and structure (or (eq parent 'structure-object) (get parent 'sxcl-structure)))
                   (not (or (get parent 'sxcl-builtin) (get parent 'sxcl-structure))))
         (error "Expected a standard superclass, got %S" parent)))
     ;; Effective specs copy the outer list, retaining the defining class's
