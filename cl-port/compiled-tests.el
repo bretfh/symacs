@@ -21,6 +21,14 @@
   (sxcl-file-check (and (eq *package* sxcl--user)
                         (not (boundp (sxcl--read-symbol 'trail::*loads*)))
                         (not (fboundp 'trail:jump))) 'compile-effects)
+  (let ((syntax (expand-file-name "reader-example.sxcl" (getenv "SXCL_BUILD_ROOT")))
+        (*readtable* (car (sxcl-eval-string "(copy-readtable nil)"))))
+    (with-temp-buffer
+      (insert "(defun sxcl-reader-example (x) @(+ x 1))")
+      (write-region (point-min) (point-max) syntax nil 'silent))
+    (sxcl-eval-string
+     "(set-macro-character #\\@ (lambda (in ch) (list '* 2 (read in t nil t))))")
+    (sxcl-compile-file syntax))
   (let* ((plain (expand-file-name "short.sxcl" (getenv "SXCL_BUILD_ROOT")))
          (custom (concat plain ".bin")))
     (with-temp-buffer
@@ -80,6 +88,8 @@
         (progn
           (fset 'byte-compile (lambda (&rest args) (error "Recompiled at load time")))
           (fset 'sxcl--read-forms (lambda (&rest args) (error "Read source at load time")))
+          (sxcl-load-file (expand-file-name "reader-example.sxclc" (getenv "SXCL_BUILD_ROOT")))
+          (sxcl-file-check (equal (sxcl-reader-example 20) 42) 'reader-free-load)
           (let ((result (sxcl-load-file sxcl-test-output)))
             (garbage-collect)
             (sxcl-file-check

@@ -158,48 +158,129 @@ With SXCL-COMPILE, run the byte compiler before executing the form."
                  (push (cons :tail (cdr node)) todo)
                  (push (cons :form (car node)) todo))))))))
 
-(defun sxcl--read-next (&optional data)
-  "Read one (POSITION . FORM) from this buffer, or nil at a clean EOF."
-  (let ((sxcl--read-buffer (current-buffer)) sxcl--labels sxcl--references sxcl--array-read)
-    (when (sxcl--skip-space)
-      (let* ((position (point)) (object (read (current-buffer))))
-        (when (and sxcl--graph-forms (or sxcl--labels sxcl--array-read))
-          (puthash object t sxcl--graph-forms))
-        (when sxcl--references
-          (sxcl--finish-labels object)
-          (unless data (sxcl--check-source-graph object)))
-        (cons position object)))))
+(defvar *readtable* nil)
+(defvar sxcl--reader-stream nil)
+(defvar sxcl--reader-start 0)
+(defvar sxcl--read-resolved nil)
 
-(defun sxcl--read-substring (text errorp eof-value start end preserve)
+(defvar sxcl--scan-table nil)
+
+(defun sxcl--active-macros ()
+  ;; Resolve the CLOS slot once per source scan. A recursive READ may
+  ;; dynamically select a different table, even on the same stream.
+  (cond ((null *readtable*) nil)
+        ((eq (car sxcl--scan-table) *readtable*) (cdr sxcl--scan-table))
+        (t (let ((entries (sxcl--table-entries *readtable*)))
+             (unless (zerop (hash-table-count entries)) entries)))))
+
+(defun sxcl--invoke-reader (handler character)
+  ;; A dispatch table overlays native # syntax. If the subcharacter is
+  ;; unknown, leave the native cursor exactly where it was after the #.
+  (let ((dispatch (hash-table-p handler)) (start (point)) prefix)
+    (when dispatch
+      (while (and (not (eobp)) (>= (char-after) ?0) (<= (char-after) ?9))
+        (setq prefix (+ (* 10 (or prefix 0)) (- (char-after) ?0)))
+        (forward-char))
+      (when (eobp) (signal 'end-of-file nil))
+      (let* ((sub (char-after)) (fn (gethash (upcase sub) handler)))
+        (cond (fn (forward-char) (setq character sub handler fn))
+              ((eq character ?#) (goto-char start) (setq handler nil))
+              (t (signal 'invalid-read-syntax (list "Undefined dispatch" character sub))))))
+    (if (not handler) t
+      ;; Editor source has no CL stream until the first callback. For
+      ;; READ on a string stream, pass the original stream, including any
+      ;; starting offset, so character and recursive reads share position.
+      (unless sxcl--reader-stream (setq sxcl--reader-stream (sxcl--reader-input)))
+      (unwind-protect
+          (let ((result
+                 (save-current-buffer
+                   (sxcl--reader-call sxcl--reader-stream
+                                      (+ sxcl--reader-start (- (point) (point-min)))
+                                      handler character prefix dispatch))))
+            ;; The callback returns a Lisp object, not raw tokens. In
+            ;; particular, it may return an existing list owned by a caller.
+            (when (and result sxcl--read-resolved)
+              (puthash (car result) (car result) sxcl--read-resolved))
+            result)
+        (goto-char (+ (point-min) (- (sxcl--input-position sxcl--reader-stream)
+                                     sxcl--reader-start)))))))
+
+(defun sxcl--next-item (&optional delimiter)
+  ;; A reader macro can return zero values even just before a closing
+  ;; delimiter or the end of input. NIL as a value is a real item.
+  (let ((position (point)) item items done)
+    (while (and (not done) (sxcl--skip-space))
+      (cond ((and delimiter (eq (char-after) delimiter))
+             (forward-char)
+             (setq done t))
+            (t
+             (unless delimiter (setq position (point)))
+             (setq item (sxcl--read-item))
+             (when item
+               (if delimiter (push (car item) items) (setq done t))))))
+    (cond (delimiter
+           (unless done (signal 'end-of-file nil))
+           (cons position (nreverse items)))
+          (item (cons position (car item))))))
+
+(defun sxcl--read-next (&optional data stream start delimiter)
+  "Read one (POSITION . FORM) from this buffer, or nil at a clean EOF."
+  (let* ((sxcl--read-buffer (current-buffer))
+         (sxcl--reader-macros (sxcl--active-macros))
+         (sxcl--reader-stream stream) (sxcl--reader-start (or start 0))
+         sxcl--labels sxcl--references sxcl--array-read
+         (entry (sxcl--next-item delimiter)) (object (cdr entry)))
+    (when (and sxcl--graph-forms (or sxcl--labels sxcl--array-read))
+      (puthash object t sxcl--graph-forms))
+    (when sxcl--references
+      (sxcl--finish-labels object)
+      (unless data (sxcl--check-source-graph object)))
+    entry))
+
+(defun sxcl--read-substring (text errorp eof-value start end preserve stream recursive delimiter)
   "Read one SXCL object and return (OBJECT . NEXT-INDEX) to READ-FROM-STRING."
   (unless (and (stringp text) (natnump start) (natnump end)
                (<= start end) (<= end (length text)))
     (error "Invalid SXCL input string or bounds: %S %S %S" text start end))
-  (let (entry next)
-    (with-temp-buffer
-      (insert (substring text start end))
-      (goto-char (point-min))
-      (setq entry (sxcl--read-next t))
-      (unless (or preserve (eobp) (> (char-after) 32)) (forward-char))
-      (setq next (+ start (- (point) (point-min)))))
-    ;; Resolve in the caller's package, which may be buffer-local.
-    (cons (cond (entry (sxcl--resolve-form (cdr entry)))
+  (let* ((table *readtable*) (package *package*)
+         (nested (and recursive (eq stream sxcl--reader-stream) sxcl--read-buffer))
+         (sxcl--read-resolved (or (and nested sxcl--read-resolved)
+                                 (make-hash-table :test 'eq)))
+         entry next)
+    (if nested
+        (with-current-buffer sxcl--read-buffer
+          (let ((sxcl--reader-macros (sxcl--active-macros)))
+            (goto-char (+ (point-min) (- start sxcl--reader-start)))
+            (setq entry (sxcl--next-item delimiter)
+                  next (+ sxcl--reader-start (- (point) (point-min))))))
+      (with-temp-buffer
+        (insert (substring text start end))
+        (goto-char (point-min))
+        (set (make-local-variable '*package*) package)
+        (set (make-local-variable '*readtable*) table)
+        (setq entry (sxcl--read-next t stream start delimiter))
+        (unless (or preserve (eobp) (> (char-after) 32)) (forward-char))
+        (setq next (+ start (- (point) (point-min))))))
+    (cons (cond (entry (sxcl--map-symbols (cdr entry) 'sxcl--read-symbol sxcl--read-resolved nil t))
                 (errorp (signal 'end-of-file nil))
                 (t eof-value))
           next)))
 
 (defun sxcl--read-forms (text &optional positions)
   ;; Read a snapshot before any code can edit the source or change buffers.
-  (with-temp-buffer
-    (insert text)
-    (goto-char (point-min))
-    (let (entry forms)
-      (condition-case err
-          (while (setq entry (sxcl--read-next))
-            (push (if positions entry (cdr entry)) forms))
-        (error (error "SXCL reader, line %d: %s" (line-number)
-                      (error-message-string err))))
-      (nreverse forms))))
+  (let ((table *readtable*) (package *package*))
+    (with-temp-buffer
+      (insert text)
+      (goto-char (point-min))
+      (set (make-local-variable '*package*) package)
+      (set (make-local-variable '*readtable*) table)
+      (let ((sxcl--scan-table (cons *readtable* (sxcl--active-macros))) entry forms)
+        (condition-case err
+            (while (setq entry (sxcl--read-next))
+              (push (if positions entry (cdr entry)) forms))
+          (error (error "SXCL reader, line %d: %s" (line-number)
+                        (error-message-string err))))
+        (nreverse forms)))))
 
 (defun sxcl--origin-at (source pos)
   (cond ((bufferp source)
@@ -240,24 +321,28 @@ SXCL-SOURCE can be a filename or a live buffer starting at position SXCL-START."
         (if (string-match "^cl:" name) (substring name 3) name)))))
 
 (defun sxcl--select-source-package (position)
-  "Select the last literal IN-PACKAGE before POSITION and return the last form.
+  "Select the last literal IN-PACKAGE and return (END START . FORM) before POSITION.
 An unfinished surrounding definition is normal when evaluating a subform."
   (when (eq major-mode 'sxcl-mode)
     (save-excursion
       (save-restriction
         (narrow-to-region (point-min) position)
         (goto-char (point-min))
-        (let (entry last selected)
+        (let ((sxcl--scan-table (cons *readtable* (sxcl--active-macros))) entry last selected)
           (condition-case nil
               (while (setq entry (sxcl--read-next))
-                (setq last entry)
+                (setq last (cons (point) entry))
                 (when (equal (sxcl--source-operator (cdr entry)) "in-package")
                   (setq selected (nth 2 entry))))
             (end-of-file (setq last nil)))
           (when selected (setq *package* (sxcl--package selected)))
           last)))))
 
+(defun sxcl--source-entry (raw end)
+  (list (sxcl--origin-at (current-buffer) (car raw)) (cdr raw) end))
+
 (defun sxcl--read-nearby (definition)
+  "Return (ORIGIN FORM END) using the actual extent consumed by READ."
   (save-excursion
     (when definition
       (unless (and (bolp) (looking-at "(")) (beginning-of-defun)))
@@ -265,14 +350,16 @@ An unfinished surrounding definition is normal when evaluating a subform."
       (unless (or definition last)
         (forward-sexp -1)
         (when (and (looking-at "(") (eq (char-before) ?#)) (backward-char)))
-      (let ((entry (if (and last (not definition)) last (sxcl--read-next))))
-        (unless entry (error "No SXCL form at point"))
-        (cons (sxcl--origin-at (current-buffer) (car entry)) (cdr entry))))))
+      (if (and last (not definition))
+          (sxcl--source-entry (cdr last) (car last))
+        (let ((entry (sxcl--read-next)))
+          (unless entry (error "No SXCL form at point"))
+          (sxcl--source-entry entry (point)))))))
 
 (defun sxcl--eval-nearby (definition compilep)
   (let* ((sxcl--read-positions (when sxcl--debug-build (make-hash-table :test 'eq)))
          (sxcl-entry (sxcl--read-nearby definition)))
-    (sxcl-eval-values (cdr sxcl-entry) compilep (car sxcl-entry))))
+    (sxcl-eval-values (cadr sxcl-entry) compilep (car sxcl-entry))))
 
 (defun sxcl--source-defines-p (raw name)
   ;; Never intern every private name or allocate setters while browsing.

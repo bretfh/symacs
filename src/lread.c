@@ -334,7 +334,7 @@ static void unreadchar(Lisp_Object readcharfun, Emchar c)
 }
 
 static Lisp_Object read0(Lisp_Object readcharfun);
-static Lisp_Object read1(Lisp_Object readcharfun);
+static Lisp_Object read1(Lisp_Object readcharfun, int allow_skip);
 /* allow_dotted_lists means that something like (foo bar . baz)
    is acceptable.  If -1, means check for starting with defun
    and make structure pure. (not implemented, probably for very
@@ -1814,10 +1814,8 @@ static Lisp_Object backquote_unwind(Lisp_Object ptr)
 
 /* Use this for recursive reads, in contexts where internal tokens
    are not allowed.  See also read1(). */
-static Lisp_Object read0(Lisp_Object readcharfun)
+static Lisp_Object checked_read(Lisp_Object val)
 {
-	Lisp_Object val = read1(readcharfun);
-
 	if (CONSP(val) && UNBOUNDP(XCAR(val))) {
 		Emchar c = XCHAR(XCDR(val));
 		free_cons(XCONS(val));
@@ -1828,6 +1826,11 @@ static Lisp_Object read0(Lisp_Object readcharfun)
 	return val;
 }
 
+static Lisp_Object read0(Lisp_Object stream)
+{
+	return checked_read(read1(stream, 0));
+}
+
 /* Modifier bits are part of a GNU key event integer.  They must
    never reach make_char or the string reader as character data. */
 enum key_modifier {
@@ -2103,6 +2106,18 @@ done:
 	return bits ? make_int(bits | c) : make_char(c);
 }
 
+static int sxcl_source_p(Lisp_Object stream);
+static Lisp_Object Vsxcl_reader_macros;
+
+/* A readtable entry is (NONTERMINATING . HANDLER). Never call Lisp
+   while an unfinished token lives in the shared atom buffer. */
+static inline Lisp_Object sxcl_reader_entry(Lisp_Object stream, Emchar c)
+{
+	if (!NILP(Vsxcl_reader_macros) && sxcl_source_p(stream))
+		return Fgethash(make_char(c), Vsxcl_reader_macros, Qnil);
+	return Qnil;
+}
+
 /* read symbol-constituent stuff into `Vread_buffer_stream'. */
 static Bytecount
 read_atom_0(Lisp_Object readcharfun, Emchar firstchar, int *saw_a_backslash)
@@ -2121,6 +2136,9 @@ read_atom_0(Lisp_Object readcharfun, Emchar firstchar, int *saw_a_backslash)
 		    || c == '.'
 #endif				/* not HAVE_FPFLOAT */
 		    || c == '[' || c == ']' || c == '#')) {
+		Lisp_Object entry = sxcl_reader_entry(readcharfun, c);
+		if (CONSP(entry) && NILP(XCAR(entry)))
+			break;
 		if (c == '\\') {
 			c = readchar(readcharfun);
 			if (c < 0)
@@ -2144,8 +2162,6 @@ read_atom_0(Lisp_Object readcharfun, Emchar firstchar, int *saw_a_backslash)
 }
 
 static Lisp_Object parse_integer(const Bufbyte * buf, Bytecount len, int base);
-
-static int sxcl_source_p(Lisp_Object stream);
 
 static Lisp_Object
 read_atom(Lisp_Object readcharfun, Emchar firstchar, int uninterned_symbol)
@@ -2525,6 +2541,11 @@ sxcl_read_character(Lisp_Object stream)
 
 	/* A terminating character immediately after #\ denotes itself. */
 	while (c > 040 && (c > 127 || !strchr("()[];\"'#,\\`", c))) {
+		if (len) {
+			Lisp_Object entry = sxcl_reader_entry(stream, c);
+			if (CONSP(entry) && NILP(XCAR(entry)))
+				break;
+		}
 		if (len == sizeof(name) - 1)
 			read_syntax_error("SXCL character name too long");
 		if (c >= 'A' && c <= 'Z')
@@ -2576,14 +2597,19 @@ reader_nextchar_or_eof(Lisp_Object readcharfun)
 	c = readchar(readcharfun);
 	if (c < 0)
 		return c;
+	Lisp_Object entry = sxcl_reader_entry(readcharfun, c);
 	if (c == '#' && sxcl_source_p(readcharfun)) {
 		Emchar next = readchar(readcharfun);
-		if (next == '|') {
+		if (next == '|' && (NILP(entry) ||
+		    (CONSP(entry) && HASH_TABLEP(XCDR(entry)) &&
+		     NILP(Fgethash(make_char('|'), XCDR(entry), Qnil))))) {
 			sxcl_skip_comment(readcharfun);
 			goto retry;
 		}
 		unreadchar(readcharfun, next);
 	}
+	if (CONSP(entry))
+		return c;
 
 	switch (c) {
 	default:
@@ -2719,13 +2745,39 @@ read_raw_string(Lisp_Object readcharfun)
 	}
 }
 
+DEFUN("sxcl--read-item", Fsxcl_read_item, 0, 0, 0, /*
+Read one SXCL item, returning (OBJECT) or nil for a reader macro
+that returned no values. The caller handles clean end of input.
+*/
+      ())
+{
+	Lisp_Object stream = Fcurrent_buffer();
+	if (!sxcl_source_p(stream))
+		invalid_operation("Outside an SXCL read", stream);
+	Lisp_Object value = read1(stream, 1);
+	return UNBOUNDP(value) ? Qnil : list1(checked_read(value));
+}
+
 static Lisp_Object
-read1(Lisp_Object readcharfun)
+read1(Lisp_Object readcharfun, int allow_skip)
 {
 	Emchar c;
 
 retry:
 	c = reader_nextchar(readcharfun);
+
+	Lisp_Object entry = sxcl_reader_entry(readcharfun, c);
+	if (CONSP(entry)) {
+		Lisp_Object result = call2(intern("sxcl--invoke-reader"), XCDR(entry), make_char(c));
+		if (CONSP(result))
+			return XCAR(result);
+		if (NILP(result)) {
+			if (allow_skip)
+				return Qunbound;
+			goto retry;
+		}
+		/* Unmodified dispatch subcharacters use native syntax. */
+	}
 
 	switch (c) {
 	case '(': {
@@ -3532,7 +3584,9 @@ read_list_conser(Lisp_Object readcharfun, void *state, Charcount len)
 	struct read_list_state *s = (struct read_list_state *)state;
 	Lisp_Object elt;
 
-	elt = read1(readcharfun);
+	elt = read1(readcharfun, 1);
+	if (UNBOUNDP(elt))
+		return s;
 
 	if (CONSP(elt) && UNBOUNDP(XCAR(elt))) {
 		Lisp_Object tem = elt;
@@ -3562,7 +3616,7 @@ read_list_conser(Lisp_Object readcharfun, void *state, Charcount len)
 				XCDR(s->tail) = read0(readcharfun);
 			else
 				s->head = read0(readcharfun);
-			elt = read1(readcharfun);
+			elt = read1(readcharfun, 0);
 			if (CONSP(elt) && UNBOUNDP(XCAR(elt))) {
 				ch = XCHAR(XCDR(elt));
 				free_cons(XCONS(elt));
@@ -3855,6 +3909,7 @@ void syms_of_lread(void)
 {
 	DEFSUBR(Fread);
 	DEFSUBR(Fsxcl_skip_space);
+	DEFSUBR(Fsxcl_read_item);
 	DEFSUBR(Fread_from_string);
 	DEFSUBR(Fload_internal);
 	DEFSUBR(Flocate_file);
@@ -3908,6 +3963,10 @@ void vars_of_lread(void)
 {
 	reinit_vars_of_lread();
 
+	DEFVAR_LISP("sxcl--reader-macros", &Vsxcl_reader_macros /*
+Custom syntax entries for the active SXCL input buffer.
+*/ );
+	Vsxcl_reader_macros = Qnil;
 	DEFVAR_LISP("sxcl--read-buffer", &Vsxcl_read_buffer /*
 Buffer currently being read as SXCL source, or nil for ordinary Elisp.
 */ );

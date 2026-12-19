@@ -1463,9 +1463,57 @@ Newline, Linefeed, Backspace, Rubout and Page are case insensitive.
 The resulting characters and vectors are native editor objects. Elisp
 =read= and the bytecode loader retain SXEmacs syntax. The Elisp macro
 entry points apply the package resolver to forms already read by Elisp.
-Ordinary symbol names fold to lowercase internally. Escaped case, custom
-readtables, full CL dispatch and package mutation remain open. Strings
-still use SXEmacs escapes.
+Ordinary symbol names fold to lowercase internally. Escaped case, full CL
+dispatch and package mutation remain open. Strings still use SXEmacs
+escapes.
+
+*** Reader macros in a live buffer
+
+An =sxcl-mode= buffer starts with its own copy of =*readtable*=.
+Evaluate this definition first with =C-c C-e=.
+
+#+begin_src lisp
+(set-macro-character #\@
+  (lambda (in ch)
+    (declare (ignore ch))
+    (list '+ (read in t nil t) (read in t nil t))))
+#+end_src
+
+Now put =@ 19 23= on a line by itself and press =C-c C-e= after
+the last digit. The results window shows the complete expression
+and 42. Change 19 to 20 and press =g= in the results window to get
+43. A second SXCL buffer keeps its own syntax. Elisp =read= is
+unchanged. For a temporary change bind =*readtable*= dynamically.
+
+#+begin_src lisp
+(let ((*readtable* (copy-readtable nil)))
+  (set-dispatch-macro-character #\# #\q
+    (lambda (in ch n)
+      (declare (ignore ch))
+      (list :repeat n (read in t nil t))))
+  (read-from-string "#3q(save-buffer)"))
+#+end_src
+
+The first value is =(:repeat 3 (save-buffer))=. The reader returns
+data. This example never calls =save-buffer=. A reader macro can
+return one value, including nil, or zero values to skip an item.
+Use the recursive argument on nested reads to share the stream
+cursor and reader labels. =read-delimited-list= also shares them.
+
+The [[file:src/lread.c][native tokenizer]] consults the active table at token boundaries.
+[[file:cl-port/sxcl-source.el][The source reader]] synchronizes the cursor on entry to a macro and on
+exit. [[file:cl-port/readtable.sxcl][The readtable module]] owns the entries and invokes the function with
+the original input stream. [[https://www.lispworks.com/documentation/HyperSpec/Body/f_set_ma.htm][Macro characters]] may be terminating or
+non-terminating. A [[https://www.lispworks.com/documentation/HyperSpec/Body/f_set__1.htm][dispatch macro]] accepts a decimal prefix and looks up
+its subcharacter without regard to case. Copying a readtable also
+copies its dispatch tables.
+
+SXCL reads the complete source before evaluating or compiling it.
+Install syntax before loading a file that uses it. A compiled client
+loads without the reader extension. The editor may read preceding
+forms again to find the active package, so keep reader macros free of
+unrelated effects. Native syntax is only partly exposed by the getter
+functions. =readtable-case= and =set-syntax-from-char= remain open.
 
 *** Reading arrays and shared objects
 
@@ -1632,7 +1680,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 235 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 247 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.

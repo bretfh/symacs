@@ -30,7 +30,7 @@
 (defun sxcl-macroexpand-last-sexp (&optional once)
   "Show the preceding form's outer macro expansion. A prefix takes one step."
   (interactive "P")
-  (let ((form (sxcl--resolve-form (cdr (sxcl--read-nearby nil)))))
+  (let ((form (sxcl--resolve-form (cadr (sxcl--read-nearby nil)))))
     (multiple-value-bind (result expanded)
         (if once (macroexpand-1 form) (macroexpand form))
       (message "%s" (if expanded (sxcl-prin1-to-string result) "No outer macro"))
@@ -124,7 +124,11 @@
   "Edit SXCL source. C-j prints values and C-x C-e echoes them."
   (interactive)
   (kill-all-local-variables)
-  (make-local-variable '*package*)
+  ;; Read the inherited values in this buffer before installing local
+  ;; bindings. A preceding debugger frame may have used another package.
+  (let ((home *package*) (table (copy-readtable)))
+    (set (make-local-variable '*package*) home)
+    (set (make-local-variable '*readtable*) table))
   (use-local-map sxcl-mode-map)
   (setq major-mode 'sxcl-mode mode-name "SXCL")
   (set-syntax-table emacs-lisp-mode-syntax-table)

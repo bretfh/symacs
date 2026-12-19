@@ -70,7 +70,7 @@
 ;; This is the current language surface. Additional SXEmacs functions are
 ;; always accessible as elisp:name without importing the global obarray.
 (dolist (sym '(nil t &optional &rest &key &allow-other-keys &aux &body &whole &environment
-               *package* defpackage in-package defun defvar defparameter defmacro
+               *package* *readtable* defpackage in-package defun defvar defparameter defmacro
                lambda function quote let let* flet labels macrolet symbol-macrolet locally declare special ignore ignorable
                if progn eval-when when unless cond and or not null eq eql equal atom
                block return return-from catch throw unwind-protect progv setq psetq tagbody go
@@ -131,7 +131,10 @@
                 "write" "write-to-string" "print" "*print-escape*" "*print-readably*"
                 "*print-level*" "*print-length*" "*print-circle*"
                 "listen" "read" "read-char" "unread-char" "peek-char" "read-line"
-                "read-preserving-whitespace" "format"
+                "read-preserving-whitespace" "read-delimited-list" "format"
+                "readtable" "readtablep" "copy-readtable"
+                "set-macro-character" "get-macro-character" "make-dispatch-macro-character"
+                "get-dispatch-macro-character" "set-dispatch-macro-character"
                 "condition" "serious-condition" "warning" "simple-condition" "simple-warning"
                 "simple-error" "simple-condition-format-control" "simple-condition-format-arguments"
                 "type-error" "simple-type-error" "type-error-datum" "type-error-expected-type"
@@ -339,7 +342,9 @@
               (error "%s is not exported by %s" key (sxcl-package-name pkg)))
             (car entry))))))))
 
-(defun sxcl--map-symbols (object transform seen &optional code)
+(defun sxcl--map-symbols (object transform seen &optional code reuse)
+  ;; REUSE is only for new input from READ. Recursive reader macros can
+  ;; already hold those cells when a later label refers back to them.
   ;; Quoted data needs the same names as code. Preserve reader sharing,
   ;; dotted tails, and cycles. Walk long list spines without recursing.
   (cond ((null object) nil)
@@ -347,29 +352,30 @@
         ((gethash object seen))
         ((sxcl--array-header object)
          ;; Literal #nA storage can itself refer to the enclosing array.
-         (let* ((header (copy-sequence (sxcl--array-header object)))
-                (copy (record sxcl--array-tag header)))
+         (let* ((header (if reuse (sxcl--array-header object)
+                          (copy-sequence (sxcl--array-header object))))
+                (copy (if reuse object (record sxcl--array-tag header))))
            (puthash object copy seen)
-           (aset header 3 (sxcl--map-symbols (aref header 3) transform seen code))
+           (aset header 3 (sxcl--map-symbols (aref header 3) transform seen code reuse))
            copy))
         ((and code (compiled-function-p object))
          (puthash object (funcall code object transform seen) seen))
         ((consp object)
-         (let* ((head (cons nil nil)) (tail head))
+         (let* ((head (if reuse object (cons nil nil))) (tail head))
            (while (and (consp object) (not (gethash object seen)))
              (puthash object tail seen)
-             (setcar tail (sxcl--map-symbols (car object) transform seen code))
+             (setcar tail (sxcl--map-symbols (car object) transform seen code reuse))
              (setq object (cdr object))
              (when (and (consp object) (not (gethash object seen)))
-               (setcdr tail (cons nil nil))
+               (unless reuse (setcdr tail (cons nil nil)))
                (setq tail (cdr tail))))
-           (setcdr tail (sxcl--map-symbols object transform seen code))
+           (setcdr tail (sxcl--map-symbols object transform seen code reuse))
            head))
         ((vectorp object)
-         (let ((copy (make-vector (length object) nil)))
+         (let ((copy (if reuse object (make-vector (length object) nil))))
            (puthash object copy seen)
            (dotimes (i (length object))
-             (aset copy i (sxcl--map-symbols (aref object i) transform seen code)))
+             (aset copy i (sxcl--map-symbols (aref object i) transform seen code reuse)))
            copy))
         (t object)))
 

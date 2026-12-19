@@ -212,14 +212,9 @@
   (let* ((source (caar entry))
          (name (buffer-name))
          (line (line-number source))
-         (text (save-excursion
-                 (goto-char source)
-                 (condition-case nil
-                     (progn (forward-sexp)
-                            (buffer-substring-no-properties source (point)))
-                   (error (prin1-to-string (cdr entry))))))
+         (text (buffer-substring-no-properties source (nth 2 entry)))
          (package *package*)
-         (result (sxcl-eval-values (cdr entry) compilep (car entry))))
+         (result (sxcl-eval-values (cadr entry) compilep (car entry))))
     (sxcl-values-render source name line text package compilep result)))
 
 (defun sxcl-eval-other-window (&optional compilep)
@@ -238,8 +233,7 @@
         (let ((raw (sxcl--read-next)))
           (unless (eq (car raw) (marker-position where))
             (error "No SXCL form at the saved position"))
-          (sxcl-values-run (cons (sxcl--origin-at (current-buffer) (car raw))
-                                 (cdr raw)) compiled))))))
+          (sxcl-values-run (sxcl--source-entry raw (point)) compiled))))))
 
 (define-key sxcl-mode-map "\C-c\C-e" 'sxcl-eval-other-window)
 

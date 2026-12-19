@@ -1,0 +1,121 @@
+;;;; readtable.sxcl --- Dynamic reader syntax on editor streams
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+
+(defclass readtable ()
+  ((entries :initform (make-hash-table :test 'eql) :reader sxcl--table-entries)))
+
+(defun readtablep (x) (typep x 'readtable))
+
+(defun copy-readtable (&optional (from *readtable*) to)
+  ;; The native syntax is the empty overlay. Dispatch subtables are
+  ;; independently mutable, but the functions inside them are shared.
+  (let* ((out (or to (make-instance 'readtable)))
+         (target (sxcl--table-entries out)))
+    (unless (eq from out)
+      (let ((source (when from (sxcl--table-entries from))))
+        (clrhash target)
+        (when source
+          (elisp:maphash
+           (lambda (ch entry)
+             (let ((fn (cdr entry)))
+               (setf (gethash ch target)
+                     (cons (car entry) (if (elisp:hash-table-p fn)
+                                           (elisp:copy-hash-table fn) fn)))))
+           source))))
+    out))
+
+(defparameter *readtable* (copy-readtable nil))
+
+(defun sxcl--reader-designator (fn)
+  (unless (or (functionp fn) (and (symbolp fn) (fboundp fn)))
+    (error "Expected a reader function"))
+  fn)
+
+(defun set-macro-character (char function &optional non-terminating-p (table *readtable*))
+  (check-type char character)
+  (setf (gethash char (sxcl--table-entries table))
+        (cons (if non-terminating-p t nil) (sxcl--reader-designator function)))
+  t)
+
+(defun make-dispatch-macro-character (char &optional non-terminating-p (table *readtable*))
+  (check-type char character)
+  (setf (gethash char (sxcl--table-entries table))
+        (cons (if non-terminating-p t nil) (make-hash-table :test 'eql)))
+  t)
+
+(defun sxcl--dispatch-table (char table create)
+  (check-type char character)
+  (let ((entry (when table (gethash char (sxcl--table-entries table)))))
+    (cond ((elisp:hash-table-p (cdr entry)) (cdr entry))
+          ((and (null entry) (char= char #\#))
+           (when create
+             (make-dispatch-macro-character char t table)
+             (cdr (gethash char (sxcl--table-entries table)))))
+          (t (error "Expected a dispatching macro character")))))
+
+(defun set-dispatch-macro-character (char subchar function &optional (table *readtable*))
+  (check-type subchar character)
+  (when (and (>= (char-to-int subchar) 48) (<= (char-to-int subchar) 57))
+    (error "Digits are reserved for dispatch arguments"))
+  (sxcl--reader-designator function)
+  (setf (gethash (elisp:upcase subchar) (sxcl--dispatch-table char table t)) function)
+  t)
+
+(defun get-dispatch-macro-character (char subchar &optional (table *readtable*))
+  (check-type subchar character)
+  (let ((dispatch (sxcl--dispatch-table char table nil)))
+    (when dispatch (values (gethash (elisp:upcase subchar) dispatch)))))
+
+(defun read-delimited-list (delimiter &optional stream recursive)
+  (check-type delimiter character)
+  (sxcl--read-stream stream t nil t recursive delimiter))
+
+(defun sxcl--read-quote (stream char)
+  (declare (ignore char))
+  (list 'quote (read stream t nil t)))
+
+(defun sxcl--read-open (stream char)
+  (declare (ignore char))
+  (read-delimited-list #\) stream t))
+
+(defun sxcl--read-close (stream char)
+  (declare (ignore char))
+  (error 'reader-error :stream stream :message "Unmatched closing delimiter"))
+
+(defun sxcl--read-comment (stream char)
+  (declare (ignore char))
+  (read-line stream nil nil t)
+  (values))
+
+(defun sxcl--read-dispatch (stream char)
+  (let ((arg nil) sub)
+    (while (progn (setq sub (read-char stream t nil t))
+                  (and (>= (char-to-int sub) 48) (<= (char-to-int sub) 57)))
+      (setq arg (+ (* 10 (or arg 0)) (- (char-to-int sub) 48))))
+    (let ((fn (get-dispatch-macro-character char sub)))
+      (unless fn (error 'reader-error :stream stream :message "Undefined dispatch character"))
+      (funcall fn stream sub arg))))
+
+(defun get-macro-character (char &optional (table *readtable*))
+  (check-type char character)
+  (let ((entry (when table (gethash char (sxcl--table-entries table)))))
+    (cond (entry (values (if (elisp:hash-table-p (cdr entry)) #'sxcl--read-dispatch (cdr entry))
+                         (car entry)))
+          ((char= char #\#) (values #'sxcl--read-dispatch t))
+          ((char= char #\') (values #'sxcl--read-quote nil))
+          ((char= char #\() (values #'sxcl--read-open nil))
+          ((char= char #\)) (values #'sxcl--read-close nil))
+          ((char= char #\;) (values #'sxcl--read-comment nil))
+          (t (values nil nil)))))
+
+(defun sxcl--reader-input ()
+  (make-string-input-stream (elisp:buffer-substring-no-properties (point-min) (point-max))))
+
+(defun sxcl--reader-call (stream position fn char prefix dispatch)
+  (setf (sxcl--input-position stream) position (sxcl--input-previous stream) nil)
+  (let ((result (multiple-value-list
+                 (if dispatch (funcall fn stream char prefix)
+                   (funcall fn stream char)))))
+    (when (cdr result)
+      (error 'reader-error :stream stream :message "Reader macro returned multiple values"))
+    result))

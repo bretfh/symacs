@@ -128,4 +128,31 @@
 (dolist (source '("#2A((1))" "#1=(1 . #1#)"))
   (sxcl-check (condition-case nil (progn (read source) nil) (error t))
               (list 'host-dispatch source)))
+(let ((*readtable* (car (sxcl-eval-string "(copy-readtable nil)"))))
+  (sxcl-eval-string
+   "(set-macro-character #\\@ (lambda (s ch) (list '1+ (read s t nil t))))
+    (set-macro-character #\\! (lambda (s ch) (values)))
+    (set-dispatch-macro-character #\\# #\\q
+      (lambda (s sub n) (elisp:garbage-collect) (list '* n (read s t nil t))))
+    (make-dispatch-macro-character #\\%)")
+  (dolist (compiled '(nil t))
+    (sxcl-check (equal (sxcl-eval-string "! #2q@20" compiled) '(42)) 'macro-source)
+    (sxcl-check (equal (sxcl-eval-string
+                        "(values (aref (read-from-string \"#2A((#xA #2q3))\") 0 1)
+                                 (read-from-string \"#| outer #| inner |# |# #x2a\"))"
+                        compiled)
+                       '((* 2 3) 42))
+                'custom-dispatch-keeps-native-syntax)
+    (sxcl-check (equal (sxcl-eval-string
+                        "(handler-case (read-from-string \"%invalid\")
+                           (reader-error () :invalid))" compiled) '(:invalid))
+                'unknown-dispatch)
+    (sxcl-check (equal (sxcl-eval-string
+                        "(let ((*readtable* (copy-readtable)))
+                           (set-macro-character #\\~ (lambda (s c)
+                             (let ((*readtable* (copy-readtable nil))) (read s t nil t))))
+                           (read-from-string \"(~@x @4)\"))" compiled)
+                       '((@x (1+ 4)) 8)) 'dynamic-table))
+  (sxcl-check (equal (sxcl--read-forms "!  @1" t) '((4 1+ 1))) 'reader-macro-offset)
+  (sxcl-check (eq (read "@42") (intern "@42")) 'elisp-macro-isolation))
 (message "SXCL source reader and destructuring checks passed")

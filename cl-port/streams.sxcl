@@ -158,13 +158,14 @@
               (sxcl--input-previous in) nil)
         (values (substring text start (or newline end)) (null newline))))))
 
-(defun sxcl--read-stream (stream errorp value preserve)
+(defun sxcl--read-stream (stream errorp value preserve &optional recursive delimiter)
   ;; A partial form always signals EOF. Replace the native reader's
   ;; temporary scratch buffer with the stream that the caller can use.
   (let* ((in (sxcl--input stream))
          (entry (handler-case
                     (sxcl--read-substring (sxcl--input-text in) errorp value
-                                          (sxcl--input-position in) (sxcl--input-end in) preserve)
+                                          (sxcl--input-position in) (sxcl--input-end in) preserve
+                                          in recursive delimiter)
                   (elisp:invalid-read-syntax (failure)
                     (error 'reader-error :stream in :message (princ-to-string failure)))
                   (elisp:end-of-file ()
@@ -180,12 +181,10 @@
             (sxcl--input-position in))))
 
 (defun read (&optional stream (errorp t) value recursive)
-  (declare (ignore recursive))
-  (sxcl--read-stream stream errorp value nil))
+  (sxcl--read-stream stream errorp value nil recursive))
 
 (defun read-preserving-whitespace (&optional stream (errorp t) value recursive)
-  (declare (ignore recursive))
-  (sxcl--read-stream stream errorp value t))
+  (sxcl--read-stream stream errorp value t recursive))
 
 ;; Compile a control string to literal spans and directives. A nested
 ;; iteration gets its own argument list and an independent escape point.

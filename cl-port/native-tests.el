@@ -109,6 +109,30 @@
       (sxcl-native-check (search-forward "#<printer failed: broken printer>" nil t) 'printer-error)
       (sxcl-native-check (eq (get-text-property (point) 'sxcl-value-index) 1) 'inspectable-error)
       (sxcl-native-check (search-forward "42" nil t) 'printers-continue)))
+  ;; A reader macro can consume several ordinary sexps. The values
+  ;; buffer must show the entire source, and replay in the same readtable.
+  (with-temp-buffer
+    (sxcl-mode)
+    (insert "(set-macro-character #\\@ (lambda (in ch)
+                (list '+ (read in t nil t) (read in t nil t))))")
+    (sxcl--eval-nearby nil t)
+    (insert "\n@ 19 23  ;; ignored\n")
+    (sxcl-eval-other-window t)
+    (with-current-buffer results
+      (sxcl-native-check (equal sxcl-values-objects '(42)) 'custom-reader-values)
+      (goto-char (point-min))
+      (sxcl-native-check (search-forward "@ 19 23\n" nil t) 'custom-reader-span))
+    (goto-char (point-min))
+    (search-forward "19 23")
+    (replace-match "20 23")
+    (garbage-collect)
+    (with-current-buffer results
+      (sxcl-values-repeat)
+      (sxcl-native-check (equal sxcl-values-objects '(43)) 'custom-reader-repeat))
+    (with-temp-buffer
+      (sxcl-mode)
+      (sxcl-native-check (equal (sxcl-eval-string "(get-macro-character #\\@)") '(nil nil))
+                         'buffer-readtable-isolated)))
   (insert "\n(error \"unexpected auto-evaluation\")")
   (sxcl-native-workspace)
   (sxcl-native-check (eq source (current-buffer)) 'reopen-existing)
