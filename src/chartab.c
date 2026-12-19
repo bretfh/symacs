@@ -44,6 +44,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
 Lisp_Object Qchar_tablep, Qchar_table;
 
 Lisp_Object Vall_syntax_tables;
+extern Lisp_Object Qsyntax_table;
 
 #ifdef MULE
 Lisp_Object Qcategory_table_p;
@@ -147,6 +148,7 @@ static Lisp_Object mark_char_table(Lisp_Object obj)
 #ifdef MULE
 	for (i = 0; i < NUM_LEADING_BYTES; i++)
 		mark_object(ct->level1[i]);
+	mark_object(ct->syntax_ranges);
 #endif
 	return ct->mirror_table;
 }
@@ -169,7 +171,8 @@ void prune_syntax_tables(void)
 			else
 				XCHAR_TABLE(prev)->next_table =
 				    XCHAR_TABLE(rest)->next_table;
-		}
+		} else
+			prev = rest;
 	}
 }
 
@@ -200,7 +203,7 @@ static enum char_table_type symbol_to_char_table_type(Lisp_Object symbol)
 
 	if (EQ(symbol, Qgeneric))
 		return CHAR_TABLE_TYPE_GENERIC;
-	if (EQ(symbol, Qsyntax))
+	if (EQ(symbol, Qsyntax) || EQ(symbol, Qsyntax_table))
 		return CHAR_TABLE_TYPE_SYNTAX;
 	if (EQ(symbol, Qdisplay))
 		return CHAR_TABLE_TYPE_DISPLAY;
@@ -392,6 +395,8 @@ static int char_table_equal(Lisp_Object obj1, Lisp_Object obj2, int depth)
 			return 0;
 
 #ifdef MULE
+	if (!internal_equal(ct1->syntax_ranges, ct2->syntax_ranges, depth + 1))
+		return 0;
 	for (i = 0; i < NUM_LEADING_BYTES; i++)
 		if (!internal_equal(ct1->level1[i], ct2->level1[i], depth + 1))
 			return 0;
@@ -417,6 +422,7 @@ static const struct lrecord_description char_table_description[] = {
 	{XD_LISP_OBJECT_ARRAY, offsetof(Lisp_Char_Table, ascii),
 	 NUM_ASCII_CHARS},
 #ifdef MULE
+	{XD_LISP_OBJECT, offsetof(Lisp_Char_Table, syntax_ranges)},
 	{XD_LISP_OBJECT_ARRAY, offsetof(Lisp_Char_Table, level1),
 	 NUM_LEADING_BYTES},
 #endif
@@ -516,7 +522,7 @@ working with syntax tables.  The valid values are integers.
 		EQ(type, Qcategory) ||
 #endif
 		EQ(type, Qdisplay) ||
-		EQ(type, Qgeneric) || EQ(type, Qsyntax)) ? Qt : Qnil;
+		EQ(type, Qgeneric) || EQ(type, Qsyntax) || EQ(type, Qsyntax_table)) ? Qt : Qnil;
 }
 
 DEFUN("char-table-type", Fchar_table_type, 1, 1, 0,	/*
@@ -538,6 +544,7 @@ void fill_char_table(Lisp_Char_Table * ct, Lisp_Object value)
 #ifdef MULE
 	for (i = 0; i < NUM_LEADING_BYTES; i++)
 		ct->level1[i] = value;
+	ct->syntax_ranges = Qnil;
 #endif				/* MULE */
 
 	if (ct->type == CHAR_TABLE_TYPE_SYNTAX)
@@ -577,12 +584,14 @@ Reset CHAR-TABLE to its default state.
 	return Qnil;
 }
 
-DEFUN("make-char-table", Fmake_char_table, 1, 1, 0,	/*
+DEFUN("make-char-table", Fmake_char_table, 1, 2, 0,	/*
 Return a new, empty char table of type TYPE.
 Currently recognized types are 'char, 'category, 'display, 'generic,
 and 'syntax.  See `valid-char-table-type-p'.
+Optional INITIAL sets every entry.  The GNU spelling 'syntax-table
+also accepts a one-element list containing the syntax code.
 */
-      (type))
+      (type, initial))
 {
 	Lisp_Char_Table *ct;
 	Lisp_Object obj;
@@ -591,7 +600,7 @@ and 'syntax.  See `valid-char-table-type-p'.
 	ct = alloc_lcrecord_type(Lisp_Char_Table, &lrecord_char_table);
 	ct->type = ty;
 	if (ty == CHAR_TABLE_TYPE_SYNTAX) {
-		ct->mirror_table = Fmake_char_table(Qgeneric);
+		ct->mirror_table = Fmake_char_table(Qgeneric, Qnil);
 		fill_char_table(XCHAR_TABLE(ct->mirror_table),
 				make_int(Spunct));
 	} else
@@ -603,6 +612,11 @@ and 'syntax.  See `valid-char-table-type-p'.
 		Vall_syntax_tables = obj;
 	}
 	Freset_char_table(obj);
+	if (!NILP(initial)) {
+		if (ty == CHAR_TABLE_TYPE_SYNTAX && CONSP(initial) && NILP(XCDR(initial)))
+			initial = XCAR(initial);
+		Fput_char_table(Qt, initial, obj);
+	}
 	return obj;
 }
 
@@ -661,6 +675,9 @@ as CHAR-TABLE.  The values will not themselves be copied.
 	ct = XCHAR_TABLE(char_table);
 	ctnew = alloc_lcrecord_type(Lisp_Char_Table, &lrecord_char_table);
 	ctnew->type = ct->type;
+#ifdef MULE
+	ctnew->syntax_ranges = ct->syntax_ranges;
+#endif
 
 	for (i = 0; i < NUM_ASCII_CHARS; i++) {
 		Lisp_Object new = ct->ascii[i];
@@ -1020,8 +1037,8 @@ Signal an error if VALUE is not a valid value for CHAR-TABLE-TYPE.
 
 /* Assign VAL to all characters in RANGE in char table CT. */
 
-void
-put_char_table(Lisp_Char_Table * ct, struct chartab_range *range,
+static void
+put_char_table_entry(Lisp_Char_Table * ct, struct chartab_range *range,
 	       Lisp_Object val)
 {
 	switch (range->type) {
@@ -1120,11 +1137,89 @@ put_char_table(Lisp_Char_Table * ct, struct chartab_range *range,
 		/* shouldnt happen should it? */
 		break;
 	}
+}
 
-	if (ct->type == CHAR_TABLE_TYPE_SYNTAX) {
+void put_char_table(Lisp_Char_Table *ct, struct chartab_range *range,
+		    Lisp_Object value)
+{
+	put_char_table_entry(ct, range, value);
+	if (ct->type == CHAR_TABLE_TYPE_SYNTAX && range->type != CHARTAB_RANGE_ALL)
 		update_syntax_table(ct);
+}
+
+#ifdef MULE
+extern Lisp_Object mule_to_ucs_table;
+
+struct unicode_syntax_range {
+	Lisp_Char_Table *table;
+	EMACS_INT first, last;
+	Lisp_Object value;
+};
+
+static int
+apply_unicode_range(struct chartab_range *range, Lisp_Object code, void *arg)
+{
+	struct unicode_syntax_range *r = arg;
+	if (range->type == CHARTAB_RANGE_CHAR && INTP(code) &&
+	    XINT(code) >= r->first && XINT(code) <= r->last)
+		put_char_table_entry(r->table, range, r->value);
+	return 0;
+}
+
+/* Unicode fallback characters are assigned Mule slots on first use.
+   Keep broad syntax ranges sparse.  Expanding the XML name range, for
+   example, would consume all available supplementary slots. */
+void apply_new_unicode_syntax(Emchar ch, unsigned long code)
+{
+	Lisp_Object table;
+	struct chartab_range range = { .type = CHARTAB_RANGE_CHAR, .ch = ch };
+	for (table = Vall_syntax_tables; !NILP(table);
+	     table = XCHAR_TABLE(table)->next_table) {
+		Lisp_Char_Table *ct = XCHAR_TABLE(table);
+		Lisp_Object rest;
+		for (rest = ct->syntax_ranges; CONSP(rest); rest = XCDR(rest)) {
+			Lisp_Object spec = XCAR(rest);
+			if (code >= (unsigned long)XINT(XCAR(spec)) &&
+			    code <= (unsigned long)XINT(XCAR(XCDR(spec)))) {
+				put_char_table(ct, &range, XCDR(XCDR(spec)));
+				break;
+			}
+		}
 	}
-	return;
+}
+#endif
+
+static EMACS_INT syntax_range_endpoint(Lisp_Object value)
+{
+#ifdef MULE
+	if (CHARP(value))
+		value = Fget_char_table(value, mule_to_ucs_table);
+#else
+	if (CHARP(value))
+		return XCHAR(value);
+#endif
+	CHECK_NATNUM(value);
+	return XINT(value);
+}
+
+static void put_syntax_range(Lisp_Char_Table *ct, Lisp_Object range,
+			     Lisp_Object value)
+{
+	EMACS_INT first = syntax_range_endpoint(XCAR(range));
+	EMACS_INT last = syntax_range_endpoint(XCDR(range));
+	if (first > last || last > 0x10ffff)
+		signal_simple_error("Invalid Unicode character range", range);
+#ifdef MULE
+	struct unicode_syntax_range bounds = { ct, first, last, value };
+	struct chartab_range all = { .type = CHARTAB_RANGE_ALL };
+	ct->syntax_ranges = Fcons(Fcons(make_int(first), Fcons(make_int(last), value)),
+				  ct->syntax_ranges);
+	map_char_table(XCHAR_TABLE(mule_to_ucs_table), &all, apply_unicode_range, &bounds);
+#else
+	for (int i = first; i <= last && i < NUM_ASCII_CHARS; ++i)
+		ct->ascii[i] = value;
+#endif
+	update_syntax_table(ct);
 }
 
 DEFUN("put-char-table", Fput_char_table, 3, 3, 0,	/*
@@ -1134,6 +1229,7 @@ RANGE specifies one or more characters to be affected and should be
 one of the following:
 
 -- t (all characters are affected)
+-- A pair (FROM . TO) of inclusive Unicode endpoints in syntax tables
 -- A charset (only allowed when Mule support is present)
 -- A vector of two elements: a two-octet charset and a row number
 (only allowed when Mule support is present)
@@ -1150,8 +1246,12 @@ See `valid-char-table-type-p'.
 	CHECK_CHAR_TABLE(char_table);
 	ct = XCHAR_TABLE(char_table);
 	check_valid_char_table_value(value, ct->type, ERROR_ME);
-	decode_char_table_range(range, &rainj);
 	value = canonicalize_char_table_value(value, ct->type);
+	if (ct->type == CHAR_TABLE_TYPE_SYNTAX && CONSP(range)) {
+		put_syntax_range(ct, range, value);
+		return Qnil;
+	}
+	decode_char_table_range(range, &rainj);
 	put_char_table(ct, &rainj, value);
 	return Qnil;
 }
@@ -1505,7 +1605,7 @@ static Lisp_Object chartab_instantiate(Lisp_Object data)
 			dataval = valw;
 	}
 
-	chartab = Fmake_char_table(type);
+	chartab = Fmake_char_table(type, Qnil);
 
 	data = dataval;
 	while (!NILP(data)) {
@@ -1664,7 +1764,7 @@ CATEGORY-TABLE defaults to the standard category table.
       (category_table))
 {
 	if (NILP(Vstandard_category_table))
-		return Fmake_char_table(Qcategory);
+		return Fmake_char_table(Qcategory, Qnil);
 
 	category_table =
 	    check_category_table(category_table, Vstandard_category_table);

@@ -30,6 +30,12 @@
 
 ;;; Code:
 
+(defun insert-buffer-substring-no-properties (buffer &optional start end)
+  "Insert a copy of text from BUFFER without any text properties."
+  (insert (with-current-buffer buffer
+            (buffer-substring-no-properties (or start (point-min))
+                                            (or end (point-max))))))
+
 (defun switch-to-buffer (bufname &optional norecord)
   "Select buffer BUFNAME in the current window.
 BUFNAME may be a buffer or a buffer name and is created if it did not exist.

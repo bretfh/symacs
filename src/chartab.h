@@ -104,6 +104,7 @@ struct Lisp_Char_Table {
 	   adding a type to */
 
 	Lisp_Object level1[NUM_LEADING_BYTES];
+	Lisp_Object syntax_ranges; /* Newest first, for unmapped Unicode. */
 
 #endif				/* MULE */
 
@@ -183,13 +184,14 @@ int map_char_table(Lisp_Char_Table * ct,
 void prune_syntax_tables(void);
 
 EXFUN(Fcopy_char_table, 1);
-EXFUN(Fmake_char_table, 1);
+EXFUN(Fmake_char_table, 2);
 EXFUN(Fput_char_table, 3);
 EXFUN(Fget_char_table, 2);
 
 extern Lisp_Object Vall_syntax_tables;
 
 #ifdef MULE
+void apply_new_unicode_syntax(Emchar ch, unsigned long code);
 int check_category_char(Emchar ch, Lisp_Object ctbl,
 			unsigned int designator, unsigned int not_p);
 

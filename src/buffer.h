@@ -1706,7 +1706,7 @@ int map_over_sharing_buffers(struct buffer *buf,
    already guaranteed that the character values are all in the range
    0 - 255.  Bad lossage will happen otherwise. */
 
-#define MAKE_TRT_TABLE() Fmake_char_table (Qgeneric)
+#define MAKE_TRT_TABLE() Fmake_char_table(Qgeneric, Qnil)
 extern_inline Emchar TRT_TABLE_CHAR_1(Lisp_Object table, Emchar c);
 extern_inline Emchar TRT_TABLE_CHAR_1(Lisp_Object table, Emchar ch)
 {

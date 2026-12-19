@@ -229,7 +229,7 @@ SYNTAX-TABLE defaults to the standard syntax table.
       (syntax_table))
 {
 	if (NILP(Vstandard_syntax_table))
-		return Fmake_char_table(Qsyntax);
+		return Fmake_char_table(Qsyntax, Qnil);
 
 	syntax_table = check_syntax_table(syntax_table, Vstandard_syntax_table);
 	return Fcopy_char_table(syntax_table);

@@ -1805,6 +1805,8 @@ enum key_modifier {
 	key_shift = 1 << 25, key_ctrl = 1 << 26, key_meta = 1 << 27
 };
 
+static Emchar read_lexical_hex(Lisp_Object stream, Emchar prefix);
+
 static Emchar read_escape(Lisp_Object readcharfun, int character_literal)
 {
 	/* This function can GC */
@@ -1815,6 +1817,12 @@ static Emchar read_escape(Lisp_Object readcharfun, int character_literal)
 			     list1(READCHARFUN_MAYBE(readcharfun)));
 
 	switch (c) {
+	case 'u': case 'U': {
+		Lisp_Object lexical = find_symbol_value(Qlexical_binding);
+		if (!character_literal && !UNBOUNDP(lexical) && !NILP(lexical))
+			return read_lexical_hex(readcharfun, c);
+		return c;
+	}
 	case 'a':
 		return '\007';
 	case 'b':
@@ -3122,7 +3130,10 @@ bad_intervals:
 	}
 
 	case ',': {
-		if (new_backquote_flag) {
+		/* GNU inline-quote reads commas as unquotes even though
+		   its template is not introduced by a backtick. */
+		Lisp_Object lexical = find_symbol_value(Qlexical_binding);
+		if (new_backquote_flag || (!UNBOUNDP(lexical) && !NILP(lexical))) {
 			Lisp_Object comma_type = Qnil;
 			int ch = readchar(readcharfun);
 

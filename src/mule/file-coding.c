@@ -3613,6 +3613,7 @@ static Lisp_Object ucs_to_char(unsigned long code)
 		Fput_char_table(ch, make_int(code), mule_to_ucs_table);
 		if (code >= 0x10000) Fputhash(make_int(code), ch, ucs_supplementary);
 		else fcd->ucs_to_mule_table[code] = ch;
+		apply_new_unicode_syntax(XCHAR(ch), code);
 		return ch;
 	}
 	if ((0xe00000 <= code) && (code <= 0xe00000 + 94 * 94 * 14)) {
@@ -5976,7 +5977,7 @@ void complex_vars_of_file_coding(void)
 			fcd->ucs_to_mule_table[i] = Qnil;
 	}
 	staticpro(&mule_to_ucs_table);
-	mule_to_ucs_table = Fmake_char_table(Qgeneric);
+	mule_to_ucs_table = Fmake_char_table(Qgeneric, Qnil);
 	staticpro(&ucs_pages);
 	staticpro(&ucs_supplementary);
 	ucs_pages = ucs_supplementary = Qnil;

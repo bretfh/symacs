@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Check the GNU XML reader and sparse ranges used by Org dependencies.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+port=$(cd "$(dirname "$0")" && pwd)
+out=${SXCL_BUILD_ROOT:-$port/.build}/xml
+"$port/stage-gnu" "$out" xml
+SXCL_XML="$out" "$port/run" -batch -l "$port/native.el" -l "$port/xml-tests.el" </dev/null

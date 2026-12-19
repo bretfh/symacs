@@ -520,7 +520,7 @@ More precisely, a char with closeparen syntax is self-inserted.
 A char-table for characters which invoke auto-filling.
 Such characters have value t in this table.
 								 */ );
-	Vauto_fill_chars = Fmake_char_table(Qgeneric);
+	Vauto_fill_chars = Fmake_char_table(Qgeneric, Qnil);
 	XCHAR_TABLE(Vauto_fill_chars)->ascii[' '] = Qt;
 	XCHAR_TABLE(Vauto_fill_chars)->ascii['\n'] = Qt;
 }

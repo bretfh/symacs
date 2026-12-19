@@ -12,6 +12,7 @@ case ${1:-} in
         "$port/check-dirvish"
         exit ;;
     --compat)
+        "$port/check-xml"
         for suite in cl-lib lexical-cl-lib lexical alist lexical-alist fundoc \
                      libraries properties editing face menu-keys identity-hash struct-slots timer editor-api; do
             "$port/check" "--$suite"
