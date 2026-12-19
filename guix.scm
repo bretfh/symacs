@@ -26,10 +26,10 @@
   (native-inputs
    (map specification->package
         '("autoconf" "automake" "libtool" "pkg-config" "texinfo@6.8"
-          "flex" "bison" "wayland-protocols" "perl")))
+          "flex" "bison" "wayland-protocols" "perl" "util-linux")))
   (inputs
    (map specification->package
-        '("bash" "coreutils" "util-linux" "ncurses" "gmp" "zlib" "libunistring"
+        '("bash" "coreutils" "ncurses" "gmp" "zlib" "libunistring"
           "wayland" "libxkbcommon" "cairo")))
   (arguments
    (list
@@ -68,8 +68,7 @@
             (let ((launcher (string-append #$output "/bin/sxcl")))
               (wrap-program launcher
                 `("PATH" prefix
-                  (,(dirname (search-input-file inputs "/bin/realpath"))
-                   ,(dirname (search-input-file inputs "/bin/script"))))
+                  (,(dirname (search-input-file inputs "/bin/realpath"))))
                 `("SXCL_BUILD_ROOT" = (,(string-append #$output "/libexec/sxcl/cl-port/.build")))
                 `("SXCL_HARBOR" = (,#$harbor))))
             (unsetenv "SXCL_BUILD_ROOT")

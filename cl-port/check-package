@@ -36,4 +36,6 @@ if [[ ${1:-} == --wayland ]]; then
     export XDG_CONFIG_HOME=$home/.config
     cl-port/check --wayland --geometry
     cl-port/check --wayland --editing
+    cl-port/check --wayland --clipboard
+    cl-port/check --wayland --minibuffer
 fi

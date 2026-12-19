@@ -12,7 +12,7 @@ mini_only = '--minibuffer' in sys.argv
 clipboard_only = '--clipboard' in sys.argv
 editing_only = '--editing' in sys.argv
 geometry_only = '--geometry' in sys.argv
-launcher = geometry_only or ((editing_only or clipboard_only) and os.environ.get('SXCL_TEST_LAUNCHER') in ('1', '2'))
+launcher = geometry_only or ((editing_only or clipboard_only or mini_only) and os.environ.get('SXCL_TEST_LAUNCHER') in ('1', '2'))
 no_tty = launcher and os.environ.get('SXCL_TEST_LAUNCHER') == '2'
 installed = launcher and os.environ.get('SXCL_TEST_EXECUTABLE')
 standalone = launcher or os.environ.get('SXCL_EXIT_ON_CLOSE') == '1'
@@ -38,7 +38,7 @@ if geometry_only:
 if clipboard_only:
     profile += '-clipboard' + ('-native' if launcher else '')
 if mini_only:
-    profile += '-minibuffer'
+    profile += '-minibuffer' + ('-native' if launcher else '')
 if editing_only:
     profile += '-editing'
     if standalone:
@@ -278,8 +278,10 @@ def clipboard_test():
     expect(lambda: type_keys('p'), 'yank', f'clip {len(sample)} ring 1')
     assert (out/'events.txt').read_bytes() == sample.encode('utf-8')
     # A second editor has no previous clipboard character mappings.
-    reopened = run('cl-port/run', '-batch', '-l', str(root/'cl-port/native.el'), '-eval',
-                   '(progn (find-file (concat (getenv "SXCL_VIEW_PROBE") ".txt")) '
+    batch = [installed, '--batch'] if installed else ['cl-port/run', '-batch']
+    reopened = run(*batch, '-eval',
+                   '(progn (load (expand-file-name "native.el" sxcl-directory) nil t) '
+                   '(find-file (concat (getenv "SXCL_VIEW_PROBE") ".txt")) '
                    '(princ (mapcar (quote char-ucs) (buffer-string))))')
     assert reopened.strip() == '(' + ' '.join(map(str, map(ord, sample))) + ')', reopened
     expect(lambda: type_keys('-M','shift','-k','Insert','-m','shift'),
