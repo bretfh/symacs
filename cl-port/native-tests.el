@@ -20,6 +20,17 @@
   (sxcl-native-check (equal text (decode-coding-string bytes 'utf-8-unix)) 'utf8-roundtrip)
   (sxcl-native-check (not (or (ucs-char #xd800) (ucs-char #x110000))) 'unicode-range))
 
+(with-temp-buffer
+  (insert ";;; test.el --- -*- lexical-binding:t; coding:utf-8 -*-\n")
+  (sxcl-native-check (eq (find-coding-system-magic-cookie) 'utf-8) 'compact-cookie))
+(sxcl-native-check (equal (mapcar 'char-ucs (list ?\x0100 ?\u03bb ?\U0001f600))
+                          '(256 955 128512))
+                   'unicode-literals)
+(let ((lexical-binding t))
+  (dolist (bad '("?\\u123" "?\\x" "?\\U00110000" "?\\ud800"))
+    (sxcl-native-check (condition-case nil (progn (read-from-string bad) nil)
+                         (invalid-read-syntax t)) 'invalid-literal)))
+
 (sxcl-native-workspace)
 (let ((source (current-buffer)) (results sxcl-values-buffer))
   (sxcl-native-check (and (eq major-mode 'sxcl-mode)

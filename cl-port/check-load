@@ -61,6 +61,19 @@ cat > "$out/watch.el" <<'EOF'
                  (autoload-do-load 'ignore))))
   (terpri))
 EOF
+# A neighboring foreign .elc must not decide the source file's coding.
+cat > "$out/sxcl-utf-source.el" <<'EOF'
+;;; -*- lexical-binding:t; coding:utf-8 -*-
+(defvar sxcl-utf-source (list ?… "…"))
+EOF
+printf '%s\n' '(error "Loaded foreign bytecode")' > "$out/sxcl-utf-source.elc"
+SXCL_LOAD_FIXTURE="$out" "$port/run" -batch -l "$port/native.el" -eval '
+  (let ((load-ignore-elc-files t)
+        (load-path (cons (getenv "SXCL_LOAD_FIXTURE") load-path)))
+    (load "sxcl-utf-source" nil t)
+    (unless (and (= (char-ucs (car sxcl-utf-source)) 8230)
+                 (= (length (cadr sxcl-utf-source)) 1))
+      (error "Wrong source coding system")))' </dev/null
 for name in gnu sx; do
     if [[ $name == gnu ]]; then editor=("${gnu[@]}" -Q --batch); else
         editor=("$root/tty/src/sxemacs" -vanilla -batch)

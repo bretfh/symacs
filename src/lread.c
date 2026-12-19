@@ -1941,6 +1941,42 @@ static Emchar read_escape(Lisp_Object readcharfun, int character_literal)
 	}
 }
 
+/* GNU lexical character literals name Unicode scalars.  Do not treat a
+   Unicode integer as a Mule character index, or change the historical
+   two-digit escapes used in SXEmacs strings. */
+static Emchar read_lexical_hex(Lisp_Object stream, Emchar prefix)
+{
+	unsigned int code = 0;
+	int count = 0, width = prefix == 'x' ? 0 : prefix == 'u' ? 4 : 8;
+
+	while (!width || count < width) {
+		Emchar c = readchar(stream);
+		int digit;
+		if (c >= '0' && c <= '9') digit = c - '0';
+		else if (c >= 'a' && c <= 'f') digit = c - 'a' + 10;
+		else if (c >= 'A' && c <= 'F') digit = c - 'A' + 10;
+		else {
+			if (c >= 0) unreadchar(stream, c);
+			break;
+		}
+		code = code * 16 + digit;
+		if (code > 0x10ffff)
+			signal_error(Qinvalid_read_syntax, build_string("Character out of range"));
+		count++;
+	}
+	if (!count || (width && count != width) || (code >= 0xd800 && code <= 0xdfff))
+		signal_error(Qinvalid_read_syntax, build_string("Invalid Unicode escape"));
+	if (code < 128) return code;
+	Lisp_Object convert = intern("ucs-char");
+	if (!NILP(Ffboundp(convert))) {
+		Lisp_Object ch = call1(convert, make_int(code));
+		if (CHARP(ch)) return XCHAR(ch);
+	}
+	if (code < 256) return XCHAR(call1(intern("int-to-char"), make_int(code)));
+	signal_error(Qinvalid_read_syntax, build_string("Unmapped Unicode character"));
+	return 0;
+}
+
 static Lisp_Object read_lexical_key(Lisp_Object stream)
 {
 	int bits = 0;
@@ -1949,6 +1985,9 @@ static Lisp_Object read_lexical_key(Lisp_Object stream)
 	for (;;) {
 		c = readchar(stream);
 		switch (c) {
+		case 'x': case 'u': case 'U':
+			c = read_lexical_hex(stream, c);
+			goto done;
 		case 'A': bits |= key_alt; break;
 		case 'H': bits |= key_hyper; break;
 		case 'M': bits |= key_meta; break;
@@ -2759,9 +2798,37 @@ retry:
 #if 0				/* FSFmacs silly char-table syntax */
 		case '^':
 #endif
-#if 0				/* FSFmacs silly bool-vector syntax */
-		case '&':
-#endif
+		case '&': {
+			/* GNU's packed bit vector, least significant bit first. */
+			int n = 0;
+			Emchar digit = readchar(readcharfun);
+			if (digit < '0' || digit > '9')
+				signal_error(Qinvalid_read_syntax, build_string("Missing bit count"));
+			do {
+				if (n > (INT_MAX - 9) / 10)
+					signal_error(Qinvalid_read_syntax, build_string("Bit vector too long"));
+				n = 10 * n + (digit - '0');
+				digit = readchar(readcharfun);
+			} while (digit >= '0' && digit <= '9');
+			if (digit != '"')
+				signal_error(Qinvalid_read_syntax, build_string("Missing bit vector data"));
+			Lisp_Object data = read_string(readcharfun, '"', 0);
+			int bytes = n / 8 + (n % 8 != 0);
+			if (XSTRING_CHAR_LENGTH(data) != bytes)
+				signal_error(Qinvalid_read_syntax, build_string("Wrong bit vector length"));
+			Lisp_Object bits = Qnil;
+			struct gcpro gcpro1, gcpro2;
+			GCPRO2(data, bits);
+			bits = make_bit_vector(n, Qzero);
+			for (int i = 0; i < bytes; ++i) {
+				Emchar byte = XCHAR(Faref(data, make_int(i)));
+				if (byte > 255)
+					signal_error(Qinvalid_read_syntax, build_string("Invalid bit vector byte"));
+				for (int j = 0; j < 8 && i * 8 + j < n; ++j)
+					set_bit_vector_bit(XBIT_VECTOR(bits), i * 8 + j, (byte >> j) & 1);
+			}
+			RETURN_UNGCPRO(bits);
+		}
 			/* "#["-- byte-code constant syntax */
 			/* purecons #[...] syntax */
 		case '[':

@@ -216,7 +216,7 @@ charsets."
   (save-excursion
     (goto-char (point-min))
     (or (and (looking-at
-	      "^[^\n]*-\\*-[^\n]*coding: \\([^ \t\n;]+\\)[^\n]*-\\*-")
+	      "^[^\n]*-\\*-[^\n]*\\bcoding:[ \t]*\\([^ \t\n;]+\\)[^\n]*-\\*-")
 	     (let ((codesys (intern (buffer-substring
 				     (match-beginning 1)(match-end 1)))))
 	       (if (find-coding-system codesys) codesys)))
@@ -269,7 +269,12 @@ Return t if file exists."
 	   (and (null noerror)
 		(signal 'file-error (list "Cannot open load file" filename))))
 	  ((setq path (locate-file filename load-path
-				   (and (not nosuffix) '(".elc" ".el" ""))))
+				   (and (not nosuffix)
+                                        ;; Inspect the same file that load-internal
+                                        ;; will read, even beside foreign bytecode.
+                                        (if load-ignore-elc-files
+                                            '(".el" "")
+                                          '(".elc" ".el" "")))))
 	   ;; now use the internal load to actually load the file.
 	   (load-internal
 	    file noerror nomessage nosuffix
