@@ -98,6 +98,21 @@
   "Remove duplicates from SEQ, reusing its storage where possible."
   (cl-lib--result cl-seq (apply 'delete-duplicates (cl-lib--input cl-seq) cl-keys)))
 
+(defun cl-set-difference (list1 list2 &rest keys)
+  "Return the elements of LIST1 absent from LIST2, in their original order.
+KEYS may include :test, :test-not and :key."
+  ;; The host collects matches in reverse order and shares LIST1 when
+  ;; LIST2 is empty.  Never reverse cells belonging to the caller.
+  (if list2 (nreverse (apply 'set-difference list1 list2 keys)) list1))
+
+(defun cl-intersection (list1 list2 &rest keys)
+  "Return the common elements of LIST1 and LIST2 according to KEYS."
+  (apply 'intersection list1 list2 keys))
+
+(defun cl-union (list1 list2 &rest keys)
+  "Return a set containing elements of both LIST1 and LIST2."
+  (apply 'union list1 list2 keys))
+
 (defun cl-member-if (cl-pred cl-list &rest cl-keys)
   "Return the tail of LIST starting at the first element satisfying PRED."
   (apply 'member-if cl-pred cl-list cl-keys))
@@ -127,6 +142,11 @@
 (defmacro cl-multiple-value-setq (vars form)
   "Assign successive elements of FORM's result to VARS."
   (list 'multiple-value-setq vars form))
+
+(defmacro cl-dotimes (spec &rest body)
+  "Run BODY for SPEC iterations, allowing an early `cl-return'."
+  ;; The editor's dotimes already establishes the unnamed block.
+  (cons 'dotimes (cons spec body)))
 
 (defmacro cl-loop (&rest clauses)
   "Iterate using the editor's Elisp loop clauses."

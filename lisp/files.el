@@ -3757,14 +3757,19 @@ absolute one."
       (error "Apparently circular symlink path"))))
 
 ;; Suggested by Michael Kifer <kifer@CS.SunySB.EDU>
-(defun file-remote-p (file-name)
-  "Test whether FILE-NAME is looked for on a remote system."
-  (cond ((not (when-boundp 'allow-remote-paths allow-remote-paths)) nil)
-	((fboundp 'ange-ftp-ftp-path)
-	 (declare-fboundp (ange-ftp-ftp-path file-name)))
-	((fboundp 'efs-ftp-path)
-	 (declare-fboundp (efs-ftp-path file-name)))
-	(t nil)))
+(defun file-remote-p (file-name &optional identification connected)
+  "Ask the file handler whether FILE-NAME is remote.
+IDENTIFICATION asks for a component such as `localname'.  CONNECTED
+limits the test to existing connections.  Local names return nil."
+  (let ((handler (find-file-name-handler file-name 'file-remote-p)))
+    (cond (handler (funcall handler 'file-remote-p file-name identification connected))
+          ;; Legacy FTP parsers can only answer the original predicate.
+          ((or identification connected
+               (not (when-boundp 'allow-remote-paths allow-remote-paths))) nil)
+          ((fboundp 'ange-ftp-ftp-path)
+           (declare-fboundp (ange-ftp-ftp-path file-name)))
+          ((fboundp 'efs-ftp-path)
+           (declare-fboundp (efs-ftp-path file-name))))))
 
 ;; #### FSF has file-name-non-special here.
 

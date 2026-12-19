@@ -57,6 +57,18 @@ Value is `tty' for a tty device (a character-only terminal),
   (if (not (device-live-p device)) 'dead
     (console-type (device-console device))))
 
+(defun display-graphic-p (&optional display)
+  "Return non-nil when DISPLAY is a graphical device or frame.
+With no argument test the selected display, including its Harbor view."
+  (let ((device (cond ((framep display)
+                       (and (frame-live-p display) (frame-device display)))
+                      ((devicep display) display)
+                      ((null display) (selected-device)))))
+    (and device
+         (or (memq (device-type device) '(wayland x ns gtk mswindows))
+             (and (eq device (selected-device)) (bound-and-true-p sxcl-view-timer)))
+         t)))
+
 (defun make-tty-device (&optional tty terminal-type controlling-process)
   "Create a new device on TTY.
   TTY should be the name of a tty device file (e.g. \"/dev/ttyp3\" under

@@ -1,6 +1,5 @@
 ;;; process-tests.el --- exercise real child processes -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
-(declare-function dirvish--make-proc "dirvish" (form sentinel buffer-or-name &rest puts))
 
 (defun sxcl-process-wait (proc)
   (let ((tries 100))
@@ -67,28 +66,6 @@
                    (process-exit-status job) (buffer-string)))
       (terpri))))
 
-(defun sxcl-process-test-dirvish (file)
-  ;; Run the actual installed helper without loading Dirvish's UI dependencies.
-  (with-temp-buffer
-    (insert-file-contents file)
-    (goto-char (point-min))
-    (search-forward "(defun dirvish--make-proc ")
-    (beginning-of-line)
-    (eval (read (current-buffer)) t))
-  (with-temp-buffer
-    (let ((process-connection-type nil) seen)
-      (dirvish--make-proc
-       '("sh" "-c" "printf preview")
-       (lambda (proc _)
-         (setq seen (list (process-name proc) (process-get proc 'path)
-                          (process-get proc 'index) (process-exit-status proc))))
-       (current-buffer) 'path "fixture" 'index 42)
-      (sxcl-process-wait (get-buffer-process (current-buffer)))
-      (prin1 (list seen (buffer-string)))
-      (terpri))))
-
 (defun sxcl-check-process ()
   (sxcl-process-test-child)
-  (sxcl-process-test-pipe)
-  (when (getenv "SXCL_DIRVISH_SOURCE")
-    (sxcl-process-test-dirvish (getenv "SXCL_DIRVISH_SOURCE"))))
+  (sxcl-process-test-pipe))

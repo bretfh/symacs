@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Compare unmodified Dirvish and Compat on GNU Emacs and SXCL.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+port=$(cd "$(dirname "$0")" && pwd)
+root=${SXCL_BUILD_ROOT:-$port/.build}
+out=$root/process/dirvish
+gnu=(guix shell emacs-minimal -- emacs)
+if [[ -n ${GNU_EMACS:-} ]]; then gnu=("$GNU_EMACS"); fi
+dirs=(/gnu/store/*-emacs-dirvish-2.3.0/share/emacs/site-lisp/dirvish-2.3.0)
+dirvish=${SXCL_DIRVISH_SOURCE:-${dirs[0]}/dirvish.el}
+dirs=(/gnu/store/*-emacs-compat-30.1.0.1/share/emacs/site-lisp/compat-30.1.0.1)
+compat=${SXCL_COMPAT_DIR:-${dirs[0]}}
+if [[ ! -f $dirvish || ! -f "$compat/compat.el" ]]; then
+    echo 'Set SXCL_DIRVISH_SOURCE and SXCL_COMPAT_DIR to Dirvish 2.3.0 and Compat 30.1.0.1 sources.' >&2
+    exit 1
+fi
+"$port/stage-dired" "$out/gnu-dired"
+"$port/stage-gnu" "$out/libs" map seq image time-date ring pp inline button ert-x ert \
+    backtrace ewoc debug find-func help-mode tool-bar color recentf tree-widget ansi-color
+install -m 644 "$compat"/compat*.el "$out/libs/"
+install -m 644 "$dirvish" "$out/libs/dirvish.el"
+cp "$port/dirvish-tests.el" "$out/client.el"
+export SXCL_DIRVISH_FIXTURE=$out/fixture/
+mkdir -p "$SXCL_DIRVISH_FIXTURE"
+printf 'preview me\n' > "$SXCL_DIRVISH_FIXTURE/fixture.txt"
+if [[ ! -e $out/tty ]]; then ln -s "$root/tty" "$out/tty"; fi
+"${gnu[@]}" -Q --batch -L "$compat" -l "$dirvish" -l "$out/client.el" \
+    -f sxcl-test-dirvish > "$out/gnu.txt"
+test -s "$out/gnu.txt"
+export SXCL_BUILD_ROOT=$out
+sx=("$port/run" -batch -l "$port/native.el" -eval '
+  (progn
+    (push (expand-file-name "libs" (getenv "SXCL_BUILD_ROOT")) load-path)
+    (require (quote macroexp))
+    (autoload (quote define-inline) "inline" nil nil (quote macro))
+    (autoload (quote tool-bar-local-item) "tool-bar")
+    (autoload (quote tool-bar-local-item-from-menu) "tool-bar")
+    (autoload (quote define-button-type) "button")
+    (require (quote cl-generic))
+    (require (quote dirvish)))')
+for ext in el elc; do
+    if [[ $ext == elc ]]; then
+        "${sx[@]}" -f batch-byte-compile "$out/client.el" </dev/null
+        test "$out/client.elc" -nt "$out/client.el"
+    fi
+    "${sx[@]}" -l "$out/client.$ext" -f sxcl-test-dirvish </dev/null > "$out/$ext.txt"
+    diff -u "$out/gnu.txt" "$out/$ext.txt"
+done
+echo 'Dirvish directory visit, preview dispatch, subprocess and debounce match GNU Emacs.'

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Exercise Elisp callbacks from source and bytecode and SXCL callbacks together.
-# Set SXCL_DIRVISH_SOURCE to an installed dirvish.el to exercise its helpers.
+# Set SXCL_DIRVISH_SOURCE to an installed dirvish.el to also run the full package check.
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
 port=$(cd "$(dirname "$0")" && pwd)
@@ -14,9 +14,7 @@ run_tests() {
     local ext=$1
     shift
     "$@" -l "$out/test.$ext" -f sxcl-check-process \
-        -l "$out/timers.$ext" -f sxcl-test-timer -f sxcl-test-reusable-timer \
-        -eval '(when (getenv "SXCL_DIRVISH_SOURCE")
-                 (sxcl-test-dirvish-timer (getenv "SXCL_DIRVISH_SOURCE")))' </dev/null
+        -l "$out/timers.$ext" -f sxcl-test-timer -f sxcl-test-reusable-timer </dev/null
 }
 run_tests el "${gnu[@]}" -Q --batch > "$out/gnu.txt"
 test -s "$out/gnu.txt"
@@ -62,3 +60,4 @@ done
         (setq tries (1- tries)))
       (unless (equal state ["helloworld" 7 t]) (error "SXCL callback failed %S" state))))' </dev/null
 echo 'GNU process and timer transcripts agree, SXCL callbacks survived collection.'
+if [[ -n ${SXCL_DIRVISH_SOURCE:-} ]]; then "$port/check-dirvish"; fi
