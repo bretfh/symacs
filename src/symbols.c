@@ -2040,6 +2040,8 @@ Return SYMBOL's value.  Error if that is void.
 {
 	Lisp_Object val = find_symbol_value(symbol);
 
+	if (!NILP(Vsxcl_build_watch))
+		sxcl_note_build_use(symbol);
 	if (UNBOUNDP(val)) {
 		Lisp_Object fd = search_symbol_macro(symbol);
 		if (!NILP(fd))

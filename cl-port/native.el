@@ -58,8 +58,12 @@
     ["Open Project..." sxcl-open-project]
     ["Project Status" sxcl-project-status :active sxcl-current-project]
     ["Build Project" sxcl-rebuild-project :active sxcl-current-project]
+    ["Save and Build Project" sxcl-save-and-rebuild-project :active sxcl-current-project]
     ["Reload Last Build" sxcl-reload-project :active sxcl-current-project]
     ["Search Project..." sxcl-project-search :active sxcl-current-project]
+    ["Project Definition..." sxcl-project-find-definition :active sxcl-current-project]
+    ["Run Project Command..." sxcl-project-run-command :active sxcl-current-project]
+    ["Visit Build Error" sxcl-project-error :active sxcl--last-build-error]
     "---"
     ["Compile Definition" sxcl-compile-defun]
     ["Compile Buffer" sxcl-compile-buffer]

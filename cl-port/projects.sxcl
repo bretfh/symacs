@@ -12,6 +12,7 @@
                   ((eq cached :visiting) (error "Circular project dependency at %s" path))
                   (cached cached)
                   (t
+                   (sxcl--build-at path 1 :project)
                    (puthash path :visiting seen)
                    (let* ((base (elisp:file-name-directory path))
                           (spec (sxcl--system-data path))
@@ -23,6 +24,7 @@
                      (dolist (child (getf spec :requires))
                        (dolist (unit (cdr (visit (elisp:expand-file-name child base))))
                          (pushnew unit all :test #'eq)))
+                     (sxcl--build-at path 1 :project)
                      (dolist (unit units)
                        (when (gethash (car unit) outputs) (error "Duplicate project unit %s" (car unit)))
                        (puthash (car unit) out outputs))
@@ -37,11 +39,15 @@
 (defun sxcl-build-project (file &key force)
   "Compile a trusted SXCL project description and its prerequisites.
 Return changed unit names and the root output directory."
-  (multiple-value-bind (root outputs groups) (sxcl--project-plan file)
-    ;; Rebuilding from an editor buffer must not make its local package
-    ;; the initial package of unrelated compilation units.
-    (let ((*package* (find-package :cl-user)))
-      (values (sxcl--build-graph (cdr root) outputs groups force) (car root)))))
+  (let ((path (elisp:expand-file-name file)))
+    (values-list
+     (sxcl--diagnose-build
+      path
+      (lambda ()
+        (multiple-value-bind (root outputs groups) (sxcl--project-plan path)
+          ;; Never inherit a source buffer's local package during a build.
+          (let ((*package* (find-package :cl-user)))
+            (list (sxcl--build-graph (cdr root) outputs groups force) (car root)))))))))
 
 (defvar sxcl-current-project nil)
 (defvar sxcl-project-map
@@ -51,6 +57,8 @@ Return changed unit names and the root output directory."
     (define-key map [return] 'sxcl-project-visit)
     (define-key map "g" 'sxcl-rebuild-project)
     (define-key map "r" 'sxcl-reload-project)
+    (define-key map "d" 'sxcl-project-find-definition)
+    (define-key map "e" 'sxcl-project-error)
     (define-key map "s" 'sxcl-project-search)
     (define-key map "f" 'sxcl-project-find-file)
     (define-key map "q" 'quit-window)
@@ -69,7 +77,7 @@ Return changed unit names and the root output directory."
         buffer-read-only t)
   (erase-buffer)
   (insert (elisp:format "%s\n" (sxcl--project-field :file))
-          "RET source    g build    r reload    f file    s search    q quit\n\n"))
+          "RET source   g build   r reload   d definition   e error   f file   s search   q quit\n\n"))
 
 (defun sxcl--project-row (text source position)
   (let ((start (point)))
@@ -82,30 +90,87 @@ Return changed unit names and the root output directory."
   (forward-line 3)
   (set-buffer-modified-p nil))
 
+(defun sxcl--project-state (entry pending)
+  (let* ((file (getf entry :source)) (buffer (elisp:get-file-buffer file))
+         (name (getf entry :name))
+         (why (cond ((not (elisp:file-readable-p file)) "missing")
+                    ((not (equal (sxcl--file-key file) (getf entry :input))) "changed")
+                    ((or (some (lambda (dep) (gethash dep pending)) (getf entry :needs))
+                         (some (lambda (use) (gethash (car use) pending)) (getf entry :uses)))
+                     "stale"))))
+    (when why (puthash name t pending))
+    (cond ((and buffer (elisp:buffer-modified-p buffer)) "unsaved")
+          (why why)
+          ((sxcl--project-field :reload) "loaded")
+          ((elisp:member name (sxcl--project-field :changed)) "built")
+          (t "cached"))))
+
+(defun sxcl-project-error ()
+  "Visit the failing source location from the last project build."
+  (interactive)
+  (unless sxcl--last-build-error (error "No project build error"))
+  (let ((where (second sxcl--last-build-error)))
+    (sxcl--project-go (car where) (second where))
+    (message "%s" (third sxcl--last-build-error))))
+
+(defun sxcl--project-definitions (commands-only)
+  (let ((choices nil))
+    (dolist (entry (sxcl--project-field :records))
+      (dolist (definition (getf entry :definitions))
+        (destructuring-bind (kind name pos command) definition
+          (cond ((not commands-only)
+                 (push (list (elisp:format "%s  %s  %s" name kind (getf entry :name))
+                             (getf entry :source) pos) choices))
+                ((and command (elisp:commandp (elisp:intern-soft name)))
+                 (push (cons name (elisp:intern-soft name)) choices))))))
+    (nreverse choices)))
+
+(defun sxcl--project-select (prompt commands-only)
+  (let ((choices (sxcl--project-definitions commands-only)))
+    (unless choices (error "No project entries available"))
+    (cdr (elisp:assoc (completing-read prompt choices nil t) choices))))
+
+(defun sxcl-project-find-definition ()
+  "Complete a definition in the active project, including macros and constants."
+  (interactive)
+  (apply #'sxcl--project-go (sxcl--project-select "Project definition: " nil)))
+
+(defun sxcl-project-run-command ()
+  "Run an interactive command from the project in the current buffer."
+  (interactive)
+  (elisp:call-interactively (sxcl--project-select "Project command: " t)))
+
 (defun sxcl-project-status ()
-  "Show the latest project build and the macro providers used by each unit."
+  "Show source changes, the last error and compile-time dependencies."
   (interactive)
   (let* ((records (sxcl--project-field :records))
-         (changed (sxcl--project-field :changed))
+         (pending (make-hash-table :test 'equal))
          (root (elisp:file-name-directory (sxcl--project-field :file)))
          (inhibit-read-only t))
     (declare (special inhibit-read-only))
     (sxcl--project-buffer)
+    (when (and sxcl--last-build-error
+               (equal (first sxcl--last-build-error) (sxcl--project-field :file)))
+      (destructuring-bind (file pos phase) (second sxcl--last-build-error)
+        (sxcl--project-row
+         (elisp:format "FAILED  %s  %s  %s" phase (elisp:file-relative-name file root)
+                       (third sxcl--last-build-error)) file pos)))
     (dolist (entry records)
       (let ((name (getf entry :name)) (file (getf entry :source)))
         (sxcl--project-row
          (elisp:format "%-8s %-20s %s"
-                       (cond ((sxcl--project-field :reload) "loaded")
-                             ((elisp:member name changed) "built") (t "cached"))
+                       (sxcl--project-state entry pending)
                        name (elisp:file-relative-name file root)) file 1)
         (when (getf entry :needs)
           (insert "         requires  " (mapconcat #'identity (getf entry :needs) ", ") "\n"))
-        (dolist (use (getf entry :macros))
+        (dolist (use (getf entry :uses))
           (let ((provider (find (car use) records :test #'equal
                                 :key (lambda (item) (getf item :name)))))
             (sxcl--project-row
              (elisp:format "         %s %s    %s"
-                           (if (eq (second use) :macro) "macro" "compiler macro")
+                           (case (second use)
+                             (:macro "macro") (:compiler-macro "compiler macro")
+                             (:helper "compile-time call") (:constant "constant"))
                            (third use) (car use))
              (getf provider :source) (fourth use))))))
     (sxcl--project-finish)))
@@ -134,6 +199,18 @@ Return changed unit names and the root output directory."
       (sxcl--project-activate file directory changed nil)
       (message "SXCL rebuilt %d of %d units" (length changed) (length (sxcl--project-field :records)))
       changed)))
+
+(defun sxcl-save-and-rebuild-project ()
+  "Save only the current project source buffer, then rebuild its project."
+  (interactive)
+  (let ((records (sxcl--project-field :records)))
+    (unless (and elisp:buffer-file-name
+                 (or (equal elisp:buffer-file-name (sxcl--project-field :file))
+                     (find elisp:buffer-file-name records :test #'equal
+                           :key (lambda (entry) (getf entry :source)))))
+      (error "This buffer is outside the active SXCL project"))
+    (when (elisp:buffer-modified-p) (elisp:save-buffer))
+    (sxcl-rebuild-project)))
 
 (defun sxcl-reload-project ()
   "Reinstall the last published project without compiling current edits."

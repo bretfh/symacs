@@ -103,6 +103,7 @@
             (and (boundp name)
                  (not (and (get name 'sxcl-constant) (eql (symbol-value name) value)))))
     (error "Conflicting definition of constant %S" name))
+  (sxcl--record-binding :constant name value)
   (set name value)
   (put name 'sxcl-constant t)
   (when doc (put name 'variable-documentation doc))
@@ -378,6 +379,7 @@
     scope))
 
 (defun sxcl--define-function (name function params &optional doc)
+  (sxcl--record-binding :function name function)
   (put name 'sxcl-function-doc doc)
   (sxcl--remember-definition function params)
   (put name 'sxcl-macro nil)
@@ -386,6 +388,7 @@
   name)
 
 (defun sxcl--define-macro (name function params &optional doc)
+  (sxcl--record-binding :macro name function)
   (put name 'sxcl-function-doc doc)
   (sxcl--remember-definition function params)
   (put name 'sxcl-macro function)
@@ -586,6 +589,7 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
 
 (load (expand-file-name "sxcl-source.el" sxcl-directory) nil t)
 (load (expand-file-name "sxcl-files.el" sxcl-directory) nil t)
+(load (expand-file-name "sxcl-build.el" sxcl-directory) nil t)
 (load (expand-file-name "sxcl-compile.el" sxcl-directory) nil t)
 (sxcl-defun sxcl--apply-expander (expander form env)
   ;; Preserve all five results when called by GET-SETF-EXPANSION.

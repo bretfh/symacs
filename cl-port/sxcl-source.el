@@ -413,7 +413,8 @@ change the package or syntax used to read the next form."
                 (setq *package* sxcl-package *readtable* sxcl-table)
                 (condition-case err
                     (setq sxcl-entry (sxcl--read-next))
-                  (error (error "SXCL reader%s, line %d: %s"
+                  (error (sxcl--build-at sxcl-source-name (point) :read)
+                         (error "SXCL reader%s, line %d: %s"
                                 (if sxcl-source-name (concat " in " sxcl-source-name) "")
                                 (line-number) (error-message-string err)))))
               (if sxcl-entry

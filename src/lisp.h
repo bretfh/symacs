@@ -3377,6 +3377,8 @@ Lisp_Object oblookup(Lisp_Object, const Bufbyte *, Bytecount);
 void map_obarray(Lisp_Object, int (*)(Lisp_Object, void *), void *);
 Lisp_Object indirect_function(Lisp_Object, int);
 Lisp_Object sxcl_function_code(Lisp_Object);
+extern Lisp_Object Vsxcl_build_watch;
+void sxcl_note_build_use(Lisp_Object key);
 Lisp_Object sxcl_closure_interactive_form(Lisp_Object);
 Lisp_Object sxcl_closure_documentation(Lisp_Object);
 Lisp_Object eval_interactive_spec(Lisp_Object, Lisp_Object);

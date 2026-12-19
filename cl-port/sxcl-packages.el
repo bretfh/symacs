@@ -107,7 +107,8 @@
                * = /= < > <= >= 1+ 1- min max zerop evenp oddp abs))
   (sxcl--export-as sxcl--cl (symbol-name sym) sym))
 (dolist (sym '(sxcl-build-system sxcl-load-system sxcl-build-project sxcl-open-project
-               sxcl-rebuild-project sxcl-reload-project sxcl-project-status interactive while buffer marker extent with-current-buffer current-buffer buffer-name
+               sxcl-rebuild-project sxcl-save-and-rebuild-project sxcl-reload-project sxcl-project-status
+               sxcl-project-error sxcl-project-find-definition sxcl-project-run-command interactive while buffer marker extent with-current-buffer current-buffer buffer-name
                save-current-buffer save-excursion save-restriction save-window-excursion
                save-match-data with-temp-buffer widen narrow-to-region buffer-substring
                make-local-variable local-variable-p add-hook remove-hook copy-marker set-marker
@@ -559,6 +560,7 @@
       (let ((alias (intern (sxcl--command-alias pkg name))))
         (when (and (fboundp alias) (not (eq (symbol-function alias) name)))
           (error "Command name in use: %S" alias))
+        (sxcl--record-binding :alias alias name)
         (defalias alias name)))))
 
 (provide 'sxcl-packages)

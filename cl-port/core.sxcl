@@ -50,7 +50,7 @@
   ;; Recognize the portable minimum without running arbitrary code.
   (declare (ignore environment))
   (cond ((symbolp form) (or (null form) (eq form t) (keywordp form)
-                            (get form 'sxcl-constant)))
+                            (sxcl--note-constant form)))
         ((consp form) (and (eq (car form) 'quote) (consp (cdr form)) (null (cddr form))))
         (t t)))
 

@@ -23,6 +23,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
 
 #include <config.h>
 #include "lisp.h"
+#include "elhash.h"
 
 #include "commands.h"
 #include "backtrace.h"
@@ -2930,12 +2931,27 @@ signal_wrong_number_of_arguments_error(Lisp_Object function, int nargs)
 		       list2(function, make_int(nargs)));
 }
 
+/* Only the project compiler binds this EQ table. Mark preallocated
+   entries without calling Lisp or allocating in the bytecode loop. */
+Lisp_Object Vsxcl_build_watch;
+
+void sxcl_note_build_use(Lisp_Object key)
+{
+	if (HASH_TABLEP(Vsxcl_build_watch)) {
+		Lisp_Object entry = Fgethash(key, Vsxcl_build_watch, Qnil);
+		if (CONSP(entry) && NILP(XCAR(entry)))
+			Fsetcar(entry, Qt);
+	}
+}
+
 static Lisp_Object
 funcall_sxcl_closure(Lisp_Object fun, Lisp_Object slot, int nargs, Lisp_Object *args)
 {
 	struct sxcl_closure *c = XSXCL_CLOSURE(fun);
 	struct gcpro gcpro1;
 
+	if (!NILP(Vsxcl_build_watch))
+		sxcl_note_build_use(fun);
 	if (nargs < XINT(c->min_args) ||
 	    (!NILP(c->max_args) && nargs > XINT(c->max_args)))
 		return signal_wrong_number_of_arguments_error(fun, nargs);
@@ -5570,6 +5586,12 @@ Non-nil causes `eval' to abort, unless `inhibit-quit' is non-nil.
 Typing C-G sets `quit-flag' non-nil, regardless of `inhibit-quit'.
 						 */ );
 	Vquit_flag = Qnil;
+
+	DEFVAR_LISP("sxcl--build-watch", &Vsxcl_build_watch /*
+Private EQ table of compile-time helper functions and constants.
+*/
+	    );
+	Vsxcl_build_watch = Qnil;
 
 	DEFVAR_LISP("inhibit-quit", &Vinhibit_quit	/*
 Non-nil inhibits C-g quitting from happening immediately.

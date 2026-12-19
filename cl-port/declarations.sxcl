@@ -62,6 +62,7 @@
 
 (defun (setf compiler-macro-function) (function name &optional environment)
   (when environment (error "Cannot alter a lexical environment"))
+  (sxcl--record-binding :compiler-macro (sxcl--function-name name) function)
   (when function (sxcl--remember-definition function nil))
   (put (sxcl--function-name name) 'sxcl-compiler-macro function)
   function)

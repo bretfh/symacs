@@ -498,6 +498,8 @@ execute_optimized_program(const Opbyte *program,
 				Lisp_Object value = XSYMBOL(symbol)->value;
 				if (SYMBOL_VALUE_MAGIC_P(value))
 					value = Fsymbol_value(symbol);
+				else if (!NILP(Vsxcl_build_watch))
+					sxcl_note_build_use(symbol);
 				PUSH(value);
 				break;
 			}

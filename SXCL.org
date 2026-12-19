@@ -1596,23 +1596,36 @@ from the shell.
 Visit a buffer with star headings. =M-x outline-tools:demote= adds a
 star and =M-x outline-tools:promote= removes one. Use
 =outline-tools:next-heading= and =outline-tools:previous-heading= to move.
-The status buffer shows each unit's declared prerequisites, followed by
-the ordinary and compiler macros actually consulted in the build.
+The status buffer shows declared prerequisites and the compile-time
+uses actually observed. The example's compiler macro calls
+=heading-prefix= and reads =+prefix-limit+= from [[file:cl-port/examples/outline/library/style.sxcl][style.sxcl]]. Change
+the limit and save it. Open the status buffer to see =outline-style=
+marked changed and =outline-commands= marked stale. The intermediate
+syntax file can stay cached. An unsaved buffer is marked separately.
 
 | In the project buffer | Action |
 |-----------------------+--------|
-| RET | Visit a source file, macro definition or search match |
+| RET | Visit the source for a unit, dependency, error or search match |
+| d | Complete a project definition, including constants and compiler macros |
+| e | Jump to the last build error |
 | M-, | Return to the earlier location |
 | f | Complete a unit name and open its source |
 | s | Search all units by regexp, using open buffers including unsaved edits |
 | g | Rebuild saved files, with a prefix to force compilation |
 | r | Reload the last published build, even with broken edits on disk |
 
-While editing CL, =C-c C-l= rebuilds the active project and =C-c C-p=
-opens its status. The corresponding commands are =sxcl-rebuild-project=
-and =sxcl-project-status=. The current project belongs to the editor
-session. Opening another replaces the active project without unloading
-the earlier definitions.
+| In a CL source buffer | Command | Action |
+|-----------------------+---------+--------|
+| C-c C-p | sxcl-project-status | Refresh the project view |
+| C-c C-s | sxcl-save-and-rebuild-project | Save this source and rebuild, leaving other edits unsaved |
+| C-c C-l | sxcl-rebuild-project | Rebuild from saved sources |
+| C-c C-x | sxcl-project-run-command | Complete and run a command from the project in the current buffer |
+
+Opening a project changes the active command list. Other loaded
+libraries stay in the session. =M-x sxcl-project-error= also works if
+the very first build fails. For compile and load errors the location
+is the enclosing top-level form. A reader failure uses the reader's
+position. Source positions refer to the last attempted build.
 
 A project file contains one property list. Paths are relative to the
 file. =:requires= lists project descriptions to visit before the units
@@ -1656,14 +1669,31 @@ or a prerequisite's input key invalidate a unit. The builder also checks
 the output against the recorded contents. Use =:force t= after changing
 other inputs, such as a macro that reads an external file.
 
-The [[file:cl-port/system-tests.el][live test]] changes a macro, rebuilds its wrapper and command, skips
-an unrelated unit, then recovers the previous command after a reader
-error. Compilation and loading use temporary artifacts until all units
-succeed. An error in the last client leaves the previous artifacts and
-manifests in place. Live definitions and other effects already executed
-remain until explicitly changed. =sxcl-reload-project= reinstalls saved
-definitions. It cannot undo arbitrary effects. Each rename is atomic.
-An interruption during publication can still require a rebuild.
+During compilation, [[file:cl-port/sxcl-build.el][the build driver]] binds an identity table of project
+closures and constant symbols. The native evaluator and bytecode loop
+mark actual calls and reads. Resolving a macro adds its provider even
+when a compiler macro declines to expand. Loading an artifact and
+calling a function at runtime leave the watch table inactive.
+
+The [[file:cl-port/system-tests.el][live test]] uses five units. Editing either a helper or a constant
+rebuilds that file and the client whose macro expansion used it. A
+runtime caller picks up the new function without recompiling. Removing
+the helper makes the expansion fail even in a session where the old
+definition previously worked.
+
+Before compiling, the driver retires the definitions it installed for
+the participating output directories. A failed build restores managed
+functions, command aliases, macros, compiler macros and constants
+automatically. Successful builds remove obsolete definitions, including
+their command aliases. =defvar= preserves existing state. Package
+changes, CLOS metadata, arbitrary assignments, buffer edits and external
+effects are outside this recovery mechanism. Standalone evaluation
+still keeps successful forms up to the failing form.
+
+Compilation and loading use temporary artifacts until every unit
+succeeds. =sxcl-reload-project= reinstalls published definitions without
+reading edited sources. Each rename is atomic. An interruption during
+publication can still require a rebuild.
 
 [[file:cl-port/declarations.sxcl][Declarations]] install global special bindings, type and optimization
 metadata and compiler macros. The emitter tries compiler macros on
@@ -3208,10 +3238,10 @@ the reference checkouts. Each migration needs a runnable client.
 
 The IR client, structure literals, [[*Running Miser's library tests][20 Miser groups]], [[*An editor command built with Alexandria][both Alexandria modules]]
 and [[*Upstream tests and a second library][parse-float plus both upstream test suites]] run today.
-[[*Work on a live project][Project builds]] track observed macro uses across output directories.
-Next track compile-time constants and helper calls, and distinguish a
-removed definition from one inherited from an earlier editor session.
-Use the project buffer to surface stale inputs and failed source locations.
+[[*Work on a live project][Project builds]] track compile-time calls, constants and macro uses across
+output directories. Next extend the same live-edit recovery to CLOS
+methods and class redefinition. Exercise existing instances, method
+removal, changed slot layouts and failed reloads from the inspector.
 
 The rows have different dependencies. Run editor and package checks
 during language changes. Track compile-time dependencies before caching

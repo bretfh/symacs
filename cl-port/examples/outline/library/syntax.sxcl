@@ -11,8 +11,7 @@
      (unless ,level (error "Move to a heading first"))
      (save-excursion (beginning-of-line) ,@body)))
 
-(defun heading-prefix (level)
-  (make-string level :initial-element #\*))
-
 (define-compiler-macro heading-prefix (&whole call level)
-  (if (and (integerp level) (<= 0 level 32)) (make-string level :initial-element #\*) call))
+  (if (and (integerp level) (<= 0 level +prefix-limit+))
+      (heading-prefix level)
+    call))
