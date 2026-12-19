@@ -13,6 +13,7 @@ done
 [[ -L $out/bin/sxcl ]] || ln -s "$port/../sxcl" "$out/bin/sxcl"
 export PATH=$out/bin:$PATH
 export XDG_CONFIG_HOME="$out/home/.config"
+export XDG_STATE_HOME="$out/home/.local/state"
 mkdir -p "$XDG_CONFIG_HOME/sxcl"
 printf '%s\n' '(defun sxcl-init-example () 42)' > "$XDG_CONFIG_HOME/sxcl/init.sxcl"
 cd "$out/work tree"
@@ -80,6 +81,18 @@ TERM=xterm SHELL=$BASH timeout 10 script -qec "exec $command" /dev/null </dev/nu
 printf -v command '%q ' sxcl -nw -Q -eval \
     '(kill-emacs (if (fboundp (quote sxcl-init-example)) 1 0))'
 TERM=xterm SHELL=$BASH timeout 10 script -qec "exec $command" /dev/null </dev/null >/dev/null
+# Exercise a real terminal exit and a fresh process, including the -Q bypass.
+export XDG_STATE_HOME=$(mktemp -d "$out/state.XXXXXXXX")
+terminal() {
+    printf -v command '%q ' sxcl -nw "$@"
+    TERM=xterm SHELL=$BASH timeout 15 script -qec "exec $command" /dev/null </dev/null >/dev/null
+}
+terminal "a file.txt" -eval '(progn (goto-char 6) (setq read-command-history (list "dired")) (kill-emacs 0))'
+terminal -eval '(progn (sxcl-resume)
+  (kill-emacs (if (and (= (point) 6) (equal (car read-command-history) "dired")
+                       (equal (file-name-nondirectory buffer-file-name) "a file.txt")
+                       (eq (key-binding "\C-xrf") (quote sxcl-recent-file))) 0 1)))'
+terminal -Q "a file.txt" -eval '(kill-emacs (if (or sxcl--session-file (/= (point) 1)) 1 0))'
 probe() { sxcl "$@" --batch -eval '(princ sxcl-compiled-library)'; }
 [[ $(SXCL_BUILD_ROOT="$out/missing" probe) = nil ]]
 if SXCL_BUILD_ROOT="$out/missing" probe --compiled >/dev/null 2>&1; then

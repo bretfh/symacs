@@ -1,7 +1,7 @@
 ;;; native.el --- SXCL in SXEmacs windows  -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
-;; Load after sxcl.el.  M-x sxcl-native-workspace starts the scratch
+;; Load after sxcl.el.  M-x sxcl-native-workspace starts the example
 ;; buffer and evaluates its final form in a second window.  C-c C-e
 ;; updates that window from any SXCL buffer.  Use C-x o to go there,
 ;; RET to inspect a value, g to evaluate again, d to go to source,
@@ -79,6 +79,7 @@
     "---"
     ["%_Find Definition" sxcl-find-definition]
     ["Return to Source" sxcl-pop-definition :active sxcl-definition-history]
+    ["Counter Example" sxcl-example]
     ["Open Scratch" sxcl-scratch]))
 
 (defvar sxcl-modeline-format
@@ -249,11 +250,11 @@
 (define-key sxcl-mode-map "\C-c\C-e" 'sxcl-eval-other-window)
 
 (defun sxcl-native-workspace ()
-  "Open scratch and show the example's live values on first use."
+  "Open the example buffer and show the example's live values on first use."
   (interactive)
   ;; Never automatically run code in an existing user-edited scratch buffer.
-  (let ((new (not (get-buffer "*SXCL*"))))
-    (sxcl-scratch)
+  (let ((new (not (get-buffer "*SXCL Example*"))))
+    (sxcl-example)
     (when new (sxcl-eval-other-window))))
 
 (unless (featurep 'sxcl-extensions)

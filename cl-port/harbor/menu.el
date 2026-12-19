@@ -3,6 +3,7 @@
 ;; Each strip is a Harbor row. Nil allocates the remaining width.
 (defvar sxcl-menu-specs
   '(("File" 40 ["%_Open File..." find-file] ["Open %_Directory..." dired]
+     ["%_Recent File..." sxcl-recent-file] ["Resume Last File" sxcl-resume]
      "---" ["%_Save" save-buffer] ["Save %_As..." write-file]
      ["Save Some Buffers" save-some-buffers] "---" ["%_Kill Buffer..." kill-buffer]
      ["Close Window" sxcl-harbor-request-close])

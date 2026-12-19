@@ -13,7 +13,8 @@
       (error
        (display-warning 'sxcl
                         (format "While loading %s: %s\nUse sxcl -Q for a clean session."
-                                sxcl-init-file (error-message-string problem)))))))
+                                sxcl-init-file (error-message-string problem))))))
+  (sxcl-start-session))
 
 (defun sxcl--decode-argument (argument)
   (decode-coding-string argument (sxcl--file-coding)))

@@ -110,6 +110,13 @@ GNU Emacs init file nor its package directory is on the startup path.
 Elisp packages see that same SXCL directory in =user-emacs-directory=.
 =locate-user-emacs-file= accepts a fallback file under the home directory.
 
+Interactive sessions remember local file positions and M-x command names
+under =$XDG_STATE_HOME/sxcl/session= (default =~/.local/state/sxcl/session=).
+Use =C-x r f= to choose a recent file or =M-x sxcl-resume= for the most
+recent readable one. The File menu offers both actions. The history
+contains paths and command names. Set =(setq sxcl-save-session nil)= in
+the init file to opt out. Batch and =-Q= launches skip this history.
+
 CL =--eval= expressions, script text, script argument strings and
 standard output use UTF-8. For example, =./sxcl --eval '(length "λ")'=
 returns =1=.
@@ -149,7 +156,7 @@ Harbor view use the same library. =cl-port/run --wayland --compiled=
 then opens that version. Source changes in =cl-port/= load directly
 on the next source launch.
 
-In =*SXCL*=, choose *SXCL → Evaluate into Values Window* after the
+Run =M-x sxcl-example=. In =*SXCL Example*=, choose *SXCL → Evaluate into Values Window* after the
 last form. The keyboard paths are =F10 s v= and =C-c C-e=.
 The other window shows
 42, 3/2 and the buffer you are editing. Change =n= from 6 to 8. Use
@@ -179,7 +186,7 @@ cl-port/run -batch -f sxcl-compile-library
 cl-port/run --compiled
 #+end_src
 
-The [[file:cl-port/run][development launcher]] opens =*SXCL*= with point after a form. Type =C-j=.
+The [[file:cl-port/run][development launcher]] opens an empty =*SXCL*= scratch buffer. Run =M-x sxcl-example= and type =C-j=.
 The printed values should include =42=, =3/2= and the buffer itself.
 Type =C-c C-k=, then =M-x count-up=. Try =C-u 4 M-x count-up=. Edit the
 function, put point inside it, and use =C-M-x= to replace it while the

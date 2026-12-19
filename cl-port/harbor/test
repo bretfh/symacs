@@ -331,6 +331,7 @@ def editing_test():
         return
     # Closing a view must leave the same editor and its unsaved text
     # accessible from the underlying terminal.
+    chord('C-Home', '-M','ctrl','-k','Home','-m','ctrl')
     expect(lambda: type_keys('pending '), f'edit dirty {len(edited)+8} 9')
     def close_window():
         run('swaymsg','[app_id="sxemacs-cl"] kill')
@@ -414,7 +415,8 @@ try:
              'pointer capability')
     home = (out if editing_only or launcher else build) / 'home'
     home.mkdir(exist_ok=True)
-    os.environ['HOME'] = str(home)
+    os.environ.update(HOME=str(home), XDG_CONFIG_HOME=str(home/'.config'),
+                      XDG_STATE_HOME=tempfile.mkdtemp(prefix='state-', dir=home))
     if project_only:
         os.environ['SXCL_PROBE_OUTLINE'] = '1'
         example = home / 'examples/outline'
@@ -476,6 +478,8 @@ try:
                 os.environ.pop('SXCL_HARBOR', None)
             command = [installed or './sxcl'] if launcher else ['cl-port/run', '--wayland']
             action = ['--project', str(example/'project.sxcl-project')] if project_only else ['-f', 'sxcl-scratch']
+            if not (project_only or editing_only):
+                action += ['-f', 'sxcl--insert-example']
             os.execv(command[0], [*command, *flags, *action, '-l', str(root/'cl-port/harbor/probe.el')])
         return pid, master
     pid, master = start_editor()

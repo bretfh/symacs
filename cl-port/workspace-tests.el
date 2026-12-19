@@ -63,6 +63,11 @@
 (save-window-excursion
   (let ((before (key-binding "\C-x\C-e")))
     (sxcl-scratch)
+    (sxcl-check (zerop (buffer-size)) 'empty-scratch)
+    (insert "unfinished")
+    (sxcl-scratch)
+    (sxcl-check (equal (buffer-string) "unfinished") 'scratch-preserved)
+    (sxcl-example)
     (sxcl-check (eq major-mode 'sxcl-mode) 'workspace-mode)
     (sxcl-check (eq (key-binding "\C-j") 'sxcl-eval-print-last-sexp) 'workspace-keys)
     (command-execute (key-binding "\C-j"))
@@ -137,7 +142,7 @@
 ;; with unsaved edits. Calling fset must not leave stale help information.
 (save-window-excursion
   (let ((sxcl-definition-history nil))
-    (switch-to-buffer "*SXCL*")
+    (switch-to-buffer "*SXCL Example*")
     (let ((original (current-buffer)) (start (point)))
       (sxcl-find-definition 'sxcl-find-lines)
       (sxcl-check (and (eq major-mode 'sxcl-mode)

@@ -143,10 +143,19 @@
   (push '("\\.sxcl\\'" . sxcl-mode) auto-mode-alist))
 
 (defun sxcl-scratch ()
-  "Open the SXCL scratch buffer in this editor."
+  "Open a Lisp scratch buffer without evaluating or replacing its contents."
   (interactive)
   (switch-to-buffer (get-buffer-create "*SXCL*"))
+  (unless (eq major-mode 'sxcl-mode) (sxcl-mode)))
+
+(defun sxcl-example ()
+  "Open the editable counter example separately from scratch."
+  (interactive)
+  (switch-to-buffer (get-buffer-create "*SXCL Example*"))
   (unless (eq major-mode 'sxcl-mode) (sxcl-mode))
+  (sxcl--insert-example))
+
+(defun sxcl--insert-example ()
   (when (= (buffer-size) 0)
     (insert ";; SXCL   |   C-j prints values   C-x C-e echoes   C-M-x defines\n"
             ";; C-c C-k evaluates this buffer.  A prefix compiles each form.\n"
