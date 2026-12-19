@@ -476,7 +476,9 @@ on the specbind stack.  The cdr of each cell is an integer bitmask.")
 	  (fset (car elt) (cdr elt)))))))
 
 (defconst byte-compile-initial-macro-environment
-  '((byte-compiler-options . (lambda (&rest forms)
+  '((with-no-warnings)
+    (with-suppressed-warnings)
+    (byte-compiler-options . (lambda (&rest forms)
 			       (apply 'byte-compiler-options-handler forms)))
     (declare-function . (lambda (name file &rest arguments)
                           (byte-compile-declare-function name arguments)))
@@ -962,17 +964,29 @@ otherwise pop it")
 	      " at " (current-time-string) "\n")
       (setq byte-compile-current-file nil))))
 
+(defvar byte-compile-suppressed nil)
+(defvar byte-compile-quiet-scope nil)
+
+(defun byte-compile-suppressed-p (category name)
+  (let ((rules byte-compile-suppressed) found)
+    (while (and rules (not found))
+      (when (eq category (caar rules))
+        (setq found (memq name (cdar rules))))
+      (setq rules (cdr rules)))
+    found))
+
 (defun byte-compile-warn (format &rest args)
-  (setq format (apply 'format format args))
-  (if byte-compile-error-on-warn
-      (error "%s" format)		; byte-compile-file catches and logs it
-    (byte-compile-log-1 (concat "** " format) t)
+  (unless byte-compile-quiet-scope
+    (setq format (apply 'format format args))
+    (if byte-compile-error-on-warn
+        (error "%s" format)		; byte-compile-file catches and logs it
+      (byte-compile-log-1 (concat "** " format) t)
 ;;; RMS says:
 ;;; It is useless to flash warnings too fast to be read.
 ;;; Besides, they will all be shown at the end.
 ;;; and comments out the next two lines.
-    (or noninteractive  ; already written on stdout.
-	(message "Warning: %s" format))))
+      (or noninteractive  ; already written on stdout.
+          (message "Warning: %s" format)))))
 
 ;;; This function should be used to report errors that have halted
 ;;; compilation of the current file.
@@ -989,7 +1003,8 @@ otherwise pop it")
 ;;; Used by make-obsolete.
 (defun byte-compile-obsolete (form)
   (let ((new (get (car form) 'byte-obsolete-info)))
-    (if (memq 'obsolete byte-compile-warnings)
+    (if (and (memq 'obsolete byte-compile-warnings)
+             (not (byte-compile-suppressed-p 'obsolete (car form))))
 	(byte-compile-warn "%s is an obsolete function; %s" (car form)
 			   (if (stringp (car new))
 			       (car new)
@@ -1168,6 +1183,10 @@ otherwise pop it")
 	     (fboundp 'subr-min-args)
 	     (setq def (byte-compile-fdefinition (car form) 'subr)))
 	(setq sig (cons (subr-min-args def) (subr-max-args def))))
+    (when (and def (fboundp 'get-advertised-calling-convention))
+      (let ((advertised (get-advertised-calling-convention def)))
+        (when (listp advertised)
+          (setq sig (byte-compile-arglist-signature advertised)))))
     (unless sig
       (setq sig (cdr (assq (car form) byte-compile-declarations))))
     (if sig
@@ -2738,7 +2757,8 @@ If FORM is a lambda or a macro, byte-compile it as a function."
 			      byte-compile-emacs19-compatibility))
 			(not (get (get fn 'byte-opcode) 'emacs20-opcode))))
 	       (funcall handler form)
-	     (if (memq 'callargs byte-compile-warnings)
+	     (if (and (memq 'callargs byte-compile-warnings)
+                      (not (byte-compile-suppressed-p 'callargs fn)))
 		 (byte-compile-callargs-warn form))
 	     (byte-compile-normal-call form))))
 	((and (or (compiled-function-p (car form))
@@ -2772,6 +2792,7 @@ If FORM is a lambda or a macro, byte-compile it as a function."
        (if (symbolp var) "constant symbol" "non-symbol")
        var)
     (if (and (get var 'byte-obsolete-variable)
+             (not (byte-compile-suppressed-p 'obsolete var))
 	     (memq 'obsolete byte-compile-warnings))
 	(let ((ob (get var 'byte-obsolete-variable)))
 	  (byte-compile-warn "%s is an obsolete variable; %s" var
@@ -2791,6 +2812,7 @@ If FORM is a lambda or a macro, byte-compile it as a function."
 		  (cons (cons var (or varbind-flags 0))
 			byte-compile-bound-variables))
 	  (or (globally-boundp var)
+              (byte-compile-suppressed-p 'free-vars var)
 	      (let ((cell (assq var byte-compile-bound-variables)))
 		(if cell (setcdr cell
 				 (logior (cdr cell)
@@ -3607,6 +3629,17 @@ If FORM is a lambda or a macro, byte-compile it as a function."
 (byte-defop-compiler-1 cl:do-symbols)
 (byte-defop-compiler-1 cl:do-all-symbols)
 (byte-defop-compiler-1 cl:loop)
+
+(defun byte-compile-with-no-warnings (form)
+  (let ((byte-compile-warnings nil) (byte-compile-quiet-scope t))
+    (byte-compile-body-do-effect (cdr form))))
+
+(defun byte-compile-with-suppressed-warnings (form)
+  (let ((byte-compile-suppressed (append (cadr form) byte-compile-suppressed)))
+    (byte-compile-body-do-effect (cddr form))))
+
+(byte-defop-compiler-1 with-no-warnings)
+(byte-defop-compiler-1 with-suppressed-warnings)
 
 (defun byte-compile-progn (form)
   (byte-compile-body-do-effect (cdr form)))

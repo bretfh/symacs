@@ -20,6 +20,9 @@
 
 (defun pcase--call (function input)
   (cond ((symbolp function) (list function input))
+        ((eq (car-safe function) 'not)
+         (unless (= (length function) 2) (error "Bad negated predicate: %S" function))
+         (list 'not (pcase--call (cadr function) input)))
         ((memq (car-safe function) '(lambda function))
          (list 'funcall function input))
         (t (append function (list input)))))

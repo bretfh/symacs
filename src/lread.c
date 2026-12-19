@@ -85,6 +85,22 @@ Lisp_Object Qfeaturep;
 
 /* non-zero if inside `load' */
 int load_in_progress;
+static Lisp_Object Qafter_load_pending;
+
+/* A feature name need not match its file. Defer callbacks until that
+   particular load finishes, even when it starts another load first. */
+void after_provide(Lisp_Object feature)
+{
+	Lisp_Object entry = Fassq(feature, Vafter_load_alist);
+	if (!CONSP(entry))
+		return;
+	if (load_in_progress) {
+		Lisp_Object pending = Fsymbol_value(Qafter_load_pending);
+		if (NILP(Fmemq(feature, pending)))
+			Fset(Qafter_load_pending, Fcons(feature, pending));
+	} else
+		Feval(Fcons(Qprogn, XCDR(entry)));
+}
 
 /* Whether Fload_internal() should check whether the .el is newer
    when loading .elc */
@@ -587,14 +603,15 @@ encoding detection or end-of-line detection.
 	Lisp_Object handler = Qnil;
 	Lisp_Object found = Qnil;
 	Lisp_Object absfile = Qnil;
-	struct gcpro gcpro1, gcpro2, gcpro3, gcpro4;
+	Lisp_Object pending = Qnil;
+	struct gcpro gcpro1, gcpro2, gcpro3, gcpro4, gcpro5;
 	int reading_elc = 0;
 	int message_p = NILP(nomessage);
 /*#ifdef DEBUG_SXEMACS*/
 	static Lisp_Object last_file_loaded;
 /*#endif*/
 	struct stat s1, s2;
-	GCPRO4(file, newer, found, absfile);
+	GCPRO5(file, newer, found, absfile, pending);
 
 	CHECK_STRING(file);
 
@@ -760,6 +777,7 @@ encoding detection or end-of-line detection.
 		/* set it to nil; a call to #'domain will set it. */
 		Vfile_domain = Qnil;
 #endif
+		specbind(Qafter_load_pending, Qnil);
 		load_in_progress++;
 
 		/* Now determine what sort of ELC file we're reading in. */
@@ -791,9 +809,17 @@ encoding detection or end-of-line detection.
 			Fset(used_codesys, XCODING_SYSTEM_NAME(tmp));
 		}
 #endif
+		pending = Fnreverse(Fsymbol_value(Qafter_load_pending));
 		unbind_to(speccount, Qnil);
 
 		NUNGCPRO;
+	}
+
+	while (CONSP(pending)) {
+		Lisp_Object entry = Fassq(XCAR(pending), Vafter_load_alist);
+		pending = XCDR(pending);
+		if (CONSP(entry))
+			Feval(Fcons(Qprogn, XCDR(entry)));
 	}
 
 	{
@@ -3681,6 +3707,9 @@ void syms_of_lread(void)
 	defsymbol(&Qcurrent_load_list, "current-load-list");
 	defsymbol(&Qload, "load");
 	defsymbol(&Qload_file_name, "load-file-name");
+	defsymbol(&Qafter_load_pending, "after-load--pending");
+	/* Built-in features can be provided before vars_of_lread. */
+	Vafter_load_alist = Qnil;
 	defsymbol(&Qlexical_binding, "lexical-binding");
 	defsymbol(&Qlexical_header, "lexical--header");
 	defsymbol(&Qlexical_buffer_p, "lexical--buffer-p");
@@ -3770,7 +3799,9 @@ This variable is normally initialized automatically.
 
 	DEFVAR_LISP("after-load-alist", &Vafter_load_alist	/*
 An alist of expressions to be evalled when particular files are loaded.
-Each element looks like (FILENAME FORMS...).
+Each element looks like (FILENAME FORMS...) or (FEATURE FORMS...).
+Feature callbacks run once the providing file finishes loading, or
+at `provide' time outside a load.
 When `load' is run and the file-name argument is FILENAME,
 the FORMS in the corresponding element are executed at the end of loading.
 
@@ -3779,8 +3810,6 @@ with no directory specified, since that is how `load' is normally called.
 An error in FORMS does not undo the load,
 but does prevent execution of the rest of the FORMS.
 								 */ );
-	Vafter_load_alist = Qnil;
-
 	DEFVAR_BOOL("load-warn-when-source-newer", &load_warn_when_source_newer	/*
 *Whether `load' should check whether the source is newer than the binary.
 If this variable is true, then when a `.elc' file is being loaded and the

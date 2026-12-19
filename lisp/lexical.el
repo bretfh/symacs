@@ -81,6 +81,16 @@ for the shared final pass, including pending reads and writes."
   ;; Stop macroexpand even when another macro expands into this call.
   (add-to-list 'lexical--operators (list name)))
 
+(defun lexical--warning-scope (form scope)
+  ;; Keep the literal warning specification out of value position and
+  ;; retain the wrapper until the byte compiler sees the lowered body.
+  (if (eq (car form) 'with-no-warnings)
+      (cons (car form) (lexical--body (cdr form) scope))
+    (cons (car form) (cons (cadr form) (lexical--body (cddr form) scope)))))
+
+(lexical-register-emitter 'with-no-warnings 'lexical--warning-scope)
+(lexical-register-emitter 'with-suppressed-warnings 'lexical--warning-scope)
+
 (defun lexical--expand (form)
   (macroexpand form (append lexical--operators lexical--macros)))
 

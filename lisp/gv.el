@@ -6,6 +6,15 @@
 ;; two forms.  Bind those temporaries once around the continuation's code.
 
 ;;;###autoload
+(defmacro gv-define-setter (name arglist &rest body)
+  "Expand assignments to NAME with BODY.
+ARGLIST names the new value first and then the place arguments.
+The native setf method supplies temporaries for the place arguments."
+  (unless (and (consp arglist) (symbolp (car arglist)))
+    (error "Expected a value parameter for %S" name))
+  (list* 'defsetf name (cdr arglist) (list (car arglist)) body))
+
+;;;###autoload
 (defmacro gv-define-expander (name handler)
   "Register HANDLER for generalized references to NAME.
 HANDLER takes a continuation followed by NAME's unevaluated arguments."
@@ -36,10 +45,25 @@ Return code that evaluates PLACE's arguments once, in order."
   `(gv-get ,place (lambda ,vars ,@body)))
 
 ;;;###autoload
+(defmacro with-memoization (place &rest body)
+  "Return the non-nil value of PLACE, or compute, store and return BODY."
+  (gv-letplace (read-value store) place
+    (let ((tmp (make-symbol "result")))
+      `(or ,read-value
+           (let ((,tmp (progn ,@body)))
+             ,(funcall store tmp)
+             ,tmp)))))
+
+;;;###autoload
 (defun gv--setf (place value)
   "Expand assignment of VALUE to a registered generalized PLACE."
   (lexical-let ((form value))
     (gv-get place (lambda (_read setter) (funcall setter form)))))
+
+(gv-define-expander if
+  (lambda (do test then else)
+    ;; Only the selected branch evaluates its place and value expressions.
+    (list 'if test (gv-get then do) (gv-get else do))))
 
 (provide 'gv)
 ;;; gv.el ends here

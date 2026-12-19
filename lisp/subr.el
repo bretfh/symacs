@@ -1599,6 +1599,45 @@ This function accepts any number of arguments, but ignores them."
   "Record PROPERTY with VALUE on the symbol naming FUNCTION."
   (put function property value))
 
+(defvar advertised-signature-table (make-hash-table :test 'eq :weakness 'key)
+  "Documented argument lists keyed by the underlying function.")
+
+(defun set-advertised-calling-convention (function signature when)
+  "Advertise SIGNATURE for FUNCTION starting with version WHEN.
+The function can still accept older calling conventions."
+  (puthash (indirect-function function) signature advertised-signature-table))
+
+(defun get-advertised-calling-convention (function)
+  "Return FUNCTION's advertised argument list, or t if unspecified."
+  (gethash function advertised-signature-table t))
+
+(defun autoloadp (object)
+  "Return t when OBJECT is an autoload definition."
+  (eq (car-safe object) 'autoload))
+
+(defun macrop (object)
+  "Return non-nil for a macro or macro autoload, including aliases."
+  (when (symbolp object)
+    (setq object (and (fboundp object) (indirect-function object))))
+  (or (eq (car-safe object) 'macro)
+      (and (autoloadp object) (memq (nth 4 object) '(macro t)))))
+
+(defun function-get (function property &optional autoload)
+  "Find PROPERTY on FUNCTION or its aliases.
+When AUTOLOAD is non-nil, load missing definitions to find metadata.
+The value `macro' limits loading to macro definitions."
+  (let (seen value)
+    (while (and function (symbolp function) (not (memq function seen)) (not value))
+      (push function seen)
+      (setq value (get function property))
+      (unless value
+        (let ((def (and (fboundp function) (symbol-function function))))
+          (when (and autoload (autoloadp def))
+            (setq def (autoload-do-load def function autoload)
+                  value (get function property)))
+          (setq function def))))
+    value))
+
 (defmacro declare-function (name file &rest arguments)
   "Tell the compiler that NAME is defined in FILE.
 The optional argument list specifies the call signature.  Omit it or
@@ -1755,16 +1794,9 @@ For compatibility with FSF, FILE can also be a feature, i.e, a symbol.
 Please be aware that if FILE is a lib that is dumped then you are not
 gaining anything by using this, you may as well simply call FORM directly
 without `eval-after-load'."
-  ;; FSFmacs allows FILE to be a symbol (provided feature). I can't
-  ;; decide if that's a good thing or not, or even how to go about it
-  ;; in a smart way.  So, for now, look it up from #'feature-file or
-  ;; use #'symbol-name failing that. --SY.
-  (when (symbolp file)
-    ;; Lets at least try to get a real filename
-    (setq file (or (ignore-errors
-		     (file-name-sans-extension
-		      (file-basename (feature-file file))))
-		   (symbol-name file))))
+  ;; A symbol denotes a feature. Its provider may have another name.
+  (when (functionp form)
+    (setq form (list 'funcall (list 'quote form))))
   ;; Make sure there is an element for FILE.
   (or (assoc file after-load-alist)
       (setq after-load-alist (cons (list file) after-load-alist)))
@@ -1774,11 +1806,18 @@ without `eval-after-load'."
 	(progn
 	  (nconc elt (list form))
 	  ;; If the file has been loaded already, run FORM right away.
-	  (and (or (assoc file load-history)
+	  (and (or (and (symbolp file) (featurep file))
+		   (assoc file load-history)
 		   (member file preloaded-file-list))
 	       (eval form)))))
   form)
 (make-compatible 'eval-after-load "")
+
+(defmacro with-eval-after-load (file &rest body)
+  "Run BODY when FILE loads, capturing lexical bindings at registration."
+  (list 'eval-after-load file
+        (list 'function (cons 'lambda (cons nil body)))))
+(put 'with-eval-after-load 'lisp-indent-function 1)
 
 (defun eval-next-after-load (file)
   "Read the following input sexp, and run it whenever FILE is loaded.

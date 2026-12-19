@@ -3215,6 +3215,10 @@ void do_autoload(Lisp_Object fundef, Lisp_Object funname)
 	Vautoload_queue = Qt;
 	unbind_to(speccount, Qnil);
 
+	if (NILP(funname)) {
+		UNGCPRO;
+		return;
+	}
 	fun = indirect_function(fun, 0);
 
 #if 0				/* FSFmacs */
@@ -3227,6 +3231,24 @@ void do_autoload(Lisp_Object fundef, Lisp_Object funname)
 		error("Autoloading failed to define function %s",
 		      string_data(XSYMBOL(funname)->name));
 	UNGCPRO;
+}
+
+DEFUN("autoload-do-load", Fautoload_do_load, 1, 3, 0, /*
+Load FUNDEF if it is an autoload, returning the new definition of FUNNAME.
+Without FUNNAME return nil after loading.  When MACRO-ONLY is the symbol
+`macro', leave non-macro autoloads alone.  Return skipped forms unchanged.
+*/
+      (fundef, funname, macro_only))
+{
+	if (!CONSP(fundef) || !EQ(XCAR(fundef), Qautoload))
+		return fundef;
+	if (EQ(macro_only, Qmacro)) {
+		Lisp_Object type = Fcar(Fnthcdr(make_int(4), fundef));
+		if (!EQ(type, Qt) && !EQ(type, Qmacro))
+			return fundef;
+	}
+	do_autoload(fundef, funname);
+	return NILP(funname) ? Qnil : Findirect_function(funname);
 }
 
 /************************************************************************/
@@ -5340,6 +5362,7 @@ void syms_of_eval(void)
 	DEFSUBR(Fcommandp);
 	DEFSUBR(Fcommand_execute);
 	DEFSUBR(Fautoload);
+	DEFSUBR(Fautoload_do_load);
 	DEFSUBR(Feval_with_environment);
 	DEFSUBR(Fapply);
 	DEFSUBR(Ffuncall);

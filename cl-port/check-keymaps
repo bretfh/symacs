@@ -55,6 +55,6 @@ check=$(cat <<'ELISP'
 ELISP
 )
 expected=$("${gnu[@]}" -Q --batch --eval "$check")
-actual=$(cl-port/run -batch -l "$PWD/lisp/keymap.el" -eval "$check")
+actual=$(cl-port/run -batch -eval "$check")
 diff -u <(printf '%s\n' "$expected") <(printf '%s\n' "$actual")
 echo "Keymap declarations and interactive bindings agree with GNU Emacs."

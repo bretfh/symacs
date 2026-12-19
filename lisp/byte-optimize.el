@@ -384,6 +384,9 @@
 			     (not (symbolp form))
 			     (eq form t))))
 	     form))
+          ;; A warning specification is data. Leave the body to the
+          ;; compiler's handler so its diagnostic scope is active.
+          ((memq fn '(with-no-warnings with-suppressed-warnings)) form)
 	  ((eq fn 'quote)
 	   (if (cdr (cdr form))
 	       (byte-compile-warn "malformed quote form: %s"

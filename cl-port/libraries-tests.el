@@ -84,6 +84,8 @@
                     ((let (or 'rest 'key) mandatory) 'bad) (_ 'fallback))
                   count))
           (list 'guard
+                (pcase 'word ((pred (not numberp)) 'word) (_ 'bad))
+                (pcase 1 ((pred (not numberp)) 'bad) (_ 'number))
                 (pcase '(a . 7)
                   ((and `(a . ,v) (guard (> v 3))) (funcall (lambda () v)))
                   (_ 'bad))

@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Bootstrap all compiler modules together, then rebuild the whole library twice.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+port=$(cd "$(dirname "$0")" && pwd)
+root=${SXCL_BUILD_ROOT:-$port/.build}
+out=$root/compiler-chain
+mkdir -p "$out"/{home,a,b,c}
+export HOME=$out/home
+unset EMACSLOADPATH EMACSNATIVELOADPATH SXCL_COMPILED_LIBRARY
+editor=("$root/tty/src/sxemacs" -vanilla -batch -l "$port/sxcl.el")
+build_stage() {
+    SXCL_BUILD_ROOT=$out/$1 SXCL_OUTPUT=$out/$2 "${editor[@]}" -eval '
+      (let ((*gensym-counter* 0))
+        (if sxcl-compiled-library
+            (dolist (name (quote (sxcl--parse-parameters sxcl--expand sxcl--emit-form)))
+              (unless (eq (type-of (symbol-function name)) (quote sxcl-closure))
+                (error "Missing compiler function %S" name)))
+          ;; Restore all three Elisp seeds together for the first generation.
+          (dolist (module (quote ("lambda" "expand" "emit")))
+            (load (sxcl--library-file module nil) nil t t)))
+        (let ((process-environment
+               (cons (concat "SXCL_BUILD_ROOT=" (getenv "SXCL_OUTPUT")) process-environment)))
+          (sxcl-compile-library))
+        (dolist (module sxcl-library) (princ module) (terpri)))' </dev/null |
+        sed '/^$/d' >"$out/$2.list"
+    test -s "$out/$2.list"
+}
+build_stage a a
+export SXCL_COMPILED_LIBRARY=1
+build_stage a b
+build_stage b c
+cmp "$out/a.list" "$out/b.list"
+cmp "$out/b.list" "$out/c.list"
+while read -r module; do
+    cmp "$out/b/$module.sxclc" "$out/c/$module.sxclc"
+done <"$out/c.list"
+SXCL_BUILD_ROOT=$out/c "${editor[@]}" -l "$port/check.el" -l "$port/semantics.el" \
+    -l "$port/workspace-tests.el" -l "$port/package-tests.el" -l "$port/object-tests.el" </dev/null
+echo "All $(wc -l < "$out/c.list") library units matched across fresh SXCL builds."

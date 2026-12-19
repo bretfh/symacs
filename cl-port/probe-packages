@@ -28,7 +28,7 @@ SXCL_EXTRA+="$out"
 # Avoid exposing the host editor's entire load path or its bytecode.
 gnu=(guix shell emacs-minimal -- emacs)
 if [[ -n ${GNU_EMACS:-} ]]; then gnu=("$GNU_EMACS"); fi
-for lib in format-spec subr-x macroexp map seq cl-generic image; do
+for lib in format-spec subr-x macroexp map seq cl-generic image time-date ring; do
     dir=$("${gnu[@]}" -Q --batch --eval "(princ (file-name-directory (locate-library \"$lib\")))")
     if [[ -f $dir/$lib.el.gz ]]; then
         gzip -cd "$dir/$lib.el.gz" > "$out/$lib.el"

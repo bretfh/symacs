@@ -204,6 +204,18 @@ If (featurep 'FEATURE), evals now; otherwise adds an elt to
 ;; such as `throw' requiring a quoted argument but `block' an unquoted
 ;; one.
 
+(defmacro with-no-warnings (&rest body)
+  "Evaluate BODY with byte compiler diagnostics locally suppressed."
+  (cons 'progn body))
+
+(defmacro with-suppressed-warnings (warnings &rest body)
+  "Evaluate BODY, suppressing selected compiler warnings.
+WARNINGS lists (CATEGORY SYMBOL...) entries. The compiler handles
+callargs, free-vars and obsolete references."
+  (cons 'progn body))
+
+(put 'with-suppressed-warnings 'lisp-indent-function 1)
+
 (put 'with-boundp 'lisp-indent-function 1)
 (defmacro with-boundp (variables &rest body)
   "Evaluate BODY, but do not issue bytecomp warnings about VARIABLES undefined.

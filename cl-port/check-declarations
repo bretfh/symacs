@@ -12,6 +12,18 @@ cat > foreign.el <<'EOF'
 (declare-function sxcl-zero "ext:nil" ())
 (declare-function sxcl-unknown "ext:unused")
 (declare-function sxcl-open "ext:unused" t t)
+(declare-function sxcl-hidden "ext:unused" ())
+(declare-function sxcl-visible "ext:unused" ())
+(defun sxcl-warnings ()
+  (with-suppressed-warnings ((callargs sxcl-hidden))
+    (sxcl-hidden 1)
+    (sxcl-visible 1))
+  (with-no-warnings (sxcl-hidden-too)))
+(defun sxcl-warning-value (x)
+  (with-no-warnings
+    (with-suppressed-warnings ((free-vars unrelated))
+      (setq x (1+ x))
+      (+ x 20))))
 (defun sxcl-call ()
   (sxcl-extra 1) (sxcl-extra) (sxcl-zero 1) (sxcl-unknown)
   (sxcl-unknown 1 2) (sxcl-open 1) (sxcl-early 1) (sxcl-missing))
@@ -63,6 +75,8 @@ EOF
     { cat compile.log; exit 1; }
 cat compile.log
 grep -q 'sxcl-extra called with 0 arguments' compile.log
+grep -q 'sxcl-visible called with 1 argument' compile.log
+if grep 'sxcl-hidden' compile.log; then exit 1; fi
 grep -q 'sxcl-zero called with 1 argument' compile.log
 grep -q 'sxcl-early being defined to take 0 args' compile.log
 grep -q 'sxcl-missing is not known' compile.log
@@ -75,6 +89,7 @@ for extension in el elc; do
       (progn
         (when (fboundp (quote sxcl-extra)) (error "Unexpected definition"))
         (sxcl-test-locals)
+        (unless (= (sxcl-warning-value 21) 42) (error "Warning scope lost result"))
         (sxcl-test-keys)
         (sxcl-test-or)
         (sxcl-test-space-escape)

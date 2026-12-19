@@ -2318,7 +2318,7 @@ The return value is the last VAL in the list."
     (cond
      ((symbolp (car args)) (and args (cons 'setq args)))
      ((and (consp (car args)) (symbolp (caar args))
-	   (get (caar args) 'gv-expander))
+	   (or (eq (caar args) 'if) (get (caar args) 'gv-expander)))
       (gv--setf (car args) (nth 1 args)))
      (t
       (let* ((method (cl-setf-do-modify (car args) (nth 1 args)))

@@ -3201,6 +3201,7 @@ This function updates the value of the variable `features'.
 	if (NILP(tem))
 		Vfeatures = Fcons(feature, Vfeatures);
 	LOADHIST_ATTACH(Fcons(Qprovide, feature));
+	after_provide(feature);
 	return feature;
 }
 
