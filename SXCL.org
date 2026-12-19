@@ -1593,7 +1593,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 101 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 119 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.
@@ -1745,9 +1745,21 @@ The width in [[https://www.lispworks.com/documentation/HyperSpec/Body/t_unsgn_.h
 The example returns =:count=. A missing optional or keyword initializer
 in a [[https://www.lispworks.com/documentation/HyperSpec/Body/03_dh.htm][deftype lambda list]] defaults to the wildcard symbol. =typecase=
 and =etypecase= evaluate the key once and preserve the selected clause's
-multiple values. General array element type upgrading, =subtypep= and
-a CL condition hierarchy for type errors remain open. The vector tests
-cover native strings and vectors with general elements.
+multiple values. The vector tests cover native strings and vectors with
+general elements. General array element type upgrading remains open.
+
+[[file:cl-port/subtype.sxcl][subtypep]] returns [[https://www.lispworks.com/documentation/HyperSpec/Body/f_subtpp.htm][two values]]. Try =(subtypep '(signed-byte 8) '(integer -128 127))=
+for inclusion and =(subtypep 'integer 'string)= for exclusion. The second
+value is true in both cases. The class comparison reads the current
+precedence list on every call, so redefining a superclass changes the
+answer even for a retained class object. Byte bounds are compared by
+width without allocating the largest integer in the range.
+
+A query involving =satisfies= never runs the predicate. SXCL returns
+=nil nil= for undecided cases, including some unions and intersections.
+The solver handles common compound and numeric types. General Boolean
+simplification, specialized arrays and reasoning about adjacent
+representable floats remain open.
 
 ** Inspect dispatch in the running editor
 

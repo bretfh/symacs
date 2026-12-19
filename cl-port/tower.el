@@ -35,6 +35,7 @@
      ("cl-port/classes.sxcl" "class-of" "sxcl--migrate" "sxcl--change-class")
      ("cl-port/methods.sxcl" "sxcl--check-keywords" "sxcl--check-initargs")
      ("cl-port/types.sxcl" "sxcl-typep" "sxcl--test-type")
+     ("cl-port/subtype.sxcl" "subtypep" "sxcl--subtype")
      ("cl-port/inspector.sxcl" "sxcl-inspect-dispatch"))))
 
 (defun sxcl-tower-location (file symbol)

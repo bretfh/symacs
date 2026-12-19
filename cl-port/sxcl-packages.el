@@ -109,7 +109,7 @@
 ;; Elisp obarray.  CLOS functions and macros need independent function
 ;; cells, including the SETF names linked into compiled files.
 (dolist (name '("defclass" "defgeneric" "defmethod" "with-slots" "with-accessors"
-                "deftype" "typecase" "etypecase" "integer-length" "boolean" "bit"
+                "deftype" "subtypep" "typecase" "etypecase" "integer-length" "boolean" "bit"
                 "signed-byte" "unsigned-byte" "satisfies" "simple-string" "simple-vector"
                 "method" "standard-method" "generic-function" "standard-generic-function"
                 "method-qualifiers" "function-keywords" "find-method" "add-method" "remove-method"

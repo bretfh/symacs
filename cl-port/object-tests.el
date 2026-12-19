@@ -359,4 +359,25 @@
           (type-client::classify (make-instance 'type-client::point)))"
  '(:tiny :other :point))
 
+(sxcl-object-check
+ "(defun sxcl-type-trap (x) (error \"A subtype query ran a predicate\"))
+  (values (multiple-value-list
+           (subtypep '(eql 7) '(satisfies sxcl-type-trap)))
+          (multiple-value-list
+           (subtypep '(unsigned-byte 9999999999) '(signed-byte 10000000000)))
+          (multiple-value-list (subtypep '(integer (1) (2)) 'symbol))
+          (multiple-value-list (subtypep 'bit '(member 1 0))))"
+ '((nil nil) (t t) (t t) (t t)))
+
+(sxcl-object-check
+ "(defclass sxcl-type-parent () ())
+  (defclass sxcl-type-child () ())
+  (let ((class (find-class 'sxcl-type-child)))
+    (let ((previous (subtypep class 'sxcl-type-parent)))
+      (defclass sxcl-type-child (sxcl-type-parent) ())
+      (values previous (subtypep class 'sxcl-type-parent))))"
+ '(nil t))
+
+(sxcl-source-error "(deftype sxcl-cycle () 'sxcl-cycle) (subtypep 'sxcl-cycle t)")
+
 (princ "SXCL place, instance, method and inspector checks passed\n")
