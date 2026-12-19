@@ -1444,7 +1444,7 @@ and `call-with-condition-handler'."
   "Define a new error, denoted by ERROR-SYM.
 DOC-STRING is an informative message explaining the error, and will be
 printed out when an unhandled error occurs.
-ERROR-SYM is a sub-error of INHERITS-FROM (which defaults to `error').
+INHERITS-FROM is a parent error or a list of parents.  It defaults to `error'.
 
 \[`define-error' internally works by putting on ERROR-SYM an `error-message'
 property whose value is DOC-STRING, and an `error-conditions' property
@@ -1454,11 +1454,20 @@ directly rather than calling `define-error', but you should *not* do this
 yourself.]"
   (check-argument-type 'symbolp error-sym)
   (check-argument-type 'stringp doc-string)
-  (put error-sym 'error-message doc-string)
-  (or inherits-from (setq inherits-from 'error))
-  (let ((conds (get inherits-from 'error-conditions)))
-    (or conds (signal-error 'error (list "Not an error symbol" error-sym)))
-    (put error-sym 'error-conditions (cons error-sym conds))))
+  (let ((parents (if (consp inherits-from) inherits-from
+                   (list (or inherits-from 'error))))
+        (conditions (list error-sym)))
+    ;; Preserve declaration order.  Parents can share ancestors and
+    ;; their error-conditions lists belong to the parent symbols.
+    (while parents
+      (let* ((parent (car parents))
+             (ancestry (get parent 'error-conditions)))
+        (unless ancestry
+          (signal-error 'error (list "Not an error symbol" parent)))
+        (setq conditions (append conditions ancestry)
+              parents (cdr parents))))
+    (put error-sym 'error-message doc-string)
+    (put error-sym 'error-conditions (delete-dups (copy-sequence conditions)))))
 
 (defun defined-error-p (sym)
   "Returns non-nil if SYM names a currently-defined error."

@@ -89,6 +89,18 @@
                     (push (list x y) pairs))
                   (pcase-dolist (item nil) (error "Should not visit %S" item))
                   n x (nreverse pairs)))
+          (progn
+            (define-error 'sxcl-read-error "Read failure")
+            (define-error 'sxcl-parse-error "Parse failure")
+            (define-error 'sxcl-incomplete "Incomplete"
+              '(sxcl-read-error sxcl-parse-error))
+            (list 'multiple-parents
+                  (get 'sxcl-incomplete 'error-conditions)
+                  (get 'sxcl-read-error 'error-conditions)
+                  (condition-case nil (signal 'sxcl-incomplete nil)
+                    (sxcl-read-error 'read))
+                  (condition-case nil (signal 'sxcl-incomplete nil)
+                    (sxcl-parse-error 'parse))))
           (list 'guard
                 (pcase 'word ((pred (not numberp)) 'word) (_ 'bad))
                 (pcase 1 ((pred (not numberp)) 'bad) (_ 'number))
