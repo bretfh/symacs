@@ -18,10 +18,6 @@
 (define-error 'iter-end-of-sequence "End of iterator")
 (autoload 'define-short-documentation-group "shortdoc" nil nil 'macro)
 (autoload 'defadvice "advice" nil nil 'macro)
-(require 'button)
-(require 'ring)
-(require 'tabulated-list)
-(require 'kinsoku)
 
 ;; Pick native overlays and avoid starting optional link packages or
 ;; persisting parser state on the first visit.
@@ -30,7 +26,14 @@
 (defvar org-modules nil)
 (defvar org-persist--disable-when-emacs-Q nil)
 (defvar org-persist-directory (expand-file-name "org-persist/" user-emacs-directory))
-(require 'org-loaddefs)
-(require 'org-faces)
-(require 'org)
+;; These sources allocate hundreds of MB of short-lived forms. Avoid
+;; tracing the editor heap every 500 KB during the initial load.
+(let ((gc-cons-threshold (max gc-cons-threshold (* 8 1024 1024))))
+  (require 'button)
+  (require 'ring)
+  (require 'tabulated-list)
+  (require 'kinsoku)
+  (require 'org-loaddefs)
+  (require 'org-faces)
+  (require 'org))
 (provide 'sxcl-org)

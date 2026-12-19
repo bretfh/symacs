@@ -1028,9 +1028,12 @@ Other side placements, nested prefixes and help still need testing.
 [[file:cl-port/stage-org][The build]] takes Org 9.8.3 from Guix, including its own loaddefs. It
 installs source alongside the GNU libraries that Org loads. A normal
 launch registers =org-mode= for =M-x= and =.org= files. The first visit
-loads [[file:cl-port/sxcl-org.el][the integration]] and Org. On this machine the cold visit took about
-17 seconds. Loading the Lisp sources, including parts of Gnus, accounts
-for most of it. Later visits in the same session reuse the definitions.
+loads [[file:cl-port/sxcl-org.el][the integration]] and Org. While requiring Org and its dependencies,
+SXCL temporarily raises the GC threshold to at least 8 MiB. It restores
+the previous threshold before entering the mode. On this machine the
+first batch visit to a small outline went from 17.7 seconds to about
+4.6 seconds. A =post-gc-hook= counted 581 and 88 collections respectively.
+Later visits in the same session reuse the definitions.
 
 [[file:cl-port/check-org][check-org]] copies this notebook and a small project outline into a private
 home. It checks the boundaries of the fold, changes a task, saves, kills
