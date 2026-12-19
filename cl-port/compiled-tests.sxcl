@@ -15,6 +15,7 @@
   `(values (where ,item) (hits ,item) *loads*))
 
 (defun new () (make-instance 'stop))
+(defun graph () #1=#2A((hidden #1#) (#2=(cl:car) #2#)))
 (defun tag () '(hidden hidden #:hidden #:hidden))
 (defun hidden (x) (incf (hits x)))
 

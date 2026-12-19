@@ -3092,14 +3092,34 @@ bad_intervals:
 			int n = 0;
 			Lisp_Object found;
 
-			/* Using read_integer() here is impossible, because it
-			   chokes on `='.  Using parse_integer() is too hard.
-			   So we simply read it in, and ignore overflows, which
-			   is safe.  */
+			/* Decimal prefixes end with a dispatch character, which
+			   read_integer would try to parse as part of the token. */
 			while (c >= '0' && c <= '9') {
-				n *= 10;
-				n += c - '0';
+				if (n > (INT_MAX - (c - '0')) / 10)
+					read_syntax_error("Reader prefix too large");
+				n = n * 10 + (c - '0');
 				c = readchar(readcharfun);
+			}
+			if (sxcl_source_p(readcharfun)) {
+				Lisp_Object value;
+				struct gcpro gcpro1;
+				/* A label is in scope inside its own definition.
+				   Resolve the back edges after the outer READ. */
+				if (c == '#')
+					return call1(intern("sxcl--label-reference"), make_int(n));
+				if (c == '=') {
+					call1(intern("sxcl--label-start"), make_int(n));
+					value = read0(readcharfun);
+					GCPRO1(value);
+					RETURN_UNGCPRO(call2(intern("sxcl--label-end"),
+							     make_int(n), value));
+				}
+				if (c == 'a' || c == 'A') {
+					value = read0(readcharfun);
+					GCPRO1(value);
+					RETURN_UNGCPRO(call2(intern("sxcl--reader-array"),
+							     make_int(n), value));
+				}
 			}
 			found = assq_no_quit(make_int(n), Vread_objects);
 			if (c == '=') {

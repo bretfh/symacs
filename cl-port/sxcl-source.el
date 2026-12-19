@@ -66,11 +66,109 @@ With SXCL-COMPILE, run the byte compiler before executing the form."
          (sxcl--read-positions nil))
     (sxcl--top-level resolved nil (if sxcl-compile :bytecode :eval))))
 
-(defun sxcl--read-next ()
+(defvar sxcl--graph-forms nil)
+(defvar sxcl--array-read nil)
+(defvar sxcl--labels nil)
+(defvar sxcl--references nil)
+
+(defun sxcl--label-start (number)
+  (unless sxcl--labels (setq sxcl--labels (make-hash-table :test 'eql)))
+  (when (gethash number sxcl--labels)
+    (signal 'invalid-read-syntax (list "Duplicate reader label" number)))
+  (let ((pending (make-symbol "pending")))
+    (puthash number (cons pending pending) sxcl--labels)))
+
+(defun sxcl--label-reference (number)
+  (let ((entry (and sxcl--labels (gethash number sxcl--labels))))
+    (unless entry (signal 'invalid-read-syntax (list "Undefined reader label" number)))
+    (when (eq (car entry) (cdr entry))
+      (unless sxcl--references (setq sxcl--references (make-hash-table :test 'eq)))
+      (puthash (car entry) entry sxcl--references))
+    (cdr entry)))
+
+(defun sxcl--label-end (number object)
+  (let ((entry (gethash number sxcl--labels)))
+    (when (eq object (car entry))
+      (signal 'invalid-read-syntax (list "Label must define an object" number)))
+    (setcdr entry object)))
+
+(defun sxcl--finish-labels (root)
+  ;; The native reader has finished building the containers. Only replace
+  ;; references into already-open definitions. No global symbol is special.
+  (let ((todo (list root)) (seen (make-hash-table :test 'eq)) node edge)
+    (while todo
+      (setq node (pop todo))
+      (when (sxcl--array-header node)
+        (setq node (aref (sxcl--array-header node) 3)))
+      (unless (gethash node seen)
+        (cond ((consp node)
+               (puthash node t seen)
+               (if (setq edge (gethash (car node) sxcl--references))
+                   (setcar node (cdr edge)) (push (car node) todo))
+               (if (setq edge (gethash (cdr node) sxcl--references))
+                   (setcdr node (cdr edge)) (push (cdr node) todo)))
+              ((vectorp node)
+               (puthash node t seen)
+               (dotimes (index (length node))
+                 (if (setq edge (gethash (aref node index) sxcl--references))
+                     (aset node index (cdr edge)) (push (aref node index) todo)))))))
+    root))
+
+(defun sxcl--reader-array (rank contents)
+  ;; Validate the complete rectangle before allocating storage. A ragged
+  ;; first row must not determine the size of an untrusted allocation.
+  (setq sxcl--array-read t)
+  (unless (< rank 256)
+    (signal 'invalid-read-syntax (list "Array rank too large" rank)))
+  (let ((shape (make-vector rank nil)) (rows (list contents)) next)
+    (dotimes (axis rank)
+      (setq next nil)
+      (dolist (row rows)
+        (unless (or (listp row) (arrayp row))
+          (signal 'invalid-read-syntax (list "Expected an array row")))
+        (let ((size (condition-case nil (length row)
+                      (error (signal 'invalid-read-syntax (list "Improper array row"))))))
+          (when (and (aref shape axis) (/= size (aref shape axis)))
+            (signal 'invalid-read-syntax (list "Ragged array" axis)))
+          (aset shape axis size)
+          (mapc (lambda (cell) (push cell next)) row)))
+      (when (null rows) (aset shape axis 0))
+      (setq rows (nreverse next)))
+    (let ((storage (vconcat rows)))
+      (if (= rank 1) storage
+        (record sxcl--array-tag
+                (vector (append shape nil) (length storage) t storage 0 nil nil nil))))))
+
+(defun sxcl--check-source-graph (root)
+  ;; A back edge in data is fine. A back edge in a form's argument
+  ;; spine can otherwise send macro expansion into an infinite loop.
+  (let ((todo (list (cons :form root))) (seen (make-hash-table :test 'eq)))
+    (while todo
+      (let* ((work (pop todo)) (mode (car work)) (node (cdr work)))
+        (when (consp node)
+          (cond ((eq mode :leave) (puthash node :done seen))
+                ((eq (gethash node seen) :active)
+                 (signal 'invalid-read-syntax (list "Circular executable form")))
+                ((and (eq mode :form) (symbolp (car node))
+                      (member (downcase (symbol-name (car node))) '("quote" "cl:quote"))
+                      (consp (cdr node)) (null (cddr node))))
+                ((not (gethash node seen))
+                 (puthash node :active seen)
+                 (push (cons :leave node) todo)
+                 (push (cons :tail (cdr node)) todo)
+                 (push (cons :form (car node)) todo))))))))
+
+(defun sxcl--read-next (&optional data)
   "Read one (POSITION . FORM) from this buffer, or nil at a clean EOF."
-  (let ((sxcl--read-buffer (current-buffer)))
+  (let ((sxcl--read-buffer (current-buffer)) sxcl--labels sxcl--references sxcl--array-read)
     (when (sxcl--skip-space)
-      (cons (point) (read (current-buffer))))))
+      (let* ((position (point)) (object (read (current-buffer))))
+        (when (and sxcl--graph-forms (or sxcl--labels sxcl--array-read))
+          (puthash object t sxcl--graph-forms))
+        (when sxcl--references
+          (sxcl--finish-labels object)
+          (unless data (sxcl--check-source-graph object)))
+        (cons position object)))))
 
 (defun sxcl--read-substring (text errorp eof-value start end preserve)
   "Read one SXCL object and return (OBJECT . NEXT-INDEX) to READ-FROM-STRING."
@@ -81,7 +179,7 @@ With SXCL-COMPILE, run the byte compiler before executing the form."
     (with-temp-buffer
       (insert (substring text start end))
       (goto-char (point-min))
-      (setq entry (sxcl--read-next))
+      (setq entry (sxcl--read-next t))
       (unless (or preserve (eobp) (> (char-after) 32)) (forward-char))
       (setq next (+ start (- (point) (point-min)))))
     ;; Resolve in the caller's package, which may be buffer-local.

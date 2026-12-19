@@ -75,4 +75,57 @@
   (insert "\n(defun sxcl-read-char () #\\))")
   (sxcl--eval-nearby t t)
   (sxcl-check (eq (sxcl-read-char) ?\)) 'eval-char))
+(dolist (source '("#1=#1#" "#1=#2=#1#" "#2#" "(#1=nil #1=3)" "(#1# #1=a)"
+                  "#2A((1) (2 3))" "#1A(1 . 2)" "#2A(1 2)" "#256A()"
+                  "#9999999999999999999999="))
+  (sxcl-check
+   (equal (sxcl-eval-string
+           (format "(handler-case (read-from-string %S nil :eof)
+                      (reader-error () :syntax))" source)) '(:syntax))
+   (list 'invalid-reader-dispatch source)))
+(dolist (source '("#1=(progn . #1#)" "#1=(+ 42 #1#)" "#1=(quote . #1#)"
+                  "#1=first #1#" "(#1=1 #1=2)"))
+  (sxcl-check (condition-case nil
+                  (progn (sxcl-eval-string (concat "(defvar *reader-leak* t) " source)) nil)
+                (error (and (not (boundp '*reader-leak*)) (not sxcl--labels)
+                            (not sxcl--references) (not sxcl--read-buffer))))
+              (list 'isolated-labels source)))
+(sxcl-check (equal (sxcl-eval-string
+                    "(with-input-from-string (s \"#1=(1) #1=(2) #1#\")
+                       (list (read s) (read s)
+                             (handler-case (read s) (reader-error () :invalid))))")
+                   '(((1) (2) :invalid))) 'stream-label-scope)
+(sxcl-check (equal (sxcl-eval-string
+                    "(let ((a (read-from-string \"#1=#0A#1#\")))
+                       (elisp:garbage-collect)
+                       (values (eq a (aref a)) (write-to-string a :circle t)))")
+                   '(t "#1=#0A#1#")) 'scalar-self-reference)
+(sxcl-check (equal (sxcl-eval-string
+                    "(let ((x (list 2 3)))
+                       (values (write-to-string (cons x x) :circle t)
+                               (write-to-string x :circle t)
+                               (prin1-to-string (cons x x))))")
+                   '("(#1=(2 3) . #1#)" "(2 3)" "((2 3) 2 3)")) 'shared-tail)
+(sxcl-check (equal (sxcl-eval-string
+                    "(let ((a (make-array '(2 0 3))))
+                       (handler-case (write-to-string a :readably t)
+                         (print-not-readable (c) (eq a (print-not-readable-object c)))))")
+                   '(t)) 'ambiguous-empty-shape)
+
+(sxcl-eval-string
+ "(defclass sxcl-print-link () ((edge :accessor sxcl-link-edge)))
+  (defmethod print-object ((x sxcl-print-link) out)
+    (print-unreadable-object (x out) (format out \"link ~S\" (sxcl-link-edge x))) x)")
+(sxcl-check (equal (sxcl-eval-string
+                    "(let ((x (make-instance 'sxcl-print-link)))
+                       (setf (sxcl-link-edge x) x)
+                       (write-to-string x :circle t))")
+                   '("#1=#<link #1#>")) 'method-printer-cycle)
+
+;; The compiler's own label reader retains the host's historical rules.
+(let ((pair (read "(#1=(a b) #1#)")))
+  (sxcl-check (eq (car pair) (cadr pair)) 'host-labels))
+(dolist (source '("#2A((1))" "#1=(1 . #1#)"))
+  (sxcl-check (condition-case nil (progn (read source) nil) (error t))
+              (list 'host-dispatch source)))
 (message "SXCL source reader and destructuring checks passed")

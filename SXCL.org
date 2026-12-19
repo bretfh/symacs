@@ -1464,10 +1464,41 @@ The resulting characters and vectors are native editor objects. Elisp
 =read= and the bytecode loader retain SXEmacs syntax. The Elisp macro
 entry points apply the package resolver to forms already read by Elisp.
 Ordinary symbol names fold to lowercase internally. Escaped case, custom
-readtables, full CL dispatch, package mutation and portable printing of
-cyclic structures remain open. Strings still use SXEmacs escapes.
+readtables, full CL dispatch and package mutation remain open. Strings
+still use SXEmacs escapes.
+
+*** Reading arrays and shared objects
+
+The unquoted literal =#2A((1 2) (3 4))= is a two-dimensional array.
+=#0A42= is a scalar array. =#nA= validates rectangular structure and
+uses the same storage layout as =make-array=. Reader labels are local
+to a single read. A label can refer to its own unfinished object.
+
+#+begin_src lisp
+(let* ((a (make-array '(1 2)))
+       (*print-circle* t))
+  (setf (aref a 0 0) 42 (aref a 0 1) a)
+  (let* ((text (write-to-string a :readably t))
+         (copy (read-from-string text)))
+    (values text (aref copy 0 0) (eq copy (aref copy 0 1)))))
+#+end_src
+
+The values are ="#1=#2A((42 #1#))"=, =42= and =t=. The array in the
+last cell is the copy itself. The native reader starts each label
+before reading its body. [[file:cl-port/sxcl-source.el][The source reader]] connects forward edges into open
+definitions after the outermost read, then resolves package symbols.
+A reference to a label that hasn't started is a reader error. Circular
+argument lists are rejected before evaluation. Quoted data can be
+circular.
 
 ** Compiling an SXCL library
+
+Format 7 adds a table for array literals and shared constants. The
+[[file:cl-port/sxcl-compile.el][file compiler]] assigns private names to repeated containers and indirect
+arrays. The loader allocates every named object before joining the edges.
+The [[file:cl-port/compiled-tests.sxcl][compiled package test]] loads a self-referencing matrix in a fresh process
+with the compiler and source reader disabled. Files without a graph
+table still use format 6.
 
 Bytecode format 6 routes array access through CL. A call to the old
 Elisp =aset= on a displaced vector could overwrite its record fields.
@@ -1601,7 +1632,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 224 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 235 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.
@@ -1739,9 +1770,17 @@ An independent replacement survives. If the report itself fails during
 
 =write= and =write-to-string= support =:escape=, =:readably=, =:length=
 and =:level=. [[https://www.lispworks.com/documentation/HyperSpec/Body/m_pr_unr.htm][print-unreadable-object]] signals =print-not-readable= before
-running its body when readable output is required. Circular references
-get a marker in ordinary output. Shared structure labels, pretty printing
-and complete reader round trips remain open.
+running its body when readable output is required.
+With [[https://www.lispworks.com/documentation/HyperSpec/Body/v_pr_cir.htm][*print-circle*]] or =:circle t=, the printer first visits the
+objects through =print-object= on a temporary stream, then prints them
+with labels on the destination. A method can run twice. Keep its side
+effects confined to writing on the supplied stream. With circle printing
+off, ordinary output uses a marker for recursion.
+
+An empty axis can hide trailing nonzero dimensions. Readable output
+signals =print-not-readable= for such a shape. Array syntax describes
+contents and dimensions. Displacement, adjustability and specialized
+storage can be lost on a round trip. Pretty printing remains open.
 
 ** Arrays in the editor
 

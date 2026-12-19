@@ -129,7 +129,7 @@
                 "write-char" "write-line" "terpri" "fresh-line" "princ" "princ-to-string" "prin1"
                 "print-object" "print-unreadable-object" "print-not-readable" "print-not-readable-object"
                 "write" "write-to-string" "print" "*print-escape*" "*print-readably*"
-                "*print-level*" "*print-length*"
+                "*print-level*" "*print-length*" "*print-circle*"
                 "listen" "read" "read-char" "unread-char" "peek-char" "read-line"
                 "read-preserving-whitespace" "format"
                 "condition" "serious-condition" "warning" "simple-condition" "simple-warning"
@@ -345,6 +345,13 @@
   (cond ((null object) nil)
         ((symbolp object) (funcall transform object))
         ((gethash object seen))
+        ((sxcl--array-header object)
+         ;; Literal #nA storage can itself refer to the enclosing array.
+         (let* ((header (copy-sequence (sxcl--array-header object)))
+                (copy (record sxcl--array-tag header)))
+           (puthash object copy seen)
+           (aset header 3 (sxcl--map-symbols (aref header 3) transform seen code))
+           copy))
         ((and code (compiled-function-p object))
          (puthash object (funcall code object transform seen) seen))
         ((consp object)
