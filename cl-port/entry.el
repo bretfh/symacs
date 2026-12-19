@@ -6,16 +6,14 @@
 
 (defun sxcl-load-init ()
   "Read the interactive SXCL init file.  Never consult the current directory."
-  (let* ((xdg (getenv "XDG_CONFIG_HOME"))
-         (base (if (and xdg (file-name-absolute-p xdg)) xdg "~/.config")))
-    (setq sxcl-init-file (expand-file-name "sxcl/init.sxcl" base))
-    (when (file-exists-p sxcl-init-file)
-      (condition-case problem
-          (sxcl-load-file sxcl-init-file)
-        (error
-         (display-warning 'sxcl
-                          (format "While loading %s: %s\nUse sxcl -Q for a clean session."
-                                  sxcl-init-file (error-message-string problem))))))))
+  (setq sxcl-init-file (expand-file-name "init.sxcl" user-emacs-directory))
+  (when (file-exists-p sxcl-init-file)
+    (condition-case problem
+        (sxcl-load-file sxcl-init-file)
+      (error
+       (display-warning 'sxcl
+                        (format "While loading %s: %s\nUse sxcl -Q for a clean session."
+                                sxcl-init-file (error-message-string problem)))))))
 
 (defun sxcl-run-script ()
   "Run a source file or compiled unit.  The script controls its output."

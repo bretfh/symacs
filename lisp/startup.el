@@ -399,6 +399,21 @@ Type ^H^H^H (Control-h Control-h Control-h) to get more help options.\n")
       (backtrace stream t)))
   (kill-emacs -1))
 
+(defvar user-emacs-directory nil
+  "SXCL directory used by Elisp packages for per-user files.")
+
+(defun locate-user-emacs-file (new-name &optional old-name)
+  "Find NEW-NAME under `user-emacs-directory', with a home fallback.
+An existing readable OLD-NAME in the home directory is preferred when
+the new file is missing.  Batch queries never create directories."
+  (let ((new (expand-file-name new-name user-emacs-directory))
+        (old (and old-name (expand-file-name old-name "~"))))
+    (if (and old (not (file-readable-p new)) (file-readable-p old))
+        old
+      (unless (or noninteractive (file-directory-p user-emacs-directory))
+        (make-directory user-emacs-directory t))
+      (abbreviate-file-name new))))
+
 (defvar temporary-file-directory nil
   "Directory for temporary files, with a trailing slash.")
 
@@ -422,6 +437,11 @@ Type ^H^H^H (Control-h Control-h Control-h) to get more help options.\n")
     (initialize-xemacs-paths)
 
     (startup-set-invocation-environment)
+    (let ((xdg (getenv "XDG_CONFIG_HOME")))
+      (setq user-emacs-directory
+            (file-name-as-directory
+             (expand-file-name "sxcl" (if (and xdg (file-name-absolute-p xdg))
+                                           xdg "~/.config")))))
     ;; Resolve TMPDIR in the invoking process, never in the dumped image.
     (setq temporary-file-directory
           (file-name-as-directory (expand-file-name (temp-directory))))

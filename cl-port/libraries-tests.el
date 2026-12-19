@@ -9,6 +9,10 @@
         (lambda () n)))
 
 (defun sxcl-test-libraries ()
+  (prin1 (mapcar (lambda (path) (and (string-match mounted-file-systems path) t))
+                 '("/net/build" "/mnt" "/media/usb" "/tmp_mnt/x" "/afs/x"
+                   "/tmp/test" "/home/media/" "relative")))
+  (terpri)
   (let* ((pair (sxcl-test-lazy-pair 41))
          (delay (car pair))
          (read-count (cadr pair))

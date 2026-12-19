@@ -60,6 +60,15 @@
 
 ;; FSF has automount-dir-prefix.  Our directory-abbrev-alist is more general.
 ;; note: tmp_mnt bogosity conversion is established in paths.el.
+(defcustom mounted-file-systems
+  (if (memq system-type '(windows-nt cygwin))
+      "^//[^/]+/"
+    "^/\\(?:afs/\\|media/\\|mnt\\|net/\\|tmp_mnt/\\)")
+  "Regexp matching paths on mounted file systems.
+Auto Revert uses this to avoid relying on local change notifications."
+  :type 'regexp
+  :group 'files)
+
 (defcustom directory-abbrev-alist nil
   "*Alist of abbreviations for file directories.
 A list of elements of the form (FROM . TO), each meaning to replace

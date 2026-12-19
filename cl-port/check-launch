@@ -21,6 +21,10 @@ printf 'four\n' > "./-eval"
 sxcl --help | grep 'Usage: sxcl'
 sxcl --version | grep '^SXCL '
 [[ $(TMPDIR="$PWD" sxcl --batch -eval '(princ temporary-file-directory)') = "$PWD/" ]]
+[[ $(sxcl --batch -eval '(princ (expand-file-name (locate-user-emacs-file "init.sxcl")))') = "$XDG_CONFIG_HOME/sxcl/init.sxcl" ]]
+printf 'old\n' > "$HOME/legacy"
+[[ $(sxcl --batch -eval '(princ (locate-user-emacs-file "missing" "legacy"))') = "$HOME/legacy" ]]
+[[ $(XDG_CONFIG_HOME=relative sxcl --batch -eval '(princ user-emacs-directory)') = "$HOME/.config/sxcl/" ]]
 export WAYLAND_DISPLAY=not-a-display
 [[ $(sxcl --eval '(values 42 7)') = '42  7' ]]
 [[ $(sxcl --batch --eval '(+ 40 2)') = 42 ]]
