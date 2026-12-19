@@ -27,5 +27,5 @@ mkdir -p "$tty/lisp"
 ln -s cl-port/.build/tty/lisp "$root/lisp"
 # Keep compiler source navigation working in the installed tower.
 mkdir -p "$root/src"
-install -m644 src/{lread,eval,bytecode,buffer}.c "$root/src/"
+install -m644 src/{lread,eval,bytecode,buffer,data}.c "$root/src/"
 install -m644 SXCL.org COPYING "$root/"

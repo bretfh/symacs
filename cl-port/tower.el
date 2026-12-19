@@ -23,10 +23,15 @@
      ("src/eval.c" "Fsxcl_invoke" "DEFUN(\"sxcl--invoke\",")
      ("src/eval.c" "funcall_sxcl_closure" "funcall_sxcl_closure(")
      ("cl-port/methods.sxcl" "sxcl--dispatch" "sxcl--applicable" "sxcl--run-chain")
-     ("cl-port/classes.sxcl" "class-of")
      ("src/buffer.c" "Fbuffer_name" "DEFUN(\"buffer-name\", Fbuffer_name,")
      ("src/eval.c" "Fsxcl_values" "DEFUN(\"sxcl--values\",")
-     ("cl-port/native.el" "sxcl-values-render"))))
+     ("cl-port/native.el" "sxcl-values-render"))
+    ("Objects on the same heap"
+     ("src/data.c" "Felisp_record" "DEFUN(\"record\", Felisp_record,")
+     ("src/data.c" "Ftype_of" "DEFUN(\"type-of\", Ftype_of,")
+     ("lisp/cl-lib.el" "cl--find-class" "cl--class-allparents")
+     ("src/data.c" "Fsxcl_allocate_instance" "DEFUN(\"sxcl--allocate-instance\",")
+     ("cl-port/classes.sxcl" "class-of" "sxcl--migrate"))))
 
 (defun sxcl-tower-location (file symbol)
   (with-current-buffer (find-file-noselect (expand-file-name file (concat sxcl-directory "../")))

@@ -19,6 +19,7 @@ Usage: sxcl [OPTIONS] [[+LINE] FILE]...
        sxcl --batch [-l FILE] [-eval ELISP]
 
   --wayland        Open the Harbor window (default on Wayland)
+  --tower          Explore the running compiler and its source
   --tty, -nw       Edit in the terminal
   --compiled       Require the compiled SXCL library
   --source         Load the SXCL library from source
@@ -50,6 +51,7 @@ HELP
             fi
             shift
             exec "$port/run" "$library" -batch -l "$port/entry.el" -f sxcl-run-script -- "$@" ;;
+        --tower) args+=(-l "$port/tower.el") ;;
         --tty|-nw) view=--tty ;;
         --wayland) view=--wayland ;;
         --batch|-batch) batch=-batch ;;

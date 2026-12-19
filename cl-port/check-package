@@ -21,8 +21,18 @@ mkdir -p "$home"
       (progn
         (unless sxcl-compiled-library (error "Stale installed library"))
         (require (quote timer))
-        (dolist (file (list "native.el" "harbor/import.el" "tower.el"))
-          (load (expand-file-name file sxcl-directory) nil t))
+        (dolist (file (list "native.el" "harbor/import.el"))
+          (load (expand-file-name file sxcl-directory) nil t)))' --tower -eval '
+      (progn
+        (goto-char (point-min))
+        (search-forward "(defmethod tower-name ((note")
+        (beginning-of-line)
+        (let ((start (point)))
+          (search-forward "41))")
+          (let ((source (buffer-substring start (point))))
+            (dolist (compiled (list nil t))
+              (unless (equal (sxcl-eval-string source compiled) (quote (tower-note 42 t)))
+                (error "Record dispatch in the compiler tour failed")))))
         (goto-char (point-min))
         (let ((links 0))
           (while (re-search-forward "^;;   " nil t)
