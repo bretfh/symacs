@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Run the same Dired and WDired client in separate disposable directories.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+port=$(cd "$(dirname "$0")" && pwd)
+root=${SXCL_BUILD_ROOT:-$port/.build}
+out=$root/dired
+mkdir -p "$out/home"
+export HOME=$out/home
+gnu=(guix shell emacs-minimal -- emacs)
+if [[ -n ${GNU_EMACS:-} ]]; then gnu=("$GNU_EMACS"); fi
+
+# Use the real startup path with a private staged source set.
+"$port/stage-dired" "$out/gnu-dired"
+if [[ ! -e $out/tty ]]; then ln -s ../tty "$out/tty"; fi
+export SXCL_BUILD_ROOT=$out
+sx=("$port/run" --source -batch)
+cp "$port/dired-tests.el" "$out/client.el"
+check_directory() {
+    local name=$1 ext=$2
+    shift 2
+    SXCL_FIXTURE=$(mktemp -d "$out/$name.XXXXXX")
+    export SXCL_FIXTURE
+    mkdir "$SXCL_FIXTURE/sub"
+    printf 'sample\n' > "$SXCL_FIXTURE/file 2"
+    touch "$SXCL_FIXTURE/file 10" "$SXCL_FIXTURE/.hidden"
+    "$@" -l "$out/client.$ext" -f sxcl-test-dired </dev/null >"$out/$name.txt"
+    test -s "$out/$name.txt"
+}
+check_directory gnu el "${gnu[@]}" -Q --batch
+check_directory sxcl el "${sx[@]}"
+diff -uB "$out/gnu.txt" "$out/sxcl.txt"
+"${sx[@]}" -eval "(progn (require 'dired) (require 'wdired))" -f batch-byte-compile "$out/client.el" </dev/null
+test "$out/client.elc" -nt "$out/client.el"
+check_directory compiled elc "${sx[@]}"
+diff -uB "$out/gnu.txt" "$out/compiled.txt"
+printf '\nGNU Dired and WDired match for directory visits, marks, refresh, copy, rename and abort\n'

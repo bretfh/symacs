@@ -61,6 +61,17 @@ the window-buffer correspondences."
     (set-window-buffer (last-nonminibuf-window) buf norecord)
     buf))
 
+(defvar switch-to-buffer-preserve-window-point nil
+  "Whether switching buffers should retain a separate point per window.")
+
+(defun pop-to-buffer-same-window (&optional buffer-or-name norecord)
+  "Visit BUFFER-OR-NAME in the selected window and return its buffer.
+Fall back to another window when the selected one is dedicated."
+  (if (or (window-dedicated-p (selected-window))
+          (eq (selected-window) (minibuffer-window)))
+      (progn (pop-to-buffer buffer-or-name t) (current-buffer))
+    (switch-to-buffer buffer-or-name norecord)))
+
 (defun pop-to-buffer (bufname &optional not-this-window-p on-frame)
   "Select buffer BUFNAME in some window, preferably a different one.
 If BUFNAME is nil, then some other buffer is chosen.

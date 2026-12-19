@@ -3496,6 +3496,124 @@ PATTERN that already quotes some of the special characters."
 (defvar insert-directory-program "ls"
   "Absolute or relative name of the `ls' program used by `insert-directory'.")
 
+;; Interfaces shared by directory listings and file commands.
+(defun insert-directory-wildcard-in-dir-p (name)
+  "Split NAME before its first wildcard directory component.
+Return (DIRECTORY . PATTERN), or nil for an existing literal name."
+  (save-match-data
+    (let ((dir (file-name-directory name)))
+      (when (and dir (not (file-exists-p name))
+                 (string-match "[[?*]" dir)
+                 (or (not (featurep 'ls-lisp))
+                     (bound-and-true-p ls-lisp-support-shell-wildcards)))
+        (let ((prefix (file-name-directory (substring dir 0 (match-beginning 0)))))
+          (cons (or prefix "") (substring name (length prefix))))))))
+
+(defun files--use-insert-directory-program-p ()
+  "Return the external directory program when enabled."
+  (and (or (not (boundp 'ls-lisp-use-insert-directory-program))
+           (symbol-value 'ls-lisp-use-insert-directory-program))
+       insert-directory-program))
+
+(defun files--name-absolute-system-p (file)
+  "Test for an absolute file name without Emacs tilde expansion."
+  (and (file-name-absolute-p file) (not (eq (aref file 0) ?~))))
+
+(defvar default-file-name-coding-system nil
+  "Default filename coding when `file-name-coding-system' is nil.")
+
+(defun file-attribute-type (attrs) (car attrs))
+(defun file-attribute-link-number (attrs) (nth 1 attrs))
+(defun file-attribute-user-id (attrs) (nth 2 attrs))
+(defun file-attribute-group-id (attrs) (nth 3 attrs))
+(defun file-attribute-access-time (attrs) (nth 4 attrs))
+(defun file-attribute-modification-time (attrs) (nth 5 attrs))
+(defun file-attribute-status-change-time (attrs) (nth 6 attrs))
+(defun file-attribute-size (attrs) (nth 7 attrs))
+(defun file-attribute-modes (attrs) (nth 8 attrs))
+(defun file-attribute-inode-number (attrs) (nth 10 attrs))
+(defun file-attribute-device-number (attrs) (nth 11 attrs))
+(defun file-attribute-file-identifier (attrs) (nthcdr 10 attrs))
+
+(defmacro connection-local-value (variable &optional application)
+  "Return VARIABLE in the current buffer.  Local paths have no connection."
+  (unless (symbolp variable)
+    (signal 'wrong-type-argument (list 'symbolp variable)))
+  (list 'progn application variable))
+
+(defun propertized-buffer-identification (format)
+  "Make a buffer identifier with the editor's mode line buffer bindings."
+  (list (propertize format 'help-echo "Buffer name"
+                    'keymap modeline-buffer-id-right-map)))
+
+(defun hack-dir-local-variables-non-file-buffer ()
+  "Run the local variables hook for non-file buffers.
+This editor does not evaluate .dir-locals.el files automatically."
+  (run-hooks 'hack-local-variables-hook))
+
+(defun get-free-disk-space (dir)
+  "Return available space for DIR, or nil if no local report is available."
+  (when (and (not (file-remote-p dir)) (executable-find "df"))
+    (save-match-data
+      (with-temp-buffer
+        (when (and (eq 0 (call-process "df" nil t nil "-h" "--output=avail"
+                                        "--" (expand-file-name dir)))
+                   (= (forward-line -1) 0)
+                   (looking-at "[ \t]*\\([^ \t\n]+\\)"))
+          (match-string 1))))))
+
+(defvar directory-listing-before-filename-regexp
+  (concat " \\(?:[[:alpha:]]+\\.? +[0-9]+ +\\(?:[0-9]+:[0-9]+\\|[0-9]+\\)"
+          "\\|[0-9]+-[0-9]+-[0-9]+\\(?: [0-9]+:[0-9]+\\)?\\) ")
+  "Fallback match through the date and trailing space of ls -l entries.")
+
+(defun files--directory-name-offsets (beg trailer)
+  "Parse GNU ls filename offsets from TRAILER relative to BEG.
+Reject invalid byte offsets as a group.  Dired can then fall back to
+parsing the listing itself.  Never read Lisp forms from process output."
+  (save-excursion
+    (goto-char trailer)
+    (unless (save-excursion (re-search-backward "[^\000-\177]" beg t))
+      (let ((previous beg) pairs)
+        (forward-char (length "//DIRED//"))
+        (catch 'invalid
+          (while (looking-at " \\([0-9]+\\) \\([0-9]+\\)")
+            (let ((from (+ beg (string-to-number (match-string 1))))
+                  (to (+ beg (string-to-number (match-string 2)))))
+              (goto-char (match-end 0))
+              (unless (and (< previous from) (< from to) (< to trailer)
+                           (eq (char-before from) ?\ )
+                           (memq (char-after to) '(?\n ?\  ?/ ?* ?@ ?| ?= ?> ?%)))
+                (throw 'invalid nil))
+              (push (cons from to) pairs)
+              (setq previous to)))
+          (and (eolp) pairs))))))
+
+(defun insert-directory-clean (beg switches)
+  "Remove GNU ls control lines and mark file names in the listing from BEG.
+SWITCHES may be an option string or a list of options."
+  (when (if (listp switches) (member "--dired" switches)
+          (string-match "--dired\\>" switches))
+    (save-match-data
+      (let ((end (point)) (case-fold-search nil) pairs)
+        (save-excursion
+          (forward-line -1)
+          (when (looking-at "//DIRED-OPTIONS// ")
+            ;; Empty directories only have an options line.
+            (let ((trailer (point)))
+              (when (> trailer beg)
+                (forward-line -1)
+                (when (looking-at "//SUBDIRED// ")
+                  (setq trailer (point))
+                  (forward-line -1))
+                (when (looking-at "//DIRED//")
+                  (setq trailer (point)
+                        pairs (files--directory-name-offsets beg trailer))))
+              (delete-region trailer end))))
+        (dolist (pair pairs)
+          (put-text-property (car pair) (cdr pair) 'dired-filename t)
+          (put-text-property (car pair) (cdr pair) 'dired-file-name t))))))
+
 ;; insert-directory
 ;; - must insert _exactly_one_line_ describing FILE if WILDCARD and
 ;;   FULL-DIRECTORY-P is nil.
@@ -3568,25 +3686,14 @@ If WILDCARD, it also runs the shell specified by `shell-file-name'."
 		;; directory if FILE is a symbolic link.
 		(apply 'call-process
 		       insert-directory-program nil t nil
-		       (let (list)
-			 (if (listp switches)
-			     (setq list switches)
-			   (if (not (equal switches ""))
-			       (let ((switches switches))
-				 ;; Split the switches at any spaces
-				 ;; so we can pass separate options as separate args.
-				 (while (string-match " " switches)
-				   (setq list (cons (substring switches 0 (match-beginning 0))
-						    list)
-					 switches (substring switches (match-end 0))))
-				 (setq list (cons switches list)))))
-			 (append list
-				 (list
+		       (append (if (listp switches) switches
+                                 (split-string switches))
+                             (list
 				  (if full-directory-p
 				      (concat (file-name-as-directory file)
 					      ;;#### Unix-specific
 					      ".")
-				    file))))))))
+				    file)))))))
 	;; If `insert-directory-program' failed, signal an error.
 	(if (/= result 0)
 	    ;; On non-Posix systems, we cannot open a directory, so
@@ -3595,35 +3702,7 @@ If WILDCARD, it also runs the shell specified by `shell-file-name'."
 	    ;; command line so the user can try to guess what went wrong.
 	    (error "Listing directory failed."))
 
-	(when (or (and (listp switches)
-		       (member "--dired" switches))
-		  (string-match "--dired\\>" switches))
-	  (forward-line -2)
-	  (when (looking-at "//SUBDIRED//")
-	    (delete-region (point) (progn (forward-line 1) (point)))
-	    (forward-line -1))
-	  (let ((end (line-end-position)))
-	    (forward-word 1)
-	    (forward-char 3)
-	    (while (< (point) end)
-	      (let ((start (+ beg (read (current-buffer))))
-		    (end (+ beg (read (current-buffer)))))
-		(if (= (char-after end) ?\n)
-		    (let ((filename-extent (make-extent start end)))
-		      (set-extent-property filename-extent 'dired-file-name t)
-		      (set-extent-property filename-extent 'start-open t)
-		      (set-extent-property filename-extent 'end-open t))
-		  ;; It seems that we can't trust ls's output as to
-		  ;; byte positions of filenames.
-		  (map-extents
-		   #'(lambda (extent maparg)
-		       (delete-extent extent)
-		       nil)
-		   nil beg (point) nil nil 'dired-file-name)
-		  (end-of-line))))
-	    (goto-char end)
-	    (beginning-of-line)
-	    (delete-region (point) (progn (forward-line 2) (point))))))))))
+	(insert-directory-clean beg switches))))))
 
 (defvar kill-emacs-query-functions nil
   "Functions to call with no arguments to query about killing XEmacs.
