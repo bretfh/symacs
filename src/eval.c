@@ -877,6 +877,29 @@ All the VALUEFORMs are evalled before any symbols are bound.
 	return unbind_to(speccount, Fprogn(body));
 }
 
+DEFUN("call-with-dynamic-bindings", Fcall_with_dynamic_bindings, 3, 3, 0,	/*
+Call FUNCTION with no arguments, binding SYMBOLS dynamically to VALUES.
+Both lists contain data, already evaluated by the caller.  Missing values
+make the corresponding variables void.  Extra values are ignored.
+Restore the bindings on every exit, including throws and errors.
+*/
+      (symbols, values, function))
+{
+	int depth = specpdl_depth();
+
+	CHECK_TRUE_LIST(values);
+	EXTERNAL_LIST_LOOP_2(symbol, symbols) {
+		Lisp_Object value = Qunbound;
+		if (!NILP(values)) {
+			CHECK_CONS(values);
+			value = XCAR(values);
+			values = XCDR(values);
+		}
+		specbind(symbol, value);
+	}
+	return unbind_to(depth, call0(function));
+}
+
 DEFUN("while", Fwhile, 1, UNEVALLED, 0,	/*
 \(while TEST BODY...): if TEST yields non-nil, eval BODY... and repeat.
 The order of execution is thus TEST, BODY, TEST, BODY and so on
@@ -5360,6 +5383,7 @@ void syms_of_eval(void)
 	DEFSUBR(Fuser_variable_p);
 	DEFSUBR(Flet);
 	DEFSUBR(FletX);
+	DEFSUBR(Fcall_with_dynamic_bindings);
 	DEFSUBR(Fwhile);
 	DEFSUBR(Fmacroexpand_internal);
 	DEFSUBR(Fcatch);
