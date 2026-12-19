@@ -146,7 +146,7 @@
                 "method" "standard-method" "generic-function" "standard-generic-function"
                 "method-qualifiers" "function-keywords" "find-method" "add-method" "remove-method"
                 "compute-applicable-methods" "no-applicable-method" "no-next-method"
-                "class" "standard-class" "built-in-class" "allocate-instance"
+                "package" "class" "standard-class" "built-in-class" "allocate-instance"
                 "change-class" "update-instance-for-different-class"
                 "make-instance" "initialize-instance" "shared-initialize"
                 "reinitialize-instance" "update-instance-for-redefined-class"
