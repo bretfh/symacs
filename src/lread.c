@@ -1977,6 +1977,39 @@ static Emchar read_lexical_hex(Lisp_Object stream, Emchar prefix)
 	return 0;
 }
 
+/* Preserve the numeric escape even before a name provider is installed.
+   Unicode character names contain ASCII only. */
+static Emchar read_lexical_name(Lisp_Object stream)
+{
+	char name[160];
+	size_t n = 0;
+	Emchar c;
+
+	if (readchar(stream) != '{')
+		read_syntax_error("Expected opening brace after Unicode name escape");
+	while ((c = readchar(stream)) != '}') {
+		if (c < 32 || c > 126 || n == sizeof(name) - 1)
+			read_syntax_error("Invalid Unicode character name");
+		name[n++] = (char)c;
+		if (n == 2 && name[0] == 'U' && name[1] == '+') {
+			c = read_lexical_hex(stream, 'x');
+			if (readchar(stream) != '}')
+				read_syntax_error("Unterminated Unicode code point");
+			return c;
+		}
+	}
+	name[n] = '\0';
+	Lisp_Object lookup = intern("char-from-name");
+	if (!NILP(Ffboundp(lookup))) {
+		Lisp_Object ch = call1(lookup, build_string(name));
+		if (CHARP(ch))
+			return XCHAR(ch);
+	}
+	signal_error(Qinvalid_read_syntax, list2(build_string("Unknown Unicode character name"),
+					        build_string(name)));
+	return 0;
+}
+
 static Lisp_Object read_lexical_key(Lisp_Object stream)
 {
 	int bits = 0;
@@ -1986,13 +2019,7 @@ static Lisp_Object read_lexical_key(Lisp_Object stream)
 		c = readchar(stream);
 		switch (c) {
 		case 'N':
-			/* The numeric form needs no Unicode name database. */
-			if (readchar(stream) != '{' || readchar(stream) != 'U'
-			    || readchar(stream) != '+')
-				signal_error(Qinvalid_read_syntax, build_string("Expected U+ code point"));
-			c = read_lexical_hex(stream, 'x');
-			if (readchar(stream) != '}')
-				signal_error(Qinvalid_read_syntax, build_string("Unterminated character name"));
+			c = read_lexical_name(stream);
 			goto done;
 		case 'x': case 'u': case 'U':
 			c = read_lexical_hex(stream, c);

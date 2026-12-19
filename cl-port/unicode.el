@@ -20,3 +20,27 @@
   (set-coding-priority-list '(iso-7 utf-8))
   (when (eq (default-value 'buffer-file-coding-system) 'iso-2022-8)
     (setq-default buffer-file-coding-system 'utf-8-unix)))
+
+;; Read translated prompt strings only after the UTF-8 decoder exists.
+(load (expand-file-name "mule-prompts.el" (file-name-directory load-file-name)) nil t)
+
+;; The bidirectional formatting controls used in GNU's HTML renderer.
+;; Other character names need a Unicode name database.  Allow a richer
+;; implementation to supply char-from-name when available.
+(unless (fboundp 'char-from-name)
+  (defun char-from-name (name &optional ignore-case)
+    "Return the character for a Unicode directional control NAME."
+    (let ((code (cdr (assoc (if ignore-case (upcase name) name)
+                            '(("LEFT-TO-RIGHT MARK" . #x200e)
+                              ("RIGHT-TO-LEFT MARK" . #x200f)
+                              ("ARABIC LETTER MARK" . #x061c)
+                              ("LEFT-TO-RIGHT EMBEDDING" . #x202a)
+                              ("RIGHT-TO-LEFT EMBEDDING" . #x202b)
+                              ("POP DIRECTIONAL FORMATTING" . #x202c)
+                              ("LEFT-TO-RIGHT OVERRIDE" . #x202d)
+                              ("RIGHT-TO-LEFT OVERRIDE" . #x202e)
+                              ("LEFT-TO-RIGHT ISOLATE" . #x2066)
+                              ("RIGHT-TO-LEFT ISOLATE" . #x2067)
+                              ("FIRST STRONG ISOLATE" . #x2068)
+                              ("POP DIRECTIONAL ISOLATE" . #x2069))))))
+      (and code (ucs-char code)))))
