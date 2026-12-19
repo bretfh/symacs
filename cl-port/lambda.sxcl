@@ -4,7 +4,7 @@
 ;; This function also bootstraps the compiler. Keep it in the shared
 ;; subset of SXCL and Elisp, checked by cl-port/check-parser.
 (defun sxcl--parse-parameters (params input names)
-  "Return (FORMALS BINDINGS ARITY) for the Elisp calling convention.
+  "Return (FORMALS BINDINGS ARITY KEY-POLICY) for the Elisp calling convention.
 Required arguments use direct slots. An optional or keyword argument
 needs a presence test independent of its value. Use the remaining list
 for that test, and lower the defaults to sequential lexical bindings.
@@ -99,4 +99,5 @@ with a private cursor instead of binding incoming argument slots."
       (list (append (nreverse required)
                     (when (or rest keyp (> optional 0)) (list '&rest tail)))
             (nreverse inits)
-            (if (equal min max) min (list 'quote (cons min max)))))))
+            (if (equal min max) min (list 'quote (cons min max)))
+            (when keyp (cons allow keys))))))

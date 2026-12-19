@@ -5,6 +5,8 @@
 ;;;; See MISER-LICENSE.
 
 (defvar sxcl--unbound-slot (gensym))
+(defvar sxcl--method-tag (gensym))
+(defvar sxcl--generic-names (make-hash-table :test 'eq :weakness 'key))
 
 (defun find-class (name &optional (errorp t))
   (or (get name 'sxcl-class)
@@ -93,7 +95,10 @@
       (when (memq parent (cdr (memq parent parents)))
         (error "Duplicate superclass %S" parent))
       (find-class parent)
-      (unless (or builtin (memq 'standard-object (get parent 'sxcl-cpl)))
+      ;; Only the root of the standard instance hierarchy supplies native
+      ;; storage. A metaclass or generic has a different representation.
+      (unless (or builtin (eq parent 'standard-object)
+                  (not (get parent 'sxcl-builtin)))
         (error "Expected a standard superclass, got %S" parent)))
     ;; Effective specs copy the outer list, retaining the defining class's
     ;; binding cell. A new declaration on a subclass shadows that cell.
@@ -130,11 +135,14 @@
       (sxcl--publish-layout child (aref (get child 'sxcl-layout) 0) t)))
   class)
 
-(dolist (entry '((t) (standard-object t) (number t) (real number) (rational real)
+(dolist (entry '((t) (standard-object t) (class standard-object)
+                 (standard-class class) (built-in-class class) (number t) (real number) (rational real)
                  (integer rational) (ratio rational) (float real) (character t)
                  (sequence t) (list sequence) (cons list) (symbol t) (null symbol list)
                  (array t) (vector array sequence) (string vector)
-                 (function t) (hash-table t) (elisp:record t) (buffer t) (marker t) (extent t)))
+                 (function t) (generic-function function standard-object)
+                 (standard-generic-function generic-function)
+                 (method standard-object) (standard-method method) (hash-table t) (elisp:record t) (buffer t) (marker t) (extent t)))
   (sxcl--install-class (car entry) (cdr entry) nil t))
 
 (defun class-of (object)
@@ -142,17 +150,30 @@
       (find-class
        (cond ((null object) 'null)
              ((integerp object) 'integer)
+             ((and (vectorp object) (= (length object) 2)
+                   (eq (aref object 0) 'sxcl-class)
+                   (symbolp (aref object 1))
+                   (eq object (find-class (aref object 1) nil)))
+              (if (get (aref object 1) 'sxcl-builtin) 'built-in-class 'standard-class))
              ;; A GNU record tag may name a completely unrelated CL class.
              ((elisp:recordp object) 'elisp:record)
              ((eq (elisp:type-of object) 'bigq) 'ratio)
-             ((and (not (symbolp object)) (functionp object)) 'function)
+             ((and (vectorp object) (= (length object) 7)
+                   (eq (aref object 6) sxcl--method-tag)) 'standard-method)
+             ((and (not (symbolp object)) (functionp object))
+              (if (elisp:gethash object sxcl--generic-names)
+                  'standard-generic-function 'function))
              ((find-class (elisp:type-of object) nil) (elisp:type-of object))
              (t t)))))
 
 (defun sxcl-type-of (object)
-  (if (or (sxcl--instance-class object) (elisp:recordp object))
-      (class-name (class-of object))
-    (elisp:type-of object)))
+  (cond ((or (sxcl--instance-class object) (elisp:recordp object))
+         (class-name (class-of object)))
+        ((or (vectorp object) (functionp object))
+         (let ((name (class-name (class-of object))))
+           (if (memq name '(standard-class built-in-class standard-method standard-generic-function))
+               name (elisp:type-of object))))
+        (t (elisp:type-of object))))
 
 (defun sxcl-typep (object type)
   (let ((name (if (symbolp type) type (class-name type))))
@@ -202,35 +223,39 @@
   (aref (car (sxcl--current-storage object)) 0))
 
 (defun sxcl--slot (object name)
-  (or (assq name (cdr (sxcl--current-storage object)))
-      (error "No slot %S in %S" name object)))
+  (assq name (cdr (sxcl--current-storage object))))
 
 (defun slot-exists-p (object name)
-  (if (assq name (cdr (sxcl--current-storage object))) t nil))
+  (if (sxcl--slot object name) t nil))
 
 (defun slot-boundp (object name)
-  (not (eq (cdr (sxcl--slot object name)) sxcl--unbound-slot)))
+  (let ((binding (sxcl--slot object name)))
+    (if binding
+        (not (eq (cdr binding) sxcl--unbound-slot))
+      (if (slot-missing (class-of object) object name 'slot-boundp) t nil))))
 
 (defun slot-makunbound (object name)
-  (setcdr (sxcl--slot object name) sxcl--unbound-slot)
+  (let ((binding (sxcl--slot object name)))
+    (if binding (setcdr binding sxcl--unbound-slot)
+      (slot-missing (class-of object) object name 'slot-makunbound)))
   object)
 
 (defun slot-value (object name)
   (let ((binding (sxcl--slot object name)))
-    (when (eq (cdr binding) sxcl--unbound-slot)
-      (return-from slot-value
-        (restart-case (error "Unbound slot %S" name)
-          (use-value (value) value)
-          (store-value (value) (setcdr binding value)))))
-    (cdr binding)))
+    (cond ((not binding)
+           (values (slot-missing (class-of object) object name 'slot-value)))
+          ((eq (cdr binding) sxcl--unbound-slot)
+           (values (slot-unbound (class-of object) object name)))
+          (t (cdr binding)))))
 
 (defun (setf slot-value) (value object name)
-  (setcdr (sxcl--slot object name) value))
+  (let ((binding (sxcl--slot object name)))
+    (if binding (setcdr binding value)
+      (slot-missing (class-of object) object name 'setf value)))
+  value)
 
 (defun sxcl--fill-slots (object names args)
-  (let ((slots (sxcl--instance-slots object)) (known nil))
-    (dolist (spec slots) (setq known (append (cadr spec) known)))
-    (sxcl--keywords args known nil)
+  (let ((slots (sxcl--instance-slots object)))
     (dolist (spec slots)
       (let ((slot (car spec)) (keys (cadr spec)) (init (nth 2 spec)) (tail args))
         (while (and tail (not (memq (car tail) keys))) (setq tail (cddr tail)))
@@ -240,15 +265,55 @@
                (setf (slot-value object slot) (funcall init))))))
     object))
 
-(defun make-instance (designator &rest args)
-  (let* ((class (if (symbolp designator) (find-class designator) designator))
-         (name (class-name class))
-         (layout (get name 'sxcl-layout)))
+(defun sxcl--default-initargs (name args)
+  ;; Each initform closes over the DEFCLASS environment. A supplied NIL
+  ;; shadows a default, as does an earlier class in the precedence list.
+  (let ((seen (sxcl--keywords args nil t)) (extra nil))
+    (dolist (base (get name 'sxcl-cpl))
+      (dolist (entry (get base 'sxcl-default-initargs))
+        (unless (assq (car entry) seen)
+          (push entry seen)
+          (push (car entry) extra)
+          (push (funcall (cdr entry)) extra))))
+    (append args (nreverse extra))))
+
+(defun sxcl--blank-instance (class)
+  (let* ((name (class-name class)) (layout (get name 'sxcl-layout)))
     (when (get name 'sxcl-builtin) (error "Cannot instantiate built-in class %S" name))
-    (let* ((bindings (mapcar (lambda (slot)
-                                (or (nth 3 slot)
-                                    (cons (car slot) sxcl--unbound-slot)))
-                             (aref layout 0)))
-           (object (sxcl--allocate-instance class (cons layout bindings))))
-      (apply #'initialize-instance object args)
-      object)))
+    (sxcl--allocate-instance
+     class (cons layout
+                 (mapcar (lambda (spec)
+                           (or (nth 3 spec) (cons (car spec) sxcl--unbound-slot)))
+                         (aref layout 0))))))
+
+(defun sxcl--new-local-slots (previous current)
+  (let ((added nil))
+    (dolist (spec (sxcl--instance-slots current) (nreverse added))
+      (unless (or (nth 3 spec) (slot-exists-p previous (car spec)))
+        (push (car spec) added)))))
+
+(defun sxcl--change-class (object class args)
+  ;; First complete lazy redefinitions, then prepare the next layout off
+  ;; to the side. Exchange both fields at once so all references see the
+  ;; new class when the update method runs, including self-references.
+  (when (memq object sxcl--updating-instances)
+    (error "Recursive class change during an instance update"))
+  (let* ((old (sxcl--current-storage object))
+         (other (allocate-instance class))
+         (target (sxcl--instance-storage other)))
+    (unless (and old target (not (eq object other)) (eq (class-of other) class))
+      (error "Invalid instance for class change"))
+    (dolist (spec (aref (car target) 0))
+      (let ((prior (assq (car spec) (cdr old))))
+        (when (and prior (not (nth 3 spec)))
+          (setcdr (assq (car spec) (cdr target)) (cdr prior)))))
+    (let ((done nil)
+          (sxcl--updating-instances (cons object (cons other sxcl--updating-instances))))
+      (declare (special sxcl--updating-instances))
+      (sxcl--swap-instance-state object other)
+      (unwind-protect
+          (progn
+            (apply #'update-instance-for-different-class other object args)
+            (setq done t))
+        (unless done (sxcl--swap-instance-state object other))))
+    object))

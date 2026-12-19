@@ -696,6 +696,29 @@ Return the layout and slot bindings of OBJECT, or nil for a non-instance.
 	return SXCL_INSTANCEP(object) ? XSXCL_INSTANCE(object)->storage : Qnil;
 }
 
+DEFUN("sxcl--swap-instance-state", Fsxcl_swap_instance_state, 2, 2, 0, /*
+Exchange the class and storage of two SXCL instances without changing
+their identities.  Lisp prepares the complete replacement before calling.
+*/
+      (object, replacement))
+{
+	struct sxcl_instance *a, *b;
+	Lisp_Object klass, storage;
+	if (!SXCL_INSTANCEP(object))
+		signal_simple_error("Expected an SXCL instance", object);
+	if (!SXCL_INSTANCEP(replacement))
+		signal_simple_error("Expected an SXCL instance", replacement);
+	a = XSXCL_INSTANCE(object);
+	b = XSXCL_INSTANCE(replacement);
+	klass = a->klass;
+	storage = a->storage;
+	a->klass = b->klass;
+	a->storage = b->storage;
+	b->klass = klass;
+	b->storage = storage;
+	return object;
+}
+
 DEFUN("sxcl--set-instance-storage", Fsxcl_set_instance_storage, 2, 2, 0, /*
 Replace the layout and slot bindings of OBJECT with STORAGE.
 */
@@ -3185,6 +3208,7 @@ void syms_of_data(void)
 	DEFSUBR(Fsxcl_allocate_instance);
 	DEFSUBR(Fsxcl_instance_class);
 	DEFSUBR(Fsxcl_instance_storage);
+	DEFSUBR(Fsxcl_swap_instance_state);
 	DEFSUBR(Fsxcl_set_instance_storage);
 	DEFSUBR(Ftype_of);
 	DEFSUBR(Felisp_recordp);

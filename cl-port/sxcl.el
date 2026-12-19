@@ -263,6 +263,15 @@
             (put setter 'sxcl-accessor op)
             (put op 'sxcl-setter setter))))))
 
+(defun sxcl--cl-fdefinition (name)
+  "Return the current global callable, including package and SETF bindings."
+  (let ((op (sxcl--function-name name)))
+    (indirect-function (or (get op 'sxcl-adapter) op))))
+
+(defun sxcl--cl-functionp (object)
+  "A symbol designates a function but is not itself a CL function."
+  (and (not (symbolp object)) (functionp object) t))
+
 (defvar sxcl--expansion-scope nil)
 
 (defun sxcl--local-body (form scope)

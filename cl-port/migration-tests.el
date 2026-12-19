@@ -209,4 +209,43 @@
   (slot-makunbound (make-instance 'sxcl-shared-unbound) 'item)
   (slot-boundp (make-instance 'sxcl-shared-unbound) 'item)"
  '(nil))
+
+;; A transition can follow pending redefinitions. The old and new objects
+;; must both survive a collection in the hook. A nonlocal exit restores
+;; the original storage, including any self reference and unbound cell.
+(sxcl-object-check
+ "(defclass move-source () ((self) (x :initform 8) empty))
+  (defclass move-target () (self x (empty :initform 20) (extra :initform 9)))
+  (defmethod update-instance-for-different-class :after
+      ((before move-source) (after move-target) &key fail)
+    (garbage-collect)
+    (setf (slot-value after 'x) (+ (slot-value before 'x) (slot-value before 'late)))
+    (when fail (throw 'cancel :cancelled)))
+  (defparameter *moving-object* (make-instance 'move-source))
+  (setf (slot-value *moving-object* 'self) *moving-object*)
+  (defclass move-source () (self x empty (late :initform 7)))
+  (let ((item *moving-object*))
+    (values (catch 'cancel (change-class item 'move-target :fail t))
+            (typep item 'move-source) (slot-value item 'x)
+            (handler-case (change-class item 'move-target :invalid 3)
+              (error (e) :rejected))
+            (typep item 'move-source)
+            (eq item (change-class item 'move-target))
+            (eq item (slot-value item 'self))
+            (slot-value item 'x) (slot-boundp item 'empty) (slot-value item 'extra)))"
+ '(:cancelled t 8 :rejected t t t 15 nil 9))
+
+(sxcl-object-check
+ "(let ((nonce 10))
+    (defclass lexical-default () ((x :initarg :x)) (:default-initargs :x (incf nonce))))
+  (defclass inherit-default (lexical-default) ())
+  (let ((item (make-instance 'inherit-default :x nil)))
+    (values (slot-value item 'x)
+            (slot-value (make-instance 'inherit-default) 'x)
+            (slot-value (make-instance 'lexical-default) 'x)))"
+ '(nil 11 12))
+(sxcl-source-error "(defclass repeated-default () () (:default-initargs :x 2 :x 3))")
+(sxcl-source-error "(defclass odd-default () () (:default-initargs :x))")
+(sxcl-source-error "(allocate-instance (find-class 'integer))")
+(sxcl-source-error "(change-class (make-instance 'lexical-default) 'integer)")
 (princ "SXCL class redefinition and live migration checks passed\n")

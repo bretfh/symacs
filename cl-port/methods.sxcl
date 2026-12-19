@@ -1,7 +1,7 @@
 ;;;; methods.sxcl --- Generic functions and standard method combination
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
-;; A method carries its qualifier, specializers and callable. Order
+;; A method carries its qualifier, specializers, callable and key policy. Order
 ;; applicable methods by the first differing specializer in the
 ;; generic function's argument precedence order (normally left to right).
 (defun sxcl--rank (spec arg)
@@ -39,16 +39,47 @@
     (dolist (method methods (nreverse group))
       (when (eq (aref method 0) qualifier) (push method group)))))
 
+;; NIL denotes no &key section. (ALLOW . KEYS) represents an explicit
+;; &key even when the set is empty. Each method keeps its own policy.
+(defun sxcl--check-method-keys (name generic method)
+  (when (and generic method (not (car method)))
+    (dolist (key (cdr generic))
+      (unless (memq key (cdr method))
+        (error "Method of %S does not accept %S" name key)))))
+
+(defun sxcl--check-keywords (name args methods)
+  (let ((shape (get name 'sxcl-method-shape)))
+    (when (caddr shape)
+      (let ((tail (nthcdr (+ (car shape) (cadr shape)) args))
+            (policy (get name 'sxcl-generic-keys)))
+        (when tail
+          (dolist (method methods)
+            (let ((more (aref method 3)))
+              (when more
+                (setq policy (cons (or (car policy) (car more))
+                                   (append (cdr more) (cdr policy)))))))
+          (when policy (sxcl--keywords tail (cdr policy) (car policy))))))))
+
+(defun sxcl--method-params (params policy)
+  ;; Check names once at dispatch. Let each method bind just its keys
+  ;; without adding anything to the original &rest list.
+  (if (or (not policy) (car policy)) params
+    (let ((prefix nil))
+      (while (and params (not (eq (car params) '&aux)))
+        (push (pop params) prefix))
+      (append (nreverse prefix) (cons '&allow-other-keys params)))))
+
 (defun sxcl--run-chain (name all chain args fallback)
   (if chain
       (let ((next (when (or (cdr chain) fallback)
                     (lambda (replacement)
                       (unless (eq args replacement)
                         (sxcl--check-call name replacement)
+                        (sxcl--check-keywords name replacement all)
                         (unless (equal all (sxcl--applicable name replacement))
                           (error "Changed applicable methods for %S" name)))
                       (sxcl--run-chain name all (cdr chain) replacement fallback)))))
-        (funcall (aref (car chain) 2) next args))
+        (funcall (aref (car chain) 2) next args (get name 'sxcl-generic) (car chain)))
     (funcall fallback args)))
 
 (defun sxcl--check-call (name args)
@@ -64,14 +95,18 @@
          (around (sxcl--qualified all :around))
          (before (sxcl--qualified all :before))
          (after (reverse (sxcl--qualified all :after))))
+    (sxcl--check-keywords name args all)
+    (unless all
+      (return-from sxcl--dispatch
+        (apply #'no-applicable-method (get name 'sxcl-generic) args)))
     (unless primary (error "No applicable primary method for %S" name))
     (sxcl--run-chain
      name all around args
      (lambda (actual)
-       (dolist (method before) (funcall (aref method 2) nil actual))
+       (dolist (method before) (funcall (aref method 2) nil actual (get name 'sxcl-generic) method))
        (multiple-value-prog1
            (sxcl--run-chain name all primary actual nil)
-         (dolist (method after) (funcall (aref method 2) nil actual)))))))
+         (dolist (method after) (funcall (aref method 2) nil actual (get name 'sxcl-generic) method)))))))
 
 (defun sxcl--check-generic (name shape)
   (let ((prior (get name 'sxcl-generic)))
@@ -82,14 +117,24 @@
       prior)
      ((fboundp name) (error "Ordinary function already defined for %S" name)))))
 
-(defun sxcl--ensure-generic (name shape params fn)
-  (or (sxcl--check-generic name shape)
-      (progn
-        (sxcl--define-function name fn params)
-        (put name 'sxcl-methods nil)
-        (put name 'sxcl-precedence nil)
-        (put name 'sxcl-method-shape shape)
-        (put name 'sxcl-generic fn))))
+(defun sxcl--ensure-generic (name shape params fn explicit policy)
+  (let ((prior (sxcl--check-generic name shape)))
+    (when (and prior explicit)
+      ;; Previous inline methods will be removed by this DEFGENERIC.
+      (dolist (method (get name 'sxcl-methods))
+        (unless (memq method (get name 'sxcl-inline-methods))
+          (sxcl--check-method-keys name policy (aref method 3)))))
+    (unless prior
+      (sxcl--define-function name fn params)
+      (put name 'sxcl-methods nil)
+      (put name 'sxcl-precedence nil)
+      (put name 'sxcl-method-shape shape)
+      (put name 'sxcl-generic fn)
+      (elisp:puthash fn name sxcl--generic-names))
+    (when (or explicit (not prior))
+      ;; An implicit generic inherits &key, never the first method's keys.
+      (put name 'sxcl-generic-keys (if explicit policy (and policy (list nil)))))
+    (or prior fn)))
 
 (defun sxcl--same-specializers (left right)
   ;; Distinct strings and conses can be EQUAL without being EQL.
@@ -99,18 +144,43 @@
         (return-from sxcl--same-specializers nil))))
   (and (null left) (null right)))
 
-(defun sxcl--register-method (name qualifier specs fn)
+;; A generic is the callable installed in the function cell. The weak
+;; index lets the inspector and CLOS operations recover its dispatch table.
+(defun sxcl--generic-name (generic)
+  (let ((name (elisp:gethash generic sxcl--generic-names)))
+    (unless (and name (eq generic (get name 'sxcl-generic)))
+      (error "Expected a live generic function"))
+    name))
+
+(defun sxcl--detach-method (name method)
+  (when (eq name (aref method 5))
+    (put name 'sxcl-methods (delq method (get name 'sxcl-methods)))
+    (setf (aref method 5) nil)))
+
+(defun sxcl--attach-method (name method)
+  ;; Validate before detaching the old definition. A replaced method
+  ;; remains a valid, independent object, possibly held by a debugger.
+  (when (aref method 5) (error "Method already belongs to %S" (aref method 5)))
+  (unless (equal (aref method 4) (get name 'sxcl-method-shape))
+    (error "Incongruent method for %S" name))
+  (sxcl--check-method-keys name (get name 'sxcl-generic-keys) (aref method 3))
+  (dolist (old (get name 'sxcl-methods))
+    (when (and (eq (aref old 0) (aref method 0))
+               (sxcl--same-specializers (aref old 1) (aref method 1)))
+      (sxcl--detach-method name old)))
+  (setf (aref method 5) name)
+  (put name 'sxcl-methods (cons method (get name 'sxcl-methods)))
+  method)
+
+(defun sxcl--register-method (name qualifier specs policy fn)
   (dolist (spec specs)
     (unless (consp spec) (find-class spec)))
-  (let ((method (vector qualifier specs fn)) (keep nil))
-    (dolist (old (get name 'sxcl-methods))
-      (unless (and (eq (aref old 0) qualifier) (sxcl--same-specializers (aref old 1) specs))
-        (push old keep)))
-    (put name 'sxcl-methods (cons method (nreverse keep)))
-    method))
+  (let ((method (vector qualifier specs fn policy (get name 'sxcl-method-shape)
+                        nil sxcl--method-tag)))
+    (sxcl--remember-definition method nil)
+    (sxcl--attach-method name method)))
 
 ;; Produce an ordinary lexical closure with the generic's public arity.
-;; Optional and keyword policies remain the responsibility of the methods.
 (defun sxcl--generic-shape (vars tail genericp)
   "Count required and optional arguments and record whether a tail is allowed."
   (let ((optional 0))
@@ -121,11 +191,22 @@
           ;; Only methods may supply initforms or supplied-p parameters.
           (when genericp (sxcl--variable var)))
         (incf optional)))
-    (when (and tail (not (memq (car tail) '(&rest &key))))
+    (when (and tail (not (memq (car tail) '(&rest &key &aux))))
       (error "Unexpected generic parameter %S" (car tail)))
-    (list (length vars) optional (if tail t nil))))
+    (list (length vars) optional (if (memq (car tail) '(&rest &key)) t nil))))
 
-(defun sxcl--generic-form (name vars tail doc &optional genericp)
+(defun sxcl--generic-policy (vars tail genericp)
+  ;; Reuse the ordinary lambda-list parser for keyword aliases, duplicate
+  ;; names and grammar. Generic lambda lists cannot prescribe defaults.
+  (let ((policy (nth 3 (sxcl--parameters (append vars tail)))))
+    (when genericp
+      (when (memq '&aux tail) (error "Unexpected &aux in generic lambda list"))
+      (dolist (spec (cdr (memq '&key tail)))
+        (when (and (consp spec) (or (cdr spec) (not (consp (car spec)))))
+          (error "Invalid generic keyword parameter %S" spec))))
+    policy))
+
+(defun sxcl--generic-form (name vars tail doc genericp policy)
   ;; Preserve the exact argument list. Each applicable method must bind
   ;; its own optional defaults and supplied-p flags, including after NEXT.
   (let* ((rest (gensym))
@@ -133,7 +214,8 @@
          (params (if tail (append vars (list '&rest rest)) vars))
          (args (if tail `(append (list ,@vars) ,rest) `(list ,@vars))))
     `(sxcl--ensure-generic ',name ',shape ',(append vars tail)
-       (lambda ,params ,@(if doc (list doc) nil) (sxcl--dispatch ',name ,args)))))
+       (lambda ,params ,@(if doc (list doc) nil) (sxcl--dispatch ',name ,args))
+       ,genericp ',policy)))
 
 (defun sxcl--method-keyword (name)
   (and (symbolp name) (string-match "^&" (symbol-name name))))
@@ -142,7 +224,7 @@
   ;; Discard the previous inline methods by identity. Independently
   ;; replaced methods have their own records and remain installed.
   (dolist (old (get name 'sxcl-inline-methods))
-    (put name 'sxcl-methods (delq old (get name 'sxcl-methods))))
+    (sxcl--detach-method name old))
   (put name 'sxcl-inline-methods methods)
   (get name 'sxcl-generic))
 
@@ -171,7 +253,7 @@
              (push `(defmethod ,function ,@(cdr option)) methods))
             (t (error "Unsupported generic function option %S" option))))
     `(progn
-       ,(sxcl--generic-form name vars params doc t)
+       ,(sxcl--generic-form name vars params doc t (sxcl--generic-policy vars params t))
        ;; An explicit defgeneric resets an omitted order to left-to-right.
        ;; Later defmethod forms must keep the order chosen here.
        (put ',name 'sxcl-precedence ',(when order (sxcl--argument-precedence vars (cdr order))))
@@ -182,8 +264,9 @@
          (block-name (if (consp function) (cadr function) function))
          (qualifier (if (keywordp (car forms)) (pop forms) :primary))
          (params (pop forms))
-         (vars nil) (specs nil) (declarations nil)
-         (next (gensym)) (args (gensym)) (new (gensym)))
+         (vars nil) (specs nil) (declarations nil) (policy nil)
+         (next (gensym)) (args (gensym)) (new (gensym))
+         (gf (gensym)) (self (gensym)))
     (unless (memq qualifier '(:primary :before :after :around))
       (error "Unknown method qualifier %S" qualifier))
     (while (and params (not (sxcl--method-keyword (car params))))
@@ -197,32 +280,139 @@
               (t (error "Bad specializer %S" spec)))))
     (while (eq (and (consp (car forms)) (car (car forms))) 'declare)
       (push (pop forms) declarations))
-    (setq vars (nreverse vars))
+    (setq vars (nreverse vars) policy (sxcl--generic-policy vars params nil))
     `(progn
-       ,(sxcl--generic-form name vars params nil)
-       (sxcl--register-method ',name ,qualifier (list ,@(nreverse specs))
-         (lambda (,next ,args)
+       ,(sxcl--generic-form name vars params nil nil policy)
+       (sxcl--register-method ',name ,qualifier (list ,@(nreverse specs)) ',policy
+         (lambda (,next ,args ,gf ,self)
            (flet ((next-method-p () (if ,next t nil))
                   (call-next-method (&rest ,new)
-                    (unless ,next (error "No next method for %S" ',name))
-                    (funcall ,next (or ,new ,args))))
-             (apply (lambda ,(append vars params)
+                    (if ,next (funcall ,next (or ,new ,args))
+                      (apply #'no-next-method ,gf ,self ,new))))
+             (apply (lambda ,(sxcl--method-params (append vars params) policy)
                       ,@(nreverse declarations)
                       (block ,block-name ,@forms)) ,args)))))))
 
-(defgeneric shared-initialize (object names &rest args))
+;; Initargs are local to an operation. A keyword on an applicable
+;; INITIALIZE-INSTANCE method does not license it on REINITIALIZE-INSTANCE.
+(defun sxcl--check-initargs (object args names calls)
+  (when args
+    (let ((keys nil) (allow nil))
+      (dolist (spec (sxcl--instance-slots object))
+        (setq keys (append (cadr spec) keys)))
+      (dolist (call (cons (list 'shared-initialize object names) calls))
+        (dolist (method (sxcl--applicable (car call) (cdr call)))
+          (let ((policy (aref method 3)))
+            (when (car policy) (setq allow t))
+            (setq keys (append (cdr policy) keys)))))
+      (sxcl--keywords args keys allow))))
+
+(defgeneric shared-initialize (object names &rest args &key &allow-other-keys))
 (defmethod shared-initialize ((object standard-object) names &rest args)
   (sxcl--fill-slots object names args))
 
-(defgeneric initialize-instance (object &rest initargs))
+(defgeneric initialize-instance (object &rest initargs &key &allow-other-keys))
 (defmethod initialize-instance ((object standard-object) &rest initargs)
   (apply #'shared-initialize object t initargs))
 
-(defgeneric reinitialize-instance (object &rest initargs))
+(defgeneric reinitialize-instance (object &rest initargs &key &allow-other-keys))
 (defmethod reinitialize-instance ((object standard-object) &rest initargs)
+  (sxcl--check-initargs object initargs nil (list (list 'reinitialize-instance object)))
   (apply #'shared-initialize object nil initargs))
 
-(defgeneric update-instance-for-redefined-class (object added discarded properties &rest args))
+(defgeneric update-instance-for-redefined-class (object added discarded properties &rest args &key &allow-other-keys))
 (defmethod update-instance-for-redefined-class
     ((object standard-object) added discarded properties &rest args)
+  (sxcl--check-initargs object args added
+    (list (list 'update-instance-for-redefined-class object added discarded properties)))
   (apply #'shared-initialize object added args))
+
+(defgeneric allocate-instance (class &rest args &key &allow-other-keys))
+(defmethod allocate-instance ((class standard-class) &rest args)
+  (sxcl--blank-instance class))
+
+(defgeneric make-instance (class &rest initargs &key &allow-other-keys))
+(defmethod make-instance ((name symbol) &rest initargs)
+  (apply #'make-instance (find-class name) initargs))
+(defmethod make-instance ((class standard-class) &rest initargs)
+  (let* ((args (sxcl--default-initargs (class-name class) initargs))
+         (object (apply #'allocate-instance class args)))
+    (sxcl--check-initargs object args t
+      (list (list 'allocate-instance class) (list 'initialize-instance object)))
+    (apply #'initialize-instance object args)
+    object))
+
+(defgeneric update-instance-for-different-class (previous current &rest initargs &key &allow-other-keys))
+(defmethod update-instance-for-different-class
+    ((previous standard-object) (current standard-object) &rest initargs)
+  (let ((added (sxcl--new-local-slots previous current)))
+    (sxcl--check-initargs current initargs added
+      (list (list 'update-instance-for-different-class previous current)))
+    (apply #'shared-initialize current added initargs)))
+
+(defgeneric change-class (instance new-class &rest initargs &key &allow-other-keys))
+(defmethod change-class (object (name symbol) &rest initargs)
+  (apply #'change-class object (find-class name) initargs))
+(defmethod change-class ((object standard-object) (class standard-class) &rest initargs)
+  (sxcl--change-class object class initargs))
+
+(defgeneric slot-missing (class object name operation &optional new-value))
+(defmethod slot-missing (class object name operation &optional new-value)
+  (error "No slot %S in %S" name object))
+
+(defgeneric slot-unbound (class object name))
+(defmethod slot-unbound (class object name)
+  (restart-case (error "Unbound slot %S" name)
+    (use-value (value) value)
+    (store-value (value) (setf (slot-value object name) value))))
+
+(defgeneric no-applicable-method (generic &rest args))
+(defmethod no-applicable-method (generic &rest args)
+  (error "No applicable method for %S" (sxcl--generic-name generic)))
+
+(defgeneric no-next-method (generic method &rest args))
+(defmethod no-next-method ((generic standard-generic-function) (method standard-method) &rest args)
+  (error "No next method for %S" (sxcl--generic-name generic)))
+
+(defgeneric method-qualifiers (method))
+(defmethod method-qualifiers ((method standard-method))
+  (unless (eq (aref method 0) :primary) (list (aref method 0))))
+
+(defgeneric function-keywords (method))
+(defmethod function-keywords ((method standard-method))
+  (let ((policy (aref method 3)))
+    (values (reverse (cdr policy)) (car policy))))
+
+(defgeneric compute-applicable-methods (generic args))
+(defmethod compute-applicable-methods ((generic standard-generic-function) args)
+  (let ((name (sxcl--generic-name generic)))
+    (sxcl--check-call name args)
+    (sxcl--applicable name args)))
+
+(defun sxcl--specializer-name (spec)
+  (if (and (consp spec) (eq (car spec) 'eql) (= (length spec) 2))
+      spec
+    (class-name spec)))
+
+(defgeneric find-method (generic qualifiers specializers &optional errorp))
+(defmethod find-method ((generic standard-generic-function) qualifiers specializers
+                        &optional (errorp t))
+  (let* ((name (sxcl--generic-name generic))
+         (specs (mapcar #'sxcl--specializer-name specializers)))
+    (unless (= (length specs) (car (get name 'sxcl-method-shape)))
+      (error "Wrong specializer count for %S" name))
+    (dolist (method (get name 'sxcl-methods))
+      (when (and (equal qualifiers (method-qualifiers method))
+                 (sxcl--same-specializers specs (aref method 1)))
+        (return-from find-method method)))
+    (when errorp (error "No matching method for %S" name))))
+
+(defgeneric remove-method (generic method))
+(defmethod remove-method ((generic standard-generic-function) (method standard-method))
+  (sxcl--detach-method (sxcl--generic-name generic) method)
+  generic)
+
+(defgeneric add-method (generic method))
+(defmethod add-method ((generic standard-generic-function) (method standard-method))
+  (sxcl--attach-method (sxcl--generic-name generic) method)
+  generic)

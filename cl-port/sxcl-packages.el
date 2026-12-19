@@ -109,10 +109,15 @@
 ;; Elisp obarray.  CLOS functions and macros need independent function
 ;; cells, including the SETF names linked into compiled files.
 (dolist (name '("defclass" "defgeneric" "defmethod" "with-slots" "with-accessors"
+                "method" "standard-method" "generic-function" "standard-generic-function"
+                "method-qualifiers" "function-keywords" "find-method" "add-method" "remove-method"
+                "compute-applicable-methods" "no-applicable-method" "no-next-method"
+                "class" "standard-class" "built-in-class" "allocate-instance"
+                "change-class" "update-instance-for-different-class"
                 "make-instance" "initialize-instance" "shared-initialize"
                 "reinitialize-instance" "update-instance-for-redefined-class"
                 "make-instances-obsolete" "class-of" "class-name" "find-class"
-                "slot-value" "slot-boundp" "slot-exists-p" "slot-makunbound"
+                "slot-missing" "slot-unbound" "slot-value" "slot-boundp" "slot-exists-p" "slot-makunbound"
                 "next-method-p" "call-next-method"))
   (sxcl--export-as sxcl--cl name (sxcl--own-symbol sxcl--cl name)))
 
@@ -135,6 +140,8 @@
                    (read-from-string . sxcl--cl-read-from-string)
                    (values . sxcl--cl-values)
                    (values-list . sxcl--cl-values-list)
+                   (fdefinition . sxcl--cl-fdefinition)
+                   (functionp . sxcl--cl-functionp)
                    (funcall . sxcl--cl-funcall)
                    (apply . sxcl--cl-apply)
                    (macro-function . sxcl--cl-macro-function)

@@ -29,7 +29,21 @@
     (sxcl-file-check (equal (sxcl-load-file plain) '(1 2)) 'short-source)
     (sxcl-file-check (equal (sxcl-compile-file plain) (concat plain "c")) 'default-name)
     (sxcl-file-check (equal (sxcl-load-file (sxcl-compile-file plain custom)) '(1 2))
-                     'output-file))
+                     'output-file)
+    ;; Use the same fixture file to check rejection before linking. The
+    ;; actual payload is valid, but an old header must block execution.
+    (with-temp-buffer
+      (let ((coding-system-for-read 'escape-quoted)
+            (coding-system-for-write 'escape-quoted))
+        (insert-file-contents custom)
+        (goto-char (point-min))
+        (search-forward "(sxcl-bytecode 4 ")
+        (replace-match "(sxcl-bytecode 3 " t t)
+        (write-region (point-min) (point-max) custom nil 'silent)))
+    (sxcl-file-check (condition-case err (progn (sxcl-load-file custom) nil)
+                       (error (string-match "Recompile" (error-message-string err))))
+                     'reject-old-method-format)
+    (sxcl-compile-file plain custom))
   (sxcl-file-check (condition-case nil
                        (progn (sxcl-compile-file sxcl-test-library sxcl-test-library) nil)
                      (error t)) 'protect-source))

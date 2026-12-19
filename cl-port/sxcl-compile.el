@@ -9,7 +9,8 @@
 ;; Version 2 expanders take the whole form and its lexical environment.
 ;; Version 3 links CLOS operations through the CL package.
 ;; Older files call the Elisp cells that EIEIO is allowed to replace.
-(defconst sxcl--file-version 3)
+;; Version 4 carries the keyword policy in generated generic and method calls.
+(defconst sxcl--file-version 4)
 
 (defun sxcl--write-unit (pos class fn)
   (let ((print-readably t) (print-gensym '(t)) (print-gensym-alist nil)
@@ -125,6 +126,9 @@ selected by EVAL-WHEN. Ordinary effects run at load time."
     (let ((coding-system-for-read 'escape-quoted)) (insert-file-contents file))
     (goto-char (point-min))
     (let ((header (read (current-buffer))) units)
+      (when (and (eq (car-safe header) 'sxcl-bytecode)
+                 (eq (cadr header) 3))
+        (error "Recompile %s from source: SXCL method records changed in format 4" file))
       (unless (and (eq (car-safe header) 'sxcl-bytecode)
                    (equal (cadr header) sxcl--file-version)
                    (equal (nth 2 header) emacs-version)
