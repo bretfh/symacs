@@ -7,6 +7,12 @@ gnu=(guix shell emacs-minimal -- emacs)
 if [[ -n ${GNU_EMACS:-} ]]; then gnu=("$GNU_EMACS"); fi
 check=$(cat <<'ELISP'
 (progn
+  (let ((exec-path (list default-directory)))
+    (prin1 (list (equal (executable-find "sxcl") (expand-file-name "sxcl"))
+                 (executable-find "cl-port") (executable-find "COPYING")
+                 (executable-find "sxcl-has-no-such-tool")
+                 (equal (executable-find "sxcl" t) (expand-file-name "sxcl"))))
+    (terpri))
   (defvar sxcl-option-writes nil)
   (defun sxcl-record-option (name value)
     (push value sxcl-option-writes)

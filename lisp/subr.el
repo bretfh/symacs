@@ -1613,6 +1613,12 @@ pair of native character codes. Mule codes can have gaps."
         (t (aset table range value)))
   value)
 
+(defun executable-find (command &optional remote)
+  "Find an executable COMMAND along `exec-path', returning its absolute name.
+Remote hosts are unsupported. Do not report a local match for a remote search."
+  (unless (and remote (file-remote-p default-directory))
+    (locate-file command exec-path nil 'executable)))
+
 (defun function-put (function property value)
   "Record PROPERTY with VALUE on the symbol naming FUNCTION."
   (put function property value))

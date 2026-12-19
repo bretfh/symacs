@@ -399,6 +399,9 @@ Type ^H^H^H (Control-h Control-h Control-h) to get more help options.\n")
       (backtrace stream t)))
   (kill-emacs -1))
 
+(defvar temporary-file-directory nil
+  "Directory for temporary files, with a trailing slash.")
+
 (defun normal-top-level ()
   (if command-line-processed
       (message "Back to top level.")
@@ -419,6 +422,9 @@ Type ^H^H^H (Control-h Control-h Control-h) to get more help options.\n")
     (initialize-xemacs-paths)
 
     (startup-set-invocation-environment)
+    ;; Resolve TMPDIR in the invoking process, never in the dumped image.
+    (setq temporary-file-directory
+          (file-name-as-directory (expand-file-name (temp-directory))))
 
     (let ((debug-paths (or debug-paths
 			   (and (getenv "EMACSDEBUGPATHS")

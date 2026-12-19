@@ -20,6 +20,7 @@ printf 'one\ntwo\nthree\n' > "a file.txt"
 printf 'four\n' > "./-eval"
 sxcl --help | grep 'Usage: sxcl'
 sxcl --version | grep '^SXCL '
+[[ $(TMPDIR="$PWD" sxcl --batch -eval '(princ temporary-file-directory)') = "$PWD/" ]]
 export WAYLAND_DISPLAY=not-a-display
 [[ $(sxcl --eval '(values 42 7)') = '42  7' ]]
 [[ $(sxcl --batch --eval '(+ 40 2)') = 42 ]]
