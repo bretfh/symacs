@@ -44,6 +44,14 @@
   "Combine elements of SEQUENCE with FUNCTION and the supplied KEYS."
   (apply 'reduce function (cl-lib--input sequence) keys))
 
+(defun cl-assoc (item alist &rest keys)
+  "Return the first pair matching ITEM using :test, :test-not or :key."
+  (apply #'assoc* item alist keys))
+
+(defun cl-subseq (sequence start &optional end)
+  "Copy the range START to END of SEQUENCE."
+  (subseq sequence start end))
+
 (defun cl-position (cl-item cl-seq &rest cl-keys)
   "Return the index of ITEM in SEQ, or nil.  Accept :start, :end, :from-end, :key, :test and :test-not."
   (apply 'position (cl-lib--item cl-item cl-seq) (cl-lib--input cl-seq) cl-keys))
@@ -197,18 +205,31 @@ KEYS may include :test, :test-not and :key."
   "Bind generalized places in order until BODY exits."
   (cons 'letf* (cons bindings body)))
 
+(defmacro cl-eval-when (situations &rest body)
+  (cons 'eval-when (cons situations body)))
+
+(defmacro cl-flet* (bindings &rest body)
+  (if bindings
+      (list 'cl-flet (list (car bindings)) (cons 'cl-flet* (cons (cdr bindings) body)))
+    (cons 'progn body)))
+
+(defmacro cl-case (expr &rest clauses)
+  (cons 'case (cons expr clauses)))
+
 (defmacro cl-flet (bindings &rest body)
   "Bind names in function position in BODY, including #'NAME.
 Each definition sees the outer scope.  A binding (NAME VARIABLE)
-calls the function held in VARIABLE without evaluating it on entry."
+calls the function held in VARIABLE. A non-symbol expression in its
+place is evaluated once when entering the binding."
   (require 'cl-macs)
   (let ((outer cl-macro-environment) vars env)
     (dolist (binding bindings)
       (let* ((name (car binding)) (args (cadr binding))
-             (direct (and args (symbolp args) (null (cddr binding))))
+             (valuep (null (cddr binding)))
+             (direct (and valuep (symbolp args)))
              (var (if direct args (make-symbol (symbol-name name)))))
         (unless direct
-          (push (list var (list 'cl-function (cons 'lambda (cdr binding)))) vars))
+          (push (list var (if valuep args (list 'cl-function (cons 'lambda (cdr binding))))) vars))
         ;; Use the same environment convention as labels for #'NAME.
         (push (list name 'lambda '(&rest cl-labels-args)
                     (list 'list* '(quote funcall) (list 'quote var) 'cl-labels-args))

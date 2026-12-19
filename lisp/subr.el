@@ -366,6 +366,23 @@ To make a hook variable buffer-local, always use
 ;; XEmacs addition
 ;; #### we need a coherent scheme for indicating compatibility info,
 ;; so that it can be programmatically retrieved.
+(defun obarray-make (&optional size)
+  "Make an empty symbol table for approximately SIZE symbols."
+  (make-vector (max 1 (or size 151)) 0))
+
+(defun run-hook-wrapped (hook wrapper &rest args)
+  "Call WRAPPER with each HOOK function and ARGS until it returns non-nil."
+  (let ((functions (and (boundp hook) (symbol-value hook)))
+        (global (and (boundp hook) (default-value hook))))
+    (when (functionp functions) (setq functions (list functions)))
+    (when (functionp global) (setq global (list global)))
+    (catch 'result
+      (dolist (fn functions)
+        (dolist (f (if (eq fn t) global (list fn)))
+          (unless (eq f t)
+            (let ((value (apply wrapper f args)))
+              (when value (throw 'result value)))))))))
+
 (defun add-local-hook (hook function &optional append)
   "Add to the local value of HOOK the function FUNCTION.
 You don't need this any more.  It's equivalent to specifying the LOCAL

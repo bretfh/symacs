@@ -1890,14 +1890,14 @@ static Emchar read_escape(Lisp_Object readcharfun, int character_literal)
 		return c | 0200;
 
 	case 's':
-		/* GNU ?\s denotes a space.  Leave strings and the s- prefix
-		   alone.  Super keys use event descriptors in SXEmacs. */
+		/* GNU \s is a space in both strings and character literals. */
 		if (character_literal) {
 			c = readchar(readcharfun);
 			unreadchar(readcharfun, c);
-			return c == '-' ? 's' : ' ';
+			if (c == '-')
+				return 's';
 		}
-		return 's';
+		return ' ';
 
 	case 'C':
 		c = readchar(readcharfun);

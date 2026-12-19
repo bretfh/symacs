@@ -106,6 +106,21 @@ HORIZONTAL selects columns.  IGNORE relaxes the configured window minima."
   "Return the height of WINDOW's text area in lines or pixels."
   (let ((height (window-text-area-pixel-height window)))
     (if pixelwise height (/ height (default-line-height)))))
+(defun window-margins (&optional window)
+  "Return WINDOW's left and right text margins in columns."
+  (let ((params (window-parameter window 'margins)))
+    (if (eq (car params) (window-buffer (or window (selected-window))))
+        (copy-sequence (cdr params))
+      (cons nil nil))))
+(defun set-window-margins (window left &optional right)
+  "Reserve LEFT and RIGHT columns beside WINDOW's current buffer."
+  (setq window (or window (selected-window)))
+  (set-window-parameter window 'margins
+                        (cons (window-buffer window)
+                              (cons (and left (> left 0) left)
+                                    (and right (> right 0) right))))
+  t)
+
 (defun window-body-width (&optional window pixelwise)
   "Return the width of WINDOW's text area in columns or pixels."
   (let ((width (window-text-area-pixel-width window)))

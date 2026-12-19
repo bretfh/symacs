@@ -21,6 +21,18 @@
   (dolist
       (result
        (list
+        (let ((calls 0) (left (list nil)) (right (list nil)))
+          (dolist (x '(1 2 3))
+            (push x (if (progn (setq calls (1+ calls)) (= x 2))
+                        (car (progn (setq calls (+ calls 10)) left))
+                      (car (progn (setq calls (+ calls 100)) right)))))
+          (list calls left right))
+        (let ((count 0))
+          (cl-flet* ((step (progn (setq count (1+ count)) #'1+))
+                     (twice (n) (step (step n))))
+            (list (twice 2) count (cl-case 3 ((2 3) 'yes) (t 'no))
+                  (cl-assoc 2 '((1 a) (2 b)) :test #'=)
+                  (cl-subseq [one two three] 1))))
         (let ((other (lambda (x) (+ x 2))))
           (cl-flet ((sxcl-test-outer (x) (1+ (sxcl-test-outer x)))
                     (delegated other))

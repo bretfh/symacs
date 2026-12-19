@@ -74,7 +74,7 @@ cat > foreign.el <<'EOF'
   (unless (and (= (char-int ?\s) 32)
                (equal (read-from-string "?\\s") (cons ?\040 3))
                (equal (read "(?\\s)") (list ?\040))
-               (equal (read "\"\\s\"") "s")
+               (equal (read "\"\\s\"") " ")
                (equal (read-from-string "?\\s-x") (cons ?s 3))
                (equal (kbd "s-x") [(super ?x)]))
     (error "Incorrect space escape, input consumption or super prefix")))

@@ -2662,11 +2662,14 @@ always returns non-nil."
   :type 'boolean
   :group 'editing-basics)
 
+(defvar save-some-buffers-action-alist nil
+  "Additional key, action and help entries for save prompts.")
+
 (defun save-some-buffers (&optional arg exiting)
   "Save some modified file-visiting buffers.  Asks user about each one.
 Optional argument (the prefix) non-nil means save all with no questions.
 Optional second argument EXITING means ask about certain non-file buffers
- as well as about file buffers."
+ as well as about file buffers. A function selects which file buffers to save."
   (interactive "P")
   (save-excursion
     ;; `delete-other-windows' can bomb during autoloads generation, so
@@ -2696,8 +2699,10 @@ Optional second argument EXITING means ask about certain non-file buffers
 		      ;; XEmacs addition:
 		      (not (symbol-value-in-buffer 'save-buffers-skip buffer))
 		      (or
-		       (buffer-file-name buffer)
-		       (and exiting
+		       (and (buffer-file-name buffer)
+                            (or (not (functionp exiting))
+                                (with-current-buffer buffer (funcall exiting))))
+		       (and exiting (not (functionp exiting))
 			    (progn
 			      (set-buffer buffer)
 			      (and buffer-offer-save (> (buffer-size) 0)))))
@@ -2740,7 +2745,7 @@ Optional second argument EXITING means ask about certain non-file buffers
 
 	   ;; We should fix the dialog box rather than disabling
 	   ;; this!  --hniksic
-	   (list (list ?\C-r (lambda (buf)
+	   (cons (list ?\C-r (lambda (buf)
 			       ;; #### FSF has an EXIT-ACTION argument
 			       ;; to `view-buffer'.
 			       (declare-fboundp (view-buffer buf))
@@ -2751,7 +2756,7 @@ Optional second argument EXITING means ask about certain non-file buffers
 			       (recursive-edit)
 			       ;; Return nil to ask about BUF again.
 			       nil)
-		       "%_Display Buffer"))))
+		       "%_Display Buffer") save-some-buffers-action-alist)))
 	 (abbrevs-done
 	  (and save-abbrevs abbrevs-changed
 	       (progn
@@ -3783,6 +3788,29 @@ only traversed when FOLLOW-SYMLINKS is non-nil."
                   (push (list path) children)))
             (when (string-match regexp name) (push path files))))))
     (apply #'nconc (nreverse (cons (nreverse files) children)))))
+
+(defun file-equal-p (a b)
+  "Return non-nil if A and B refer to the same existing file."
+  (and a b
+       (let ((id (nthcdr 10 (file-attributes (file-truename a)))))
+         (and id (equal id (nthcdr 10 (file-attributes (file-truename b))))))))
+
+(defvar locate-dominating-stop-dir-regexp
+  "\\`\\(?://[^/]+/\\|/\\(?:net\\|afs\\|\\.\\.\\.\\)/\\)\\'")
+(defun locate-dominating-file (file name)
+  "Find the closest ancestor of FILE containing NAME or satisfying predicate NAME."
+  (let ((dir (abbreviate-file-name (expand-file-name file))) found parent)
+    (while (and dir (not found))
+      (cond ((if (stringp name)
+                 (file-exists-p (expand-file-name name dir))
+               (funcall name dir))
+             (setq found (file-name-as-directory dir)))
+            ((and locate-dominating-stop-dir-regexp
+                  (string-match locate-dominating-stop-dir-regexp dir))
+             (setq dir nil))
+            (t (setq parent (file-name-directory (directory-file-name dir))
+                     dir (unless (equal dir parent) parent)))))
+    found))
 
 (defun file-remote-p (file-name &optional identification connected)
   "Ask the file handler whether FILE-NAME is remote.

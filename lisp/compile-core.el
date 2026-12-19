@@ -94,25 +94,11 @@
 	 (dllist-append files-to-compile file)))
    files))
 
-(setq problem-files (dllist))
 (mapc-internal
  #'(lambda (file)
-     (condition-case nil
-	 (byte-compile-file file)
-       (error
-	(progn
-	  (dllist-append problem-files file)
-	  (message "Dinn work: %s" file)))))
+     ;; Propagate a failed compilation. Otherwise an incremental build
+     ;; can ship a previous .elc with a new executable.
+     (byte-compile-file file))
  files-to-compile)
-
-;; (mapc-internal
-;;  #'(lambda (file)
-;;      (condition-case nil
-;;          (byte-compile-file file)
-;;        (error
-;;         (progn
-;;           (dllist-append problem-files file)
-;;           (message "Dinn work: %s" file)))))
-;;  problem-files)
 
 ;;; compile-core.el ends here

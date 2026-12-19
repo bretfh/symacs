@@ -3904,6 +3904,10 @@ This correctly caters to the user's setting of `zmacs-regions'."
   (not (null (mark))))
 
 ;; XEmacs
+(defun deactivate-mark (&optional force)
+  "Deactivate the active region."
+  (when (or force (region-active-p)) (zmacs-deactivate-region)))
+
 (defun region-active-p ()
   "Return non-nil if the region is active in the current buffer.
 If `zmacs-regions' is true, this is equivalent to `region-exists-p'.
@@ -4529,7 +4533,8 @@ See also `log-warning-minimum-level' and `display-warning-minimum-level'."
 (defvar warning-count 0
   "Count of the number of warning messages displayed so far.")
 
-(defconst warning-level-alist '((emergency . 8)
+(defconst warning-level-alist '((:emergency . 8) (:error . 5) (:warning . 4) (:debug . 1)
+                                (emergency . 8)
 				(alert . 7)
 				(critical . 6)
 				(error . 5)

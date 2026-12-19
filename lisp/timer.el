@@ -60,6 +60,13 @@ positive integer frequency.  Round down, including before the epoch."
      (t (error "Invalid time form %S" form)))))
 
 ;;;###autoload
+(defun time-subtract (a b)
+  "Subtract time B from A at the editor's picosecond resolution."
+  (let ((hz 1000000000000))
+    (time-convert (cons (- (car (time-convert a hz))
+                           (car (time-convert b hz))) hz))))
+
+;;;###autoload
 (defun timer-relative-time (time secs &optional usecs psecs)
   "Add SECS seconds, USECS microseconds and PSECS picoseconds to TIME.
 TIME defaults to the current time.  Return (HIGH LOW USECS PSECS)."

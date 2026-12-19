@@ -2277,6 +2277,23 @@ a macro like `setf' or `incf'."
 	      (signal 'gv-invalid-place (list place)))
 	  (get-setf-method place env)))))
 
+(defun cl--conditional-place (condition yes no)
+  "Build a setf method that evaluates only the selected branch of an if."
+  (let* ((flag (make-symbol "branch"))
+         (store (make-symbol "store"))
+         (a (get-setf-method yes cl-macro-environment))
+         (b (get-setf-method no cl-macro-environment)))
+    (list (cons flag (append (car a) (car b)))
+          (cons condition
+                (append (mapcar (lambda (value) (list 'and flag value)) (nth 1 a))
+                        (mapcar (lambda (value) (list 'if flag nil value)) (nth 1 b))))
+          (list store)
+          (list 'if flag
+                (subst store (car (nth 2 a)) (nth 3 a))
+                (subst store (car (nth 2 b)) (nth 3 b)))
+          (list 'if flag (nth 4 a) (nth 4 b)))))
+(put 'if 'setf-method #'cl--conditional-place)
+
 (defun cl-setf-do-modify (place opt-expr)
   (let* ((method (get-setf-method place cl-macro-environment))
 	 (temps (car method)) (values (nth 1 method))

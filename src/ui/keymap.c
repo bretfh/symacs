@@ -182,7 +182,7 @@ static Lisp_Object Vglobal_tty_map, Vglobal_window_system_map;
 static Lisp_Object Vmouse_grabbed_buffer;
 
 /* Alist of minor mode variables and keymaps.  */
-static Lisp_Object Qminor_mode_map_alist, Qemulation_mode_map_alists;
+static Lisp_Object Qremap, Qminor_mode_map_alist, Qemulation_mode_map_alists;
 
 static Lisp_Object Voverriding_local_map;
 
@@ -2678,14 +2678,12 @@ get_relevant_keymaps(Lisp_Object keys, int max_maps, Lisp_Object maps[])
 		   o  local-map of current-buffer
 		   o  global-map
 		 */
-		/* The terminal element of the lookup may be nil or a keysym.
-		   In those cases we don't want to check for an extent
-		   keymap. */
-		if (EVENTP(terminal)) {
-			get_relevant_extent_keymaps(make_int
-						    (BUF_PT(current_buffer)),
+		/* A string or vector supplied to key-binding must see the same
+		   extent maps as a key press.  current-keymaps with no arguments
+		   leaves the position to current-active-maps. */
+		if (!NILP(keys))
+			get_relevant_extent_keymaps(make_int(BUF_PT(current_buffer)),
 						    tem, Qnil, &closure);
-		}
 		get_relevant_minor_maps(tem, &closure);
 
 		tem = current_buffer->keymap;
@@ -2911,8 +2909,35 @@ mouse event), the keymaps for that mouse event will be listed (see
 	return Flist(nmaps, gubbish);
 }
 
-DEFUN("key-binding", Fkey_binding, 1, 2, 0,	/*
+/* Resolve [remap COMMAND] once in the same maps used for this event.
+   Prefix, translation and explicit lookup-key lookups stay literal. */
+static Lisp_Object
+remap_binding(Lisp_Object command, int nmaps, Lisp_Object *maps)
+{
+	struct key_data keys[2];
+	struct gcpro gcpro1;
+	int i;
+
+	if (!SYMBOLP(command) || NILP(command) || EQ(command, Qundefined))
+		return command;
+	keys[0].keysym = Qremap;
+	keys[1].keysym = command;
+	keys[0].modifiers = keys[1].modifiers = 0;
+	GCPRO1(command);
+	for (i = 0; i < nmaps; i++) {
+		Lisp_Object binding = raw_lookup_key(maps[i], keys, 2, 0, 0);
+		if (!NILP(binding) && !INTP(binding)) {
+			command = binding;
+			break;
+		}
+	}
+	UNGCPRO;
+	return command;
+}
+
+DEFUN("key-binding", Fkey_binding, 1, 3, 0,	/*
 Return the binding for command KEYS in current keymaps.
+Unless NO-REMAP is non-nil, apply one level of command remapping.
 KEYS is a string, a vector of events, or a vector of key-description lists
 as described in the documentation for the `define-key' function.
 The binding is probably a symbol with a function definition; see
@@ -2941,7 +2966,7 @@ apply to toolbar clicks);
 Note that if `overriding-local-map' or `overriding-terminal-local-map'
 is non-nil, *only* those two maps and the current global map are searched.
 */
-      (keys, accept_default))
+      (keys, accept_default, no_remap))
 {
 	/* This function can GC */
 	int i;
@@ -2956,8 +2981,10 @@ is non-nil, *only* those two maps and the current global map are searched.
 
 	UNGCPRO;
 
-	if (EVENTP(keys))	/* unadvertised "feature" for the future */
-		return lookup_events(keys, nmaps, maps, !NILP(accept_default));
+	if (EVENTP(keys)) {
+		Lisp_Object binding = lookup_events(keys, nmaps, maps, !NILP(accept_default));
+		return NILP(no_remap) ? remap_binding(binding, nmaps, maps) : binding;
+	}
 
 	for (i = 0; i < nmaps; i++) {
 		Lisp_Object tem = Flookup_key(maps[i], keys,
@@ -2966,7 +2993,7 @@ is non-nil, *only* those two maps and the current global map are searched.
 			/* Too long in some local map means don't look at global map */
 			return Qnil;
 		} else if (!NILP(tem))
-			return tem;
+			return NILP(no_remap) ? remap_binding(tem, nmaps, maps) : tem;
 	}
 	return Qnil;
 }
@@ -3014,8 +3041,8 @@ Lisp_Object event_binding(Lisp_Object event0, int accept_default)
 	nmaps = get_relevant_keymaps(event0, countof(maps), maps);
 	if (nmaps > countof(maps))
 		nmaps = countof(maps);
-	return process_event_binding_result(lookup_events(event0, nmaps, maps,
-							  accept_default));
+	return process_event_binding_result(remap_binding(
+		lookup_events(event0, nmaps, maps, accept_default), nmaps, maps));
 }
 
 /* like event_binding, but specify a keymap to search */
@@ -4590,6 +4617,7 @@ void syms_of_keymap(void)
 
 	defsymbol(&Qminor_mode_map_alist, "minor-mode-map-alist");
 	DEFSYMBOL(Qemulation_mode_map_alists);
+	DEFSYMBOL(Qremap);
 
 	defsymbol(&Qkeymapp, "keymapp");
 

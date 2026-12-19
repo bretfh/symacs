@@ -223,6 +223,18 @@ If you quit, the process is killed with SIGINT, or SIGKILL if you
 	    (if (and proc (process-live-p proc)) (kill-process proc))
 	  (error nil))))))
 
+(defvar default-process-coding-system nil
+  "Default decoding and encoding pair for synchronous programs.")
+
+(defun process-file (program &optional infile destination display &rest args)
+  "Run PROGRAM synchronously in default-directory, respecting file handlers."
+  (let ((handler (find-file-name-handler default-directory 'process-file)))
+    (if handler
+        (apply handler 'process-file program infile destination display args)
+      (let ((coding-system-for-read (or coding-system-for-read (car default-process-coding-system)))
+            (coding-system-for-write (or coding-system-for-write (cdr default-process-coding-system))))
+        (apply 'call-process program infile destination display args)))))
+
 (defun call-process (program &optional infile buffer displayp &rest args)
   "Call PROGRAM synchronously in separate process.
 The program's input comes from file INFILE (nil means `/dev/null').

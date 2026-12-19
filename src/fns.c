@@ -3108,8 +3108,9 @@ in which case you can't use this.
 
 Lisp_Object Vfeatures;
 
-DEFUN("featurep", Ffeaturep, 1, 1, 0,	/*
+DEFUN("featurep", Ffeaturep, 1, 2, 0,	/*
 Return non-nil if feature FEXP is present in this Emacs.
+Optional SUBFEATURE must also be a member of FEXP's subfeatures.
 Use this to conditionalize execution of lisp code based on the
 presence or absence of emacs or environment extensions.
 FEXP can be a symbol, a number, or a list.
@@ -3146,8 +3147,14 @@ symbol) are not yet supported by FSF Emacs.  If you feel they are useful
 for supporting multiple Emacs variants, lobby Richard Stallman at
 <bug-gnu-emacs@gnu.org>.
 */
-      (fexp))
+      (fexp, subfeature))
 {
+	if (!NILP(subfeature)) {
+		CHECK_SYMBOL(fexp);
+		return (!NILP(Fmemq(fexp, Vfeatures)) &&
+			!NILP(Fmember(subfeature, Fget(fexp, intern("subfeatures"), Qnil))))
+			? Qt : Qnil;
+	}
 #ifndef FEATUREP_SYNTAX
 	CHECK_SYMBOL(fexp);
 	return NILP(Fmemq(fexp, Vfeatures)) ? Qnil : Qt;
@@ -3202,14 +3209,19 @@ for supporting multiple Emacs variants, lobby Richard Stallman at
 }
 #endif				/* FEATUREP_SYNTAX */
 
-DEFUN("provide", Fprovide, 1, 1, 0,	/*
+DEFUN("provide", Fprovide_subfeatures, 1, 2, 0,	/*
 Announce that FEATURE is a feature of the current Emacs.
 This function updates the value of the variable `features'.
+Optional SUBFEATURES is a list of capabilities queried with featurep.
 */
-      (feature))
+      (feature, subfeatures))
 {
 	Lisp_Object tem;
 	CHECK_SYMBOL(feature);
+	if (!NILP(subfeatures)) {
+		CHECK_LIST(subfeatures);
+		Fput(feature, intern("subfeatures"), subfeatures);
+	}
 	if (!NILP(Vautoload_queue))
 		Vautoload_queue =
 		    Fcons(Fcons(Vfeatures, Qnil), Vautoload_queue);
@@ -3219,6 +3231,11 @@ This function updates the value of the variable `features'.
 	LOADHIST_ATTACH(Fcons(Qprovide, feature));
 	after_provide(feature);
 	return feature;
+}
+
+Lisp_Object Fprovide(Lisp_Object feature)
+{
+	return Fprovide_subfeatures(feature, Qnil);
 }
 
 DEFUN("require", Frequire, 1, 3, 0, /*
@@ -3894,7 +3911,7 @@ void syms_of_fns(void)
 	DEFSUBR(Fload_average);
 	DEFSUBR(Ffeaturep);
 	DEFSUBR(Frequire);
-	DEFSUBR(Fprovide);
+	DEFSUBR(Fprovide_subfeatures);
 	DEFSUBR(Frevoke);
 	DEFSUBR(Fbase64_encode_region);
 	DEFSUBR(Fbase64_encode_string);

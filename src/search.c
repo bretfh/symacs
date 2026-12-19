@@ -2545,13 +2545,11 @@ Leaves point at end of replacement text.
 The optional fourth argument STRING can be a string to modify.
 In that case, this function creates and returns a new string
 which is made by replacing the part of STRING that was matched.
-When fourth argument is a string, fifth argument STRBUFFER specifies
-the buffer to be used for syntax-table and case-table lookup and
-defaults to the current buffer.  When fourth argument is not a string,
-the buffer that the match occurred in has automatically been remembered
-and you do not need to specify it.
+A buffer as fifth argument STRBUFFER supplies the syntax and case tables
+for a string replacement.  Otherwise these come from the current buffer.
+For buffer matches the editor remembers the buffer automatically.
 
-When fourth argument is nil, STRBUFFER specifies a subexpression of
+An integer STRBUFFER selects a subexpression of
 the match.  It says to replace just that subexpression instead of the
 whole match.  This is useful only after a regular expression search or
 match since only regular expressions have distinguished subexpressions.
@@ -2579,27 +2577,21 @@ match since only regular expressions have distinguished subexpressions.
 
 	CHECK_STRING(replacement);
 
+	if (!NILP(strbuffer) && (NILP(string) || INTP(strbuffer))) {
+		CHECK_INT(strbuffer);
+		if (XINT(strbuffer) < 0 || XINT(strbuffer) >= search_regs.num_regs)
+			args_out_of_range(strbuffer, make_int(search_regs.num_regs));
+		sub = XINT(strbuffer);
+		strbuffer = Qnil;
+	}
+
 	if (!NILP(string)) {
 		CHECK_STRING(string);
 		if (!EQ(last_thing_searched, Qt))
 			error("last thing matched was not a string");
-		/* If the match data
-		   were abstracted into a special "match data" type instead
-		   of the typical half-assed "let the implementation be
-		   visible" form it's in, we could extend it to include
-		   the last string matched and the buffer used for that
-		   matching.  But of course we can't change it as it is. */
 		buf = decode_buffer(strbuffer, 0);
 		XSETBUFFER(buffer, buf);
 	} else {
-		if (!NILP(strbuffer)) {
-			CHECK_INT(strbuffer);
-			sub = XINT(strbuffer);
-			if (sub < 0 || sub >= (int)search_regs.num_regs)
-				args_out_of_range(strbuffer,
-						  make_int(search_regs.
-							   num_regs));
-		}
 		if (!BUFFERP(last_thing_searched))
 			error("last thing matched was not a buffer");
 		buffer = last_thing_searched;
@@ -2621,11 +2613,11 @@ match since only regular expressions have distinguished subexpressions.
 			args_out_of_range(make_int(search_regs.start[sub]),
 					  make_int(search_regs.end[sub]));
 	} else {
-		if (search_regs.start[0] < 0
-		    || search_regs.start[0] > search_regs.end[0]
-		    || search_regs.end[0] > XSTRING_CHAR_LENGTH(string))
-			args_out_of_range(make_int(search_regs.start[0]),
-					  make_int(search_regs.end[0]));
+		if (search_regs.start[sub] < 0
+		    || search_regs.start[sub] > search_regs.end[sub]
+		    || search_regs.end[sub] > XSTRING_CHAR_LENGTH(string))
+			args_out_of_range(make_int(search_regs.start[sub]),
+					  make_int(search_regs.end[sub]));
 	}
 
 	if (NILP(fixedcase)) {
@@ -2692,8 +2684,8 @@ match since only regular expressions have distinguished subexpressions.
 
 		speccount = specpdl_depth();
 		before =
-		    Fsubstring(string, Qzero, make_int(search_regs.start[0]));
-		after = Fsubstring(string, make_int(search_regs.end[0]), Qnil);
+		    Fsubstring(string, Qzero, make_int(search_regs.start[sub]));
+		after = Fsubstring(string, make_int(search_regs.end[sub]), Qnil);
 
 		/* Do case substitution into REPLACEMENT if desired.  */
 		if (NILP(literal)) {

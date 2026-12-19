@@ -127,6 +127,10 @@ Modifiers must appear in A-C-H-M-S-s order."
   (define-key map (keymap--parse key)
     (if (stringp definition) (keymap--parse definition) definition)))
 
+(defun bindings--define-key (map key item)
+  "Install menu ITEM in MAP, preserving mutable submaps."
+  (define-key map key item))
+
 (defconst menu-bar-separator '("--")
   "A separator in a menu keymap, with a label and no command.")
 
