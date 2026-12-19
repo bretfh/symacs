@@ -624,6 +624,76 @@ See also the variable `completion-highlight-first-word-only' for
 
 ;;;; Guts of minibuffer completion
 
+(defvar completion-styles-alist
+  '((basic completion-basic-try-completion completion-basic-all-completions
+           "Match a prefix, then the text following point."))
+  "Completion styles, with their try and list functions and descriptions.")
+
+(defvar completion-styles '(basic)
+  "Completion styles to try, in order, until one produces a match.")
+
+(defun completion--basic-matches (string table pred point)
+  ;; Keep the original objects for PRED. Only split the resulting names.
+  (let ((prefix (substring string 0 point))
+        (suffix (regexp-quote (substring string point)))
+        (case-fold-search completion-ignore-case)
+        matches)
+    (save-match-data
+      (dolist (name (all-completions prefix table pred))
+        (let ((split (and (<= point (length name)) (string-match suffix name point))))
+          (when split (push (cons name split) matches)))))
+    (nreverse matches)))
+
+(defun completion-basic-all-completions (string table pred point)
+  "List matching names in TABLE, ending with a base offset of zero."
+  (let ((matches (completion--basic-matches string table pred point)))
+    (when matches (nconc (mapcar #'car matches) 0))))
+
+(defun completion-basic-try-completion (string table pred point)
+  "Complete STRING before and after POINT with the basic style."
+  (if (= point (length string))
+      (let ((answer (try-completion string table pred)))
+        (if (stringp answer) (cons answer (length answer)) answer))
+    (let ((matches (completion--basic-matches string table pred point)))
+      (cond
+       ((not matches) nil)
+       ((not (cdr matches))
+        (let ((name (caar matches)))
+          (if (equal name string) t (cons name (length name)))))
+       (t
+        ;; Extend the two literal parts independently. Keep point at
+        ;; the first gap where the candidates still disagree.
+        (let (heads tails)
+          (dolist (match matches)
+            (push (substring (car match) 0 (cdr match)) heads)
+            (push (substring (car match) (cdr match)) tails))
+          (let* ((completion-regexp-list nil)
+                 (head (try-completion (substring string 0 point) (nreverse heads)))
+                 (tail (try-completion (substring string point) (nreverse tails)))
+                 (answer (concat head tail)))
+            (cons answer
+                  (if (catch 'different
+                        (dolist (match matches)
+                          (unless (= (length head) (cdr match))
+                            (throw 'different t))))
+                      (length head) (length answer))))))))))
+
+(defun completion--by-style (slot string table pred point)
+  (catch 'done
+    (dolist (style completion-styles)
+      (let ((function (nth slot (assq style completion-styles-alist))))
+        (when function
+          (let ((result (funcall function string table pred point)))
+            (when result (throw 'done result))))))))
+
+(defun completion-try-completion (string table pred point &optional metadata)
+  "Return nil, t or a pair of completed STRING and new position of POINT."
+  (completion--by-style 1 string table pred point))
+
+(defun completion-all-completions (string table pred point &optional metadata)
+  "Return matching entries in TABLE using `completion-styles'."
+  (completion--by-style 2 string table pred point))
+
 
 ;; Used by minibuffer-do-completion
 (defvar last-exact-completion nil)
@@ -673,20 +743,15 @@ See also the variable `completion-highlight-first-word-only' for
 	      ;;#### Emacs-Lisp truly sucks!
 	      ;; lambda, autoload, etc
 	      (not (symbolp (car minibuffer-completion-table))))
-	 (if (not completion-ignore-case)
-	     (assoc buffer-string minibuffer-completion-table)
-	     (let ((s (upcase buffer-string))
-		   (tail minibuffer-completion-table)
-		   tem)
-	       (while tail
-		 (setq tem (car (car tail)))
-		 (if (or (equal tem buffer-string)
-			 (equal tem s)
-			(if tem (equal (upcase tem) s)))
-		     (setq s 'win
-			   tail nil)    ;exit
-		     (setq tail (cdr tail))))
-	       (eq s 'win))))
+         (let ((input (if completion-ignore-case (upcase buffer-string) buffer-string)))
+           (catch 'found
+             (dolist (item minibuffer-completion-table)
+               (let ((name (if (stringp item) item (car item))))
+                 (when (and (stringp name)
+                            (equal input (if completion-ignore-case (upcase name) name))
+                            (or (not minibuffer-completion-predicate)
+                                (funcall minibuffer-completion-predicate item)))
+                   (throw 'found t)))))))
 	(t
 	 (funcall minibuffer-completion-table
 		  buffer-string
@@ -736,9 +801,15 @@ See also the variable `completion-highlight-first-word-only' for
 
 
 (defun minibuffer-do-completion (buffer-string)
-  (let* ((completion (try-completion buffer-string
-				     minibuffer-completion-table
-				     minibuffer-completion-predicate))
+  (let* ((result (completion-try-completion
+                  buffer-string minibuffer-completion-table
+                  minibuffer-completion-predicate
+                  ;; File tables may return names relative to a directory.
+                  ;; Keep their existing whole-input protocol.
+                  (if (and (consp minibuffer-completion-table)
+                           (not (symbolp (car minibuffer-completion-table))))
+                      (- (point) (point-min)) (length buffer-string))))
+         (completion (if (consp result) (car result) result))
 	 (status (minibuffer-do-completion-1 buffer-string completion))
 	 (last last-exact-completion))
     (setq last-exact-completion nil)
@@ -770,6 +841,7 @@ See also the variable `completion-highlight-first-word-only' for
 		      (temp-minibuffer-message " [Next char not unique]")))
 		 (t
 		  nil))))
+    (when (consp result) (goto-char (+ (point-min) (cdr result))))
     status))
 
 

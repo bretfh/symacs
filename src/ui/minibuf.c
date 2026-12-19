@@ -279,7 +279,7 @@ ignore_completion_p(Lisp_Object completion_string,
 
 DEFUN("try-completion", Ftry_completion, 2, 3, 0,	/*
 Return common substring of all completions of STRING in COLLECTION.
-COLLECTION must be an alist, an obarray, or a function.
+COLLECTION must be a list of strings or alist entries, an obarray, or a function.
 Each string in COLLECTION is tested to see if it begins with STRING.
 All that match are compared together; the longest initial sequence
 common to all matches is returned as a string.  If there is no match
@@ -354,7 +354,7 @@ or the symbol from the obarray.
 			if (NILP(tail))
 				break;
 			elt = Fcar(tail);
-			eltstring = Fcar(elt);
+			eltstring = STRINGP(elt) ? elt : Fcar(elt);
 			tail = Fcdr(tail);
 		} else {
 			if (!ZEROP(bucket)) {
@@ -478,7 +478,7 @@ or the symbol from the obarray.
 
 DEFUN("all-completions", Fall_completions, 2, 3, 0,	/*
 Search for partial matches to STRING in COLLECTION.
-COLLECTION must be an alist, an obarray, or a function.
+COLLECTION must be a list of strings or alist entries, an obarray, or a function.
 Each string in COLLECTION is tested to see if it begins with STRING.
 The value is a list of all the strings from COLLECTION that match.
 
@@ -549,7 +549,7 @@ or the symbol from the obarray.
 			if (NILP(tail))
 				break;
 			elt = Fcar(tail);
-			eltstring = Fcar(elt);
+			eltstring = STRINGP(elt) ? elt : Fcar(elt);
 			tail = Fcdr(tail);
 		} else {
 			if (!ZEROP(bucket)) {
@@ -577,6 +577,7 @@ or the symbol from the obarray.
 		       unless the input starts with space.  */
 		    && ((XSTRING_CHAR_LENGTH(string) > 0 &&
 			 string_char(XSTRING(string), 0) == ' ')
+			|| !XSTRING_CHAR_LENGTH(eltstring)
 			|| string_char(XSTRING(eltstring), 0) != ' ')
 		    && (0 > scmp(XSTRING_DATA(eltstring),
 				 XSTRING_DATA(string), slength))) {
