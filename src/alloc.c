@@ -2208,7 +2208,8 @@ static Lisp_Bit_Vector *make_bit_vector_internal(size_t sizei)
 	bit_vector_next(p) = all_bit_vectors;
 	/* make sure the extra bits in the last long are 0; the calling
 	   functions might not set them. */
-	p->bits[num_longs - 1] = 0;
+	if (num_longs)
+		p->bits[num_longs - 1] = 0;
 	XSETBIT_VECTOR(all_bit_vectors, p);
 
 	/* propagate seq implementation */
@@ -2218,10 +2219,11 @@ static Lisp_Bit_Vector *make_bit_vector_internal(size_t sizei)
 
 Lisp_Object make_bit_vector(size_t length, Lisp_Object bit)
 {
-	Lisp_Bit_Vector *p = make_bit_vector_internal(length);
+	Lisp_Bit_Vector *p;
 	size_t num_longs = BIT_VECTOR_LONG_STORAGE(length);
 
 	CHECK_BIT(bit);
+	p = make_bit_vector_internal(length);
 
 	if (ZEROP(bit))
 		memset(p->bits, 0, num_longs * sizeof(long));
@@ -2231,7 +2233,7 @@ Lisp_Object make_bit_vector(size_t length, Lisp_Object bit)
 		/* But we have to make sure that the unused bits in the
 		   last long are 0, so that equal/hash is easy. */
 		if (bits_in_last)
-			p->bits[num_longs - 1] &= (1 << bits_in_last) - 1;
+			p->bits[num_longs - 1] &= (1UL << bits_in_last) - 1;
 	}
 
 	{

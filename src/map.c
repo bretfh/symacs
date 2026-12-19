@@ -484,8 +484,9 @@ mapcar1(size_t leni, Lisp_Object * vals,
 			}
 		}
 	} else {
-		/* unreachable, since Flength (sequence) did not get an error */
-		abort();
+		/* Records have a length but no native mapping protocol.  Do
+		   not pass a replacement to a result buffer sized for SEQUENCE. */
+		signal_error(Qwrong_type_argument, list2(Qsequencep, sequence));
 	}
 
 	if (vals) {
