@@ -81,6 +81,8 @@
 (dolist (source '("#(a)" "#\\Space" "#|comment|# 1" "#X2a"))
   (sxcl-check (condition-case nil (progn (read source) nil) (error t))
               (list 'elisp-reader-isolation source)))
+(sxcl-check (equal (sxcl-eval-string "(list (symbol-name '???) (char-code #\\?))")
+                   '(("???" 63))) 'cl-question-marks)
 (sxcl-check (equal (read "[?a #x2a]") [?a 42]) 'elisp-vector)
 (sxcl-check (equal (sxcl--read-forms "#|abc|#  nil" t) '((10))) 'source-offset)
 (with-temp-buffer

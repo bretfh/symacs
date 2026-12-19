@@ -31,7 +31,7 @@
 
 (defun special-operator-p (name)
   (if (memq name '(block catch eval-when flet function go if labels let let*
-                   locally macrolet multiple-value-call multiple-value-prog1
+                   locally load-time-value macrolet multiple-value-call multiple-value-prog1
                    progn progv quote return-from setq symbol-macrolet tagbody
                    the throw unwind-protect)) t nil))
 

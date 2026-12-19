@@ -60,7 +60,7 @@
 (defconst sxcl--elisp (sxcl--builtin-package "ELISP"))
 (defconst sxcl--editor (sxcl--builtin-package "SXCL" "EDITOR"))
 (defvar *package* sxcl--user)
-(put '*package* 'sxcl-special t)
+(dolist (name '(*package* *gensym-counter* *random-state*)) (put name 'sxcl-special t))
 
 (defun sxcl--exported (package name)
   (gethash name (sxcl--namespace-exports (sxcl--namespace package))))
@@ -84,7 +84,7 @@
                *load-pathname* *load-truename* *compile-file-pathname* *compile-file-truename*
                defpackage in-package defun defvar defparameter defmacro
                lambda function quote let let* flet labels macrolet symbol-macrolet locally declare special ignore ignorable
-               if progn eval-when when unless cond and or not null eq eql equal atom
+               if progn eval-when load-time-value when unless cond and or not null eq eql equal atom
                the block return return-from catch throw unwind-protect progv setq psetq tagbody go
                handler-bind handler-case restart-case restart-name compute-restarts
                invoke-restart find-restart
@@ -94,15 +94,17 @@
                do do* prog prog* prog1 prog2 case ecase otherwise loop loop-finish fourth plusp minusp
                adjoin mapc mapl maplist mapcan mapcon identity
                getf standard-object inspect
-               number real rational integer ratio float character sequence array
+               number real rational integer ratio float sequence array
                symbol hash-table
                setf psetf rotatef shiftf defsetf define-setf-expander get-setf-expansion
-               get make-hash-table remhash clrhash hash-table-count
+               get clrhash hash-table-count hash-table-size
+               hash-table-rehash-size hash-table-rehash-threshold hash-table-p
+               *random-state* make-random-state random-state-p sqrt log exp
                list listp cons consp car cdr caar cadr caddr cddr first second third
                rest nth append nconc
-               gensym make-symbol symbol-name symbolp symbol-value boundp fboundp
+               gensym *gensym-counter* make-symbol symbolp symbol-value boundp fboundp
                keywordp integerp characterp floatp string< char= vector
-               + - * = /= < > <= >= 1+ 1- min max zerop evenp oddp abs))
+               * = /= < > <= >= 1+ 1- min max zerop evenp oddp abs))
   (sxcl--export-as sxcl--cl (symbol-name sym) sym))
 (dolist (sym '(sxcl-build-system sxcl-load-system interactive while buffer marker extent with-current-buffer current-buffer buffer-name
                save-current-buffer save-excursion save-restriction save-window-excursion
@@ -117,7 +119,14 @@
 ;; EIEIO installs definitions and compatibility aliases in the global
 ;; Elisp obarray.  CLOS functions and macros need independent function
 ;; cells, including the SETF names linked into compiled files.
-(dolist (name '("declaim" "proclaim" "define-compiler-macro" "compiler-macro-function"
+(dolist (name '("eval" "compile" "expt" "random" "random-state" "digit-char-p" "parse-integer"
+                "string-trim" "string-left-trim" "string-right-trim"
+                "char-equal" "constantly" "base-string" "simple-base-string" "base-char"
+                "*read-default-float-format*" "most-positive-short-float" "most-positive-single-float"
+                "most-positive-double-float" "most-positive-long-float" "most-negative-short-float"
+                "most-negative-single-float" "most-negative-double-float" "most-negative-long-float"
+                "broadcast-stream" "make-broadcast-stream" "broadcast-stream-streams"
+                "declaim" "proclaim" "define-compiler-macro" "compiler-macro-function"
                 "with-standard-io-syntax" "short-float" "long-float"
                 "array-dimension-limit" "array-total-size-limit"
                 "documentation" "do-external-symbols" "most-positive-fixnum" "most-negative-fixnum"
@@ -209,6 +218,13 @@
 ;; A separate symbol preserves direct access to elisp:intern and friends.
 (dolist (binding '((/ . sxcl--divide)
                    (numberp . sxcl--cl-numberp)
+                   (+ . sxcl--cl-add)
+                   (- . sxcl--cl-subtract)
+                   (make-hash-table . sxcl--cl-make-hash-table)
+                   (hash-table-test . sxcl--cl-hash-table-test)
+                   (remhash . sxcl--cl-remhash)
+                   (symbol-name . sxcl--cl-symbol-name)
+                   (character . sxcl--cl-character)
                    (nthcdr . sxcl--cl-nthcdr)
                    (set . sxcl--cl-set)
                    (makunbound . sxcl--cl-makunbound)
@@ -273,6 +289,14 @@
         ((sxcl--exported sxcl--cl (symbol-name sym)) sxcl--elisp)
         ((sxcl--exported sxcl--editor (symbol-name sym)) sxcl--editor)
         (t sxcl--user)))
+
+(defun sxcl--cl-symbol-name (symbol)
+  ;; The shared obarray and M-x use the editor spelling. Expose the CL
+  ;; spelling to Lisp, without changing arbitrary MAKE-SYMBOL prefixes.
+  (let ((name (symbol-name symbol)))
+    (cond ((null (sxcl-symbol-package symbol)) name)
+          ((keywordp symbol) (upcase (substring name 1)))
+          (t (upcase name)))))
 
 (defun sxcl--global-entry (name status)
   (let ((sym (intern-soft name)))

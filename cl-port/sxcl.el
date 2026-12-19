@@ -32,6 +32,16 @@
 (defun sxcl--cl-numberp (value)
   (or (numberp value) (sxcl--complex-p value)))
 
+(defun sxcl--cl-add (&rest numbers)
+  (if (some 'sxcl--complex-p numbers)
+      (sxcl--complex-sum '+ numbers)
+    (apply '+ numbers)))
+
+(defun sxcl--cl-subtract (first &rest rest)
+  (if (or (sxcl--complex-p first) (some 'sxcl--complex-p rest))
+      (sxcl--complex-sum '- (cons first rest))
+    (apply '- first rest)))
+
 ;; Ordinary rank-one arrays use the editor's native fast path.
 ;; Indirect arrays carry one replaceable descriptor in a tagged record.
 (defvar sxcl--array-tag (make-symbol "sxcl-array"))
@@ -237,11 +247,29 @@
           (push (lexical--write name (sxcl--emit form nil scope) scope) steps))))
     (cons 'progn (nreverse steps))))
 
+(defvar sxcl--load-forms nil)
+
+(defun sxcl--load-value (form)
+  (unless (and (memq (length form) '(2 3)) (memq (nth 2 form) '(nil t)))
+    (error "Invalid LOAD-TIME-VALUE: %S" form))
+  ;; A private symbol keeps its identity through the bytecode printer.
+  ;; Nested initializers must run before the initializer using them.
+  (let ((cell (list 'quote (make-symbol "sxcl-load-value")))
+        (init (sxcl--emit (cadr form) nil nil)))
+    (push (list 'set cell init) sxcl--load-forms)
+    (list 'symbol-value cell)))
+
+(defun sxcl--prepend-load-forms (code)
+  (if sxcl--load-forms
+      (cons 'progn (nconc (nreverse sxcl--load-forms) (list code)))
+    code))
+
 (defun sxcl--collect (form scope)
-  ;; This producer runs synchronously while the surrounding cells are bound.
-  (let ((slot (make-symbol "sxcl-slot")))
-    (list 'sxcl--capture
-          (list 'function (list 'lambda (list slot) (sxcl--emit form slot scope))))))
+  (let* ((sxcl--load-forms nil)
+         (slot (make-symbol "sxcl-slot"))
+         (body (sxcl--emit form slot scope)))
+    (sxcl--prepend-load-forms
+     (list 'sxcl--capture (list 'function (list 'lambda (list slot) body))))))
 
 (defun sxcl--bind-values (names producer body slot scope)
   ;; The primary value is already the ordinary return. Subsequent parallel
@@ -529,9 +557,11 @@ Top-level and ordinary evaluation must see the same symbol macros."
             (push alias bridged)
             (when macro (push (cons alias (cdr macro)) lexical--symbol-macros))))))
     (setq scope (nreverse bridged))
-    (if (eq (car form) 'sxcl)
-        (sxcl--body (sxcl--resolve-form (cdr form)) nil scope)
-      (sxcl--embedded-defun (sxcl--resolve-form (cons 'defun (cdr form))) scope))))
+    (let ((sxcl--load-forms nil))
+      (sxcl--prepend-load-forms
+       (if (eq (car form) 'sxcl)
+           (sxcl--body (sxcl--resolve-form (cdr form)) nil scope)
+         (sxcl--embedded-defun (sxcl--resolve-form (cons 'defun (cdr form))) scope))))))
 
 (defun sxcl--embedded-defun (form scope)
   ;; The file compiler sees a closure constructor, not an Elisp DEFUN.
@@ -584,13 +614,45 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
   (let ((entry (sxcl--symbol-entry name package t)))
     (values (car entry) (cdr entry))))
 
+(defvar sxcl--equalp-tables (make-hash-table :test 'eq :weakness 'key))
+
+(defun sxcl--cl-make-hash-table (&rest options)
+  ;; Keep native tables so MAPHASH visits the original keys and values.
+  (let ((test (plist-get options :test))
+        (pred (car (sxcl--exported sxcl--cl "equalp"))))
+    (if (or (eq test pred) (and test (fboundp pred) (eq test (indirect-function pred))))
+        (let ((table (apply 'make-hash-table (plist-put (copy-sequence options) :test 'eq))))
+          (puthash table pred sxcl--equalp-tables)
+          table)
+      (apply 'make-hash-table options))))
+
+(defun sxcl--cl-hash-table-test (table)
+  (or (gethash table sxcl--equalp-tables) (hash-table-test table)))
+
+(defun sxcl--hash-key (key table)
+  ;; The editor has no EQUALP hash function. Only these tables need the
+  ;; linear fallback. Resolve the same representative on reads and writes.
+  (let ((predicate (gethash table sxcl--equalp-tables)))
+    (if (not predicate) key
+      (catch 'sxcl--found
+        (maphash (lambda (other value)
+                   (when (or (eq other key) (funcall predicate other key))
+                     (throw 'sxcl--found other))) table)
+        key))))
+
+(defun sxcl--cl-remhash (key table)
+  (let ((actual (sxcl--hash-key key table)) (absent (list nil)))
+    (unless (eq absent (gethash actual table absent))
+      (remhash actual table)
+      t)))
+
 (sxcl-defun sxcl-gethash (key table &optional default)
-  (let* ((absent (list nil)) (value (elisp:gethash key table absent)))
+  (let* ((absent (list nil)) (value (elisp:gethash (sxcl--hash-key key table) table absent)))
     (if (eq value absent) (values default nil) (values value t))))
 
 (defconst sxcl-library
   '("core" "sequences" "places" "lambda" "expand" "emit" "control" "lists" "arithmetic" "recovery" "classes"
-    "methods" "class-syntax" "types" "subtype" "arrays" "conversions" "conditions" "bits" "packages" "declarations" "structures" "streams" "files" "readtable" "printer" "restarts" "systems" "editor" "workspace" "headings" "inspector" "debugger"))
+    "methods" "class-syntax" "types" "subtype" "arrays" "conversions" "conditions" "bits" "packages" "declarations" "numbers" "structures" "streams" "files" "readtable" "printer" "restarts" "systems" "editor" "workspace" "headings" "inspector" "debugger"))
 
 (defun sxcl--library-file (name compiled)
   (if compiled

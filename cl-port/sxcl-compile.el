@@ -16,7 +16,8 @@
 ;; Version 9 uses UTF-8 for all units and CL bindings for list operations.
 ;; Mule's supplementary character slots are local to each editor process.
 ;; Version 10 separates CL strings and declaration bindings from Elisp.
-(defconst sxcl--file-version 10)
+;; Version 11 links CL character conversions and numeric operations.
+(defconst sxcl--file-version 11)
 
 (defun sxcl--split-constants (fn)
   ;; The host bytecode printer already labels uninterned symbols. Give

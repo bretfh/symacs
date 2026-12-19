@@ -161,6 +161,8 @@
 
 (defun finish-output (&optional stream)
   (let ((out (sxcl--output stream)))
+    (when (typep out 'broadcast-stream)
+      (dolist (target (broadcast-stream-streams out)) (finish-output target)))
     (when (typep out 'sxcl-file-output)
       (let* ((path (pathname out)) (mode (sxcl--file-mode out))
              (original (sxcl--file-original out))
@@ -187,6 +189,8 @@
 
 (defun clear-output (&optional stream)
   (let ((out (sxcl--output stream)))
+    (when (typep out 'broadcast-stream)
+      (dolist (target (broadcast-stream-streams out)) (clear-output target)))
     (when (typep out 'sxcl-chunk-output)
       (setf (sxcl--output-chunks out) nil (sxcl--fresh-line-p out) t)))
   nil)

@@ -48,7 +48,7 @@
           (write-string (sxcl--print-editor-object name) stream)
           (dolist (spec (sxcl--instance-slots object))
             (write-string " :" stream)
-            (write-string (symbol-name (car spec)) stream)
+            (write-string (elisp:symbol-name (car spec)) stream)
             (write-char #\Space stream)
             (sxcl--write-part (slot-value object (car spec)) stream))
           (write-char #\) stream))

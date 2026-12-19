@@ -655,7 +655,7 @@ For A and B the only observed difference is the number in private
 symbol names. The interpreted seeds allocate extra temporaries.
 The comparison removes only the decimal suffix in a printed definition
 like ~#8=#:G1655~. Reader labels, references and instructions must still
-match. B and C must agree byte for byte across all 33 units. A fourth
+match. B and C must agree byte for byte across all 34 units. A fourth
 editor starts from C and exercises functions, workspace commands,
 packages, objects and method dispatch. Every startup still needs the
 host bootstrap.
@@ -1417,8 +1417,8 @@ The default SXCL installation has no dependency on that checkout.
 
 At =bd780c8= the [[file:cl-port/miser-surface.el][inventory]] reads the 978 external names in
 =src/kernel/common-lisp.lisp= as data and asks the running CL package
-which it exports. This pass went from 641 to 669 names. The remaining
-309 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
+which it exports. This pass went from 669 to 709 names. The remaining
+269 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
 options in an exported operation need independent behavioral tests.
 
 The [[file:cl-port/miser-tests.el][client]] loads the original files from Miser's =src/compiler/= directory.
@@ -1469,8 +1469,8 @@ editor cons. The result is =(13 5)=.
 [[file:cl-port/conversions.sxcl][Conversions]] use one floating point format for the CL exponent markers.
 Complex components live in an editor record. =#C(2 -3)= round trips
 through the reader, printer and file compiler. Construction, type tests,
-coercion and component access work. General complex arithmetic remains
-open. Test those operations against SBCL before relying on this for
+coercion, component access, addition and subtraction work. Complex
+multiplication and division remain open. Test those operations against SBCL before relying on this for
 numeric applications.
 
 ** An editor command built with Alexandria
@@ -1479,8 +1479,9 @@ Run =cl-port/check-alexandria /path/to/alexandria= with a trusted
 checkout. Tested with =20240503-8514d8e=. The [[file:cl-port/alexandria-tests.el][driver]] reads the first
 =defsystem= in =alexandria.asd= as data. Its adapter understands this
 release's two modules, files and declared dependencies. It loads all
-22 library files unchanged, plus an editor command. It does not implement
-ASDF or run Alexandria's upstream test system.
+22 library files unchanged, plus an editor command. Two more processes
+run the [[*Upstream tests and a second library][upstream tests]]. This adapter only reads the file graph needed
+here. It does not implement ASDF.
 
 | Fresh process | Client exercised | Units compiled |
 |---------------+------------------+----------------|
@@ -1517,6 +1518,61 @@ The equivalent in a CL-USER buffer at the checkout root is
 (sxcl-load-system "cl-port/.build/alexandria")
 (alexandria-2:line-up-first 6 (+ 1) (* 6))
 #+end_src
+
+** Upstream tests and a second library
+
+[[file:cl-port/alexandria-rt.el][The RT driver]] loads both upstream =tests.lisp= files unedited. It
+implements the registration and comparison operations used by this
+checkout. Each test keeps the package where it was read. Compare the
+whole list of return values, including active vector contents and
+character case. Both runs load the compiled library. One evaluates the
+test bodies from source and the other compiles each body first.
+
+| Test bodies | Passed | Unexpected failures | Upstream expected failures |
+|-------------+--------+---------------------+----------------------------|
+| Source      |    249 |                   0 |                          1 |
+| Compiled    |    249 |                   0 |                          1 |
+
+=curry.3= calls a missing compiler macro. Alexandria puts it in
+=*expected-failures*=. Keep reporting the outcome. The first runs had
+49 other failures in each mode. The fixes include =compile= and =eval=
+on resolved forms, =load-time-value=, stateful random numbers, broadcast
+streams, CL symbol spelling, string operations and complex sums. The
+native dump now stores a bounded random seed. The old seed could retain
+a pointer to the build process's GMP storage and crash on first use.
+
+Run [[file:cl-port/check-parse-float][check-parse-float]] with trusted Alexandria =20240503-8514d8e= and
+parse-float =20250926-622e582= checkouts. The latter uses Alexandria's
+=define-constant= while compiling. [[file:cl-port/parse-float-tests.el][The driver]] supplies the two lisp-unit
+operations used by the upstream file. For each of 61 generated strings
+it compares the exact number and both float requests. All 183 assertions
+pass in each process. Ratio conversion now rounds halfway cases to even.
+SXCL still maps both float types to one editor format.
+
+#+begin_src sh
+cl-port/check-parse-float /path/to/alexandria /path/to/parse-float
+./sxcl --eval '(sxcl-load-system "cl-port/.build/parse-float")
+               (parse-float:parse-float " -12.5e1x" :type (quote number) :junk-allowed t)'
+#+end_src
+
+This returns =-125= and =8=. The combined graph has 22 Alexandria files
+and two client files. The source run compiles none, the forced build
+compiles 24 and a warm build compiles none. Editing a private copy of
+=definitions.lisp= recompiles exactly five files. A final process reads
+only the manifest and bytecode before loading the tests.
+
+#+begin_example
+alexandria-1.definitions -> control-flow -> features
+         all Alexandria files -> parse-float.package -> parse-float
+#+end_example
+
+The dependency between libraries is declared at package granularity.
+Each client build has its own directory. There is no cross-project cache
+or automatic discovery of calls to external macros. The =equalp= table
+adapter scans keys on lookup and update. Decimal =format= handles the
+fixed and exponential controls used here, with limited scale parameters.
+General compiler diagnostics and compiling arbitrary existing closures
+remain open.
 
 ** Building a system from CL
 
@@ -1670,7 +1726,12 @@ Newline, Linefeed, Backspace, Rubout and Page are case insensitive.
 The resulting characters and vectors are native editor objects. Elisp
 =read= and the bytecode loader retain SXEmacs syntax. The Elisp macro
 entry points apply the package resolver to forms already read by Elisp.
-Ordinary symbol names fold to lowercase internally. Escaped case, full CL
+Ordinary symbol names fold to lowercase internally. CL =symbol-name=
+and =string= expose uppercase names for interned symbols and omit the
+keyword colon. =elisp:symbol-name= keeps the editor spelling. Explicit
+=make-symbol= and =gensym= prefixes keep their case. In CL source =?=
+is a constituent, and comma and backquote terminate unescaped tokens.
+Escaped case, full CL
 dispatch and package renaming remain open. Strings still use SXEmacs
 escapes.
 
@@ -1859,7 +1920,8 @@ have run. Source locations still refer to the original file.
   and initializers run at load time unless selected for compilation by
   =eval-when=. Only compile and load
   trusted code. A runtime error can leave earlier definitions installed.
-- The format is local to this fork. The loader checks a format version
+- Bytecode version 11 links the CL arithmetic, symbol, character and
+  hash table adapters. The loader checks a format version
   and the editor version. Recompile after changing the compiler, macros
   or library sources. TTY and Wayland read the same
   =cl-port/.build/*.sxclc= files in source order. The Elisp bootstrap
@@ -1935,7 +1997,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 309 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 325 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.
@@ -3081,12 +3143,11 @@ the reference checkouts. Each migration needs a runnable client.
 | Ship the daily driver | Guix image, native Wayland and TTY | Repeat the full edit session from the standalone executable. Check fractional scaling, small splits, IME, primary selection and mouse coordinates alongside startup, RSS and input latency |
 
 The IR client, structure literals, [[*Running Miser's library tests][16 Miser groups]], [[*An editor command built with Alexandria][both Alexandria modules]]
-and [[*Building a system from CL][incremental builds]] run today. Next measure the actual Alexandria
-test corpus with the upstream regression test protocol. Separate missing
-test infrastructure from failures inside the library. Then run another
-system depending on Alexandria and test invalidation across systems.
-Track macro dependencies declared by callers separately from those
-observed by the compiler.
+and [[*Upstream tests and a second library][parse-float plus both upstream test suites]] run today. Next record
+macro providers actually consulted during compilation. Compare these
+with the declared graph, including a missing edge and an unrelated edit.
+Then use a command in a separate client directory to exercise the cache
+across a live redefinition, a failed build and a fresh editor restart.
 
 The rows have different dependencies. Run editor and package checks
 during language changes. Track compile-time dependencies before caching

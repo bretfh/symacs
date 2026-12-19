@@ -5,7 +5,7 @@
   (let ((report (aref entry 2)))
     (cond ((stringp report) report)
           (report (with-output-to-string (out) (funcall report out)))
-          (t (symbol-name (restart-name entry))))))
+          (t (elisp:symbol-name (restart-name entry))))))
 
 (defmacro restart-bind (bindings &body forms)
   (let ((entries nil))

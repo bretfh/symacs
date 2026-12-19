@@ -21,14 +21,14 @@
 (defmethod sxcl-inspection-fields ((object standard-object))
   (mapcar (lambda (spec)
             (let ((key (car spec)))
-              (list (symbol-name key) (cdr (sxcl--slot object key)) key)))
+              (list (elisp:symbol-name key) (cdr (sxcl--slot object key)) key)))
           (sxcl--instance-slots object)))
 
 (defmethod sxcl-inspection-fields ((object structure-object))
   (let ((fixed (get (type-of object) 'sxcl-read-only)))
     (mapcar (lambda (spec)
               (let ((key (car spec)))
-                (list (symbol-name key) (slot-value object key)
+                (list (elisp:symbol-name key) (slot-value object key)
                       (unless (memq key fixed) key))))
             (sxcl--instance-slots object))))
 
@@ -39,7 +39,7 @@
    (arguments :initarg :arguments :reader sxcl-query-arguments)))
 
 (defun sxcl--method-rows (methods)
-  (mapcar (lambda (m) (list (symbol-name (aref m 0)) m)) methods))
+  (mapcar (lambda (m) (list (elisp:symbol-name (aref m 0)) m)) methods))
 
 (defmethod sxcl-inspection-fields ((query sxcl-dispatch-query))
   (let* ((gf (sxcl-query-generic query)) (args (sxcl-query-arguments query))

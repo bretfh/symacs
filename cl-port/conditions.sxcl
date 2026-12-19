@@ -124,7 +124,7 @@
                          (type-error-datum object)))
           ((and (typep object 'cell-error) (slot-boundp object 'name))
            (elisp:format "%s: %S" name (cell-error-name object)))
-          (t (symbol-name name)))))
+          (t (elisp:symbol-name name)))))
 
 (defun sxcl--condition-message (object)
   (cond ((not (typep object 'condition)) (error-message-string object))

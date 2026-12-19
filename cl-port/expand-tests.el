@@ -29,11 +29,11 @@
                       (inspect (sxcl-expand-head 4)))
                     (flet ((sxcl-expand-head (x) x)) (inspect (sxcl-expand-head 5))))))")
         (expected
-         '(((((sxcl-expand-head 7) t) (7 t))
+         `(((((sxcl-expand-head 7) t) (7 t))
             ((nil t) (nil t))
             (2 (item nil) (item nil))
             (((sxcl-expand-tail 3) t) (3 t))
-            (((sxcl-expand-tail 4) t) ((+ 1 4) t))
+            (((sxcl-expand-tail 4) t) ((,(sxcl--read-symbol '+) 1 4) t))
             (((sxcl-expand-head 5) nil) ((sxcl-expand-head 5) nil)))))
         results)
     (dolist (compiled '(nil t))

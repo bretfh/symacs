@@ -201,7 +201,7 @@
 (defun sxcl--write-hash (key table &rest args)
   ;; The optional default is evaluated, even when only storing.
   (unless (memq (length args) '(1 2)) (error "Invalid GETHASH place"))
-  (puthash key (car (last args)) table))
+  (puthash (sxcl--hash-key key table) (car (last args)) table))
 
 (defun sxcl--write-property (symbol key &rest args)
   (unless (memq (length args) '(1 2)) (error "Invalid GET place"))

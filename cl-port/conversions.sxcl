@@ -4,7 +4,7 @@
 (defun string (designator)
   (cond ((stringp designator) designator)
         ((characterp designator) (elisp:string designator))
-        ((symbolp designator) (sxcl--designator designator))
+        ((symbolp designator) (symbol-name designator))
         (t (error 'type-error :datum designator :expected-type '(or string character symbol)))))
 
 (defun char-code (character) (elisp:char-ucs character))
@@ -66,14 +66,16 @@
         (t (error 'type-error :datum number :expected-type 'number))))
 
 (defun coerce (value type)
-  (let ((op (if (consp type) (car type) type)))
+  (let ((op (case (if (consp type) (car type) type)
+              (base-string 'string) (simple-base-string 'simple-string)
+              (otherwise (if (consp type) (car type) type)))))
     (cond ((typep value type) value)
           ((and (memq op '(list vector simple-vector string simple-string bit-vector simple-bit-vector))
                 (or (listp value) (vectorp value)))
            (let ((out (make-sequence type (length value))))
              (replace out value)))
           ((memq type '(character standard-char))
-           (let ((text (if (symbolp value) (symbol-name value) value)))
+           (let ((text (if (symbolp value) (string value) value)))
              (if (and (stringp text) (= (length text) 1) (typep (char text 0) type))
                  (char text 0)
                (error 'type-error :datum value :expected-type type))))
@@ -162,7 +164,9 @@
 
 (defun make-sequence (type size &rest keys)
   (sxcl--list-check-count size)
-  (let ((op (if (consp type) (car type) type)))
+  (let ((op (case (if (consp type) (car type) type)
+              (base-string 'string) (simple-base-string 'simple-string)
+              (otherwise (if (consp type) (car type) type)))))
     (cond ((memq type '(list cons null))
            (when (and (eq type 'cons) (zerop size))
              (error 'type-error :datum size :expected-type '(integer 1)))
@@ -170,7 +174,7 @@
              (error 'type-error :datum size :expected-type '(integer 0 0)))
            (apply #'make-list size keys))
           ((memq op '(vector simple-vector string simple-string bit-vector simple-bit-vector))
-           (let* ((spec (sxcl--array-type (if (consp type) type (list type)) nil))
+           (let* ((spec (sxcl--array-type (cons op (when (consp type) (cdr type))) nil))
                   (element (cadr spec)) (length (car (caddr spec))))
              (unless (or (eq length '*) (= size length))
                (error 'type-error :datum size :expected-type (list 'eql length)))
@@ -183,3 +187,19 @@
         ((and (complexp a) (complexp b))
          (and (= (realpart a) (realpart b)) (= (imagpart a) (imagpart b))))
         (t (elisp:equalp a b))))
+
+(defun sxcl--trim (bag designator left right)
+  (let* ((text (string designator)) (start 0) (end (length text)))
+    (when left
+      (while (and (< start end) (find (char text start) bag)) (incf start)))
+    (when right
+      (while (and (< start end) (find (char text (1- end)) bag)) (decf end)))
+    (subseq text start end)))
+
+(defun string-trim (bag string) (sxcl--trim bag string t t))
+(defun string-left-trim (bag string) (sxcl--trim bag string t nil))
+(defun string-right-trim (bag string) (sxcl--trim bag string nil t))
+
+(defun sxcl--complex-sum (operation numbers)
+  (complex (apply operation (mapcar #'realpart numbers))
+           (apply operation (mapcar #'imagpart numbers))))

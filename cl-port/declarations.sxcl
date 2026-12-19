@@ -9,6 +9,19 @@
   (if (boundp 'lambda-list-keywords) (symbol-value 'lambda-list-keywords)
     '(&optional &rest &key &allow-other-keys &aux &body &whole &environment)))
 
+;; The argument is already interned in the caller's packages.
+(defun eval (form)
+  (values-list (sxcl--top-level form nil :eval)))
+
+(defun compile (name &optional (definition (fdefinition name)))
+  (let ((fn (if (and (consp definition) (eq (car definition) 'lambda))
+                (car (sxcl--top-level (list 'function definition) nil :bytecode))
+              definition)))
+    (unless (functionp fn)
+      (error 'type-error :datum definition :expected-type 'function))
+    (when name (sxcl--define-function (sxcl--function-name name) fn nil))
+    (values (or name fn) nil nil)))
+
 (defun proclaim (spec)
   (unless (consp spec) (error "Expected a declaration specifier"))
   (let ((kind (car spec)) (args (cdr spec)))

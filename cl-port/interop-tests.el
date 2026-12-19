@@ -2,6 +2,14 @@
 (load (expand-file-name "interop.el" sxcl-directory) nil t)
 (sxcl-check (equal (sxcl-interop-demo) '(t (6 2) "XYabc")) 'interpreted-edit-hook)
 
+(sxcl-check-form
+ '(sxcl (let ((fn (lambda () (load-time-value (list (load-time-value :inner))))))
+          (list (eq (funcall fn) (funcall fn)) (car (funcall fn)))))
+ '(t :inner))
+(sxcl-check-form
+ '(sxcl (list (symbol-name 'hello) (elisp:symbol-name 'hello) (string :hello)))
+ '("HELLO" "hello" "HELLO"))
+
 ;; The explicit package must win in *both* directions. A list returned by
 ;; SXEmacs Elisp is one value, even when its producer is named VALUES.
 (dolist (compilep '(nil t))

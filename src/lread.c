@@ -2128,7 +2128,8 @@ read_atom_0(Lisp_Object readcharfun, Emchar firstchar, int *saw_a_backslash)
 
 	*saw_a_backslash = 0;
 
-	while (c > 040		/* #### - comma should be here as should backquote */
+	while (c > 040
+	       && !((c == ',' || c == '`') && sxcl_source_p(readcharfun))
 	       && !(c == '\"' || c == '\'' || c == ';' || c == '(' || c == ')'
 #ifndef HAVE_FPFLOAT
 		    /* If we have floating-point support, then we need
@@ -3311,6 +3312,9 @@ bad_intervals:
 #endif
 
 	case '?': {
+		/* In CL, ? is a constituent. Character literals start with #\. */
+		if (sxcl_source_p(readcharfun))
+			return read_atom(readcharfun, c, 0);
 		/* Evil GNU Emacs "character" (ie integer) syntax */
 		c = readchar(readcharfun);
 		if (c < 0)

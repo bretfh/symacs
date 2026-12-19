@@ -382,7 +382,9 @@ If ARG is not a string, it is ignored."
   (if (>= number 0) number (- number)))
 (or (fboundp 'abs) (defalias 'abs 'cl-abs))   ; This is built-in to Emacs 19
 
-(defvar *random-state* (vector 'cl-random-state-tag -1 30 (cl-random-time)))
+;; The portable dump cannot relocate the limb pointer in a GMP integer.
+;; Keep the seed in the range consumed by RANDOM*.
+(defvar *random-state* (vector 'cl-random-state-tag -1 30 (% (cl-random-time) 1357333)))
 
 ;; Threse constants are defined in C when 'number-types is provided
 (unless (featurep 'ent)

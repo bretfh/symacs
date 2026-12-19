@@ -121,7 +121,7 @@
               (macrolet ((stage (n) (list 'finish n)) (finish (n) (list '+ n 1)))
                 (list (sxcl-diagnose (stage 41))
                       (flet ((stage (x) x)) (sxcl-diagnose (stage 41))))))" compilep)
-          '((((sxcl-diagnose (stage 41)) ((finish 41) t) ((+ 41 1) t))
+          `((((sxcl-diagnose (stage 41)) ((finish 41) t) ((,(sxcl--read-symbol '+) 41 1) t))
              ((sxcl-diagnose (stage 41)) ((stage 41) nil) ((stage 41) nil)))))
    'macro-environment)
   (sxcl-check

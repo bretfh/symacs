@@ -1,0 +1,81 @@
+;;;; numbers.sxcl --- CL numeric and character input on the editor heap
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+
+(defvar *read-default-float-format* 'single-float)
+(defconstant most-positive-short-float elisp:most-positive-float)
+(defconstant most-positive-single-float elisp:most-positive-float)
+(defconstant most-positive-double-float elisp:most-positive-float)
+(defconstant most-positive-long-float elisp:most-positive-float)
+(defconstant most-negative-short-float elisp:most-negative-float)
+(defconstant most-negative-single-float elisp:most-negative-float)
+(defconstant most-negative-double-float elisp:most-negative-float)
+(defconstant most-negative-long-float elisp:most-negative-float)
+
+(defun expt (base power)
+  (if (and (integerp power) (minusp power))
+      (/ (elisp:expt base (- power)))
+    (elisp:expt base power)))
+
+(deftype random-state () '(satisfies random-state-p))
+
+(defun random (limit &optional (state *random-state*))
+  (unless (and (or (integerp limit) (floatp limit)) (plusp limit))
+    (error 'type-error :datum limit :expected-type '(or (integer 1) (float (0)))))
+  (unless (random-state-p state)
+    (error 'type-error :datum state :expected-type 'random-state))
+  ;; Use the native generator for a power-of-two range. Reject excess
+  ;; samples instead of folding them onto the low end with MOD.
+  (cond ((floatp limit) (elisp:random* limit state))
+        ((= limit 1) 0)
+        (t
+         (let ((bits (integer-length (1- limit))) (value limit))
+           (while (>= value limit)
+             (setq value 0)
+             (let ((left bits))
+               (while (plusp left)
+                 (let ((width (min left 22)))
+                   (setq value (+ (ash value width) (elisp:random* (ash 1 width) state))
+                         left (- left width))))))
+           value))))
+
+(defun digit-char-p (char &optional (radix 10))
+  (check-type radix (integer 2 36))
+  (let* ((code (char-code char))
+         (weight (cond ((<= 48 code 57) (- code 48))
+                       ((<= 65 code 90) (- code 55))
+                       ((<= 97 code 122) (- code 87)))))
+    (and weight (< weight radix) weight)))
+
+(defun sxcl--white-char-p (char)
+  (memq (char-code char) '(9 10 11 12 13 32)))
+
+(defun parse-integer (string &key (start 0) end (radix 10) junk-allowed)
+  (check-type string string)
+  (check-type radix (integer 2 36))
+  (let ((stop (sxcl--sequence-end string start end)) (i start) (sign 1)
+        (value nil) (digit nil))
+    (while (and (< i stop) (sxcl--white-char-p (char string i))) (incf i))
+    (when (< i stop)
+      (case (char string i)
+        (#\- (setq sign -1) (incf i))
+        (#\+ (incf i))))
+    (while (and (< i stop) (setq digit (digit-char-p (char string i) radix)))
+      (setq value (+ (* radix (or value 0)) digit))
+      (incf i))
+    (unless junk-allowed
+      (while (and (< i stop) (sxcl--white-char-p (char string i))) (incf i))
+      (unless (and value (= i stop)) (error 'parse-error)))
+    (values (and value (* sign value)) i)))
+
+(defun char-equal (first &rest rest)
+  (let ((key (char-upcase first)))
+    (dolist (char rest t)
+      (unless (char= key (char-upcase char)) (return nil)))))
+
+(defun constantly (value) (lambda (&rest arguments) (declare (ignore arguments)) value))
+
+(defun sxcl--cl-character (object) (coerce object 'character))
+
+(deftype base-char () 'character)
+(deftype base-string (&optional size) (list 'string size))
+(deftype simple-base-string (&optional size) (list 'simple-string size))

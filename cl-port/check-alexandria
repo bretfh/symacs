@@ -20,3 +20,8 @@ for mode in source build cached load; do
     SXCL_ALEXANDRIA_MODE=$mode "${SXCL_TEST_EXECUTABLE:-$port/../sxcl}" -Q --batch \
         -l "$port/alexandria-tests.el" </dev/null
 done
+
+for mode in source compiled; do
+    SXCL_RT_MODE=$mode "${SXCL_TEST_EXECUTABLE:-$port/../sxcl}" -Q --batch \
+        -l "$port/alexandria-rt.el" </dev/null
+done
