@@ -62,7 +62,9 @@
   (harbor/ui:with-pass
     (harbor/ui:lay (harbor/wayland:tree pane) sxcl-harbor-medium
                    0 0 (harbor/wayland:width pane) (harbor/wayland:height pane)))
-  (setf (harbor/wayland:dirty pane) t))
+  (setf (harbor/wayland:dirty pane) t)
+  (let ((view (sxcl-harbor-view pane)))
+    (list (harbor/ui:width view) (harbor/ui:height view))))
 
 (defmethod harbor/ui:paint ((w sxcl-strip) medium)
   (sxcl-paint-strip (sxcl-strip-kind w) (harbor/ui:width w)

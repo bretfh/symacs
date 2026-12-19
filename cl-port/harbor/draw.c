@@ -58,6 +58,29 @@ int view_icon(int x, int y, const char *name, int len)
 	return 0;
 }
 
+static void select_font(cairo_t *cr, int size, int label)
+{
+	cairo_select_font_face(cr, label ? "sans-serif" : "monospace",
+			       CAIRO_FONT_SLANT_NORMAL,
+			       label ? CAIRO_FONT_WEIGHT_BOLD : CAIRO_FONT_WEIGHT_NORMAL);
+	cairo_set_font_size(cr, size);
+}
+
+/* Configure events arrive before we have a compositor buffer to paint. */
+int view_cell_width(int size)
+{
+	if (size < 1 || size > 256) return 0;
+	cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
+	cairo_t *cr = cairo_create(surface);
+	cairo_text_extents_t extents;
+	select_font(cr, size, 0);
+	cairo_text_extents(cr, "M", &extents);
+	int width = cairo_status(cr) == CAIRO_STATUS_SUCCESS ? (int)(extents.x_advance + 0.5) : 0;
+	cairo_destroy(cr);
+	cairo_surface_destroy(surface);
+	return width;
+}
+
 int view_text(int x, int y, const unsigned int *chars, int n, int color, int size, int label)
 {
 	if (!view_context() || size < 1 || size > 256) return 0;
@@ -77,10 +100,7 @@ int view_text(int x, int y, const unsigned int *chars, int n, int color, int siz
 		}
 	}
 	*p = 0;
-	cairo_select_font_face(view_context(), label ? "sans-serif" : "monospace",
-			       CAIRO_FONT_SLANT_NORMAL,
-			       label ? CAIRO_FONT_WEIGHT_BOLD : CAIRO_FONT_WEIGHT_NORMAL);
-	cairo_set_font_size(view_context(), size);
+	select_font(view_context(), size, label);
 	ink(color);
 	cairo_move_to(view_context(), x, y);
 	cairo_show_text(view_context(), buf);

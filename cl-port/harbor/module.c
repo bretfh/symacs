@@ -265,6 +265,17 @@ static Lisp_Object draw_text(Lisp_Object x, Lisp_Object y, Lisp_Object string,
 	return make_int(view_text(XINT(x), XINT(y), chars, len, XINT(color), XINT(size), label));
 }
 
+DEFUN("sxview-cell-width", Fsxview_cell_width, 1, 1, 0, /*
+Return the advance in pixels of one monospace cell at SIZE.
+*/
+      (size))
+{
+	CHECK_INT(size);
+	int width = view_cell_width(XINT(size));
+	if (width < 1) error("Cannot measure the editor font");
+	return make_int(width);
+}
+
 DEFUN("sxview-text", Fsxview_text, 5, 5, 0, /*
 Draw STRING at pixel X Y with COLOR and SIZE. Return its advance.
 */
@@ -307,6 +318,7 @@ void EMOD_PUBINIT(void)
 	DEFSUBR(Fsxview_display_modeline);
 	DEFSUBR(Fsxview_fill);
 	DEFSUBR(Fsxview_icon);
+	DEFSUBR(Fsxview_cell_width);
 	DEFSUBR(Fsxview_text);
 	DEFSUBR(Fsxview_label);
 	DEFSUBR(Fsxview_end);

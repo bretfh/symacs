@@ -42,12 +42,26 @@
          (names (mapcar (lambda (leaf) (buffer-name (sxcl-leaf-buffer leaf))) leaves))
          (rendered (count-if 'sxcl-leaf-rows leaves))
          (source-point (and (eq (window-buffer) (get-buffer "*SXCL*")) (window-point)))
-         (state (list names (selected-window) (mapcar 'sxcl-leaf-edges leaves)
+         (state (list sxcl-view-size names (selected-window) (mapcar 'sxcl-leaf-edges leaves)
                       rendered source-point (mapcar 'sxcl-leaf-start leaves)
                       (mapcar 'sxcl-leaf-hscroll leaves))))
     (unless (or (null leaves) (equal state sxcl-probe-last-state))
       (setq sxcl-probe-last-state state)
       (sxcl-probe-log (format "windows %s" names))
+      (when (and sxcl-view-cell sxcl-view-hits (= rendered (length leaves)))
+        (dolist (hit sxcl-view-hits)
+          (let ((w (sxcl-leaf-window (sxcl-hit-leaf hit))))
+            (sxcl-probe-log
+             (format "text %d %d %d %d %d %d %d %d %d"
+                     (sxcl-hit-left hit) (sxcl-hit-top hit)
+                     (- (sxcl-hit-width hit) sxcl-view-scroll-width sxcl-view-text-inset)
+                     (- (sxcl-hit-height hit) sxcl-view-scroll-width)
+                     (window-width w) (1- (window-height w))
+                     (sxcl-hit-cell hit) (sxcl-hit-pitch hit)
+                     (if (eq w (selected-window)) 1 0)))))
+        (sxcl-probe-log (format "frame %d %d %d %d %d"
+                                (car sxcl-view-size) (cadr sxcl-view-size)
+                                (frame-width) (frame-height) (length leaves))))
       ;; Bounds of each interactive interior, including its modeline.
       (dolist (hit sxcl-view-hits)
         (sxcl-probe-log

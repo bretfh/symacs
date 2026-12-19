@@ -132,6 +132,85 @@
   "Inset in pixels on every side of every editor window.")
 (defconst sxcl-view-scroll-width 16)
 (defconst sxcl-view-arrow-height 14)
+(defconst sxcl-view-modeline-height 28)
+(defconst sxcl-view-text-inset 5)
+(defconst sxcl-view-font-size 16)
+(defconst sxcl-view-line-pitch 20)
+(defvar sxcl-view-cell nil
+  "Measured cell advance for the standalone frame, nil for terminal mirrors.")
+(defvar sxcl-view-extent nil "Harbor viewport width and height after layout.")
+(defvar sxcl-view-layout nil "Last fitted native leaf edges and viewport.")
+(defvar sxcl-view-x-edges nil)
+(defvar sxcl-view-y-edges nil)
+
+(defun sxcl-view-axis (edges axis)
+  "Count the most window borders crossed up to each edge along AXIS.
+Each leaf needs room for one set of controls. Two stacks side by side
+can have different split points, so counting distinct edges overstates
+the required room. Use the longest chain of non-overlapping spans."
+  (let* ((end (+ axis 2))
+         (sorted (sort (copy-sequence edges)
+                       (lambda (a b) (< (nth end a) (nth end b)))))
+         (steps (list (cons 0 0))))
+    (dolist (edge sorted)
+      (let* ((first (nth axis edge)) (last (nth end edge))
+             (count (max (cdar steps)
+                         (1+ (cdr (find-if (lambda (s) (<= (car s) first)) steps))))))
+        (if (= last (caar steps))
+            (setcdr (car steps) count)
+          (push (cons last count) steps))))
+    steps))
+
+(defun sxcl-view-fit-axis (edges axis pixels step extra minimum)
+  "Fit the editor grid in PIXELS, allowing EXTRA pixels for each leaf.
+Keep enough cells for existing splits. SXEmacs can otherwise delete a
+small child when resizing its parent."
+  (let* ((steps (sxcl-view-axis edges axis))
+         (current (caar steps))
+         (target (/ (- pixels (* (cdar steps) extra)) step)))
+    (dolist (edge edges)
+      (let ((span (max 1 (- (nth (+ axis 2) edge) (nth axis edge)))))
+        (when (< span current)
+          (setq target (max target (min current (/ (+ (* current minimum) span -1)
+                                                   span)))))))
+    (max target minimum)))
+
+(defun sxcl-view-place-axis (edges axis pixels extra)
+  "Map the editor's boundaries to pixels, sharing all rounding at splits."
+  (let* ((steps (sxcl-view-axis edges axis))
+         (span (max 1 (caar steps)))
+         (available (- pixels (* (cdar steps) extra))))
+    (when (< available span)
+      (setq available pixels extra 0))
+    (mapcar (lambda (s) (cons (car s) (+ (* extra (cdr s))
+                                        (/ (* available (car s)) span))))
+            steps)))
+
+(defun sxcl-view-window-edges ()
+  (mapcar 'window-pixel-edges (remove-if 'window-minibuffer-p (window-list))))
+
+(defun sxcl-view-fit-frame ()
+  "Make standalone redisplay wrap, page and split on the graphical grid."
+  (when (and sxcl-view-cell sxcl-view-extent)
+    (let ((edges (sxcl-view-window-edges)))
+      (unless (or (null edges) (equal sxcl-view-layout (cons sxcl-view-extent edges)))
+        (let* ((width (car sxcl-view-extent)) (height (cadr sxcl-view-extent))
+               (chrome (+ (* 2 sxcl-view-border) sxcl-view-scroll-width))
+               (x-extra (+ chrome sxcl-view-text-inset))
+               ;; The text frame already counts one row for each modeline.
+               (y-extra (+ chrome sxcl-view-modeline-height (- sxcl-view-line-pitch)))
+               (cols (sxcl-view-fit-axis edges 0 width sxcl-view-cell
+                                         x-extra window-min-width))
+               (rows (1+ (sxcl-view-fit-axis edges 1 height sxcl-view-line-pitch
+                                             y-extra window-min-height))))
+          (unless (and (= cols (frame-width)) (= rows (frame-height)))
+            ;; PRETEND changes the editor grid without a physical tty resize.
+            (set-frame-size (selected-frame) cols rows t)
+            (setq edges (sxcl-view-window-edges)))
+          (setq sxcl-view-x-edges (sxcl-view-place-axis edges 0 width x-extra)
+                sxcl-view-y-edges (sxcl-view-place-axis edges 1 height y-extra)
+                sxcl-view-layout (cons sxcl-view-extent edges)
+                sxcl-view-hits nil sxcl-view-drag nil sxcl-view-selection nil))))))
 
 (defun sxcl-view-hit-at (x y &optional scrolling)
   (when (zerop (minibuffer-depth))
@@ -209,7 +288,7 @@
               (set-window-start window start))))))))
 
 (defun sxcl-view-text-position (hit x y)
-  (let* ((dx (max 0 (- x (sxcl-hit-left hit) 5)))
+  (let* ((dx (max 0 (- x (sxcl-hit-left hit) sxcl-view-text-inset)))
          (dy (max 0 (- y (sxcl-hit-top hit))))
          (body (- (sxcl-hit-height hit)
                   (if (sxcl-hit-horizontal hit) sxcl-view-scroll-width 0)))
@@ -336,7 +415,7 @@
          (mode (and end (stringp mode-name)
                     (string-match (concat "(" (regexp-quote mode-name)) text end)))
          (base (+ y 21)))
-    (sxcl-view-relief x y width 28 'silver 'raised 'shadow)
+    (sxcl-view-relief x y width sxcl-view-modeline-height 'silver 'raised 'shadow)
     (setq x (+ x 2))
     (sxview-clip x (+ y 2) (max 0 (- width 4)) 24)
     (sxcl-view-write x base text 'ink size)
@@ -367,7 +446,7 @@
 (defun sxcl-view-paint-interior (leaf left top width height)
   (let* ((window (sxcl-leaf-window leaf))
          (selected (eq window (selected-window)))
-         (area (max 0 (- height 28)))
+         (area (max 0 (- height sxcl-view-modeline-height)))
          (scroll (and (>= area 56) (>= width 64)))
          (body (- area (if scroll sxcl-view-scroll-width 0)))
          (content (max 0 (- width (if scroll sxcl-view-scroll-width 0))))
@@ -376,16 +455,17 @@
          ;; Display lines run out near point-max. Keep the grid tied to
          ;; the window, reserving one terminal line for the modeline.
          (lines (max 1 (1- (window-height window))))
-         (pitch (max 14 (min 24 (/ body lines))))
-         (size (max 11 (min 16 (- pitch 4))))
-         (cell (max 1 (sxcl-view-write -40 -40 "M" 'text size)))
+         (pitch (if sxcl-view-cell sxcl-view-line-pitch (max 14 (min 24 (/ body lines)))))
+         (size (if sxcl-view-cell sxcl-view-font-size (max 11 (min 16 (- pitch 4)))))
+         (cell (or sxcl-view-cell (max 1 (sxcl-view-write -40 -40 "M" 'text size))))
          (columns (max 1 (window-width window)))
          (visible (max 1 (/ body pitch)))
          (y top) (i 0) (cursor-row 0) (skip 0))
     ;; Fit the editor's columns before resorting to cursor tracking.
-    (while (and (> size 11) (> (* cell columns) (- content 5)))
+    (while (and (not sxcl-view-cell) (> size 11)
+                (> (* cell columns) (- content sxcl-view-text-inset)))
       (setq size (1- size) cell (max 1 (sxcl-view-write -40 -40 "M" 'text size))))
-    (setq columns (max 1 (/ (- content 5) cell)))
+    (setq columns (max 1 (/ (- content sxcl-view-text-inset) cell)))
     (dolist (row rows)
       (when (aref row 2)
         (setq cursor-row i skip (max 0 (- (1+ (aref row 2)) columns))))
@@ -408,11 +488,14 @@
                         sxcl-view-scroll-width 'button 'rim 'shade))
     (sxview-clip left top content body)
     (while (and rows (> visible 0))
-      (sxcl-view-row (pop rows) (+ left 5) y cell size skip selected)
+      (sxcl-view-row (pop rows) (+ left sxcl-view-text-inset) y cell size skip selected)
       (setq y (+ y pitch) visible (1- visible)))
     (sxview-clip left top width height)
-    (when (and (>= width 12) (>= height 28))
+    (when (and (>= width 12) (>= height sxcl-view-modeline-height))
       (sxcl-view-modeline leaf left (+ top area) width size cell))))
+
+(defun sxcl-view-boundary (value positions pixels total)
+  (or (cdr (assq value positions)) (/ (* pixels value) total)))
 
 (defun sxcl-view-lines (leaves width top height)
   ;; Scale shared boundaries once in frame coordinates. Even with nested
@@ -424,9 +507,10 @@
         (setq right (max right (nth 2 edges)) bottom (max bottom (nth 3 edges)))))
     (dolist (leaf leaves)
       (let* ((edges (sxcl-leaf-edges leaf))
-             (x (/ (* width (car edges)) right)) (y (/ (* height (cadr edges)) bottom)))
+             (x (sxcl-view-boundary (car edges) sxcl-view-x-edges width right))
+             (y (sxcl-view-boundary (cadr edges) sxcl-view-y-edges height bottom)))
         (with-current-buffer (sxcl-leaf-buffer leaf)
           (sxcl-view-paint-leaf leaf x (+ top y)
-                                (- (/ (* width (nth 2 edges)) right) x)
-                                (- (/ (* height (nth 3 edges)) bottom) y)))))
+                                (- (sxcl-view-boundary (nth 2 edges) sxcl-view-x-edges width right) x)
+                                (- (sxcl-view-boundary (nth 3 edges) sxcl-view-y-edges height bottom) y)))))
     (sxview-clip 0 0 width (+ top height 30))))

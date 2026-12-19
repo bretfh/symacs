@@ -94,6 +94,8 @@ if [[ $view = --wayland ]]; then
     # terminal cannot resize the graphical editor or receive its redraws.
     printf -v command '%q ' "$port/run" "$library" --prebuilt-wayland "${args[@]}"
     export SHELL=$BASH TERM=xterm SXCL_WAYLAND_GRID=1
-    exec script -qec "exec $command" /dev/null </dev/null >/dev/null
+    # Keep both ends of an empty pipe open for script's lifetime. EOF
+    # on /dev/null queues a NUL as the tty enters raw mode (C-@ in SXCL).
+    exec script -qec "exec $command" /dev/null 0<> <(:) >/dev/null
 fi
 exec "$port/run" "$library" "$view" "${args[@]}"

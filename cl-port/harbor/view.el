@@ -64,7 +64,9 @@
     (setq sxcl-view-watch nil))
   (when sxcl-view-timer (disable-timeout sxcl-view-timer))
   (setq sxcl-view-timer nil sxcl-view-pending nil sxcl-view-size nil sxcl-view-decoration nil sxcl-view-main nil
-        sxcl-view-stamp nil sxcl-view-hits nil sxcl-harbor-pane nil)
+        sxcl-view-stamp nil sxcl-view-hits nil sxcl-harbor-pane nil
+        sxcl-view-extent nil sxcl-view-layout nil sxcl-view-cell nil
+        sxcl-view-x-edges nil sxcl-view-y-edges nil)
   (sxcl-control-reset)
   (sxcl-view-clipboard nil)
   (when (fboundp 'sxview-close) (sxview-close)))
@@ -83,6 +85,7 @@
         (save-buffers-kill-emacs)))))
 
 (defun sxcl-view-draw ()
+  (sxcl-view-fit-frame)
   (let* ((active (selected-window))
          (mini (eq active (minibuffer-window)))
          (sxcl-view-prompt
@@ -151,7 +154,8 @@
                      (setq sxcl-view-stamp nil sxcl-view-hits nil)
                      (unless (equal (cdr event) sxcl-view-size)
                        (setq sxcl-view-size (cdr event))
-                       (apply 'sxcl-harbor-resize sxcl-harbor-pane sxcl-view-size)))
+                       (setq sxcl-view-extent
+                             (apply 'sxcl-harbor-resize sxcl-harbor-pane sxcl-view-size))))
                     ((and (eq (car event) 'motion) (not sxcl-view-drag)
                           (not sxcl-view-selection))
                      (apply 'sxcl-control-move (cdr event)))
@@ -192,6 +196,8 @@
     (condition-case problem
         (progn
           (setq sxcl-harbor-pane (sxcl-harbor-new (current-buffer))
+                sxcl-view-cell (and (equal (getenv "SXCL_WAYLAND_GRID") "1")
+                                    (sxview-cell-width sxcl-view-font-size))
                 sxcl-view-timer (add-timeout 0.02 'sxcl-view-pump nil 0.02))
           (let ((fd (sxview-watch-fd)))
             (when fd

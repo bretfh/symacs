@@ -6,21 +6,24 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
 os.chdir(root)
-if set(sys.argv[1:]) - {'--inside', '--compiled', '--wtype', '--clipboard', '--minibuffer', '--editing'}:
-    sys.exit('usage: cl-port/harbor/test [--compiled] [--wtype] [--clipboard] [--minibuffer] [--editing]')
+if set(sys.argv[1:]) - {'--inside', '--compiled', '--wtype', '--clipboard', '--minibuffer', '--editing', '--geometry'}:
+    sys.exit('usage: cl-port/harbor/test [--compiled] [--wtype] [--clipboard] [--minibuffer] [--editing] [--geometry]')
 mini_only = '--minibuffer' in sys.argv
 clipboard_only = '--clipboard' in sys.argv
 editing_only = '--editing' in sys.argv
-launcher = editing_only and os.environ.get('SXCL_TEST_LAUNCHER') in ('1', '2')
-no_tty = launcher and os.environ['SXCL_TEST_LAUNCHER'] == '2'
+geometry_only = '--geometry' in sys.argv
+launcher = geometry_only or (editing_only and os.environ.get('SXCL_TEST_LAUNCHER') in ('1', '2'))
+no_tty = launcher and os.environ.get('SXCL_TEST_LAUNCHER') == '2'
+installed = launcher and os.environ.get('SXCL_TEST_EXECUTABLE')
 standalone = launcher or os.environ.get('SXCL_EXIT_ON_CLOSE') == '1'
-if sum((mini_only, clipboard_only, editing_only)) > 1:
+if sum((mini_only, clipboard_only, editing_only, geometry_only)) > 1:
     sys.exit('Choose one scenario per run')
 compiled = '--compiled' in sys.argv
 use_wtype = '--wtype' in sys.argv
 if '--inside' not in sys.argv:
-    subprocess.run(['cl-port/harbor/build', '--if-needed'], check=True)
-    if compiled:
+    if not installed:
+        subprocess.run(['cl-port/harbor/build', '--if-needed'], check=True)
+    if compiled and not installed:
         subprocess.run(['cl-port/run', '-batch', '-f', 'sxcl-compile-library'], check=True)
     os.environ['VK_XML'] = str(Path(subprocess.check_output(
         ['guix', 'build', '--source', 'wtype'], text=True).strip())
@@ -30,6 +33,8 @@ if '--inside' not in sys.argv:
                        __file__, '--inside', *sys.argv[1:]])
 
 profile = ('wtype' if use_wtype else 'us') + ('-compiled' if compiled else '')
+if geometry_only:
+    profile += '-geometry' + ('-no-tty' if no_tty else '')
 if clipboard_only:
     profile += '-clipboard'
 if mini_only:
@@ -42,6 +47,8 @@ if editing_only:
             profile += '-no-tty'
         if os.environ.get('SXCL_TEST_CLEAN_EXIT') == '1':
             profile += '-clean'
+if installed:
+    profile += '-installed'
 build = Path(os.environ.get('SXCL_BUILD_ROOT') or root / 'cl-port/.build')
 out = build / 'harbor/test/wayland' / profile
 out.mkdir(parents=True, exist_ok=True)
@@ -157,6 +164,53 @@ def minibuffer_test():
         keys.stdin.close()
         keys.wait(timeout=5)
 
+def expect_exit():
+    # Leave reaping to the shared cleanup path.
+    result = wait_for(lambda: os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT | os.WNOHANG),
+                      'editor exit')
+    assert result.si_code == os.CLD_EXITED and result.si_status == 0, result
+
+def geometry_test():
+    def check(width, height, count, across, down):
+        def frame():
+            lines = probe.read_text().splitlines()
+            for i in range(len(lines) - 1, count - 1, -1):
+                if lines[i].startswith(f'frame {width} {height} ') and lines[i].endswith(f' {count}'):
+                    return (list(map(int, lines[i].split()[3:5])),
+                            [list(map(int, line.split()[1:])) for line in lines[i-count:i]])
+        dimensions, panes = wait_for(frame, f'{count} leaves at {width}x{height}')
+        cell = panes[0][6]
+        # 31 + 36 top strips, 30 echo. Each leaf reserves a border,
+        # two scrollbars and the difference between a modeline and a row.
+        assert dimensions == [(width - 27 * across) // cell,
+                              1 + (height - 97 - 30 * down) // 20], (dimensions, panes)
+        for x, y, w, h, cols, rows, advance, pitch, selected in panes:
+            assert advance == cell and pitch == 20, panes
+            assert w >= cols * cell and h >= rows * pitch, panes
+        return panes
+    initial = check(1120, 720, 1, 1, 1)
+    if not no_tty:
+        assert termios.tcgetwinsize(master) == (14, 57)
+        termios.tcsetwinsize(master, (48, 162))
+    expect(lambda: click(30, 82), 'source-point 3')
+    assert check(1120, 720, 1, 1, 1) == initial
+    window_key('3', 'split-window-horizontally', 'layout horizontal')
+    check(1120, 720, 2, 2, 1)
+    window_key('2', 'split-window-vertically', 'display rows 3')
+    panes = check(1120, 720, 3, 2, 2)
+    x, y, _, _, _, _, cell, pitch, _ = max(panes, key=lambda p: p[1])
+    expect(lambda: click(x + 5 + 4*cell, y + pitch//2), 'source-point 5')
+    assert next(p for p in check(1120, 720, 3, 2, 2) if p[-1])[:2] == [x, y]
+    for width, height in ((900, 600), (1270, 799)):
+        run('swaymsg', f'output HEADLESS-1 mode {width}x{height}')
+        panes = check(width, height, 3, 2, 2)
+        assert panes[0][6] == cell
+        shot(f'grid-{width}')
+    window_key('1', 'delete-other-windows', 'layout single')
+    check(1270, 799, 1, 1, 1)
+    run('swaymsg','[app_id="sxemacs-cl"] kill')
+    expect_exit()
+
 def editing_test():
     # The editor has a private HOME. All user input before xdg close
     # comes through the headless compositor, never eval or the PTY.
@@ -169,11 +223,6 @@ def editing_test():
     def visit():
         expect(lambda: chord('C-x C-f', *ctrl('x', 'f')), 'find-file prompt')
         expect(lambda: type_keys('~/harbor.txt', '-k', 'Return'), 'selected harbor.txt')
-    def expect_exit():
-        # Leave reaping to the shared cleanup path.
-        result = wait_for(lambda: os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT | os.WNOHANG),
-                          'editor exit')
-        assert result.si_code == os.CLD_EXITED and result.si_status == 0, result
     visit()
     expect(lambda: type_keys('discard'), f'edit dirty {len(original)+7} 8')
     expect(lambda: chord('C-x u', *ctrl('x'), 'u'), 'undo', f'edit clean {len(original)} 1')
@@ -274,7 +323,7 @@ try:
     pointer = input_device('pointer')
     wait_for(lambda: any(s['capabilities'] & 1 for s in json.loads(run('swaymsg','-rt','get_seats'))),
              'pointer capability')
-    home = (out if editing_only else build) / 'home'
+    home = (out if editing_only or geometry_only else build) / 'home'
     home.mkdir(exist_ok=True)
     os.environ['HOME'] = str(home)
     if editing_only:
@@ -293,11 +342,14 @@ try:
                 os.dup2(null.fileno(), 1)
                 os.dup2(log.fileno(), 2)
         else:
-            # SXEmacs uses the PTY dimensions for its actual window layout.
-            # Start wide enough for the result buffer to open beside source.
-            termios.tcsetwinsize(0, (32, 112))
+            # The optional mirror shares the terminal. Standalone SXCL
+            # must take its grid from the surface even on a tiny terminal.
+            termios.tcsetwinsize(0, (14, 57) if geometry_only else (32, 112))
         flags = ['--compiled', '-eval', '(unless sxcl-compiled-library (error "Expected bytecode"))'] if compiled else []
-        command = ['./sxcl'] if launcher else ['cl-port/run', '--wayland']
+        if installed:
+            os.environ.pop('SXCL_BUILD_ROOT', None)
+            os.environ.pop('SXCL_HARBOR', None)
+        command = [installed or './sxcl'] if launcher else ['cl-port/run', '--wayland']
         os.execv(command[0], [*command, *flags, '-f', 'sxcl-scratch',
                               '-l', str(root/'cl-port/harbor/probe.el')])
     def drain():
@@ -320,7 +372,13 @@ try:
     wait_for(lambda: seen('decoration server'), 'server-side decorations')
     time.sleep(.35)
     wait_for(lambda: seen('interior 3 70 1114 617'), 'single window border')
+    if launcher:
+        assert not seen('set-mark-command'), 'spurious C-@ at graphical startup'
     snapshot('scratch')
+    if geometry_only:
+        geometry_test()
+        print('Standalone Wayland geometry passed terminal isolation, split grids, clicks and resize', profile)
+        sys.exit(0)
     if editing_only:
         editing_test()
         print('Wayland editing passed visit, undo, search, save, kill, reopen and close', profile)
