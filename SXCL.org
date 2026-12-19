@@ -93,6 +93,8 @@ Interactive startup reads =$XDG_CONFIG_HOME/sxcl/init.sxcl=, falling
 back to =~/.config/sxcl/init.sxcl=. The file is optional. Use =-Q=
 to bypass it. Batch evaluation and scripts skip it too. Neither the
 GNU Emacs init file nor its package directory is on the startup path.
+Elisp packages see that same SXCL directory in =user-emacs-directory=.
+=locate-user-emacs-file= accepts a fallback file under the home directory.
 
 Use =sxcl --script FILE ARG...= for SXCL source or a compiled unit.
 The remaining arguments are strings in =*script-args*=, including
@@ -552,12 +554,16 @@ return several values to a caller in SXCL. Try [[file:cl-port/interop.el][the ed
 Open [[file:cl-port/tower.el][the source index]] with the running method in [[file:cl-port/tower.sxcl][tower.sxcl]].
 
 #+begin_src sh
-cl-port/run --wayland -l "$PWD/cl-port/tower.el"
+./sxcl --tower
 #+end_src
 
 Put point on a symbol row and use =C-c C-s= to visit its definition
 in the other window. Try =C-c C-e= after each of the four expressions
-below the method. A prefix argument runs the byte compiler first.
+below the buffer method. A prefix argument runs the byte compiler first.
+Then evaluate the second method and its call. The Elisp record starts
+with 41. The SXCL method increments the field in place and returns
+=tower-note=, =42= and =t=. The last group of source links follows both
+kinds of objects down to [[file:src/data.c][their C allocation and type checks]].
 
 #+begin_src lisp
 (defmethod tower-name ((b buffer))
@@ -929,6 +935,9 @@ cl-port/check-keymaps
 cl-port/check-load
 cl-port/check-oclosure
 cl-port/check-generic
+cl-port/check --struct-slots
+cl-port/check-class-interop
+cl-port/check-eieio
 cl-port/check --timer
 cl-port/check-plist
 cl-port/check-defalias
@@ -949,16 +958,15 @@ package probes. These are the first failures with Compat 30.1.0.1.
 
 | Unmodified entry | First remaining failure | Useful end-to-end check |
 |------------------+-------------------------+-------------------------|
-| Org 9.8.3 | cl--class is not a struct name | Visit this document, fold a subtree, change a TODO, save and reopen a copy |
+| Org 9.8.3 | frame-internal-parameters | Visit this document, fold a subtree, change a TODO, save and reopen a copy |
 | Transient 0.13.1 | max-char | Open a prefix, change an infix, invoke a suffix, cancel and restore the old maps |
 | Magit 4.5.0 | max-char | Show status in a disposable repository, stage one hunk, refresh and unstage |
 
-Org's mail dependencies get through EasyPG and into GNU EIEIO.
-=eieio-core.el= defines =eieio--class= with =(:include cl--class)=.
-Our [[file:src/data.c][Elisp class descriptors]] have a name and a metaclass. GNU needs
-inheritable structure layouts and writable parent slots. A useful next
-test is to derive an Elisp class, change its parents and check that
-=cl-generic= sees the new order while retaining the descriptor's identity.
+Org's mail dependencies get through EasyPG and GNU EIEIO. The probe
+also stages Dired, Auto Revert, drag and drop, Desktop and Frameset.
+Dired's =C-down-mouse-1= resolves to =(control button1)= in the
+[[file:src/ui/keymap.c][native keymap]]. The release has a separate binding. This checks the
+bindings only. Dragging files to other programs is still untested.
 
 Transient and Magit pass the GNU toolbar, keymap and backtrace setup
 that used to fail. The next missing operation is =max-char= in GNU
@@ -971,7 +979,63 @@ uses the actual storage width. All three probes still stop during load.
 and examples. For the running SXEmacs banner it reads the release
 tag, 22.1.17. Compat 31 requests =compat-25= for a pre-25.1 editor
 and ships only layers 26 through 31. With Compat 31 both Transient
-and Magit stop there. Org still reaches the EIEIO structure definition.
+and Magit stop there. Org reaches the same failure with either version.
+
+*** One heap, two ways to dispatch
+
+[[file:cl-port/check-eieio][check-eieio]] stages GNU Emacs 30.2's own =eieio-core.el=, =eieio.el=
+and =cl-generic.el=. It checks which sources actually loaded. These
+libraries are test inputs. The Guix image does not ship them.
+
+The [[file:cl-port/eieio-tests.el][Elisp client]] defines a document, two subclasses and a file
+inheriting from both. It changes the order of the direct parents and
+reads the new precedence list from the same descriptor. It also checks
+next methods, independent initforms, an unbound slot, a shallow copy
+and a type error. Each editor runs the client from source and again
+from its own bytecode in a fresh process.
+
+The [[file:cl-port/eieio-interop.sxcl][SXCL client]] deliberately names a second class with the very same
+Elisp symbol, =sxcl-file=. The Elisp test calls one SXCL generic twice.
+
+#+begin_example
+  Elisp (sxcl-edit peer)              Elisp (sxcl-edit file)
+          |                                    |
+          v                                    |
+  SXCL method on sxcl-file                     |
+    peer.edits  0 -> 1                         |
+    (sxcl-edit (slot-value peer 'peer))        |
+          |                                    |
+          +----------- same file --------------+
+                          |
+                          v
+             SXCL method on elisp:record
+               elisp:eieio-oset     file.edits  40 -> 41 -> 42
+               elisp:sxcl-summary
+                          |
+                          v
+             GNU cl-generic on the EIEIO instance
+               sxcl-file -> sxcl-editable -> sxcl-document
+#+end_example
+
+The first call follows the peer's reference to the file. The second
+passes that same file directly. A collection runs before the first call.
+Both methods work with the original objects. A [[file:cl-port/check-class-interop][separate test]] keeps
+a cycle between a structure and an SXCL instance through class migration.
+
+- [[file:src/data.c][Elisp records]] hold a GC-traced vector. Index zero is the type tag or
+  the class descriptor. A normal GNU =cl-defstruct= produces a record.
+  Explicit list and vector layouts keep their sequence representation.
+  [[file:src/lread.c][The reader]] reserves registered SXEmacs structure names for their
+  original keyword syntax and reads other =#s(...)= forms positionally.
+- [[file:lisp/cl-lib.el][cl--find-class]] resolves the descriptor. GNU =eieio--class= can
+  include =cl--class= and inherit its writable parents, slots and
+  index table. [[file:lisp/cl-macs.el][Structure offsets]] include the private tag when present.
+  The parent test measures the descriptor directly. Reordering an
+  already cached generic's methods still needs a separate test.
+- [[file:cl-port/sxcl-packages.el][CL:slot-value and ELISP:slot-value]] have distinct function cells.
+  The [[file:cl-port/classes.sxcl][SXCL class lookup]] recognizes a foreign record before consulting
+  an object's type name. Specialize on =elisp:record= and call EIEIO
+  for typed access. No shared metaobject protocol is assumed.
 
 *** What runs underneath them
 
@@ -1013,9 +1077,6 @@ structures and typed closures. The test calls the next method,
 collects garbage, repeats dispatch in reverse order, writes through
 =seq-elt= and =map-elt=, and destructures the results.
 
-- [[file:lisp/cl-lib.el][cl--find-class]] keeps Elisp descriptors on the shared heap. GNU
-  dispatch asks for their ordered parents. SXCL's [[file:cl-port/classes.sxcl][class definitions]]
-  follow Common Lisp rules. This does not provide EIEIO or a full MOP.
 - [[file:lisp/oclosure.el][oclosure-define]] exposes declared slots on a callable lexical closure.
   A mutable slot and the function body share one binding. Only single
   inheritance is covered. GNU uses this for a missing next method.
@@ -1172,9 +1233,12 @@ cyclic structures remain open. Strings still use SXEmacs escapes.
 
 ** Compiling an SXCL library
 
-Bytecode format 2 passes the whole call and its environment to a macro
-expander. Rebuild older libraries from source, including the editor
-library with =cl-port/run -batch -f sxcl-compile-library=.
+Bytecode format 3 links CLOS functions through the Common Lisp package.
+It keeps the whole form and lexical environment passed to macro expanders
+in format 2. Older =.sxclc= files could call Elisp definitions installed
+by EIEIO. The loader rejects them. Rebuild the editor modules with
+=./sxcl --source --batch -f sxcl-compile-library= and run =compile-file=
+again on any libraries of your own.
 
 Compile the [[file:cl-port/compiled-tests.sxcl][test library]] in one editor and use it in a fresh one. Run from
 the checkout. The library records visits to a live editor marker.
