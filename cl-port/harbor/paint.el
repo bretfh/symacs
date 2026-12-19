@@ -3,7 +3,9 @@
 ;; A frame snapshot is a list of SXEmacs leaf windows in reading order.
 ;; No split ratios, scroll positions or cursors are owned by this view.
 (defstruct sxcl-leaf window buffer edges point start end hscroll modeline stamp rows)
-(defstruct sxcl-hit leaf left top width height pitch cell skip rows vertical horizontal)
+(defstruct sxcl-hit leaf left top width height pitch cell skip rows vertical horizontal fringe)
+(defvar sxcl-left-fringe-width 0)
+(defvar sxcl-left-fringe-action nil)
 (defstruct sxcl-bar horizontal extent thumb travel range)
 (defstruct sxcl-drag leaf bar grab origin)
 (defvar sxcl-view-drag nil "Scrollbar grab until release or a change of window geometry.")
@@ -151,6 +153,37 @@ An empty prompt can have both a count and a candidate overlay at point."
           (if (eobp) (setq done t) (forward-char 1))
           (setq count (1- count))))
       (nreverse result))))
+
+(defun sxcl-view-fringe-at (pos)
+  "Find a left-fringe bitmap specified before the text at POS."
+  (let ((overlays (and (<= (point-min) pos) (< pos (point-max)) (overlays-at pos)))
+        bitmap)
+    (while (and overlays (not bitmap))
+      (let* ((ov (pop overlays))
+             (before (and (= pos (overlay-start ov)) (overlay-get ov 'before-string)))
+             (spec (and (stringp before) (> (length before) 0)
+                        (get-text-property 0 'display before))))
+        (when (and (eq (car-safe spec) 'left-fringe) (symbolp (cadr spec)))
+          (setq bitmap (get (cadr spec) 'sxcl-fringe)))))
+    bitmap))
+
+(defun sxcl-view-fringe (pos left top width pitch)
+  (let ((bitmap (sxcl-view-fringe-at pos)))
+    (when bitmap
+      (let* ((rows (aref bitmap 0)) (height (aref bitmap 1)) (w (aref bitmap 2))
+             (alignment (aref bitmap 3)) (repeat (aref bitmap 4))
+             (x (+ left (max 0 (/ (- width w) 2))))
+             (dy (cond ((or repeat (eq alignment 'top)) 0)
+                       ((eq alignment 'bottom) (- pitch height))
+                       (t (/ (- pitch height) 2)))))
+        (when (> height 0)
+          (dotimes (y pitch)
+            (let* ((i (if repeat (% y height) (- y dy)))
+                   (row (and (>= i 0) (< i height) (< i (length rows)) (aref rows i))))
+              (when row
+                (dotimes (col (min width w))
+                  (unless (zerop (logand row (ash 1 (- w col 1))))
+                    (sxcl-view-box (+ x col) (+ top y) 1 1 'annotation)))))))))))
 
 (defun sxcl-view-row (row x y cell size skip selected)
   ;; Each discontinuity maps a displayed column back to a buffer
@@ -366,7 +399,7 @@ small child when resizing its parent."
               (set-window-start window start))))))))
 
 (defun sxcl-view-text-position (hit x y)
-  (let* ((dx (max 0 (- x (sxcl-hit-left hit) sxcl-view-text-inset)))
+  (let* ((dx (max 0 (- x (sxcl-hit-left hit) sxcl-view-text-inset (or (sxcl-hit-fringe hit) 0))))
          (dy (max 0 (- y (sxcl-hit-top hit))))
          (body (- (sxcl-hit-height hit)
                   (if (sxcl-hit-horizontal hit) sxcl-view-scroll-width 0)))
@@ -409,7 +442,10 @@ small child when resizing its parent."
                (select-window (sxcl-leaf-window (sxcl-hit-leaf hit)))
                (zmacs-deactivate-region)
                (goto-char (sxcl-view-text-position hit x y))
-               (setq sxcl-view-selection (cons hit (point)))))))))
+               (if (and (< dx (or (sxcl-hit-fringe hit) 0))
+                        sxcl-left-fringe-action (sxcl-view-fringe-at (point)))
+                   (call-interactively sxcl-left-fringe-action)
+                 (setq sxcl-view-selection (cons hit (point))))))))))
 
 (defun sxcl-view-relief (x y width height face light dark)
   (sxcl-view-box x y width height face)
@@ -536,14 +572,15 @@ small child when resizing its parent."
          (pitch (if sxcl-view-cell sxcl-view-line-pitch (max 14 (min 24 (/ body lines)))))
          (size (if sxcl-view-cell sxcl-view-font-size (max 11 (min 16 (- pitch 4)))))
          (cell (or sxcl-view-cell (max 1 (sxcl-view-write -40 -40 "M" 'text size))))
+         (fringe (max 0 (min sxcl-left-fringe-width (- content cell))))
          (columns (max 1 (window-width window)))
          (visible (max 1 (/ body pitch)))
          (y top) (i 0) (cursor-row 0) (skip 0))
     ;; Fit the editor's columns before resorting to cursor tracking.
     (while (and (not sxcl-view-cell) (> size 11)
-                (> (* cell columns) (- content sxcl-view-text-inset)))
+                (> (* cell columns) (- content sxcl-view-text-inset fringe)))
       (setq size (1- size) cell (max 1 (sxcl-view-write -40 -40 "M" 'text size))))
-    (setq columns (max 1 (/ (- content sxcl-view-text-inset) cell)))
+    (setq columns (max 1 (/ (- content sxcl-view-text-inset fringe) cell)))
     (dolist (row rows)
       (when (aref row 2)
         (setq cursor-row i skip (max 0 (- (1+ (aref row 2)) columns))))
@@ -559,14 +596,16 @@ small child when resizing its parent."
                          :horizontal (and scroll (sxcl-view-scrollbar
                                                   (sxcl-view-horizontal-bar leaf rows content)
                                                   left (+ top body)))
-                         :pitch pitch :cell cell :skip skip :rows rows)
+                         :pitch pitch :cell cell :skip skip :rows rows :fringe fringe)
           sxcl-view-hits)
     (when scroll
       (sxcl-view-relief (+ left content) (+ top body) sxcl-view-scroll-width
                         sxcl-view-scroll-width 'button 'rim 'shade))
     (sxview-clip left top content body)
     (while (and rows (> visible 0))
-      (sxcl-view-row (pop rows) (+ left sxcl-view-text-inset) y cell size skip selected)
+      (when (> fringe 0)
+        (sxcl-view-fringe (aref (car rows) 0) left y fringe pitch))
+      (sxcl-view-row (pop rows) (+ left fringe sxcl-view-text-inset) y cell size skip selected)
       (setq y (+ y pitch) visible (1- visible)))
     (sxview-clip left top width height)
     (when (and (>= width 12) (>= height sxcl-view-modeline-height))

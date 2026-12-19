@@ -4,11 +4,11 @@
 ;; Use the lookup table and predicate read-extended-command uses. Do not
 ;; load a package first, even when checking the installed editor from /tmp.
 (load (expand-file-name "native.el" sxcl-directory) nil t)
-(dolist (package '(evil vertico orderless dirvish org transient sxcl-tower))
+(dolist (package '(evil vertico orderless dirvish org transient magit-section sxcl-tower))
   (when (featurep package) (error "Loaded %S before M-x" package)))
 (dolist (name '("evil-mode" "evil-local-mode" "vertico-mode" "sxcl-enable-orderless"
                 "sxcl-enable-completion" "sxcl-enable-evil" "dirvish" "dirvish-dwim"
-                "dirvish-override-dired-mode" "sxcl-tower" "sxcl-dispatch" "org-mode" "dired" "dired-jump"))
+                "dirvish-override-dired-mode" "sxcl-tower" "sxcl-compiler-index" "sxcl-dispatch" "org-mode" "dired" "dired-jump"))
   (unless (member name (all-completions name obarray 'commandp))
     (error "Missing M-x %s" name)))
 
@@ -61,3 +61,19 @@
                              '("42" "1/3")))))
     (error "Transient did not deliver compiled values")))
 (princ "Transient restored keys and sent compiled SXCL values to the editor.\n")
+
+(command-execute 'sxcl-compiler-index)
+(unless (and (eq major-mode 'magit-section-mode)
+             (eq (key-binding "\t") 'magit-section-toggle)
+             (fringe-bitmap-p 'magit-fringe-bitmap>)
+             (equal (buffer-substring (point) (line-end-position)) "Read and resolve"))
+  (error "Compiler index missing section, bitmap or binding"))
+(let ((body (save-excursion (forward-line 1) (point))))
+  (execute-kbd-macro "\t")
+  (unless (invisible-p body) (error "TAB did not fold the stage"))
+  (execute-kbd-macro "\t")
+  (when (invisible-p body) (error "TAB did not reopen the stage"))
+  (goto-char body)
+  (unless (equal (buffer-name (car (sxcl-tower-visit))) "lread.c")
+    (error "Broken compiler index link")))
+(princ "Magit Section folded, reopened and resolved the editor reader.\n")

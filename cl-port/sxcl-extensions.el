@@ -59,6 +59,12 @@
   (autoload 'sxcl-tower (expand-file-name "tower" sxcl-directory)
     "Visit the running compiler and follow its source links." t))
 
+(dolist (fn '(define-fringe-bitmap fringe-bitmap-p destroy-fringe-bitmap))
+  (autoload fn (expand-file-name "sxcl-fringe" sxcl-directory)))
+
+(autoload 'sxcl-compiler-index (expand-file-name "sxcl-index" sxcl-directory)
+  "Browse the compiler by stage using Magit sections." t)
+
 (autoload 'sxcl-dispatch (expand-file-name "sxcl-transient" sxcl-directory)
   "Open the SXCL evaluation and compiler menu." t)
 

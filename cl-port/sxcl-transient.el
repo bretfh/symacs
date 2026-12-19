@@ -35,6 +35,7 @@
    ("b" "Buffer" sxcl-dispatch-buffer)]
   ["Explore"
    ("t" "Compiler tower" sxcl-tower)
+   ("i" "Compiler index" sxcl-compiler-index)
    ("q" "Quit" transient-quit-one)])
 
 (provide 'sxcl-transient)

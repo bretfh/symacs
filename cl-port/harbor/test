@@ -466,10 +466,19 @@ try:
             expect(lambda: type_keys('e'), 'dispatch restored', 'compiled values',
                    'values 42 3/2 t')
             shot('values')
+            execute_extended('sxcl-compiler-index', 'index open bitmap')
+            shot('index')
+            expect(lambda: type_keys('-k', 'Tab'), 'index folded bitmap')
+            shot('fold')
+            expect(lambda: click(10, 120), 'index open bitmap')
+            expect(lambda: type_keys('-k', 'Down', '-k', 'Return'), 'windows (*SXCL Compiler* lread.c)')
+            shot('definition')
+            if seen('*Warnings*'):
+                raise RuntimeError('warnings during Transient or Magit Section')
         except RuntimeError:
             shot('error')
             raise
-        print('Wayland Transient passed quit, C-g, compile toggle and live values', profile)
+        print('Wayland Transient and Magit Section passed quit, C-g, compile, values, folding, fringe click and source jump', profile)
         sys.exit(0)
     if org_only:
         expect(lambda: chord('C-x C-f', '-M','ctrl','-k','x','-k','f','-m','ctrl'),

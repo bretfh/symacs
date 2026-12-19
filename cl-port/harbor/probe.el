@@ -10,6 +10,10 @@
   (when (featurep 'evil) (error "Expected a fresh editor"))
   (switch-to-buffer "Evil fixture"))
 (defun sxcl-probe-command ()
+  (when (and (getenv "SXCL_PROBE_TRANSIENT") (eq major-mode 'magit-section-mode))
+    (sxcl-probe-log (format "index %s %s"
+                            (if (invisible-p 73) "folded" "open")
+                            (if (sxcl-view-fringe-at 51) "bitmap" "none"))))
   (when (and (getenv "SXCL_PROBE_TRANSIENT") (featurep 'transient)
              (not (active-minibuffer-window)))
     (cond ((and (window-live-p transient--window)

@@ -59,6 +59,15 @@
           (set-window-start window (cdr target))))
       target)))
 
+(defun sxcl-tower-rows (stage prefix)
+  (dolist (row (cdr stage))
+    (let ((file (car row)) (c (string-match "\\.c$" (car row))))
+      (dolist (name (if c (list (cadr row)) (cdr row)))
+        (let ((start (point)))
+          (insert (format "%s%-27s %s\n" prefix name (file-name-nondirectory file)))
+          (put-text-property start (1- (point)) 'sxcl-source
+                             (list file (if c (nth 2 row) name))))))))
+
 (defun sxcl-tower ()
   "Explore a method and the code that compiles it."
   (interactive)
@@ -74,13 +83,7 @@
   (insert "\n;; C-c C-s on a symbol below opens its source beside you.\n")
   (dolist (stage sxcl-tower-stages)
     (insert "\n;; " (car stage) "\n")
-    (dolist (row (cdr stage))
-      (let ((file (car row)) (c (string-match "\\.c$" (car row))))
-        (dolist (name (if c (list (cadr row)) (cdr row)))
-          (let ((start (point)))
-            (insert (format ";;   %-27s %s\n" name (file-name-nondirectory file)))
-            (put-text-property start (1- (point)) 'sxcl-source
-                               (list file (if c (nth 2 row) name))))))))
+    (sxcl-tower-rows stage ";;   "))
   (set-buffer-modified-p nil)
   (goto-char (point-min))
   (search-forward "(buffer-name b) b))")

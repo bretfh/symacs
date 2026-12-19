@@ -61,13 +61,27 @@ app=$(guix build -f guix.scm)
 cl-port/check-package --wayland
 #+end_src
 
+The installed =bin/sxcl= links directly to the native ELF editor.
+[[file:cl-port/make-image][make-image]] adds the matching portable dump as a 16-byte-aligned
+=.sxcl.heap= section and the runtime paths as =.sxcl.paths=. This
+follows the idea behind Miser's =write-program=. The formats differ.
+[[file:src/sxcl-start.c][The entry point]] maps the executable privately and passes the heap to
+[[file:src/dumper.c][the same relocation code]] used by the development runtime. The fixed
+address ELF executable keeps its original PID. No shell interpreter,
+separate dump file or second Lisp process is needed to launch it.
+
+This is a Linux build and reads =/proc/self/exe=. The editor still
+uses shared libraries, a Wayland module, external Lisp sources and
+compiled SXCL units in its store closure. Copying only the executable
+to a different machine does not bring those files along.
+
 The loop returns 55 and 89. The installed command uses the store for
 the editor, its compiled library and Harbor. Neither checkout is needed
 at run time. The shell command leaves the user's profile alone.
 
 For development, build in the checkout. Set =SXCL_HARBOR= to a trusted Harbor
-checkout if it is outside =~/git/cl/harbor=. The [[file:sxcl][sxcl executable]]
-selects Wayland when =WAYLAND_DISPLAY= is set and otherwise uses the
+checkout if it is outside =~/git/cl/harbor=. The [[file:sxcl][checkout script]] runs
+=cl-port/.build/tty/src/sxcl=. The editor selects Wayland when =WAYLAND_DISPLAY= is set and otherwise uses the
 terminal. It uses the prebuilt view, never invoking Guix at launch.
 If a library unit is missing or stale it starts the library from source.
 
@@ -962,6 +976,7 @@ The checkout and Guix package include the same [[file:cl-port/vendor/README.org]
 | =dirvish= | Browse a directory in one pane. Ordinary Dired stays independent. |
 | =dirvish-override-dired-mode= | Toggle Dirvish for subsequent Dired visits. |
 | =sxcl-tower= | Inspect the compiler and follow links into the running sources. |
+| =sxcl-compiler-index= | Fold and browse the compiler stages. |
 | =sxcl-dispatch= | Open the Transient menu for evaluation, compilation and the compiler tour. |
 
 For example, use =M-x vertico-mode= and then type =M-x tower sxcl=.
@@ -995,6 +1010,19 @@ a fresh process, then compares the bundled packages with GNU Emacs.
   Elpaca. Running its queue against a temporary package tree remains
   an open test. Idle timers and mixed pipe and PTY connections are
   also open.
+
+**** The compiler index
+
+Open =M-x sxcl-compiler-index= or choose =SXCL > Compiler Index=.
+The [[file:cl-port/sxcl-index.el][index]] uses upstream Magit Section 4.5.0. Each compiler stage holds
+links to the definitions in [[file:cl-port/tower.el][the running compiler tour]]. Use =TAB= or
+click an arrow to fold a stage. Press =RET= on a definition to visit
+it beside the index. The scratch buffer and editable tour stay separate.
+
+[[file:cl-port/harbor/paint.el][Harbor]] reads left-fringe bitmap specifications on overlay before-strings.
+The index reserves a 14 pixel strip for them. The section code owns the
+fold and chooses the bitmap. Other fringe positions and full Magit
+status, staging and refresh still need work.
 
 **** Transient and the compiler
 
@@ -1123,7 +1151,7 @@ The following results use Compat 30.1.0.1.
 |------------------+-------------------------+-------------------------|
 | Org 9.8.3 | The minimal probe lacks mm-url. The shipped editor includes it. | Both the notebook round trip and the Wayland task edit pass |
 | Transient 0.13.1 | The shipped editor runs the SXCL prefix | Toggle compilation, execute a suffix and restore the old maps on exit and cancel |
-| Magit 4.5.0 | With cursor-sensor staged, magit-section needs define-fringe-bitmap | Show status in a disposable repository, stage one hunk, refresh and unstage |
+| Magit 4.5.0 | Magit Section works in the compiler index. Loading all of Magit reaches GNU VC dependencies | Show status in a disposable repository, stage one hunk, refresh and unstage |
 | Evil 1.15.0 | Minimal probe lacks shell. Staged Evil passes Wayland input tests | Use SPC F, mark names and enter WDired with R |
 | Dirvish 2.3.0 | Loads and visits a directory in one pane | Test the side window and preview layout |
 

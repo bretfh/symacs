@@ -51,6 +51,7 @@
     ["Evaluate %_Buffer" sxcl-eval-buffer]
     ["Evaluate %_Expression..." sxcl-eval-expression]
     ["Evaluation Menu..." sxcl-dispatch]
+    ["Compiler Index" sxcl-compiler-index]
     "---"
     ["Compile Definition" sxcl-compile-defun]
     ["Compile Buffer" sxcl-compile-buffer]
