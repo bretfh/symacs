@@ -409,4 +409,64 @@
       (add-method gf method)))"
  '(:rejected (:inspect)))
 
+
+;; The native mapper must reject ordinary records without aborting. A CL
+;; vector view follows the active elements instead of its record fields.
+(sxcl-check
+ (condition-case nil (progn (mapcar 'identity (record 'sxcl-not-a-sequence 42)) nil)
+   (wrong-type-argument t))
+ 'map-record-type-error)
+
+(dolist (bad '("(make-array -1)"
+               "(make-array '(2 2) :initial-contents '((1 2) (3)))"
+               "(make-array 2 :initial-element nil :initial-contents nil)"
+               "(make-array '(2 2) :fill-pointer 0)"
+               "(make-array 3 :fill-pointer 4)"
+               "(make-array 3 :displaced-to #(0 1 2) :displaced-index-offset 1)"
+               "(make-array 1 :displaced-index-offset 0)"
+               "(make-array 1 :element-type 'bit :displaced-to #(0))"
+               "(adjust-array (vector 1 2) 3 :fill-pointer 0)"
+               "(setf (fill-pointer (make-array 3 :fill-pointer 0)) -1)"
+               "(vector-pop (make-array 2 :fill-pointer 0))"
+               "(vector-push-extend 1 (make-array 2 :fill-pointer t))"
+               "(elt (make-array 3 :fill-pointer 1) 1)"
+               "(setf (elt (make-array 3 :fill-pointer 1) 1) 42)"
+               "(length (make-array '(1 1)))"
+               "(aref (make-array '(1 2)) 0 2)"
+               "(aref (make-array '(1 2)) 0)"
+               "(setf (aref (make-array '(2 2)) -1 0) 1)"
+               "(typep #(a) '(array t -1))"))
+  (sxcl-source-error bad))
+
+(sxcl-object-check
+ "(let* ((a (make-array 4 :initial-element 7 :adjustable t))
+         (b (make-array 2 :displaced-to a :displaced-index-offset 2)))
+    (values (handler-case (adjust-array a 1 :displaced-to b) (error () :cycle))
+            (handler-case (adjust-array a 3 :initial-contents '(1 2)) (error () :shape))
+            (array-total-size a) (aref b 1)))"
+ '(:cycle :shape 4 7))
+
+(sxcl-object-check
+ "(let ((v (make-array 4 :fill-pointer 2 :initial-contents '(1 2 :hidden :hidden))))
+    (values (prin1-to-string v) (prin1-to-string (make-array '(2 2) :initial-element 0))))"
+ '("#(1 2)" "#2A((0 0) (0 0))"))
+
+(dolist (compiled '(nil t))
+  (save-window-excursion
+    (sxcl-eval-string
+     "(defparameter *sxcl-grid* (make-array '(2 3) :adjustable t :initial-element 9))
+      (inspect *sxcl-grid*)" compiled)
+    (unwind-protect
+        (progn
+          (search-forward "[1, 1]")
+          (sxcl-eval-string "(adjust-array *sxcl-grid* '(2 4) :initial-element 11)" compiled)
+          (garbage-collect)
+          (sxcl-inspector-refresh)
+          (sxcl-check (equal (car (sxcl--current-field)) "[1, 1]") 'array-cursor)
+          (sxcl-inspector-edit "(* 6 7)")
+          (sxcl-check (equal (sxcl-eval-string "(values (aref *sxcl-grid* 1 1)
+                                                    (row-major-aref *sxcl-grid* 4))" compiled)
+                             '(42 9)) 'array-edit))
+      (sxcl-inspector-close))))
+
 (princ "SXCL place, instance, method and inspector checks passed\n")

@@ -15,6 +15,32 @@
       (apply 'error datum arguments)
     (sxcl--raise datum arguments)))
 
+;; Ordinary rank-one arrays stay on the editor's native fast path.
+;; Complex arrays carry one replaceable descriptor in a tagged record.
+;; Keep these entry points available while loading the compiler itself.
+(defvar sxcl--array-tag (make-symbol "sxcl-array"))
+
+(defun sxcl--array-header (x)
+  (and (recordp x) (eq (aref x 0) sxcl--array-tag) (aref x 1)))
+
+(defun sxcl--cl-aref (array &rest indices)
+  (if (and (recordp array) (sxcl--array-header array))
+      (sxcl--array-ref array indices)
+    (apply 'aref array indices)))
+
+(defun sxcl--cl-length (seq)
+  (if (and (recordp seq) (sxcl--array-header seq))
+      (sxcl--active-length seq)
+    (length seq)))
+
+(defun sxcl--cl-vectorp (x)
+  (cond ((vectorp x) (sxcl--simple-vector-p x))
+        ((arrayp x) t)
+        ((sxcl--array-header x) (= (sxcl--array-rank x) 1))))
+
+(defun sxcl--cl-stringp (x)
+  (or (stringp x) (and (sxcl--array-header x) (sxcl--string-array-p x))))
+
 (defun sxcl--variable (name)
   (unless (and (symbolp name) (not (memq name '(nil t)))
                (not (string-match "^[&:]" (symbol-name name))))
@@ -395,7 +421,24 @@ Top-level and ordinary evaluation must see the same symbol macros."
 (defun sxcl--embedded (form scope)
   ;; Share locations with the enclosing Elisp. Finishing here would
   ;; decide on cells before a later SETQ in the caller has been seen.
-  (let ((*package* sxcl--user))
+  (let ((*package* sxcl--user)
+        (lexical--symbol-macros lexical--symbol-macros)
+        bridged)
+    ;; COUNT can be a private CL operator and an enclosing Elisp variable.
+    ;; Introduce a second spelling for the same lexical location. Keep
+    ;; every lambda boundary in place so captures still cross it normally.
+    (dolist (entry scope)
+      (push entry bridged)
+      (let* ((name (car entry))
+             (other (and name (symbolp name)
+                         (eq name (intern-soft (symbol-name name)))
+                         (car (sxcl--exported sxcl--cl (symbol-name name)))))
+             (macro (and other (assq entry lexical--symbol-macros))))
+        (when (and other (not (eq name other)) (or (cdr entry) macro))
+          (let ((alias (cons other (cdr entry))))
+            (push alias bridged)
+            (when macro (push (cons alias (cdr macro)) lexical--symbol-macros))))))
+    (setq scope (nreverse bridged))
     (if (eq (car form) 'sxcl)
         (sxcl--body (sxcl--resolve-form (cdr form)) nil scope)
       (sxcl--embedded-defun (sxcl--resolve-form (cons 'defun (cdr form))) scope))))
@@ -456,7 +499,7 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
 
 (defconst sxcl-library
   '("core" "sequences" "places" "lambda" "expand" "emit" "control" "recovery" "classes"
-    "methods" "class-syntax" "types" "subtype" "conditions" "streams" "restarts" "editor" "workspace" "headings" "inspector" "debugger"))
+    "methods" "class-syntax" "types" "subtype" "arrays" "conditions" "streams" "restarts" "editor" "workspace" "headings" "inspector" "debugger"))
 
 (defun sxcl--library-file (name compiled)
   (if compiled

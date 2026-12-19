@@ -553,6 +553,13 @@ try:
             shot('method')
             expect(lambda: type_keys('b'), 'dispatch buffer first')
             type_keys('q')
+            execute_extended('sxcl-inspect-expression', 'inspect input')
+            expect(lambda: type_keys("(make-array '(2 3) :initial-contents '((1 2 3) (4 5 6)))",
+                                     '-k', 'Return'), 'grid cell 5')
+            expect(lambda: type_keys(*(['-k', 'Down'] * 8), 'e'), 'field input')
+            expect(lambda: type_keys('(* 6 7)', '-k', 'Return'), 'grid cell 42')
+            shot('array')
+            type_keys('q')
             execute_extended('sxcl-compiler-index', 'index open bitmap')
             shot('index')
             expect(lambda: type_keys('-k', 'Tab'), 'index folded bitmap')
@@ -566,7 +573,7 @@ try:
             shot('error')
             raise
         close_editor()
-        print('Wayland Transient and Magit Section passed quit, C-g, compile, values, frame-local type recovery, method inspection, folding, fringe click and source jump', profile)
+        print('Wayland Transient and Magit Section passed quit, C-g, compile, values, frame-local type recovery, method inspection, array editing, folding, fringe click and source jump', profile)
         sys.exit(0)
     if org_only:
         expect(lambda: chord('C-x C-f', '-M','ctrl','-k','x','-k','f','-m','ctrl'),

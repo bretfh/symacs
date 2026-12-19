@@ -1,14 +1,43 @@
 ;;;; sequences.sxcl --- Common Lisp operations on native editor sequences
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
+(defun sxcl--store-aref (array &rest tail)
+  (if (sxcl--array-header array)
+      (sxcl--array-access array (sxcl--row-index array (butlast tail) t) t (car (last tail)))
+    (apply #'elisp:aset array tail)))
+
+(defun sxcl--cl-elt (sequence index)
+  (if (sxcl--array-header sequence)
+      (aref sequence (sxcl--check-index index (length sequence)))
+    (elisp:elt sequence index)))
+
+(defun sxcl--sequence-value (seq)
+  (if (sxcl--array-header seq) (subseq seq 0) seq))
+
+(defun sxcl--cl-copy-seq (seq)
+  (if (or (sxcl--array-header seq) (elisp:bit-vector-p seq)) (subseq seq 0)
+    (elisp:copy-seq seq)))
+
+(defun sxcl--cl-string-equal (x y &key (start1 0) (start2 0) end1 end2)
+  (let ((a (sxcl--sequence-value x)) (b (sxcl--sequence-value y)))
+    (elisp:string= (if (and (= start1 0) (not end1)) a (subseq a start1 end1))
+                   (if (and (= start2 0) (not end2)) b (subseq b start2 end2)))))
+
+(defun sxcl--cl-fill (seq item &key (start 0) end)
+  (let ((limit (sxcl--sequence-end seq start end)))
+    (if (sxcl--array-header seq)
+        (while (< start limit) (sxcl--store-aref seq start item) (incf start))
+      (elisp:fill seq item :start start :end limit)))
+  seq)
+
 (defun sxcl--cl-nreverse (seq)
   (if (listp seq)
       (elisp:nreverse seq)
     (let ((left 0) (right (1- (length seq))))
       (while (< left right)
         (let ((saved (aref seq left)))
-          (aset seq left (aref seq right))
-          (aset seq right saved))
+          (sxcl--store-aref seq left (aref seq right))
+          (sxcl--store-aref seq right saved))
         (setq left (1+ left) right (1- right)))
       seq)))
 
@@ -26,12 +55,23 @@
     limit))
 
 (defun sxcl--cl-subseq (seq start &optional end)
-  (elisp:subseq seq start (sxcl--sequence-end seq start end)))
+  (let ((limit (sxcl--sequence-end seq start end)))
+    (if (or (sxcl--array-header seq) (elisp:bit-vector-p seq))
+        (let ((result (make-array (- limit start) :element-type (array-element-type seq))))
+          (dotimes (i (- limit start) result)
+            (elisp:aset result i (aref seq (+ start i)))))
+      (elisp:subseq seq start limit))))
 
 (defun sxcl--cl-replace (dest source &key (start1 0) end1 (start2 0) end2)
   (let ((stop1 (sxcl--sequence-end dest start1 end1))
         (stop2 (sxcl--sequence-end source start2 end2)))
-    (elisp:replace dest source :start1 start1 :end1 stop1 :start2 start2 :end2 stop2)
+    (if (or (sxcl--array-header dest) (sxcl--array-header source)
+            (elisp:bit-vector-p dest) (elisp:bit-vector-p source))
+        (let* ((n (min (- stop1 start1) (- stop2 start2)))
+               (copy (subseq source start2 (+ start2 n))))
+          (dotimes (i n)
+            (sxcl--write-elt dest (+ start1 i) (elt copy i))))
+      (elisp:replace dest source :start1 start1 :end1 stop1 :start2 start2 :end2 stop2))
     dest))
 
 (defun sxcl--write-subseq (seq start &rest args)
@@ -41,14 +81,95 @@
       new)))
 
 (defun sxcl--cl-map-into (dest function &rest sequences)
-  "Write results in order, stopping at the shortest sequence including DEST."
-  (let ((tail (when (listp dest) dest)) (index 0))
-    (apply #'mapc
-           (lambda (old &rest args)
-             (declare (ignore old))
-             (let ((value (apply function args)))
-               (if tail
-                   (progn (setcar tail value) (setq tail (cdr tail)))
-                 (progn (aset dest index value) (setq index (1+ index))))))
-           dest sequences))
-  dest)
+  ;; An output fill pointer limits reads, but MAP-INTO can use all
+  ;; allocated cells. Publish the new active length after traversal.
+  (let* ((fp (and (vectorp dest) (array-has-fill-pointer-p dest)))
+         (limit (if fp (array-total-size dest) (length dest)))
+         (tails (copy-sequence sequences))
+         (tail (when (listp dest) dest)))
+    (dolist (seq sequences) (setq limit (min limit (length seq))))
+    (dotimes (index limit)
+      (let ((cursor tails) (args nil))
+        (while cursor
+          (if (consp (car cursor))
+              (progn (push (caar cursor) args) (setcar cursor (cdar cursor)))
+            (push (aref (car cursor) index) args))
+          (setq cursor (cdr cursor)))
+        (let ((value (apply function (nreverse args))))
+          (if tail
+              (progn (setcar tail value) (setq tail (cdr tail)))
+            (sxcl--store-aref dest index value)))))
+    (when fp (sxcl--store-fill-pointer dest limit))
+    dest))
+
+;; The editor's sequence operators accept native strings and vectors.
+;; Materialize only an indirect vector's active prefix at that boundary.
+(defmacro sxcl--sequence-readers (&rest entries)
+  (cons 'progn
+        (mapcar (lambda (entry)
+                  `(defun ,(car entry) (item sequence &rest keys)
+                     (apply #',(cadr entry) item (sxcl--sequence-value sequence) keys)))
+                entries)))
+
+(sxcl--sequence-readers
+ (reduce elisp:reduce) (find elisp:find) (find-if elisp:find-if)
+ (find-if-not elisp:find-if-not) (position elisp:position)
+ (position-if elisp:position-if) (position-if-not elisp:position-if-not)
+ (count elisp:count) (count-if elisp:count-if) (count-if-not elisp:count-if-not)
+ (remove elisp:remove*) (remove-if elisp:remove-if) (remove-if-not elisp:remove-if-not))
+
+(defun search (a b &rest keys)
+  (apply #'elisp:search (sxcl--sequence-value a) (sxcl--sequence-value b) keys))
+
+(defun mismatch (a b &rest keys)
+  (apply #'elisp:mismatch (sxcl--sequence-value a) (sxcl--sequence-value b) keys))
+
+(defun sxcl--native-sequences (sequences)
+  (mapcar #'sxcl--sequence-value sequences))
+
+(defun map (type function first &rest others)
+  (apply #'elisp:map type function (sxcl--sequence-value first)
+         (sxcl--native-sequences others)))
+
+(defun concatenate (type &rest sequences)
+  (apply #'elisp:concatenate type (sxcl--native-sequences sequences)))
+
+(defun some (predicate first &rest others)
+  (apply #'elisp:some predicate (sxcl--sequence-value first) (sxcl--native-sequences others)))
+
+(defun every (predicate first &rest others)
+  (apply #'elisp:every predicate (sxcl--sequence-value first) (sxcl--native-sequences others)))
+
+(defun notany (predicate first &rest others)
+  (not (apply #'some predicate first others)))
+
+(defun notevery (predicate first &rest others)
+  (not (apply #'every predicate first others)))
+
+(defun sxcl--update-sequence (operation seq predicate keys)
+  (let ((result (apply operation (sxcl--sequence-value seq) predicate keys)))
+    (if (sxcl--array-header seq) (replace seq result) result)))
+
+(defun sort (seq predicate &rest keys)
+  (sxcl--update-sequence #'elisp:sort* seq predicate keys))
+
+(defun stable-sort (seq predicate &rest keys)
+  (sxcl--update-sequence #'elisp:stable-sort seq predicate keys))
+
+(defun sxcl--delete-elements (operation item seq keys)
+  (let ((result (apply operation item (sxcl--sequence-value seq) keys)))
+    (if (and (sxcl--array-header seq) (array-has-fill-pointer-p seq))
+        (progn
+          (replace seq result)
+          (sxcl--store-fill-pointer seq (length result))
+          seq)
+      result)))
+
+(defun delete (item seq &rest keys)
+  (sxcl--delete-elements #'elisp:delete* item seq keys))
+
+(defun delete-if (predicate seq &rest keys)
+  (sxcl--delete-elements #'elisp:delete-if predicate seq keys))
+
+(defun delete-if-not (predicate seq &rest keys)
+  (sxcl--delete-elements #'elisp:delete-if-not predicate seq keys))

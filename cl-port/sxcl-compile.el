@@ -11,7 +11,8 @@
 ;; Older files call the Elisp cells that EIEIO is allowed to replace.
 ;; Version 4 carries the keyword policy in generated generic and method calls.
 ;; Version 5 binds CL conditions and dynamic handler clusters.
-(defconst sxcl--file-version 5)
+;; Version 6 routes array access through CL rather than Elisp record slots.
+(defconst sxcl--file-version 6)
 
 (defun sxcl--write-unit (pos class fn)
   (let ((print-readably t) (print-gensym '(t)) (print-gensym-alist nil)
@@ -128,8 +129,8 @@ selected by EVAL-WHEN. Ordinary effects run at load time."
     (goto-char (point-min))
     (let ((header (read (current-buffer))) units)
       (when (and (eq (car-safe header) 'sxcl-bytecode)
-                 (memq (cadr header) '(3 4)))
-        (error "Recompile %s from source: incompatible method and condition bindings in SXCL format 5" file))
+                 (memq (cadr header) '(3 4 5)))
+        (error "Recompile %s from source: incompatible method, condition or array bindings in SXCL format 6" file))
       (unless (and (eq (car-safe header) 'sxcl-bytecode)
                    (equal (cadr header) sxcl--file-version)
                    (equal (nth 2 header) emacs-version)

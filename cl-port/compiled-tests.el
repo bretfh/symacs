@@ -32,7 +32,7 @@
                      'output-file)
     ;; Use the same fixture file to check rejection before linking. The
     ;; actual payload is valid, but an old header must block execution.
-    (dolist (version '(3 4))
+    (dolist (version '(3 4 5))
       (with-temp-buffer
         (let ((coding-system-for-read 'escape-quoted)
               (coding-system-for-write 'escape-quoted))

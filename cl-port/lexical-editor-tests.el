@@ -17,6 +17,22 @@
              '(10 22)) 'late-elisp-write)
 
 (require 'cl-lib)
+;; An imported CL function and an Elisp lexical may have the same name.
+(sxcl-check
+ (equal (eval '(let ((count 3) (length 8))
+                 (let ((add (sxcl (lambda () (incf count (count length '(8 8 9)))))))
+                   (setq count 7)
+                   (list (funcall add) count (sxcl (let ((count 1)) count))
+                         (sxcl (length '(1 2)))))) t)
+        '(9 9 1 2))
+ 'cl-function-elisp-location)
+(sxcl-check
+ (equal (eval '(let ((values-cell (list 4)))
+                 (cl-symbol-macrolet ((position (car values-cell)))
+                   (sxcl (incf position))
+                   (list (car values-cell) (sxcl (position 6 '(5 6)))))) t)
+        '(5 1))
+ 'cl-function-elisp-symbol-macro)
 (sxcl-check
  (equal (eval '(let ((xs (list 0)) (count 0))
                  (cl-symbol-macrolet ((item (car (progn (cl-incf count) xs))))

@@ -145,7 +145,10 @@
   (setcar (nthcdr index sequence) new))
 
 (defun sxcl--write-elt (sequence index new)
-  (if (listp sequence) (sxcl--write-nth index sequence new) (aset sequence index new)))
+  (if (listp sequence) (sxcl--write-nth index sequence new)
+    (progn
+      (when (sxcl--array-header sequence) (sxcl--check-index index (length sequence)))
+      (sxcl--store-aref sequence index new))))
 
 (defun sxcl--write-hash (key table &rest args)
   ;; The optional default is evaluated, even when only storing.
@@ -161,7 +164,8 @@
 (defsetf cdr setcdr)
 (defsetf rest setcdr)
 (defsetf nth sxcl--write-nth)
-(defsetf aref aset)
+(defsetf aref sxcl--store-aref)
+(defsetf elisp:aref aset)
 (defsetf elt sxcl--write-elt)
 (defsetf subseq sxcl--write-subseq)
 (defsetf gethash sxcl--write-hash)

@@ -32,7 +32,7 @@
           (when order
             (setq ranks (mapcar (lambda (index) (nth index ranks)) order)))
           (push (cons ranks method) matches))))
-    (mapcar #'cdr (sort matches #'sxcl--more-specific))))
+    (mapcar #'cdr (elisp:sort* matches #'sxcl--more-specific))))
 
 (defun sxcl--qualified (methods qualifier)
   (let ((group nil))

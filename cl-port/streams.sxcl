@@ -8,6 +8,8 @@
 (defclass string-stream (stream) ())
 (defclass sxcl-string-output (string-stream)
   ((chunks :initform nil :accessor sxcl--output-chunks)))
+(defclass sxcl-string-target (string-stream)
+  ((string :initarg :string :reader sxcl--output-string)))
 (defclass sxcl-string-input (string-stream)
   ((text :initarg :text :reader sxcl--input-text)
    (position :initarg :start :accessor sxcl--input-position)
@@ -56,10 +58,17 @@
     (mapconcat #'identity (nreverse chunks) "")))
 
 (defmacro with-output-to-string ((name &optional string &key (element-type ''character)) &body body)
-  (when string (error "Output to a supplied string needs a fill pointer"))
-  `(with-open-stream (,name (make-string-output-stream :element-type ,element-type))
-     (locally ,@body)
-     (get-output-stream-string ,name)))
+  (if string
+      (let ((target (gensym)))
+        `(let ((,target ,string))
+           (unless (and (stringp ,target) (array-has-fill-pointer-p ,target))
+             (error "Expected a string with a fill pointer"))
+           (with-open-stream (,name (make-instance 'sxcl-string-target
+                                                   :direction :output :string ,target))
+             ,@body)))
+    `(with-open-stream (,name (make-string-output-stream :element-type ,element-type))
+       (locally ,@body)
+       (get-output-stream-string ,name))))
 
 (defun sxcl--output (stream)
   (sxcl--require-stream (or stream *standard-output*) :output))
@@ -71,10 +80,12 @@
     (when (< start limit)
       ;; SUBSTRING copies the characters. A caller can immediately reuse
       ;; or mutate the source without changing previously written output.
-      (let ((piece (substring string start limit)))
-        (if (typep out 'sxcl-string-output)
-            (push piece (sxcl--output-chunks out))
-          (elisp:princ piece (sxcl--output-destination out)))
+      (let ((piece (subseq string start limit)))
+        (cond ((typep out 'sxcl-string-output) (push piece (sxcl--output-chunks out)))
+              ((typep out 'sxcl-string-target)
+               (let ((target (sxcl--output-string out)))
+                 (dotimes (i (length piece)) (vector-push-extend (aref piece i) target))))
+              (t (elisp:princ piece (sxcl--output-destination out))))
         (setf (sxcl--fresh-line-p out) (char= (aref piece (1- (length piece))) #\Newline)))))
   string)
 
@@ -93,8 +104,10 @@
   string)
 
 (defun princ-to-string (object)
-  (if (typep object 'condition) (sxcl--condition-message object)
-    (elisp:format "%s" object)))
+  (cond ((typep object 'condition) (sxcl--condition-message object))
+        ((stringp object) (sxcl--sequence-value object))
+        ((sxcl--array-header object) (sxcl-prin1-to-string object))
+        (t (elisp:format "%s" object))))
 
 (defun prin1 (object &optional stream)
   (write-string (sxcl-prin1-to-string object) stream)
@@ -106,7 +119,7 @@
 
 (defun make-string-input-stream (string &optional (start 0) end)
   (check-type string string)
-  (make-instance 'sxcl-string-input :direction :input :text string :start start
+  (make-instance 'sxcl-string-input :direction :input :text (sxcl--sequence-value string) :start start
                  :end (sxcl--sequence-end string start end)))
 
 (defmacro with-input-from-string ((name string &key (start 0) end index) &body body)
@@ -271,5 +284,5 @@
                    ((eq destination t) *standard-output*)
                    (t (sxcl--output destination)))))
     (if (functionp control) (apply control out arguments)
-      (sxcl--format-parts out (sxcl--format-scan control 0 nil) arguments))
+      (sxcl--format-parts out (sxcl--format-scan (sxcl--sequence-value control) 0 nil) arguments))
     (when (null destination) (get-output-stream-string out))))

@@ -38,6 +38,7 @@
      ("cl-port/subtype.sxcl" "subtypep" "sxcl--subtype")
      ("cl-port/recovery.sxcl" "sxcl--call-with-handlers" "restart-case")
      ("cl-port/conditions.sxcl" "define-condition" "sxcl--raise" "check-type")
+     ("cl-port/arrays.sxcl" "make-array" "sxcl--array-access" "adjust-array")
      ("cl-port/streams.sxcl" "sxcl--read-stream" "format")
      ("cl-port/restarts.sxcl" "restart-bind" "cerror")
      ("cl-port/inspector.sxcl" "sxcl-inspect-dispatch"))))

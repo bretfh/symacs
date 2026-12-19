@@ -1469,12 +1469,19 @@ cyclic structures remain open. Strings still use SXEmacs escapes.
 
 ** Compiling an SXCL library
 
-Bytecode format 5 binds CL conditions and dynamic handler clusters.
-Recompile version 3 and 4 files from source. Format 4 records the keyword policy of each method. It keeps
-the package-aware CLOS bindings from format 3.
-It keeps the whole form and lexical environment passed to macro expanders
-in format 2. Older =.sxclc= files could call Elisp definitions installed
-by EIEIO. The loader rejects them. Rebuild the editor modules with
+Bytecode format 6 routes array access through CL. A call to the old
+Elisp =aset= on a displaced vector could overwrite its record fields.
+Recompile older =.sxclc= files from source. The loader rejects them
+before running the first form. Format 5 introduced CL conditions and
+handler clusters, 4 recorded method keyword policies, 3 kept CLOS
+definitions separate from EIEIO and 2 preserved macro environments.
+
+The package boundary matters in the opposite direction too. An Elisp
+lexical called =count= can be captured and written by an embedded SXCL
+closure that also calls =cl:count=. Both spellings of the variable
+share one cell across the lambda boundaries in [[file:lisp/lexical.el][lexical.el]].
+
+Rebuild the editor modules with
 =./sxcl --source --batch -f sxcl-compile-library= and run =compile-file=
 again on any libraries of your own.
 
@@ -1594,7 +1601,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 179 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 206 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.
@@ -1696,8 +1703,56 @@ output streams. It handles simple object, character and integer
 directives, padding, line breaks, indirection and list iteration.
 =elisp:format= keeps the editor's percent syntax. The default output
 streams write to the editor. Bind =*standard-input*= or pass a string
-stream explicitly for input. Terminal input, file streams, fill
-pointers, a full CL printer and the rest of FORMAT remain open.
+stream explicitly for input. Terminal input, file streams, a full
+CL printer and the rest of FORMAT remain open.
+
+** Arrays in the editor
+
+Use =M-x sxcl-inspect-expression= and enter this form.
+
+#+begin_src lisp
+(make-array '(2 3) :initial-contents '((1 2 3) (4 5 6)))
+#+end_src
+
+Move to =[1, 1]=, press =e= and enter =(* 6 7)=. The [[file:cl-port/inspector.sxcl][inspector]]
+writes 42 to the live array. It shows up to 32 active elements. Use
+=g= after a reshape to find the same coordinates again. =RET= on a
+displacement target follows the owner.
+
+[[file:cl-port/arrays.sxcl][Array construction]] keeps simple vectors, strings and packed bit vectors
+in their native storage. Other shapes and adjustable vectors have a
+tagged record with a replaceable descriptor. =aref= addresses allocated
+elements. =elt=, =length= and =loop across= follow the active prefix of
+a vector with a fill pointer. [[https://www.lispworks.com/documentation/HyperSpec/Body/f_adjust.htm][adjust-array]] copies the intersection by
+coordinate before publishing the replacement. A displaced array keeps
+its immediate owner, so it follows the owner through a storage change.
+
+#+begin_src lisp
+(let* ((owner (make-array 4 :initial-element 0 :adjustable t))
+       (view (make-array 2 :displaced-to owner :displaced-index-offset 1)))
+  (adjust-array owner 8 :initial-element -1)
+  (setf (aref view 1) 42)
+  (values (aref owner 2) (aref owner 7)))
+#+end_src
+
+The values are =42= and =-1=. [[https://www.lispworks.com/documentation/HyperSpec/Body/m_w_out_.htm][with-output-to-string]] accepts a character
+vector with a fill pointer. It appends as each write happens and returns
+the values of the body. A stream without a supplied string still
+collects its text for the caller.
+
+#+begin_src lisp
+(let ((s (make-array 0 :element-type 'character :adjustable t :fill-pointer 0)))
+  (values (with-output-to-string (out s) (format out "item ~D" 42) :done)
+          (copy-seq s)))
+#+end_src
+
+The values are =:done= and ="item 42"=. The current storage classes
+are general elements, characters and bits. Array rank is limited to
+255. Some inherited sequence functions copy the active prefix at the
+Elisp boundary. These copies can hide mutations during traversal.
+Native =elisp:aref= addresses record fields. Use CL accessors for
+indirect arrays. Short array displays do not imply full reader and
+printer round trips.
 
 ** Iteration, sequences and arithmetic
 
@@ -1832,8 +1887,9 @@ The width in [[https://www.lispworks.com/documentation/HyperSpec/Body/t_unsgn_.h
 The example returns =:count=. A missing optional or keyword initializer
 in a [[https://www.lispworks.com/documentation/HyperSpec/Body/03_dh.htm][deftype lambda list]] defaults to the wildcard symbol. =typecase=
 and =etypecase= evaluate the key once and preserve the selected clause's
-multiple values. The vector tests cover native strings and vectors with
-general elements. General array element type upgrading remains open.
+multiple values. =typep= and =subtypep= share array specifiers for
+rank, dimensions, wildcards and upgraded storage types. Vector size
+tests use capacity even when a fill pointer hides the last cells.
 
 [[file:cl-port/subtype.sxcl][subtypep]] returns [[https://www.lispworks.com/documentation/HyperSpec/Body/f_subtpp.htm][two values]]. Try =(subtypep '(signed-byte 8) '(integer -128 127))=
 for inclusion and =(subtypep 'integer 'string)= for exclusion. The second
@@ -1845,7 +1901,7 @@ width without allocating the largest integer in the range.
 A query involving =satisfies= never runs the predicate. SXCL returns
 =nil nil= for undecided cases, including some unions and intersections.
 The solver handles common compound and numeric types. General Boolean
-simplification, specialized arrays and reasoning about adjacent
+simplification, further array specializations and reasoning about adjacent
 representable floats remain open.
 
 ** Inspect dispatch in the running editor

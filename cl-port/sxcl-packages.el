@@ -80,19 +80,16 @@
                multiple-value-call multiple-value-prog1
                push pop incf decf dotimes dolist destructuring-bind
                do do* prog prog* prog1 prog2 case ecase otherwise loop loop-finish fourth realp plusp minusp
-               map mapc mapl maplist mapcan mapcon reduce some every notany notevery
-               find find-if find-if-not position position-if position-if-not
-               count count-if count-if-not remove-if remove-if-not delete-if delete-if-not
-               search mismatch concatenate copy-seq fill stable-sort vectorp identity
+               mapc mapl maplist mapcan mapcon identity
                getf standard-object inspect
                number real rational integer ratio float character sequence array
                string symbol hash-table
                setf psetf rotatef shiftf defsetf define-setf-expander get-setf-expansion
-               get make-hash-table remhash clrhash hash-table-count nthcdr elt
+               get make-hash-table remhash clrhash hash-table-count nthcdr
                list listp cons consp car cdr caar cadr caddr cddr first second third
-               rest nth nthcdr assoc member append nconc length
+               rest nth nthcdr assoc member append nconc
                gensym make-symbol symbol-name symbolp symbol-value set makunbound boundp fboundp
-               keywordp numberp integerp stringp string= string< char= vector aref
+               keywordp numberp integerp characterp string< char= vector
                + - * = /= < > <= >= 1+ 1- min max mod zerop evenp oddp abs))
   (sxcl--export-as sxcl--cl (symbol-name sym) sym))
 (dolist (sym '(interactive while buffer marker extent with-current-buffer current-buffer buffer-name
@@ -111,6 +108,18 @@
 (dolist (name '("defclass" "defgeneric" "defmethod" "define-method-combination" "standard" "with-slots" "with-accessors"
                 "restart" "restart-bind" "with-simple-restart" "abort" "continue" "cerror"
                 "warn" "muffle-warning" "assert" "control-error" "style-warning"
+                "map" "reduce" "some" "every" "notany" "notevery" "find" "find-if"
+                "find-if-not" "position" "position-if" "position-if-not" "count" "count-if"
+                "count-if-not" "remove" "remove-if" "remove-if-not" "delete" "delete-if"
+                "delete-if-not" "search" "mismatch" "concatenate" "sort" "stable-sort"
+                "array-rank-limit" "make-array" "adjust-array" "adjustable-array-p" "arrayp"
+                "array-element-type" "upgraded-array-element-type" "array-dimension"
+                "array-dimensions" "array-rank" "array-total-size" "array-in-bounds-p"
+                "array-displacement" "array-row-major-index" "row-major-aref"
+                "array-has-fill-pointer-p" "fill-pointer" "vector-push" "vector-pop"
+                "vector-push-extend" "simple-array" "simple-vector-p" "simple-string-p"
+                "bit-vector" "simple-bit-vector" "bit-vector-p" "simple-bit-vector-p"
+                "svref" "char" "schar" "sbit"
                 "stream" "string-stream" "stream-error" "stream-error-stream" "end-of-file"
                 "streamp" "input-stream-p" "output-stream-p" "open-stream-p" "stream-element-type"
                 "make-string-input-stream" "make-string-output-stream" "get-output-stream-string"
@@ -151,13 +160,18 @@
                    (truncate . sxcl--cl-truncate)
                    (mapcar . mapcar*)
                    (map-into . sxcl--cl-map-into)
+                   (length . sxcl--cl-length)
+                   (aref . sxcl--cl-aref)
+                   (vectorp . sxcl--cl-vectorp)
+                   (stringp . sxcl--cl-stringp)
+                   (string= . sxcl--cl-string-equal)
+                   (elt . sxcl--cl-elt)
+                   (copy-seq . sxcl--cl-copy-seq)
+                   (fill . sxcl--cl-fill)
                    (subseq . sxcl--cl-subseq)
                    (replace . sxcl--cl-replace)
                    (reverse . sxcl--cl-reverse)
                    (nreverse . sxcl--cl-nreverse)
-                   (sort . sort*)
-                   (remove . remove*)
-                   (delete . delete*)
                    (read-from-string . sxcl--cl-read-from-string)
                    (prin1-to-string . sxcl-prin1-to-string)
                    (values . sxcl--cl-values)
@@ -364,6 +378,10 @@
                              (if (eq (cdr entry) :external) ":" "::") name)))))))
 
 (defun sxcl-prin1-to-string (object)
+  (if (sxcl--array-header object) (sxcl--array-text object)
+    (sxcl--print-editor-object object)))
+
+(defun sxcl--print-editor-object (object)
   (if (sxcl-package-p object)
       (format "#<package %s>" (sxcl-package-name object))
     (let ((print-circle t) (print-gensym t))
