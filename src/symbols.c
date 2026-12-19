@@ -2044,17 +2044,18 @@ Set SYMBOL's value to NEWVAL, and return NEWVAL.
 
 	switch (XSYMBOL_VALUE_MAGIC_TYPE(valcontents)) {
 	case SYMVAL_LISP_MAGIC: {
-		if (UNBOUNDP(newval)) {
-			maybe_call_magic_handler(symbol, Qmakunbound,
-						 0);
-			return XSYMBOL_VALUE_LISP_MAGIC(valcontents)->
-				shadowed = Qunbound;
-		} else {
-			maybe_call_magic_handler(symbol, Qset, 1,
-						 newval);
-			return XSYMBOL_VALUE_LISP_MAGIC(valcontents)->
-				shadowed = newval;
-		}
+		if (UNBOUNDP(newval))
+			maybe_call_magic_handler(symbol, Qmakunbound, 0);
+		else
+			maybe_call_magic_handler(symbol, Qset, 1, newval);
+
+		/* A value handler can wrap a buffer-local variable, e.g.
+		   file-name-coding-system in Dired.  Keep its per-buffer
+		   binding cell when writing the handler's shadow value. */
+		valcontents = *value_slot_past_magic(symbol);
+		if (SYMBOL_VALUE_BUFFER_LOCAL_P(valcontents))
+			goto set_local;
+		return *value_slot_past_magic(symbol) = newval;
 	}
 
 	case SYMVAL_VARALIAS:
@@ -2100,7 +2101,8 @@ Set SYMBOL's value to NEWVAL, and return NEWVAL.
 	}
 
 	case SYMVAL_BUFFER_LOCAL:
-	case SYMVAL_SOME_BUFFER_LOCAL: {
+	case SYMVAL_SOME_BUFFER_LOCAL:
+	set_local: {
 		/* If we want to examine or set the value and
 		   CURRENT-BUFFER is current, we just examine or set
 		   CURRENT-VALUE. If CURRENT-BUFFER is not current, we
@@ -3090,12 +3092,12 @@ console-local variable.
 	}
 }
 
-DEFUN("local-variable-p", Flocal_variable_p, 2, 3, 0,	/*
-n t if SYMBOL's value is local to BUFFER.
-tional third arg AFTER-SET is non-nil, return t if SYMBOL would be
-r-local after it is set, regardless of whether it is so presently.
- value for BUFFER is *not* the same as (current-buffer), but means
-uffer".  Specifically:
+DEFUN("local-variable-p", Flocal_variable_p, 1, MANY, 0,	/*
+Return t if SYMBOL's value is local to BUFFER.
+If BUFFER is omitted, use the current buffer.
+If optional third arg AFTER-SET is non-nil, return t if SYMBOL would be
+buffer-local after it is set, regardless of whether it is so presently.
+An explicit nil value for BUFFER means "any buffer".
 
 If BUFFER is nil and AFTER-SET is nil, a return value of t indicates that
 the variable is one of the special built-in variables that is always
@@ -3104,10 +3106,19 @@ buffer-local. (This includes `buffer-file-name', `buffer-read-only',
 
 If BUFFER is nil and AFTER-SET is t, a return value of t indicates that
 the variable has had `make-variable-buffer-local' applied to it.
+
+usage: (local-variable-p SYMBOL &optional BUFFER AFTER-SET)
 */
-      (symbol, buffer, after_set))
+      (int nargs, Lisp_Object *args))
 {
+	Lisp_Object symbol = args[0];
+	Lisp_Object buffer = nargs > 1 ? args[1] : Fcurrent_buffer();
+	Lisp_Object after_set = nargs > 2 ? args[2] : Qnil;
 	int local_info;
+
+	if (nargs > 3)
+		Fsignal(Qwrong_number_of_arguments,
+			list2(intern("local-variable-p"), make_int(nargs)));
 
 	CHECK_SYMBOL(symbol);
 	if (!NILP(buffer)) {
@@ -3359,7 +3370,7 @@ static Lisp_Object *value_slot_past_magic(Lisp_Object sym)
 	Lisp_Object *store_pointer = &XSYMBOL(sym)->value;
 
 	if (SYMBOL_VALUE_LISP_MAGIC_P(*store_pointer))
-		store_pointer = &XSYMBOL_VALUE_LISP_MAGIC(sym)->shadowed;
+		store_pointer = &XSYMBOL_VALUE_LISP_MAGIC(*store_pointer)->shadowed;
 	return store_pointer;
 }
 
@@ -3632,7 +3643,7 @@ If the current binding is global (the default), the value is nil.
 	    && ((XSYMBOL_VALUE_MAGIC_TYPE(valcontents) == SYMVAL_BUFFER_LOCAL)
 		|| (XSYMBOL_VALUE_MAGIC_TYPE(valcontents) ==
 		    SYMVAL_SOME_BUFFER_LOCAL))
-	    && (!NILP(Flocal_variable_p(variable, Fcurrent_buffer(), Qnil))))
+	    && symbol_value_buffer_local_info(variable, current_buffer) > 0)
 		return Fcurrent_buffer();
 	else
 		return Qnil;
