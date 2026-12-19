@@ -72,6 +72,12 @@
                     (_ 'bad))
                   (pcase '(1 2 3) (`(,a ,b) (+ a b)) (_ 'fallback))
                   count))
+          (list 'trim
+                (string-trim " \t\nexample\r ")
+                (string-trim "  x  " " " " ")
+                (string-trim "**x.. " "\\*+" "[. ]+")
+                (string-trim-left "   ") (string-trim-right "x \t")
+                (string-trim "  x--" "--"))
           (list 'character-cases
                 (pcase 48 (?0 'zero) (_ 'bad))
                 (pcase (aref "0" 0) (48 'zero) (_ 'bad))

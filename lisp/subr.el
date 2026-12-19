@@ -972,6 +972,24 @@ Otherwise treat `\\' in NEWTEXT as special:
          (if ignore-case (equal (downcase suffix) (downcase tail))
            (equal suffix tail)))))
 
+(defun string-trim-left (string &optional regexp)
+  "Remove one leading match of REGEXP from STRING, defaulting to whitespace."
+  (save-match-data
+    (if (string-match (concat "\\`\\(?:" (or regexp "[ \t\n\r]+") "\\)") string)
+        (substring string (match-end 0))
+      string)))
+
+(defun string-trim-right (string &optional regexp)
+  "Remove one trailing match of REGEXP from STRING, defaulting to whitespace."
+  (save-match-data
+    (if (string-match (concat "\\(?:" (or regexp "[ \t\n\r]+") "\\)\\'") string)
+        (substring string 0 (match-beginning 0))
+      string)))
+
+(defun string-trim (string &optional left right)
+  "Trim STRING using the independent regular expressions LEFT and RIGHT."
+  (string-trim-right (string-trim-left string left) right))
+
 (defun string-empty-p (string)
   "Return non-nil for the empty string."
   (equal string ""))
