@@ -27,6 +27,8 @@ done
 # Native registry and actual minibuffer insertion also need checking.
 "${editor[@]}" -eval '
   (progn
+    (when (> most-positive-fixnum 4294967393)
+      (when (int-char 4294967393) (error "Wide integer wrapped to ASCII")))
     (unless (and (memq (quote utf-8-unix) (coding-system-names))
                  (memq (quote iso-2022-kr) (coding-system-list t))
                  (eq (coding-system-base (get-coding-system (quote euc-japan-mac)))

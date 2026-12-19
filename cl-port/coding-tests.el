@@ -5,6 +5,17 @@
 (require 'time-date)
 
 (defun sxcl-check-coding ()
+  ;; RFC 2047 builds a private syntax table this way. The representation
+  ;; of each entry differs, so compare the character classes it produces.
+  (let* ((table (make-syntax-table))
+         (word (aref (standard-syntax-table) ?a))
+         (space (aref (standard-syntax-table) 32)))
+    (prin1 (list (equal word (set-char-table-range table t word))
+                 (equal space (set-char-table-range table '(?b . ?d) space))
+                 (equal word (aset table 99 word))
+                 (equal space (set-char-table-range table ?e space))
+                 (mapcar (lambda (c) (equal word (aref table c))) '(?a ?b ?c ?d ?e ?f))))
+    (terpri))
   (define-coding-system-alias 'sxcl-coding-test 'utf-8)
   (let ((all (coding-system-list)) (bases (coding-system-list 'base-only)))
     (prin1 (list (and (memq 'sxcl-coding-test all) t)

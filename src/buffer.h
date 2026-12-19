@@ -549,7 +549,9 @@ extern_inline int valid_char_p(Emchar ch)
 
 #endif				/* not MULE */
 
-#define CHAR_INTP(x) (INTP (x) && valid_char_p (XINT (x)))
+/* Reject a wide fixnum before converting it to an Emchar. Otherwise
+   e.g. 2^32 + 97 aliases ASCII a in a character table. */
+#define CHAR_INTP(x) (INTP (x) && XINT (x) == (Emchar) XINT (x) && valid_char_p (XINT (x)))
 
 #define CHAR_OR_CHAR_INTP(x) (CHARP (x) || CHAR_INTP (x))
 

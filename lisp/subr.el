@@ -1595,6 +1595,24 @@ This function accepts any number of arguments, but ignores them."
     (let ((libraries (gethash name definition-prefixes)))
       (puthash name (cons file libraries) definition-prefixes))))
 
+(defun set-char-table-range (table range value)
+  "Set TABLE entries in RANGE to VALUE and return VALUE.
+RANGE can be t for all characters, a single character or an inclusive
+pair of native character codes. Mule codes can have gaps."
+  (cond ((eq range t) (put-char-table t value table))
+        ((consp range)
+         (let ((lo (car range)) (hi (cdr range)))
+           (when (characterp lo) (setq lo (char-int lo)))
+           (when (characterp hi) (setq hi (char-int hi)))
+           (unless (and (integerp lo) (integerp hi) (<= 0 lo) (<= lo hi)
+                        (int-char lo) (int-char hi))
+             (signal 'args-out-of-range (list table range)))
+           (while (<= lo hi)
+             (when (int-char lo) (aset table lo value))
+             (setq lo (1+ lo)))))
+        (t (aset table range value)))
+  value)
+
 (defun function-put (function property value)
   "Record PROPERTY with VALUE on the symbol naming FUNCTION."
   (put function property value))

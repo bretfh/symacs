@@ -910,12 +910,16 @@ function chain of symbols.
 
 DEFUN("aref", Faref, 2, 2, 0,	/*
 Return the element of ARRAY at index INDEX.
-ARRAY may be a vector, bit vector, or string.  INDEX starts at 0.
+ARRAY may be a vector, bit vector, string, or character table.
+For a character table INDEX is a character or its native code.
 */
       (array, index_))
 {
 	EMACS_INT idx;
 	EMACS_INT alen;
+
+	if (CHAR_TABLEP(array))
+		return Fget_char_table(index_, array);
 
 retry:
 	/* frob the position INDEX */
@@ -966,12 +970,19 @@ range_error:
 
 DEFUN("aset", Faset, 3, 3, 0,	/*
 Store into the element of ARRAY at index INDEX the value NEWVAL.
-ARRAY may be a vector, bit vector, or string.  INDEX starts at 0.
+ARRAY may be a vector, bit vector, string, or character table.
+For a character table INDEX is a character or its native code.
 */
       (array, index_, newval))
 {
 	EMACS_INT idx;
 	EMACS_INT alen;
+
+	if (CHAR_TABLEP(array)) {
+		CHECK_CHAR_COERCE_INT(index_);
+		Fput_char_table(index_, newval, array);
+		return newval;
+	}
 
 retry:
 	/* frob the INDEX position */
