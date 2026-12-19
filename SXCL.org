@@ -111,7 +111,7 @@ shebang. This script prints the heading paths in the supplied files.
 
 Run =cl-port/check-launch= for the launcher and
 ~SXCL_TEST_LAUNCHER=2 cl-port/check --wayland --editing~ for a
-graphical launch with a private terminal under headless Sway. The
+native graphical launch without a terminal under headless Sway. The
 editing test visits a file, edits, undoes, searches, saves, kills
 the buffer, reopens it and exercises the close prompt.
 
@@ -526,11 +526,14 @@ syntax are another separate problem.
            buffers, markers, hooks and the command loop
              frames, windows, extents, faces and redisplay
                                 |
-                     TTY frame and display rows
-                                |
-                    Harbor pane in the same heap
-                                |
-                        Cairo on Wayland
+             +------------------+------------------+
+             |                                     |
+        TTY device                         Wayland device
+             |                            completed display rows
+         terminal                                  |
+                                         Harbor pane on the heap
+                                                   |
+                                      Cairo and Wayland buffers
 #+end_example
 
 Both reads enter [[file:src/lread.c][lread.c]]. The SXCL path is selected for the buffer being
@@ -934,6 +937,8 @@ cl-port/check --fundoc
 cl-port/check --alist
 cl-port/check --lexical-alist
 cl-port/check --face
+cl-port/check --menu-keys
+cl-port/check --identity-hash
 cl-port/check-coding
 cl-port/check --libraries
 #+end_src
@@ -944,23 +949,46 @@ package probes. These are the first failures with Compat 30.1.0.1.
 
 | Unmodified entry | First remaining failure | Useful end-to-end check |
 |------------------+-------------------------+-------------------------|
-| Org 9.8.3 | Cannot open epa | Visit this document, fold a subtree, change a TODO, save and reopen a copy |
-| Transient 0.13.1 | define-key-after | Open a prefix, change an infix, invoke a suffix, cancel and restore the old maps |
-| Magit 4.5.0 | define-key-after | Show status in a disposable repository, stage one hunk, refresh and unstage |
+| Org 9.8.3 | cl--class is not a struct name | Visit this document, fold a subtree, change a TODO, save and reopen a copy |
+| Transient 0.13.1 | max-char | Open a prefix, change an infix, invoke a suffix, cancel and restore the old maps |
+| Magit 4.5.0 | max-char | Show status in a disposable repository, stage one hunk, refresh and unstage |
 
-Org's mail dependencies now reach EasyPG. The probe stages =epg= and
-=epg-config= and still needs =epa=. Transient and Magit reach ordered
-key insertion in the GNU toolbar code. SXEmacs keymaps need to preserve
-menu order for =define-key-after=. All three failures occur during load,
-before the workflows in the last column.
+Org's mail dependencies get through EasyPG and into GNU EIEIO.
+=eieio-core.el= defines =eieio--class= with =(:include cl--class)=.
+Our [[file:src/data.c][Elisp class descriptors]] have a name and a metaclass. GNU needs
+inheritable structure layouts and writable parent slots. A useful next
+test is to derive an Elisp class, change its parents and check that
+=cl-generic= sees the new order while retaining the descriptor's identity.
+
+Transient and Magit pass the GNU toolbar, keymap and backtrace setup
+that used to fail. The next missing operation is =max-char= in GNU
+=rx= when complementing character intervals. Mule's character encoding
+and GNU's raw-byte interval need deliberate handling here. An ASCII
+Mule string carries no separate multibyte flag. =multibyte-string-p=
+uses the actual storage width. All three probes still stop during load.
 
 [[file:cl-port/elisp-version.el][The version parser]] agrees with GNU Emacs 30.2 on 207 comparisons
 and examples. For the running SXEmacs banner it reads the release
 tag, 22.1.17. Compat 31 requests =compat-25= for a pre-25.1 editor
 and ships only layers 26 through 31. With Compat 31 both Transient
-and Magit stop there. Org still requests =epa=.
+and Magit stop there. Org still reaches the EIEIO structure definition.
 
 *** What runs underneath them
+
+Native [[file:src/ui/keymap.c][keymaps]] keep menu order alongside their lookup tables. =define-key-after=
+can move an existing binding. =make-composed-keymap= searches live
+components in order and then an optional parent. Definitions go to
+the first component. Copies isolate subsequent edits. =map-keymap=
+enumerates local bindings and the modifier groups have separate order.
+A nil binding removes the local entry. GNU code which walks keymaps as
+lists still needs work. =special-mode= provides a shared read-only map.
+Its =quit-window= command preserves the window layout.
+
+The [[file:cl-port/probe-packages][package probe]] resolves selected GNU libraries in one batch and
+registers the inline, button, regexp and toolbar autoloads. It exercises
+=pcase-dolist=, multi-parent errors, flat and nested =defface= clauses,
+=cl-delete-if-not=, =cl-getf= places and the editor's native hash functions.
+The [[file:cl-port/check][comparison tests]] check these independently of full package loading.
 
 The library checks load GNU =mm-util=, =gnus-util=, =nnheader=, =range=,
 =mail-utils=, =time-date= and =text-property-search=. The adapters use
@@ -1264,11 +1292,18 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control tests]] compare 42 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control tests]] compare 55 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.
-  =progv= and =multiple-values-limit= remain open.
+- =progv= evaluates its symbol and value lists before binding anything.
+  [[file:cl-port/emit.sxcl][The emitter]] keeps the body in the caller's lexical environment.
+  [[file:src/eval.c][Fcall_with_dynamic_bindings]] pushes the computed bindings onto the
+  editor's existing stack. A missing value makes the corresponding
+  symbol unbound. Extra values are ignored. Tests exercise closures,
+  buffer-local restoration across GC, =go=, =return-from= and errors.
+  =set= and =makunbound= use these dynamic bindings too.
+  =multiple-values-limit= remains open.
 - [[file:cl-port/recovery.sxcl][Recovery]] uses the existing =call-with-condition-handler= primitive.
   =handler-bind= sees signalling frames. =handler-case= and =restart-case=
   transfer control before running their recovery clauses. Conditions
@@ -2017,11 +2052,21 @@ function's calling convention.
    overlays, text properties and undo across multiple commands. Match
    data and inactive marks deserve explicit coverage before assuming
    GNU package compatibility.
-5. Give Wayland a native redisplay device. Exercise very small splits,
+5. Move Wayland painting closer to redisplay. Exercise very small splits,
    fractional scaling, primary selection and input methods.
    Check cursor position against mouse hit testing across fonts.
 
-** Harbor display experiment
+** Harbor on the native Wayland device
+
+The standalone [[file:sxcl][launcher]] passes the module to [[file:cl-port/run][run]]. The early device choice
+in [[file:src/ui/redisplay.c][init_redisplay]] and [[file:lisp/startup.el][startup.el]] happens before frame creation. The
+[[file:cl-port/harbor/module.c][module]] registers the Wayland console methods and creates a color
+device. The editor owns its frames, windows and command loop.
+The device shares fixed-cell metrics and charset selection with the
+TTY code. Its output callbacks leave the completed rows for Harbor
+to paint. The process runs without a terminal, a PTY or =TERM=.
+
+*** The development mirror
 
 Run =cl-port/run --wayland= from a terminal. The [[file:cl-port/harbor/import.el][loader]] evaluates
 selected forms from a trusted Harbor checkout. The first experiment
@@ -2101,6 +2146,8 @@ cl-port/check --wayland --compiled
 cl-port/check --wayland --wtype
 cl-port/check --wayland --geometry
 SXCL_TEST_LAUNCHER=2 cl-port/check --wayland --geometry
+SXCL_TEST_LAUNCHER=2 cl-port/check --wayland --clipboard
+SXCL_TEST_LAUNCHER=2 cl-port/check --wayland --minibuffer
 cl-port/harbor/test --minibuffer
 cl-port/harbor/test --minibuffer --compiled
 #+end_src
@@ -2110,9 +2157,11 @@ screenshots. In =us/split-vertical.png= the same buffer appears twice.
 One window can say Bottom while the other says All. Each needs the
 modeline produced by its own redisplay.
 
-The standalone window runs on a private terminal. It measures Cairo
-cells and calls =set-frame-size= with PRETEND so the Wayland surface
-determines wrapping. In the geometry test a 1120 by 720 surface had
+The standalone tests verify the initial window system, console, device
+and frame all report Wayland. They inspect the editor process for stray
+PTY descriptors. The clipboard test also terminates the private compositor
+and checks that the editor exits. Cairo cells and =set-frame-size=
+determine wrapping. In the geometry test a 1120 by 720 surface had
 109 columns and 30 rows with a 57 by 14 terminal, a 162 by 48 terminal
 and no controlling terminal. With three panes, resizing from 900 by
 600 to 1270 by 799 changed the grid from 84 by 23 to 121 by 33 while
@@ -2120,9 +2169,9 @@ the cells stayed 10 by 20 pixels.
 
 *** What remains
 
-The private terminal still runs the command loop and supplies redisplay
-rows. Very tight splits may clip. A native display device needs its own
-glyphs and redisplay output. Primary selection, font
+Harbor supports one graphical frame. Very tight splits may clip. The
+view still copies completed display rows on refresh. Direct glyph
+output and damage-driven painting are open. Primary selection, font
 fallback, Compose, AltGr, input methods, HiDPI and full
 text shaping still need work or testing. File prompts use the editor
 minibuffer. There is no graphical file dialog or general adapter for
