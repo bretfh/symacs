@@ -104,7 +104,12 @@
           (sxcl--define-function op fn (car info) doc))))
     (when info (elisp:puthash fn info sxcl--definitions))
     (let ((generic (elisp:gethash source sxcl--generic-names)))
-      (when generic (elisp:puthash fn generic sxcl--generic-names)))
+      (when generic
+        (elisp:puthash fn generic sxcl--generic-names)
+        ;; Recompiling the dispatcher preserves its method table. Keep
+        ;; the forward link in step with the published function cell.
+        (when (and (eq op generic) (eq source (elisp:get op 'sxcl-generic)))
+          (put op 'sxcl-generic fn))))
     (or name fn)))
 
 (defun proclaim (spec)
@@ -164,19 +169,25 @@
 
 (defun documentation (name kind)
   (case kind
-    (function (elisp:get (sxcl--function-name name) 'sxcl-function-doc))
+    (function (if (functionp name) (elisp:gethash name sxcl--function-docs)
+                (elisp:get (sxcl--function-name name) 'sxcl-function-doc)))
+    (setf (elisp:get name 'sxcl-setf-doc))
     (compiler-macro (elisp:get (sxcl--function-name name) 'sxcl-compiler-macro-doc))
     (variable (elisp:get name 'variable-documentation))
     (method-combination (third (elisp:get name 'sxcl-combiner)))
     (structure (and (elisp:get name 'sxcl-structure) (elisp:get name 'sxcl-type-doc)))
     (type (elisp:get (if (symbolp name) name (class-name name)) 'sxcl-type-doc))
     (otherwise
-     (when (and (eq kind t) (typep name 'method-combination))
-       (documentation (car (slot-value name 'sxcl--options)) 'method-combination)))))
+     (when (eq kind t)
+       (cond ((functionp name) (documentation name 'function))
+             ((typep name 'method-combination)
+              (documentation (car (slot-value name 'sxcl--options)) 'method-combination)))))))
 
 (defun (setf documentation) (text name kind)
   (case kind
-    (function (put (sxcl--function-name name) 'sxcl-function-doc text))
+    (function (if (functionp name) (elisp:puthash name text sxcl--function-docs)
+                (put (sxcl--function-name name) 'sxcl-function-doc text)))
+    (setf (put name 'sxcl-setf-doc text))
     (compiler-macro (put (sxcl--function-name name) 'sxcl-compiler-macro-doc text))
     (variable (put name 'variable-documentation text))
     (method-combination

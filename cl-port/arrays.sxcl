@@ -14,11 +14,11 @@
   (length (elisp:aref (sxcl--array-header array) 0)))
 
 (defun sxcl--string-array-p (array)
-  (and (= (sxcl--array-rank array) 1) (eq (array-element-type array) 'character)))
+  (and (= (sxcl--array-rank array) 1) (memq (array-element-type array) '(character nil)) t))
 
 (defun sxcl--array-class (array)
   (cond ((/= (sxcl--array-rank array) 1) 'array)
-        ((eq (array-element-type array) 'character) 'string)
+        ((sxcl--string-array-p array) 'string)
         ((eq (array-element-type array) 'bit) 'bit-vector)
         (t 'vector)))
 
@@ -61,7 +61,8 @@
 (defun sxcl--simple-vector-p (object)
   (and (elisp:vectorp object) (eq (class-name (class-of object)) 'vector)))
 
-(defun simple-string-p (object) (elisp:stringp object))
+(defun simple-string-p (object)
+  (and (stringp object) (sxcl--simple-array-p object)))
 (defun simple-bit-vector-p (object) (elisp:bit-vector-p object))
 (defun bit-vector-p (object)
   (or (simple-bit-vector-p object)
@@ -285,6 +286,7 @@
 (defun sxcl--allocate-elements (kind size value)
   (case kind
     (character (elisp:make-string size value))
+    ((nil) (if (zerop size) "" (make-vector size nil)))
     (bit (make-bit-vector size value))
     (otherwise (make-vector size value))))
 

@@ -6,15 +6,15 @@
 (defun sxcl--keywords (args accepted allow)
   (let (index)
     (while args
-      (unless (cdr args) (error "Odd number of keyword arguments"))
+      (unless (cdr args) (sxcl--program-error "Odd number of keyword arguments"))
       (let ((key (car args)))
-        (unless (symbolp key) (error "Expected a keyword name: %S" key))
+        (unless (symbolp key) (sxcl--program-error "Expected a keyword name: %S" key))
         (unless (assq key index) (push (cons key (cadr args)) index)))
       (setq args (cddr args)))
     (unless (or allow (cdr (assq :allow-other-keys index)))
       (dolist (pair index)
         (unless (or (eq (car pair) :allow-other-keys) (memq (car pair) accepted))
-          (error "Unknown keyword argument: %S" (car pair)))))
+          (sxcl--program-error "Unknown keyword argument: %S" (car pair)))))
     index))
 
 (defun sxcl--param-spec (item limit)
@@ -33,11 +33,11 @@
     (nconc (nreverse items) (and pattern (list '&rest pattern)))))
 
 (defun sxcl--required-car (tail)
-  (unless (consp tail) (error "Missing destructuring argument in %S" tail))
+  (unless (consp tail) (sxcl--program-error "Missing destructuring argument in %S" tail))
   (car tail))
 
 (defun sxcl--require-empty (tail)
-  (when tail (error "Unexpected trailing destructuring arguments: %S" tail)))
+  (when tail (sxcl--program-error "Unexpected trailing destructuring arguments: %S" tail)))
 
 (defun sxcl--destructure (pattern expression &optional names)
   "Turn PATTERN and EXPRESSION into sequential bindings.

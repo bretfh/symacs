@@ -13,19 +13,10 @@
   `(nth ,index (multiple-value-list ,form)))
 
 (defmacro multiple-value-setq (names form)
-  ;; SETQ also handles symbol macros. Save every value before writing
-  ;; the first place, and return just the primary, even with no names.
-  (if (null names)
-      `(values ,form)
-    (let ((temps nil) (writes nil))
-      (dolist (name names)
-        (let ((temp (gensym)))
-          (push temp temps)
-          (push `(setq ,(sxcl--variable name) ,temp) writes)))
-      (setq temps (nreverse temps))
-      `(multiple-value-bind ,temps ,form
-         ,@(nreverse writes)
-         ,(car temps)))))
+  ;; Symbol macros can denote places with address forms. SETF evaluates
+  ;; all those addresses before FORM. Return only the primary value.
+  (dolist (name names) (sxcl--variable name))
+  (if names `(values (setf (values ,@names) ,form)) `(values ,form)))
 
 (defmacro prog (bindings &body forms)
   (multiple-value-bind (decls body) (sxcl--split-declarations forms)
@@ -180,19 +171,31 @@
              (dolist (group (nreverse bindings))
                (dolist (pair group) (bind (car pair) (cadr pair))))))
          (numeric (target way type)
-           (let* ((from (memq way '(:from :upfrom :downfrom)))
-                  (value (if from (take) (or (sxcl--loop-zero type) 0)))
-                  (limit (cond ((not from) way)
-                               ((memq (peek) '(:to :upto :below :downto :above))
-                                (sxcl--loop-key (take)))))
-                  (down (or (eq way :downfrom) (memq limit '(:downto :above))))
-                  (counter (bind target value))
-                  (end (when limit (temp (take))))
-                  (step (if (accept :by) (temp (take)) 1))
-                  (next (temp nil)))
+           ;; FROM, BY and the limit can occur in any order. Capture
+           ;; their forms in source order before binding the counter.
+           (let ((from nil) (limit nil) (step nil) (value nil) (end nil)
+                 (down nil) (counter nil) (next nil))
+             (while way
+               (case way
+                 ((:from :upfrom :downfrom)
+                  (when from (error 'program-error))
+                  (setq from way value (temp (take))))
+                 (:by
+                  (when step (error 'program-error))
+                  (setq step (temp (take))))
+                 (otherwise
+                  (when limit (error 'program-error))
+                  (setq limit way end (temp (take)))))
+               (setq way (when (memq (peek) '(:from :upfrom :downfrom :by
+                                               :to :upto :below :downto :above))
+                           (sxcl--loop-key (take)))))
+             (setq down (or (eq from :downfrom) (memq limit '(:downto :above))))
              (when (or (and down (memq limit '(:below :upto)))
-                       (and down (eq way :upfrom)))
-               (error "Conflicting LOOP directions"))
+                       (and down (eq from :upfrom)))
+               (error 'program-error))
+             (setq counter (bind (or target (gensym)) (or value (sxcl--loop-zero type) 0))
+                   next (temp nil)
+                   step (or step 1))
              (unless (eq step 1)
                (emit `(when (and ,(initial) (not (plusp ,step))) (error "Nonpositive LOOP step"))))
              (emit `(setq ,next (if ,(initial) ,counter
@@ -200,7 +203,7 @@
              (push `(setq ,counter ,next) pending)
              (when limit
                (push `(,(case limit (:below '>=) (:above '<=) (t (if down '< '>)))
-                       ,counter ,end) limits))))
+                       ,next ,end) limits))))
          (hash-driver (target kind)
            (unless (or (accept :of) (accept :in)) (error 'program-error))
            (let* ((keys (memq kind '(:hash-key :hash-keys)))
@@ -250,7 +253,7 @@
                  (:= (let ((value (take)))
                        (assign target (if (accept :then)
                                           `(if ,(initial) ,value ,(take)) value))))
-                 ((:from :upfrom :downfrom :to :upto :below :downto :above)
+                 ((:from :upfrom :downfrom :to :upto :below :downto :above :by)
                   (numeric target way type))
                  (t (error "Unsupported LOOP iteration %S" way))))))
          (driver-group ()
@@ -258,8 +261,9 @@
            (while (accept :and) (driver))
            ;; Sequence exhaustion stops before assignment. Arithmetic
            ;; bounds are checked after the group has taken its last step.
-           (dolist (write (nreverse pending)) (emit write))
+           ;; Do not expose an out-of-range value to FINALLY.
            (dolist (test (nreverse limits)) (stop-if test))
+           (dolist (write (nreverse pending)) (emit write))
            (setq pending nil limits nil))
          ;; A result entry holds its variable, aggregation kind, and an
          ;; optional private cursor. INTO variables stay visible in order
@@ -294,13 +298,13 @@
                (t
                 (let ((chunk (case word
                                ((:collect :collecting) `(list ,item))
-                               ((:append :appending) `(append ,item nil))
+                               ((:append :appending) `(copy-list ,item))
                                (t item))))
                   `(let ((,value ,chunk))
                      (when ,value
                        (if ,cursor (setf (cdr ,cursor) ,value) (setq ,var ,value))
                        (setq ,cursor ,value)
-                       (while (cdr ,cursor) (setq ,cursor (cdr ,cursor))))))))))
+                       (while (consp (cdr ,cursor)) (setq ,cursor (cdr ,cursor))))))))))
          (operand (it)
            (if (and it (accept :it)) it (take)))
          (branch (it)

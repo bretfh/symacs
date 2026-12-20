@@ -14,6 +14,7 @@ fi
 "${reference[@]}" --noinform --no-sysinit --no-userinit --non-interactive \
     --load "$SXCL_LOOP_SOURCE" --eval '
       (let ((*print-pretty* nil) (*print-case* :downcase))
+        (format *error-output* "SBCL final indices ~S~%" (loop-tests:final-index))
         (dolist (row (loop-tests:results)) (write-line (prin1-to-string row))))' > "$out/sbcl.txt"
 test -s "$out/sbcl.txt"
 
@@ -34,6 +35,9 @@ compare() {
              (memory (equal mode "memory")))
         (sxcl-load-file (getenv (if (equal mode "disk") "SXCL_LOOP_OBJECT"
                                   "SXCL_LOOP_SOURCE")) memory)
+        (let ((indices (car (sxcl-eval-string "(loop-tests:final-index)" memory))))
+          (unless (equal indices (quote (2 3)))
+            (error "Unexpected %s final indices %S" mode indices)))
         (with-temp-buffer
           (dolist (row (car (sxcl-eval-string "(loop-tests:results)" memory)))
             (insert (prin1-to-string row) "\n"))
@@ -43,4 +47,5 @@ compare() {
 compare source "${editor[@]}"
 compare memory "${compiled[@]}"
 compare disk "${compiled[@]}"
+echo "SXCL final indices (2 3) in all three modes, following ANSI-TEST LOOP.1.40-43."
 echo "$(wc -l < "$out/sbcl.txt") LOOP results agree in SBCL, source SXCL, memory bytecode and reloaded bytecode."

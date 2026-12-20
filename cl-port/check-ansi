@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Upstream ANSI-TEST, one independent SXCL process per group.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+port=$(cd "$(dirname "$0")" && pwd)
+editor=${SXCL_TEST_EXECUTABLE:-$port/../sxcl}
+out=${SXCL_ANSI_OUTPUT:-${SXCL_BUILD_ROOT:-$port/.build}/ansi}
+groups=(flow places definitions iteration lists bits characters strings sequences)
+if [[ $# == 0 || ! -r $1/rt.lsp ]]; then
+    echo "usage: cl-port/check --ansi TRUSTED-CHECKOUT [--compile] [${groups[*]}]" >&2
+    exit 2
+fi
+source_tree=$(cd "$1" && pwd)
+shift
+export SXCL_ANSI_COMPILE=0 SXCL_ANSI_DRIVER="$port/ansi-tests.sxcl"
+if [[ ${1:-} == --compile ]]; then
+    shift
+    export SXCL_ANSI_COMPILE=1
+    out=$out/compiled
+fi
+if [[ $# == 0 ]]; then set -- "${groups[@]}"; fi
+for group in "$@"; do
+    if [[ ! $group =~ ^[a-z]+$ || " ${groups[*]} " != *" $group "* ]]; then
+        echo "Unknown ANSI-TEST group $group" >&2
+        exit 2
+    fi
+done
+mkdir -p "$out/home"
+out=$(cd "$out" && pwd)
+if [[ $editor == */* && $editor != /* ]]; then editor=$PWD/$editor; fi
+export HOME=$out/home
+unset EMACSLOADPATH EMACSNATIVELOADPATH
+status=0
+passed=0
+failed=0
+for group in "$@"; do
+    log=$out/$group.log
+    if (cd "$source_tree" && SXCL_ANSI_GROUP=$group timeout "${SXCL_ANSI_TIMEOUT:-1200}" \
+        "$editor" -Q --batch --sxcl-eval '(load (elisp:getenv "SXCL_ANSI_DRIVER"))' </dev/null) >"$log" 2>&1 &&
+        ! grep -aq "Cannot compile test function for entry" "$log" &&
+        summary=$(grep -aEx "ANSI-TEST $group [0-9]+ passed [0-9]+ failed [0-9]+ total" "$log"); then
+        echo "$summary"
+        read -r _ _ ok _ bad _ total _ <<< "$summary"
+        passed=$((passed + ok))
+        failed=$((failed + bad))
+        if ((bad || total == 0 || total != ok + bad)); then
+            echo "See $log" >&2
+            status=1
+        fi
+    else
+        echo "Incomplete $group run. See $log" >&2
+        tail -c 350 "$log" >&2
+        status=1
+    fi
+done
+echo "ANSI-TEST completed groups: $passed passed, $failed failed"
+exit "$status"

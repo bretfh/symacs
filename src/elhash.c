@@ -489,6 +489,7 @@ make_general_lisp_hash_table(
 
 	/* We leave room for one never-occupied sentinel hentry at the end. */
 	ht->hentries = xnew_array_and_zero(struct hentry_s, ht->size + 1);
+	ht->hentries[ht->size].prev = ht->hentries[ht->size].next = ht->size;
 
 	XSETHASH_TABLE(hash_table, ht);
 
@@ -962,6 +963,42 @@ The keys and values will not themselves be copied.
 	return hash_table;
 }
 
+/* The extra empty probe slot anchors a circular list in insertion
+   order. A moved entry retains its position, even in a collision run. */
+static void
+link_hentry(hentry_t entries, hentry_t e)
+{
+	entries[e->prev].next = entries[e->next].prev = e - entries;
+}
+
+static void
+unlink_hentry(hentry_t entries, hentry_t e)
+{
+	entries[e->prev].next = e->next;
+	entries[e->next].prev = e->prev;
+}
+
+static void
+append_hentry(hentry_t entries, size_t size, hentry_t e)
+{
+	e->prev = entries[size].prev;
+	e->next = size;
+	link_hentry(entries, e);
+}
+
+static void
+rehash_entries(hash_table_t ht, hentry_t old, size_t old_size, hentry_t dest)
+{
+	dest[ht->size].prev = dest[ht->size].next = ht->size;
+	for (size_t i = old[old_size].next; i != old_size; i = old[i].next) {
+		hentry_t probe = dest + HASH_CODE(old[i].key, ht);
+		LINEAR_PROBING_LOOP(probe, dest, ht->size);
+		probe->key = old[i].key;
+		probe->value = old[i].value;
+		append_hentry(dest, ht->size, probe);
+	}
+}
+
 static void
 resize_hash_table(hash_table_t  ht, size_t new_size)
 {
@@ -978,13 +1015,7 @@ resize_hash_table(hash_table_t  ht, size_t new_size)
 
 	compute_hash_table_derived_values(ht);
 
-	for (hentry_t e = old_entries, sentinel = e + old_size;
-	     e < sentinel; e++)
-		if (!HENTRY_CLEAR_P(e)) {
-			hentry_t probe = new_entries + HASH_CODE(e->key, ht);
-			LINEAR_PROBING_LOOP(probe, new_entries, new_size);
-			*probe = *e;
-		}
+	rehash_entries(ht, old_entries, old_size, new_entries);
 
 	if (!DUMPEDP(old_entries)) {
 		xfree(old_entries);
@@ -1001,14 +1032,8 @@ pdump_reorganize_hash_table(Lisp_Object hash_table)
 	hentry_t new_entries =
 		xnew_array_and_zero(struct hentry_s, ht->size + 1);
 
-	for (hentry_t e = ht->hentries, sntl = e + ht->size; e < sntl; e++) {
-		if (!HENTRY_CLEAR_P(e)) {
-			hentry_t probe = new_entries + HASH_CODE(e->key, ht);
-			LINEAR_PROBING_LOOP(probe, new_entries, ht->size);
-			*probe = *e;
-		}
-	}
-	memcpy(ht->hentries, new_entries, ht->size * sizeof(struct hentry_s));
+	rehash_entries(ht, ht->hentries, ht->size, new_entries);
+	memcpy(ht->hentries, new_entries, (ht->size + 1) * sizeof(struct hentry_s));
 
 	xfree(new_entries);
 	return;
@@ -1062,6 +1087,7 @@ dict_ht_put(hash_table_t ht, Lisp_Object key, Lisp_Object value)
 
 	e->key = key;
 	e->value = value;
+	append_hentry(ht->hentries, ht->size, e);
 
 	if (++ht->count >= ht->rehash_count) {
 		enlarge_hash_table(ht);
@@ -1084,6 +1110,7 @@ Hash KEY to VALUE in HASH-TABLE.
 static void remhash_1(hash_table_t  ht, hentry_t  entries, hentry_t  probe)
 {
 	size_t size = ht->size;
+	unlink_hentry(entries, probe);
 	CLEAR_HENTRY(probe);
 	probe++;
 	ht->count--;
@@ -1097,6 +1124,7 @@ static void remhash_1(hash_table_t  ht, hentry_t  entries, hentry_t  probe)
 			goto continue_outer_loop;
 		/* Move hentry from probe to new home at probe2. */
 		*probe2 = *probe;
+		link_hentry(entries, probe2);
 		CLEAR_HENTRY(probe);
 	      continue_outer_loop:continue;
 	}
@@ -1134,6 +1162,7 @@ Remove all entries from HASH-TABLE, leaving it empty.
 	for (hentry_t e = ht->hentries, sntl = e + ht->size; e < sntl; e++) {
 		CLEAR_HENTRY(e);
 	}
+	ht->hentries[ht->size].prev = ht->hentries[ht->size].next = ht->size;
 	ht->count = 0;
 
 	return hash_table;
@@ -1259,44 +1288,34 @@ This can be one of `non-weak', `weak', `key-weak' or `value-weak'.
 /************************************************************************/
 DEFUN("maphash", Fmaphash, 2, 2, 0,	/*
 Map FUNCTION over entries in HASH-TABLE, calling it with two args,
-each key and value in HASH-TABLE.
-
-FUNCTION may not modify HASH-TABLE, with the one exception that FUNCTION
-may remhash or puthash the entry currently being processed by FUNCTION.
+each key and value in HASH-TABLE, in insertion order.
+Replacing a value keeps its position. Removing and reinserting a key
+puts it last. FUNCTION may update or remove the current entry.
 */
       (function, hash_table))
 {
 	const hash_table_t ht = xhash_table(hash_table);
+	struct gcpro gcpro1;
+	Lisp_Object keys = make_vector(ht->count, Qnil);
+	size_t count = 0;
 
-	for (hentry_t e = ht->hentries, sntl = e + ht->size; e < sntl; e++) {
+	/* Never keep a bucket pointer across Lisp calls. REMHASH can move
+	   an entire collision run, and GC can rebuild a weak table. */
+	GCPRO1(keys);
+	for (size_t i = ht->hentries[ht->size].next; i != ht->size;
+	     i = ht->hentries[i].next)
+		XVECTOR_DATA(keys)[count++] = ht->hentries[i].key;
+	for (size_t i = 0; i < count; i++) {
+		Lisp_Object key = XVECTOR_DATA(keys)[i];
+		hentry_t e = find_hentry(key, ht);
 		if (!HENTRY_CLEAR_P(e)) {
-			Lisp_Object args[3], key;
-		      again:
-			key = e->key;
-			args[0] = function;
-			args[1] = key;
-			args[2] = e->value;
+			Lisp_Object args[] = {function, key, e->value};
 			Ffuncall(countof(args), args);
-			/* Has FUNCTION done a remhash? */
-			if (!EQ(key, e->key) && !HENTRY_CLEAR_P(e))
-				goto again;
 		}
 	}
+	UNGCPRO;
 	return Qnil;
 }
-
-/* #### If the Lisp function being called does a puthash and this
-   #### causes the hash table to be resized, the results will be quite
-   #### random and we will likely crash.  To fix this, either set a
-   #### flag in the hash table while we're mapping and signal an error
-   #### when new entries are added, or fix things to make this
-   #### operation work properly, like this: Store two hash tables in
-   #### each hash table object -- the second one is written to when
-   #### you do a puthash inside of a mapping operation, and the
-   #### various operations need to check both hash tables for entries.
-   #### As soon as the last maphash over a particular hash table
-   #### object terminates, the entries in the second table are added
-   #### to the first (using an unwind-protect). --ben */
 
 /* Map *C* function FUNCTION over the elements of a lisp hash table. */
 void
@@ -1492,6 +1511,7 @@ void prune_weak_hash_tables(void)
 			for (hentry_t e = entries; e < sentinel; e++) {
 				if (!HENTRY_CLEAR_P(e) &&
 				    (!marked_p(e->key) || !marked_p(e->value))) {
+					unlink_hentry(entries, e);
 					CLEAR_HENTRY(e);
 					ht->count--;
 				}

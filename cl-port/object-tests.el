@@ -7,6 +7,26 @@
                   (list text (if compilep 'compiled 'interpreted) result)))))
 
 (sxcl-object-check
+ "(handler-case (locally (car 'not-a-list) t) (type-error () :caught))"
+ '(:caught))
+
+(sxcl-object-check
+ "(destructuring-bind (&whole (a . b) c . d) '(1 . 2) (list a b c d))"
+ '((1 2 1 2)))
+(sxcl-object-check
+ "(list (macrolet ((nil () 42)) (nil))
+        (flet (((setf value) (v) (+ 1 v))) (funcall #'(setf value) 41))
+        (funcall (coerce 'identity 'function) 42)
+        (mismatch '(1 2 3) '(1 8 3) :from-end t))"
+ '((42 42 42 2)))
+(sxcl-object-check
+ "(list (handler-case (mapcar #'identity #(a)) (type-error () :vector))
+        (handler-case (find 1 nil :key) (program-error () :odd))
+        (handler-case (values-list '(1 . 2)) (type-error () :tail))
+        (handler-case (char-code 65) (type-error () :integer)))"
+ '((:vector :odd :tail :integer)))
+
+(sxcl-object-check
  "(let ((log nil) (cell (list nil)))
     (push (progn (push 1 log) 'x) (car (progn (push 2 log) cell)))
     (values (reverse log) cell))" '((1 2) ((x))))
@@ -373,12 +393,20 @@
           (command-execute (key-binding "q")))
       (when (buffer-live-p source) (kill-buffer source)))))
 
+;; T denotes the universal type even before the default position.
+(sxcl-object-check "(typecase 3 (t 1) (integer 2))" '(1))
+(sxcl-object-check
+ "(defgeneric sxcl-recompiled (x) (:method ((x integer)) (1+ x)))
+  (let ((method (find-method #'sxcl-recompiled nil (list (find-class 'integer)))))
+    (compile 'sxcl-recompiled)
+    (values (eq method (find-method #'sxcl-recompiled nil (list (find-class 'integer))))
+            (sxcl-recompiled 8)))"
+ '(t 9))
 (dolist (bad '("(typep 0 '(unsigned-byte 0))"
                "(typep 0 '(signed-byte -1))"
                "(typep 2 '(integer 0 2 4))"
                "(typep 3 '(mod 0))"
                "(typep 0 '(not integer symbol))"
-               "(typecase 3 (t 1) (integer 2))"
                "(etypecase 3 (symbol :wrong))"
                "(deftype integer () 'symbol)"
                "(deftype sxcl-cycle () 'sxcl-cycle) (typep 1 'sxcl-cycle)"))

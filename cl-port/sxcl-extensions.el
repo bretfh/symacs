@@ -53,9 +53,6 @@
   (autoload 'sxcl-tower (expand-file-name "tower" sxcl-directory)
     "Visit the running compiler and follow its source links." t))
 
-(dolist (fn '(define-fringe-bitmap fringe-bitmap-p destroy-fringe-bitmap))
-  (autoload fn (expand-file-name "sxcl-fringe" sxcl-directory)))
-
 (let ((consult (expand-file-name "sxcl-consult" sxcl-directory)))
   (autoload 'consult-line consult "Preview and select a line in the current buffer." t)
   (autoload 'consult-line-multi consult "Search across the project's live buffers." t)

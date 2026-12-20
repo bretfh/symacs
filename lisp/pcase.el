@@ -84,7 +84,9 @@
             ((not (symbolp value)) (setq op 'member)))
       (push value constants))
     (when codes
-      (setq input (list 'if (list 'characterp input) (list 'char-int input) input)))
+      (setq input (list 'if (list 'and (list 'not (list 'integerp input))
+                                  (list 'characterp input))
+                        (list 'char-int input) input)))
     (if (cdr constants)
         (list op input (list 'quote (nreverse constants)))
       (list 'equal input (list 'quote (car constants))))))

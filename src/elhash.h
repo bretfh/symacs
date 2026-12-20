@@ -61,6 +61,9 @@ enum hash_table_test {
 struct hentry_s {
 	Lisp_Object key;
 	Lisp_Object value;
+	/* Bucket indices survive relocation by the dumper. The largest
+	   table in hash_table_size fits in 32 bits. */
+	uint32_t prev, next;
 };
 
 struct hash_table_s {

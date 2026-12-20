@@ -2256,6 +2256,11 @@ we do not remove backup version numbers, only true file version numbers."
 	(or (null attributes)
 	    (= (nth 2 attributes) (user-uid)))))))
 
+(defun file-name-base (&optional filename)
+  "Return FILENAME without its directory or final extension.
+FILENAME defaults to the current buffer's file name."
+  (file-name-sans-extension (file-name-nondirectory (or filename (buffer-file-name)))))
+
 (defun file-name-sans-extension (filename)
   "Return FILENAME sans final \"extension\".
 The extension, in a file name, is the part that follows the last `.'."

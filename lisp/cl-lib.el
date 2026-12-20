@@ -168,6 +168,10 @@ KEYS may include :test, :test-not and :key."
   "Return the common elements of LIST1 and LIST2 according to KEYS."
   (apply 'intersection list1 list2 keys))
 
+(defun cl-subsetp (list1 list2 &rest keys)
+  "Return non-nil if all elements of LIST1 occur in LIST2 using KEYS."
+  (apply 'subsetp list1 list2 keys))
+
 (defun cl-union (list1 list2 &rest keys)
   "Return a set containing elements of both LIST1 and LIST2."
   (apply 'union list1 list2 keys))
@@ -512,6 +516,14 @@ place is evaluated once when entering the binding."
 (defun cl-lib--subtract (value delta)
   (- (cl-lib--number value) (cl-lib--number delta)))
 
+(defmacro cl-rotatef (&rest places)
+  "Rotate the values of PLACES to the left, evaluating each place once."
+  (cons 'rotatef places))
+
+(defmacro cl-shiftf (place &rest args)
+  "Shift the values of PLACE and ARGS left and return the first value."
+  (cons 'shiftf (cons place args)))
+
 (defmacro cl-incf (place &optional delta)
   "Increment PLACE by DELTA, or one."
   (list 'cl-callf 'cl-lib--add place (or delta 1)))
@@ -794,11 +806,12 @@ work with structures.  The underlying representation is SXEmacs's."
 
 (defmacro cl-symbol-macrolet (bindings &rest body)
   "Expand references to the names in BINDINGS within BODY."
-  ;; macroexpand-all can visit this form before the lexical pass. Use
-  ;; the same binding-identity rules in that order as in ordinary source.
+  ;; Code walkers need the expanded body now, including SETF places.
+  ;; The surrounding lexical pass will convert the lambdas afterwards.
   (if lexical-binding
-      (lexical--finish
-       (lexical--symbol-macrolet (cons 'cl-symbol-macrolet (cons bindings body)) nil))
+      (let ((lexical--expanding-symbols t))
+        (lexical--finish
+         (lexical--symbol-macrolet (cons 'cl-symbol-macrolet (cons bindings body)) nil)))
     (cons 'symbol-macrolet (cons bindings body))))
 
 (lexical-register-emitter 'cl-symbol-macrolet 'lexical--symbol-macrolet)

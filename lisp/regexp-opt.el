@@ -272,10 +272,14 @@ so we can use character sets rather than grouping parenthesis."
 	       (setq charset (format "%s%c" charset (setq char start)))))))
     ;;
     (when wide (setq charset (concat charset (apply #'string wide))))
-    ;; Make sure a caret is not first and a dash is first or last.
-    (if (and (string-equal charset "") (string-equal bracket ""))
-	(concat "[" dash caret "]")
-      (concat "[" bracket charset caret dash "]"))))
+    ;; A lone character needs quoting outside brackets. Inside the
+    ;; class keep a caret away from the start and put a dash at an end.
+    (let ((all (concat bracket charset caret dash)))
+      (cond ((zerop (length all)) regexp-unmatchable)
+            ((= 1 (length all)) (if (equal all "]") all (regexp-quote all)))
+            ((and (string-equal charset "") (string-equal bracket ""))
+             (concat "[" dash caret "]"))
+            (t (concat "[" all "]"))))))
 
 (provide 'regexp-opt)
 

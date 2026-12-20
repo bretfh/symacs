@@ -1064,6 +1064,52 @@ Return non-nil if any character changed.  OBJECT defaults to this buffer."
   "Return the sole non-nil argument, or nil."
   (if a (and (not b) a) b))
 
+(defun value< (a b)
+  "Compare two values of the same basic type in standard order."
+  (cond ((eq a b) nil)
+        ((and (numberp a) (numberp b)) (< a b))
+        ((and (listp a) (listp b))
+         (while (and (consp a) (consp b) (equal (car a) (car b)))
+           (setq a (cdr a) b (cdr b)))
+         (cond ((eq a b) nil) ((null a) t) ((null b) nil)
+               ((and (consp a) (consp b)) (value< (car a) (car b)))))
+        ((and (or (symbolp a) (stringp a)) (or (symbolp b) (stringp b)))
+         (string-lessp a b))
+        ((and (or (vectorp a) (bit-vector-p a) (recordp a))
+              (eq (type-of a) (type-of b)))
+         (let ((i 0) (limit (min (length a) (length b))))
+           (while (and (< i limit) (equal (aref a i) (aref b i))) (setq i (1+ i)))
+           (if (= i limit) (< (length a) (length b))
+             (value< (aref a i) (aref b i)))))
+        ((and (bufferp a) (bufferp b)) (string-lessp (buffer-name a) (buffer-name b)))
+        ((and (processp a) (processp b)) (string-lessp (process-name a) (process-name b)))
+        ((and (markerp a) (markerp b))
+         (if (eq (marker-buffer a) (marker-buffer b))
+             (value< (marker-position a) (marker-position b))
+           (value< (marker-buffer a) (marker-buffer b))))))
+
+(defun sort--reverse-lessp (predicate left right)
+  (funcall predicate right left))
+
+(defun sort--sequence (seq options)
+  ;; Called by the primitive for vector and keyword calls. Reverse the
+  ;; comparator so equal elements retain their original relative order.
+  (unless (or (listp seq) (vectorp seq))
+    (signal 'wrong-type-argument (list 'sequencep seq)))
+  (when (and options (null (cdr options)) (not (keywordp (car options))))
+    (setq options (list :in-place t :lessp (car options))))
+  (let ((tail options))
+    (while tail
+      (unless (and (cdr tail) (memq (car tail) '(:key :lessp :reverse :in-place)))
+        (error "Invalid sort options %S" tail))
+      (setq tail (cddr tail))))
+  (let ((predicate (or (plist-get options :lessp) #'value<)))
+    (stable-sort (if (plist-get options :in-place) seq (copy-sequence seq))
+                 (if (plist-get options :reverse)
+                     (apply-partially #'sort--reverse-lessp predicate)
+                   predicate)
+                 :key (plist-get options :key))))
+
 (defun proper-list-p (object)
   "Return the length of a proper list, nil for dotted or circular lists."
   (let ((slow object) (size 0))
@@ -1995,6 +2041,30 @@ This function accepts any number of arguments, but ignores them."
     (let ((libraries (gethash name definition-prefixes)))
       (puthash name (cons file libraries) definition-prefixes))))
 
+(defun bidi-string-mark-left-to-right (string)
+  "Append a left-to-right mark when STRING contains right-to-left text."
+  (if (and (fboundp 'string-strong-rtl-p) (string-strong-rtl-p string))
+      (concat string (char-to-string (ucs-char #x200e)))
+    string))
+
+(defvar char-table--parents (make-hash-table :test 'eq :weakness 'key))
+
+(defun char-table-parent (table)
+  "Return the table inherited by TABLE, or nil."
+  (unless (char-table-p table) (signal 'wrong-type-argument (list 'char-table-p table)))
+  (gethash table char-table--parents))
+
+(defun set-char-table-parent (table parent)
+  "Inherit nil entries of TABLE from PARENT in GNU Elisp character lookups."
+  (unless (char-table-p table) (signal 'wrong-type-argument (list 'char-table-p table)))
+  (let ((cursor parent))
+    (while cursor
+      (when (eq table cursor) (error "Circular char-table inheritance"))
+      (setq cursor (char-table-parent cursor))))
+  (if parent (puthash table parent char-table--parents)
+    (remhash table char-table--parents))
+  parent)
+
 (defun set-char-table-range (table range value)
   "Set TABLE entries in RANGE to VALUE and return VALUE.
 RANGE can be t for all characters, a single character or an inclusive
@@ -2367,6 +2437,10 @@ in Lisp; do not use it in performance-critical code."
       (setq list (delq ?- list)
 	    list (nconc list (list (second list) ?- (second list) ?-))))
     (apply #'string list)))
+
+(defmacro ignore-error (condition &rest body)
+  "Evaluate BODY, returning nil when CONDITION is signaled."
+  (list 'condition-case nil (cons 'progn body) (list condition nil)))
 
 (defconst regexp-unmatchable "\\`a\\`"
   "Regexp that cannot match any input.")

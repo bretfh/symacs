@@ -37,7 +37,10 @@
       (let ((a (if (eq x '*) t (sxcl--normalize-type x env seen)))
             (d (if (eq y '*) t (sxcl--normalize-type y env seen))))
         (and a d (if (and (eq a t) (eq d t)) 'cons (list op a d)))))
-     ((memq op '(array simple-array string simple-string simple-vector vector
+     ((memq op '(string simple-string))
+      (let ((spec (sxcl--array-type (cons op args) env)))
+        (list 'or spec (list (car spec) nil (caddr spec)))))
+     ((memq op '(array simple-array simple-vector vector
                        bit-vector simple-bit-vector))
       (sxcl--array-type (cons op args) env))
      ((eq op 'complex)

@@ -1,0 +1,96 @@
+;;;; Run the upstream ANSI-TEST regression tester and complete test files.
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;; Run from a trusted suite checkout. Its fixtures use read-time evaluation.
+;; Load the common sources in gclload1 order, without INIT's file cleanup.
+(setq *read-eval* t elisp:max-lisp-eval-depth 6000 elisp:max-specpdl-size 16000)
+(load "rt-package.lsp")
+(load "rt.lsp")
+;; Upstream auxiliaries request other helpers by basename. Keep all
+;; loads source-only so a run never writes objects into the checkout.
+(defun compile-and-load* (name &key force)
+  (declare (ignore force))
+  (load (concatenate 'string "auxiliary/" name)))
+(load "cl-test-package.lsp")
+(in-package :cl-test)
+(load "auxiliary/ansi-aux-macros.lsp")
+(load "universe.lsp")
+(load "auxiliary/random-aux.lsp")
+(load "auxiliary/ansi-aux.lsp")
+(load "cl-symbol-names.lsp")
+(load "notes.lsp")
+(load "auxiliary/cons-aux.lsp")
+(load "auxiliary/types-aux.lsp")
+
+(let ((group (elisp:getenv "SXCL_ANSI_GROUP")))
+  (flet ((files (dir &rest names)
+           (dolist (name names)
+             (load (concatenate 'string dir "/" name ".lsp")))))
+    (cond
+      ((string= group "flow")
+       (files "data-and-control-flow"
+              "and" "or" "if" "cond" "when" "unless" "not-and-null" "prog1" "prog2"
+              "progn" "values" "values-list" "multiple-value-bind"
+              "multiple-value-call" "multiple-value-list" "multiple-value-prog1"
+              "multiple-value-setq" "nth-value" "block" "return" "return-from"
+              "catch" "unwind-protect" "tagbody" "prog" "progv" "let" "letstar"
+              "flet" "labels" "function" "funcall" "apply" "complement" "constantly"
+              "identity" "eql" "equal" "equalp" "case" "ecase" "typecase"
+              "etypecase"))
+      ((string= group "places")
+       (files "data-and-control-flow"
+              "places" "psetf" "psetq" "shiftf" "rotatef" "define-modify-macro"
+              "defsetf" "define-setf-expander" "get-setf-expansion"
+              "destructuring-bind" "lambda-parameters-limit" "lambda-list-keywords"
+              "call-arguments-limit" "macrolet" "functionp" "every" "some"
+              "notevery" "notany"))
+      ((string= group "definitions")
+       (files "data-and-control-flow"
+              "data-and-control-flow" "compiled-function-p" "defconstant"
+              "defparameter" "defun" "defvar" "fboundp" "fdefinition" "fmakunbound"
+              "function-lambda-expression" "nil" "t" "ccase" "ctypecase"))
+      ((string= group "iteration")
+       (files "iteration"
+              "do" "dostar" "dolist" "dotimes" "loop" "loop1" "loop2" "loop3"
+              "loop4" "loop5" "loop6" "loop7" "loop8" "loop9" "loop10" "loop11"
+              "loop12" "loop13" "loop14" "loop15" "loop16" "loop17"))
+      ((string= group "lists")
+       (files "cons"
+              "cons" "consp" "atom" "list" "listp" "copy-list" "copy-alist"
+              "copy-tree" "cxr" "rplaca" "rplacd" "getf" "get-properties" "remf"
+              "acons" "pairlis" "nth" "nthcdr" "rest" "push" "pop" "pushnew"
+              "revappend" "nreconc" "mapc" "mapcar" "maplist" "mapl"))
+      ((string= group "bits")
+       (files "numbers"
+              "ash" "boole" "byte" "evenp" "oddp" "integer-length" "logand"
+              "logandc1" "logandc2" "logbitp" "logcount" "logeqv" "logior" "lognand"
+              "lognor" "lognot" "logorc1" "logorc2" "logtest" "logxor"))
+      ((string= group "characters")
+       (files "auxiliary" "char-aux")
+       (files "characters" "character" "char-compare" "name-char"))
+      ((string= group "strings")
+       (files "auxiliary" "string-aux")
+       (files "strings"
+              "char-schar" "string" "base-string" "simple-string" "simple-base-string"
+              "simple-string-p" "stringp" "string-upcase" "string-downcase"
+              "string-capitalize" "nstring-upcase" "nstring-downcase" "nstring-capitalize"
+              "string-trim" "string-left-trim" "string-right-trim" "string-comparisons"
+              "make-string"))
+      ((string= group "sequences")
+       (files "auxiliary" "search-aux" "subseq-aux" "remove-aux" "remove-duplicates-aux")
+       (files "sequences"
+              "copy-seq" "elt" "fill" "fill-strings" "make-sequence" "map" "map-into"
+              "reduce" "count" "count-if" "count-if-not" "reverse" "nreverse" "sort"
+              "stable-sort" "length" "find" "find-if" "find-if-not" "position"
+              "position-if" "position-if-not" "search-list" "search-vector"
+              "search-bitvector" "search-string" "mismatch" "replace" "subseq"
+              "substitute" "substitute-if" "substitute-if-not" "nsubstitute"
+              "nsubstitute-if" "nsubstitute-if-not" "concatenate" "merge" "remove"
+              "remove-duplicates"))
+      (t (error "Unknown ANSI-TEST group ~A" group))))
+  (let ((count (length (rt:pending-tests))))
+    (when (zerop count) (error "No tests registered for ~A" group))
+    (rt:do-tests :compile (equal (elisp:getenv "SXCL_ANSI_COMPILE") "1"))
+    (let ((passed (length rt:*passed-tests*)) (failed (length rt:*failed-tests*)))
+      (unless (= count (+ passed failed)) (error "Incomplete ANSI-TEST run"))
+      (format t "~&ANSI-TEST ~A ~D passed ~D failed ~D total~%" group passed failed count))))

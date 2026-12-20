@@ -11,6 +11,9 @@
 
 (require 'lexical)
 (defconst sxcl-directory (file-name-directory load-file-name))
+
+(dolist (fn '(define-fringe-bitmap fringe-bitmap-p destroy-fringe-bitmap))
+  (autoload fn (expand-file-name "sxcl-fringe" sxcl-directory)))
 (load (expand-file-name "sxcl-packages.el" sxcl-directory) nil t)
 (load (expand-file-name "sxcl-lambda.el" sxcl-directory) nil t)
 (load (expand-file-name "sxcl-debug.el" sxcl-directory) nil t)
@@ -59,6 +62,8 @@
          (and (or (and (sxcl--cl-stringp a) (sxcl--cl-stringp b))
                   (and (sxcl--bit-vector-p a) (sxcl--bit-vector-p b)))
               (sxcl--equal-vector-elements a b)))
+        ;; General vectors and hash tables compare by identity in CL.
+        ((or (vectorp a) (hash-table-p a)) nil)
         (t (equal a b))))
 
 (defun sxcl--checked-complex-p (value)
@@ -129,7 +134,19 @@
            (aref array index))
           (t (sxcl--array-ref array indices)))))
 
+(defun sxcl--require-sequence (seq)
+  ;; SXEmacs also treats tables and internal package vectors as sequences.
+  (unless (or (listp seq) (stringp seq) (bit-vector-p seq)
+              (and (vectorp seq)
+                   (or (not (fboundp 'sxcl--simple-vector-p))
+                       (sxcl--simple-vector-p seq)))
+              (and (sxcl--array-header seq) (= (sxcl--array-rank seq) 1)))
+    (sxcl--cl-error (car (sxcl--exported sxcl--cl "type-error"))
+                    :datum seq :expected-type 'sequence))
+  seq)
+
 (defun sxcl--cl-length (seq)
+  (sxcl--require-sequence seq)
   (if (and (recordp seq) (sxcl--array-header seq))
       (sxcl--active-length seq)
     (length seq)))
@@ -142,6 +159,22 @@
 (defun sxcl--cl-stringp (x)
   (or (stringp x) (and (sxcl--array-header x) (sxcl--string-array-p x))))
 
+(defun sxcl--proper-list (items)
+  (unless (proper-list-p items)
+    (sxcl--cl-error (car (sxcl--exported sxcl--cl "type-error"))
+                    :datum items :expected-type
+                    (list (car (sxcl--exported sxcl--cl "satisfies")) 'proper-list-p)))
+  items)
+
+(defun sxcl--cl-mapcar (fn items &rest others)
+  (if (null others) (mapcar fn (sxcl--proper-list items))
+    (apply 'mapcar* fn (sxcl--proper-list items)
+           (mapcar 'sxcl--proper-list others))))
+
+(defun sxcl--cl-mapc (fn items &rest others)
+  (apply 'mapc fn (sxcl--proper-list items) (mapcar 'sxcl--proper-list others))
+  items)
+
 (defun sxcl--cl-nthcdr (index items)
   (unless (natnump index)
     (sxcl--cl-error (car (sxcl--exported sxcl--cl "type-error"))
@@ -151,9 +184,14 @@
 ;; The bootstrap and compiled emitter both look up compound lexical keys.
 (defun sxcl--assoc-equal (key entries) (assoc key entries))
 
+(defun sxcl--program-error (message &rest args)
+  (if (fboundp 'sxcl--raise)
+      (sxcl--cl-error 'sxcl-argument-error :format-control (apply 'format message args))
+    (apply 'error message args)))
+
 (defun sxcl--variable (name)
   (unless (and (symbolp name) (not (memq name '(nil t)))
-               (not (string-match "^[&:]" (symbol-name name))))
+               (not (keywordp name)))
     (error "Expected a variable name: %S" name))
   name)
 
@@ -465,17 +503,27 @@
     (dolist (def defs)
       (unless (and (consp def) (cdr def) (listp (cadr def)))
         (error "Expected a local function definition: %S" def))
-      (let* ((name (sxcl--variable (car def)))
-             (var (make-symbol (symbol-name name))))
-        (when (memq name seen) (error "Duplicate local function: %S" name))
+      (let* ((name (car def))
+             (block (if (symbolp name) name
+                      (unless (and (eq (car-safe name) 'setf) (= (length name) 2)
+                                   (symbolp (cadr name)))
+                        (sxcl--program-error "Invalid local function name: %S" name))
+                      (cadr name)))
+             (var (make-symbol (symbol-name block))))
+        (when (member name seen) (error "Duplicate local function: %S" name))
         (push name seen)
         (push (cons (cons 'function name) var) scope)
         (if recursive
             (progn
               (push (list var nil) bindings)
-              (push (list 'setq var (cons sxcl--named def)) init))
-          (push (list var (sxcl--lambda (cadr def) (cddr def) outer name)) bindings))))
-    (sxcl--bind (nreverse bindings) (append (nreverse init) body) slot scope nil
+              (push (list 'setq var (cons sxcl--named (cons block (cdr def)))) init))
+          (push (list var (sxcl--lambda (cadr def) (cddr def) outer block)) bindings))))
+    ;; A free SPECIAL declaration in the body of LABELS does not
+    ;; retroactively change the environment of its local definitions.
+    (when (and recursive (eq (car-safe (car body)) 'declare))
+      (setq body (list (cons 'locally body))))
+    (sxcl--bind (nreverse bindings)
+                (append (nreverse init) body) slot scope nil
                 (if recursive t 'flet))))
 
 (defun sxcl--block (name body slot scope)
@@ -511,7 +559,10 @@
         params context environment names)
     (when (eq (car remaining) '&whole)
       (pop remaining)
-      (push (list (sxcl--variable (pop remaining)) call) context))
+      (let ((whole (pop remaining)))
+        (if (consp whole)
+            (setq context (nreverse (sxcl--destructure whole call)))
+          (push (list (sxcl--variable whole) call) context))))
     (while remaining
       (let ((p (pop remaining)))
         (if (eq p '&environment)
@@ -523,7 +574,8 @@
           (push p params))))
     (setq names (mapcar 'car context))
     (when (memq (car names) (cdr names)) (error "Duplicate context variable"))
-    (sxcl--lambda (list call env) (cddr form) scope (sxcl--variable (car form)) nil
+    (unless (symbolp (car form)) (error "Invalid macro name: %S" (car form)))
+    (sxcl--lambda (list call env) (cddr form) scope (car form) nil
                   (append (nreverse context)
                           (sxcl--destructure (nreverse params)
                                              (list (if compiler 'sxcl--compiler-arguments 'cdr) call)
@@ -601,23 +653,41 @@
 ;; A SETF name has its own function cell. The accessor symbol anchors it
 ;; across reloads without occupying an extra name in the editor obarray.
 (defun sxcl--function-name (name)
-  (if (symbolp name) (sxcl--variable name)
-    (unless (and (eq (car-safe name) 'setf) (= (length name) 2))
-      (error "Invalid function name: %S" name))
-    (let ((op (sxcl--variable (cadr name))))
+  (if (symbolp name) name
+    (unless (and (eq (car-safe name) 'setf) (consp (cdr name))
+                 (symbolp (cadr name)) (null (cddr name)))
+      (sxcl--cl-error (car (sxcl--exported sxcl--cl "type-error"))
+                      :datum name
+                      :expected-type
+                      `(or symbol (cons (,(car (sxcl--exported sxcl--cl "eql")) setf)
+                                       (cons symbol null)))))
+    (let ((op (cadr name)))
       (or (get op 'sxcl-setter)
           (let ((setter (make-symbol (format "(setf %s)" op))))
             (put setter 'sxcl-accessor op)
             (put op 'sxcl-setter setter))))))
 
+;; Interpreted editor functions have list representation. Recognize the
+;; actual functions crossing the boundary, never arbitrary lambda data.
+(defvar sxcl--host-functions (make-hash-table :test 'eq :weakness 'key))
+
 (defun sxcl--cl-fdefinition (name)
   "Return the current global callable, including package and SETF bindings."
-  (let ((op (sxcl--function-name name)))
-    (or (get op 'sxcl-macro) (indirect-function (or (get op 'sxcl-adapter) op)))))
+  (let* ((op (sxcl--function-name name))
+         (fn (or (get op 'sxcl-macro)
+                 (and (fboundp op) (indirect-function (or (get op 'sxcl-adapter) op)))
+                 (let ((special (car (sxcl--exported sxcl--cl "special-operator-p"))))
+                   (and (fboundp special) (funcall special op)
+                        (list 'special-operator op))))))
+    (unless fn (signal 'void-function (list op)))
+    (when (and (consp fn) (functionp fn)) (puthash fn t sxcl--host-functions))
+    fn))
 
 (defun sxcl--cl-functionp (object)
   "A symbol designates a function but is not itself a CL function."
-  (and (not (symbolp object)) (functionp object) t))
+  (and (not (symbolp object))
+       (if (consp object) (gethash object sxcl--host-functions)
+         (and (functionp object) t))))
 
 (defvar sxcl--expansion-scope nil)
 
@@ -672,7 +742,7 @@ Top-level and ordinary evaluation must see the same symbol macros."
    (lambda (env slot &rest args) (apply 'sxcl--values slot args)) [] '(0)))
 (defalias 'sxcl--cl-values-list
   (sxcl--make-closure
-   (lambda (env slot items) (apply 'sxcl--values slot items)) [] 1))
+   (lambda (env slot items) (apply 'sxcl--values slot (sxcl--proper-list items))) [] 1))
 (defalias 'sxcl--cl-funcall
   (sxcl--make-closure
    (lambda (env slot fn &rest args) (apply 'sxcl--invoke slot fn args)) [] '(1)))
@@ -698,12 +768,13 @@ Top-level and ordinary evaluation must see the same symbol macros."
     ;; Inline the slot protocol only after lexical and package lookup.
     (cond ((eq op 'sxcl--cl-values) (cons 'sxcl--values (cons slot args)))
           ((eq op 'sxcl--cl-values-list)
-           (unless (= (length args) 1) (error "Expected one list of values"))
-           (list 'apply ''sxcl--values slot (car args)))
+           (unless (= (length args) 1) (sxcl--program-error "Expected one list of values"))
+           (list 'apply ''sxcl--values slot (list 'sxcl--proper-list (car args))))
           ((eq op 'sxcl--cl-funcall)
+           (unless args (sxcl--program-error "FUNCALL needs a function"))
            (if slot (cons 'sxcl--invoke (cons slot args)) (cons 'funcall args)))
           ((eq op 'sxcl--cl-apply)
-           (unless (cdr args) (error "Expected a function and a final list"))
+           (unless (cdr args) (sxcl--program-error "Expected a function and a final list"))
            (if slot (append (list 'apply ''sxcl--invoke slot) args) (cons 'apply args)))
           ((null slot) (cons op args))
           (t (append (list 'sxcl--invoke slot (list 'quote op)) args)))))
@@ -798,10 +869,15 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
     (declare (ignore form environment))
     expansion))
 
+(defvar sxcl--function-docs (make-hash-table :test 'eq :weakness 'key))
+
 (sxcl-defun sxcl--cl-macro-function (name &optional env)
   (let ((expander (sxcl--macro-function name env)))
     (if expander
-        (lambda (form scope) (sxcl--apply-expander expander form scope)))))
+      (let ((fn (lambda (form scope) (sxcl--apply-expander expander form scope))))
+        (if (eq expander (elisp:get name 'sxcl-macro))
+          (elisp:puthash fn (elisp:get name 'sxcl-function-doc) sxcl--function-docs))
+        fn))))
 
 (sxcl-defun sxcl--cl-macroexpand-1 (form &optional env)
   (let ((result (sxcl--expand form env :once)))
@@ -822,6 +898,17 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
 (defvar sxcl--structural-tables (make-hash-table :test 'eq :weakness 'key))
 
 (defun sxcl--cl-make-hash-table (&rest options)
+  ;; The host accepts multiplicative growth only. Convert an additive
+  ;; hint at the requested initial capacity, limiting the growth factor.
+  (let ((growth (plist-get options :rehash-size))
+        (threshold (plist-get options :rehash-threshold)))
+    (when (and (integerp growth) (> growth 0))
+      (setq options (plist-put (copy-sequence options) :rehash-size
+                              (+ 1.0 (min 1.0 (/ (float growth)
+                                                 (max 1 (or (plist-get options :size) 16))))))))
+    (when (and (numberp threshold) (<= 0 threshold) (<= threshold 1))
+      (setq options (plist-put (copy-sequence options) :rehash-threshold
+                              (max 0.01 (min 0.99 (float threshold)))))))
   ;; Keep native tables so MAPHASH visits the original keys and values.
   (let ((test (plist-get options :test))
         (pred (car (sxcl--exported sxcl--cl "equalp"))))
@@ -956,7 +1043,11 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
 (unless *readtable* (setq *readtable* (sxcl (copy-readtable nil))))
 (defvar sxcl-restored-p nil
   "Non-nil when startup restored an already populated Common Lisp heap.")
+(defvar glyphless-char-display (make-char-table 'generic nil))
+
 (defun sxcl--startup-extensions ()
+  (dolist (face '(header-line-highlight fixed-pitch))
+    (unless (find-face face) (make-face face)))
   ;; REQUIRE must also work from init and --batch, before the first
   ;; interactive package command. Preserve the editor's own libraries.
   (let ((gnu (expand-file-name "gnu-editor" (file-name-directory (sxcl-harbor-generation)))))
@@ -966,6 +1057,8 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
   (autoload 'rx-define "rx" nil nil 'macro)
   (autoload 'tool-bar-local-item "tool-bar")
   (autoload 'tool-bar-local-item-from-menu "tool-bar")
+  (autoload 'header-line-indent-mode "display-line-numbers" nil t)
+  (autoload 'tabulated-list-mode "tabulated-list" nil t)
   (autoload 'define-button-type "button")
   (autoload 'thing-at-point "thingatpt")
   (autoload 'bounds-of-thing-at-point "thingatpt")

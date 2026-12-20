@@ -97,6 +97,7 @@ If NEW is a string, that is the `use instead' message.
 If provided, WHEN should be a string indicating when the function
 was first made obsolete, for example a date or a release number."
   (interactive "aMake function obsolete: \nxObsoletion replacement: ")
+  (when (memq fn '(nil t)) (error "Cannot mark %S obsolete" fn))
   (let ((handler (get fn 'byte-compile)))
     (if (eq 'byte-compile-obsolete handler)
 	(setcar (get fn 'byte-obsolete-info) new)
@@ -117,6 +118,7 @@ ACCESS-TYPE limits warnings to reads (get) or writes (set)."
       (if (equal str "") (error ""))
       (intern str))
     (car (read-from-string (read-string "Obsoletion replacement: ")))))
+  (when (memq var '(nil t)) (error "Cannot mark %S obsolete" var))
   (put var 'byte-obsolete-variable (list new access-type when))
   var)
 

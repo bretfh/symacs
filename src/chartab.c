@@ -614,6 +614,11 @@ also accepts a one-element list containing the syntax code.
 	Lisp_Object obj;
 	enum char_table_type ty = symbol_to_char_table_type(type);
 
+	/* GNU char-table purposes can also label lookup tables of tokens.
+	   Only actual syntax codes should get a syntax mirror. */
+	if (EQ(type, Qsyntax_table) && SYMBOLP(initial) && !NILP(initial))
+		ty = CHAR_TABLE_TYPE_GENERIC;
+
 	ct = alloc_lcrecord_type(Lisp_Char_Table, &lrecord_char_table);
 	ct->type = ty;
 	if (ty == CHAR_TABLE_TYPE_SYNTAX) {

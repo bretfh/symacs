@@ -1573,7 +1573,7 @@ With prefix arg (noninteractively: 2nd arg), load the file after compiling."
 		 (y-or-n-p (format "save buffer %s first? " (buffer-name b))))
 	    (save-excursion (set-buffer b) (save-buffer)))))
 
-  (if (or noninteractive byte-compile-verbose) ; XEmacs change
+  (if byte-compile-verbose
       (message "Compiling %s..." filename))
   (let (;;(byte-compile-current-file (file-name-nondirectory filename))
 	(byte-compile-current-file filename)
@@ -1611,7 +1611,7 @@ With prefix arg (noninteractively: 2nd arg), load the file after compiling."
 	(unless byte-compile-overwrite-file
 	  (ignore-file-errors (delete-file target-file)))
 	(if (file-writable-p target-file)
-	    (write-region 1 (point-max) target-file)
+	    (write-region 1 (point-max) target-file nil (unless byte-compile-verbose 'silent))
 	  ;; This is just to give a better error message than write-region
 	  (signal 'file-error
 		  (list "Opening output file"

@@ -149,12 +149,18 @@
   ;; SXCL has resolved lexical cells and dynamic bindings already. A
   ;; lexical Elisp caller must not send these forms through a second
   ;; source pass. Only change the binding around the backend invocation.
-  (let ((lexical-binding nil))
+  ;; Load the option's global default before dynamically binding it.
+  (unless (boundp 'byte-compile-delete-errors) (require 'bytecomp))
+  ;; A discarded result can still signal a condition. Effect-only
+  ;; expressions must run inside their enclosing CL handlers.
+  (let ((lexical-binding nil) (byte-compile-delete-errors nil))
     (if (eq (type-of code) 'sxcl-closure)
         (sxcl--compile-closure code)
       (byte-compile code))))
 
 (defun sxcl--compile-unit (sxcl-form sxcl-code sxcl-mode)
+  (when (eq (car-safe sxcl-form) 'sxcl--primitive)
+    (setq sxcl-form (cdr sxcl-form)))
   (let ((sxcl-head (car-safe sxcl-form)))
     ;; Tell the Elisp compiler about specials without assigning a value
     ;; to the variable in the compiling editor.

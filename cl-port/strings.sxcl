@@ -51,7 +51,9 @@
 (defun char-not-greaterp (first &rest rest) (sxcl--compare-chars #'<= first rest t))
 (defun char-not-lessp (first &rest rest) (sxcl--compare-chars #'>= first rest t))
 
-(defun make-string (size &key (initial-element #\Space) (element-type 'character))
+(defun make-string (size &key (initial-element #\Space supplied) (element-type 'character))
+  (when (and (null element-type) (eql size 0) (not supplied))
+    (return-from make-string (make-array 0 :element-type nil)))
   (check-type size (integer 0))
   (check-type initial-element character)
   (unless (and (subtypep element-type 'character) (typep initial-element element-type))

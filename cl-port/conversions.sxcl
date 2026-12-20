@@ -7,10 +7,15 @@
         ((symbolp designator) (symbol-name designator))
         (t (error 'type-error :datum designator :expected-type '(or string character symbol)))))
 
-(defun char-code (character) (elisp:char-ucs character))
+(defun sxcl--require-character (object)
+  (unless (characterp object)
+    (error 'type-error :datum object :expected-type 'character))
+  object)
+
+(defun char-code (character) (elisp:char-ucs (sxcl--require-character character)))
 (defun code-char (code) (elisp:ucs-char code))
-(defun char-upcase (character) (elisp:upcase character))
-(defun char-downcase (character) (elisp:downcase character))
+(defun char-upcase (character) (elisp:upcase (sxcl--require-character character)))
+(defun char-downcase (character) (elisp:downcase (sxcl--require-character character)))
 
 (defun char< (first &rest others)
   (dolist (next others t)
@@ -81,6 +86,11 @@
               (base-string 'string) (simple-base-string 'simple-string)
               (otherwise (if (consp type) (car type) type)))))
     (cond ((typep value type) value)
+          ((and (eq type 'function) (symbolp value)
+                (not (special-operator-p value)) (not (macro-function value)))
+           (fdefinition value))
+          ((and (eq type 'function) (consp value) (eq (car value) 'lambda))
+           (eval (list 'function value)))
           ((and (memq op '(list vector simple-vector string simple-string bit-vector simple-bit-vector array simple-array))
                 (or (listp value) (vectorp value)))
            (let ((out (make-sequence type (length value))))
@@ -157,8 +167,12 @@
 (defun substitute-if-not (new predicate seq &rest keys)
   (apply #'nsubstitute-if-not new predicate (copy-seq seq) keys))
 
+(defun sxcl--duplicate-keys (keys)
+  (sxcl--sequence-keys keys '(:from-end :start :end :key :test :test-not)))
+
 (defun remove-duplicates (seq &rest keys)
-  (sxcl--like-sequence seq (apply #'elisp:remove-duplicates (sxcl--sequence-value seq) keys)))
+  (sxcl--like-sequence seq (apply #'elisp:remove-duplicates (sxcl--sequence-value seq)
+                                 (sxcl--duplicate-keys keys))))
 
 (defun delete-duplicates (seq &rest keys)
   (if (sxcl--array-header seq)
@@ -166,7 +180,7 @@
         (if (array-has-fill-pointer-p seq)
             (progn (replace seq out) (setf (fill-pointer seq) (length out)) seq)
           out))
-    (apply #'elisp:delete-duplicates seq keys)))
+    (apply #'elisp:delete-duplicates (sxcl--require-sequence seq) (sxcl--duplicate-keys keys))))
 
 (defun merge (type left right predicate &key key)
   (let ((items (elisp:merge 'list (sxcl--sequence-value left)
@@ -175,6 +189,22 @@
 
 (defun make-sequence (type size &rest keys)
   (sxcl--list-check-count size)
+  (when (sxcl--class-symbol type) (setq type (class-name type)))
+  ;; A union can specify several lengths but must determine a single
+  ;; upgraded array element type. Resolve it before allocating anything.
+  (when (and (consp type) (eq (car type) 'or))
+    (let ((element nil) (sizes nil) (choice nil))
+      (dolist (branch (cdr type))
+        (let* ((spec (sxcl--normalize-type branch nil nil))
+               (dims (and (consp spec) (memq (car spec) '(array simple-array)) (caddr spec))))
+          (unless (and (consp dims) (null (cdr dims))
+                       (or (null sizes) (equal element (cadr spec))))
+            (error "Ambiguous sequence type ~S" type))
+          (setq element (cadr spec))
+          (push (car dims) sizes)
+          (when (or (eq (car dims) '*) (= (car dims) size)) (setq choice branch))))
+      (unless choice (error 'type-error :datum size :expected-type (cons 'member sizes)))
+      (return-from make-sequence (apply #'make-sequence choice size keys))))
   (let ((op (case (if (consp type) (car type) type)
               (base-string 'string) (simple-base-string 'simple-string)
               (otherwise (if (consp type) (car type) type)))))
@@ -223,6 +253,17 @@
 
 (defun equalp (a b)
   (cond ((eq a b) t)
+        ((or (numberp a) (numberp b)) (and (numberp a) (numberp b) (= a b)))
+        ((or (hash-table-p a) (hash-table-p b))
+         (and (hash-table-p a) (hash-table-p b)
+              (eq (hash-table-test a) (hash-table-test b))
+              (= (hash-table-count a) (hash-table-count b))
+              (block matches
+                (maphash (lambda (key value)
+                           (multiple-value-bind (other present) (gethash key b)
+                             (unless (and present (equalp value other))
+                               (return-from matches nil)))) a)
+                t)))
         ((sxcl--pathname-class-p (sxcl--instance-class a)) (equal a b))
         ((and (sxcl--instance-class a)
               (elisp:get (sxcl--class-symbol (sxcl--instance-class a)) 'sxcl-structure))
@@ -243,8 +284,6 @@
                     (return nil))))))
         ((and (consp a) (consp b))
          (and (equalp (car a) (car b)) (equalp (cdr a) (cdr b))))
-        ((and (complexp a) (complexp b))
-         (and (= (realpart a) (realpart b)) (= (imagpart a) (imagpart b))))
         (t (elisp:equalp a b))))
 
 (defun sxcl--trim (bag designator left right)

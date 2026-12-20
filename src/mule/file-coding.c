@@ -37,6 +37,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
 #include "file-coding.h"
 #ifdef HAVE_LIBUNISTRING
 #include <unigbrk.h>
+#include <unictype.h>
 #include <unistr.h>
 #ifdef HAVE_LIBNETTLE
 #include <nettle/sha1.h>
@@ -3675,6 +3676,27 @@ static uint32_t editor_scalar(Emchar c)
 }
 
 #ifdef HAVE_LIBUNISTRING
+DEFUN("string-strong-rtl-p", Fstring_strong_rtl_p, 1, 1, 0, /*
+Return non-nil if STRING contains a strong right-to-left character.
+Use the Unicode bidi classes R and AL, independent of the current locale.
+*/
+      (string))
+{
+	CHECK_STRING(string);
+	const Bufbyte *p = XSTRING_DATA(string);
+	const Bufbyte *end = p + XSTRING_LENGTH(string);
+	while (p < end) {
+		uint32_t code = editor_scalar(charptr_emchar(p));
+		if (code >= 128) {
+			int category = uc_bidi_category(code);
+			if (category == UC_BIDI_R || category == UC_BIDI_AL)
+				return Qt;
+		}
+		INC_CHARPTR(p);
+	}
+	return Qnil;
+}
+
 DEFUN("string-grapheme-end", Fstring_grapheme_end, 2, 2, 0, /*
 Return the index after the first extended grapheme starting at START.
 START must be a character index in STRING at a grapheme boundary.
@@ -5970,6 +5992,7 @@ void syms_of_file_coding(void)
 	DEFSUBR(Fset_char_ucs);
 	DEFSUBR(Fchar_ucs);
 #ifdef HAVE_LIBUNISTRING
+	DEFSUBR(Fstring_strong_rtl_p);
 	DEFSUBR(Fstring_grapheme_end);
 #ifdef HAVE_LIBNETTLE
 	DEFSUBR(Fbuffer_hash);

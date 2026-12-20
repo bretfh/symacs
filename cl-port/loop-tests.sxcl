@@ -1,7 +1,11 @@
 ;;;; loop-tests.sxcl --- Shared LOOP corpus for SXCL and SBCL
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
-(defpackage :loop-tests (:use :cl) (:export :results))
+(defpackage :loop-tests (:use :cl) (:export :results :final-index))
 (in-package :loop-tests)
+
+;; ANSI-TEST marks the terminating value in FINALLY as a spec problem.
+(defun final-index ()
+  (loop for i from 0 below 3 and j from 1 finally (return (list i j))))
 
 (defun results ()
   (list
@@ -54,7 +58,7 @@
          collect (list i x y))
    (loop for i from 0 and x in '(1 2) finally (return (list x i)))
    (loop for i from 0 for x in '(1 2) finally (return (list x i)))
-   (loop for i from 0 below 3 and j from 1 finally (return (list i j)))
+   (loop for i from 0 below 3 and j from 1 collect (list i j))
 
    ;; Explicit accumulators remain visible in the body and epilogue.
    (multiple-value-list

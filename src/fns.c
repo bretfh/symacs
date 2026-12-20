@@ -59,6 +59,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
 
 Lisp_Object Qstring_lessp, Qstring_greaterp;
 Lisp_Object Qidentity;
+static Lisp_Object Qsort_sequence;
 
 static int internal_old_equal(Lisp_Object, Lisp_Object, int);
 Lisp_Object safe_copy_tree(Lisp_Object arg, Lisp_Object vecp, int depth);
@@ -2068,15 +2069,23 @@ merge_pred_function(Lisp_Object obj1, Lisp_Object obj2, Lisp_Object pred)
 		return 1;
 }
 
-DEFUN("sort", Fsort, 2, 2, 0,	/*
-Sort LIST, stably, comparing elements using PREDICATE.
-Returns the sorted list.  LIST is modified by side effects.
-PREDICATE is called with two elements of LIST, and should return T
-if the first element is "less" than the second.
-*/
-      (list, predicate))
+Lisp_Object Fsort(Lisp_Object list, Lisp_Object predicate)
 {
 	return list_sort(list, predicate, merge_pred_function);
+}
+
+DEFUN("sort", Fsort_sequence, 1, MANY, 0, /*
+Sort SEQUENCE stably and return the result.
+With a single PREDICATE argument, sort in place. Otherwise return a
+copy unless :in-place is non-nil. :key extracts comparison keys,
+:lessp compares them (default `value<'), and :reverse reverses the order.
+*/
+      (int nargs, Lisp_Object *args))
+{
+	/* Preserve the list fast path, including during bootstrap. */
+	if (nargs == 2 && LISTP(args[0]) && !NILP(args[1]))
+		return Fsort(args[0], args[1]);
+	return call2(Qsort_sequence, args[0], Flist(nargs - 1, args + 1));
 }
 
 Lisp_Object merge(Lisp_Object org_l1, Lisp_Object org_l2, Lisp_Object pred)
@@ -4091,6 +4100,7 @@ void syms_of_fns(void)
 	defsymbol(&Qstring_lessp, "string-lessp");
 	defsymbol(&Qstring_greaterp, "string-greaterp");
 	defsymbol(&Qidentity, "identity");
+	defsymbol(&Qsort_sequence, "sort--sequence");
 	defsymbol(&Qyes_or_no_p, "yes-or-no-p");
 
 	DEFSUBR(Ffoobar);
@@ -4150,7 +4160,7 @@ void syms_of_fns(void)
 	DEFSUBR(Fremrassq);
 	DEFSUBR(Fnreverse);
 	DEFSUBR(Freverse);
-	DEFSUBR(Fsort);
+	DEFSUBR(Fsort_sequence);
 	DEFSUBR(Fplists_eq);
 	DEFSUBR(Fplists_equal);
 	DEFSUBR(Flax_plists_eq);

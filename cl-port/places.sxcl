@@ -32,6 +32,7 @@
          (unless (or (null body) (and (null (cdr body)) (stringp (car body))))
            (error "Unexpected DEFSETF arguments"))
          `(eval-when (:compile-toplevel :load-toplevel :execute)
+            (put ',access 'sxcl-setf-doc ,(car body))
             (put ',access 'sxcl-expander nil)
             (put ',access 'sxcl-updater ',params)
             ',access))
@@ -52,6 +53,7 @@
 
 (defmacro define-setf-expander (name params &body forms)
   `(eval-when (:compile-toplevel :load-toplevel :execute)
+     (put ',name 'sxcl-setf-doc ,(when (and (stringp (car forms)) (cdr forms)) (car forms)))
      (put ',name 'sxcl-updater nil)
      (put ',name 'sxcl-expander (sxcl--expander-lambda ,name ,params ,@forms))
      ',name))
@@ -86,7 +88,8 @@
      ((eq (car place) 'values) (sxcl--values-place (cdr place) env))
      ((elisp:get (car place) 'sxcl-expander)
       (sxcl--apply-expander (elisp:get (car place) 'sxcl-expander) place env))
-     ((sxcl--macro-function (car place) env)
+     ((and (not (elisp:get (car place) 'sxcl-updater))
+           (sxcl--macro-function (car place) env))
       (get-setf-expansion (sxcl--expand place env) env))
      ;; Structure accessors already know the layout, tag checks and
      ;; read-only slots. Their Elisp method returns the five parts in

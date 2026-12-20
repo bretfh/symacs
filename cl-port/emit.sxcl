@@ -53,6 +53,7 @@
 
 (defun sxcl--emit-form (form slot scope)
   (setq form (sxcl--expand-code form scope))
+  (when (eq (car-safe form) 'sxcl--primitive) (setq form (cdr form)))
   ;; Emission returns one form. Keep recursive calls out of the multiple
   ;; value protocol so nested expressions use the regular editor stack.
   (identity

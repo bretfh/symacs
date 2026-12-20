@@ -41,7 +41,11 @@ fi
 if [[ $# -gt 0 ]]; then
     source=$1
     shift
-    if [[ $# -eq 0 ]]; then set -- seq map cl-extra cl-seq cl-lib subr-x pcase backquote float-sup let-alist cl-preloaded; fi
+    if [[ $# -eq 0 ]]; then
+        set -- seq map cl-extra cl-seq cl-lib subr-x pcase backquote float-sup \
+            let-alist cl-preloaded ring text-property-search cl-print thunk \
+            regexp-opt byte-run hierarchy tabulated-list
+    fi
     if [[ -d $source ]]; then
         suite=$source/test/lisp/emacs-lisp
     else

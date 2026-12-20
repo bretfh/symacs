@@ -119,7 +119,6 @@
            (exp (* power (log base)))))
         (t (elisp:expt (float base) (float power)))))
 
-(deftype random-state () '(satisfies random-state-p))
 
 (defun random (limit &optional (state *random-state*))
   (unless (and (or (integerp limit) (floatp limit)) (plusp limit))
@@ -182,8 +181,8 @@
 (deftype base-char () 'character)
 ;; Every editor character is representable in a base string.
 (deftype extended-char () nil)
-(deftype base-string (&optional size) (list 'string size))
-(deftype simple-base-string (&optional size) (list 'simple-string size))
+(deftype base-string (&optional size) (list 'vector 'base-char size))
+(deftype simple-base-string (&optional size) (list 'simple-array 'base-char (list size)))
 
 (defun complement (function)
   (lambda (&rest arguments) (not (apply function arguments))))

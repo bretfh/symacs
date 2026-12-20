@@ -1075,6 +1075,11 @@ skip_chars(struct buffer *buf, int forwardp, int syntaxp,
 	   Otherwise, handle backslashes and ranges specially  */
 
 	while (p != pend) {
+		if (!syntaxp && pend - p >= 9 && !memcmp(p, "[:blank:]", 9)) {
+			fastmap[' '] = fastmap['\t'] = 1;
+			p += 9;
+			continue;
+		}
 		c = charptr_emchar(p);
 		INC_CHARPTR(p);
 		if (syntaxp) {

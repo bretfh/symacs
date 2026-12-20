@@ -58,6 +58,7 @@
 (defvar lexical--macros nil)
 (defvar lexical--operators nil)
 (defvar lexical--symbol-macros nil)
+(defvar lexical--expanding-symbols nil)
 
 (defun lexical--symbol-macrolet (form scope)
   ;; A symbol macro is attached to one binding, not every occurrence of
@@ -202,6 +203,15 @@ literals here. Loading Lisp must not run file-local variable hooks."
     (cons 'progn (nreverse code))))
 
 (defun lexical--lambda (args body scope &optional kind name properties)
+  ;; Under macroexpand-all the enclosing lexical environment is still
+  ;; unknown. Respect parameter shadowing, then leave capture analysis
+  ;; to the pass that sees the whole function.
+  (if (and lexical--expanding-symbols (null kind))
+      (list 'function
+            (cons 'lambda (cons args (lexical--body body (append (mapcar #'list args) scope)))))
+    (lexical--lower-lambda args body scope kind name properties)))
+
+(defun lexical--lower-lambda (args body scope kind name properties)
   ;; A closed function stays an ordinary lambda. Only a function which
   ;; needs its enclosing activation gets a vector and the two hidden args.
   (let* ((computed (and (eq (car-safe (car body)) :documentation) (pop body)))
@@ -292,8 +302,64 @@ literals here. Loading Lisp must not run file-local variable hooks."
 (defun lexical--vconcat (&rest sequences)
   (apply #'vconcat (mapcar #'lexical--string-codes sequences)))
 
+(defun lexical--characterp (object)
+  (or (characterp object)
+      (and (integerp object) (<= 0 object) (<= object #x3fffff))))
+
+(defun lexical--string-to-char (string)
+  (if (zerop (length string)) 0 (char-int (aref string 0))))
+
+(defun lexical--char-after (&optional position)
+  (let ((ch (char-after position))) (and ch (char-int ch))))
+
+(defun lexical--char-before (&optional position)
+  (let ((ch (char-before position))) (and ch (char-int ch))))
+
+(defun lexical--following-char () (char-int (following-char)))
+(defun lexical--preceding-char () (char-int (preceding-char)))
+
+(defun lexical--make-char-table (purpose &optional initial)
+  ;; GNU libraries also name generic lookup tables after their purpose.
+  (make-char-table (if (valid-char-table-type-p purpose) purpose 'generic) initial))
+
+(defun lexical--aref (array index)
+  (let ((item (aref array index)))
+    (while (and (null item) (char-table-p array) (setq array (char-table-parent array)))
+      (setq item (aref array index)))
+    (if (stringp array) (char-int item) item)))
+
+(defun lexical--text-properties-at (position &optional object)
+  ;; Extents report the oldest pair first. GNU puts newer pairs at the front.
+  (let ((props (text-properties-at position object)) ordered)
+    (while props
+      (setq ordered (cons (car props) (cons (cadr props) ordered))
+            props (cddr props)))
+    ordered))
+
+(defun lexical--key-sequence (keys)
+  ;; GNU where-is returns strings for character-only key sequences.
+  (if (not (vectorp keys)) keys
+    (condition-case nil
+        (events-to-keys (vconcat (mapcar #'character-to-event keys)))
+      (error keys))))
+
+(defun lexical--where-is-internal (command &optional maps first noindirect no-remap)
+  (let ((keys (where-is-internal command maps first noindirect no-remap)))
+    (if first (lexical--key-sequence keys)
+      (mapcar #'lexical--key-sequence keys))))
+
+(defun lexical--char-syntax (character &optional table)
+  (char-int (char-syntax character table)))
+
 (defconst lexical--sequence-ops
   '((mapcar . lexical--mapcar) (mapc . lexical--mapc)
+    (characterp . lexical--characterp) (string-to-char . lexical--string-to-char)
+    (char-after . lexical--char-after) (char-before . lexical--char-before)
+    (following-char . lexical--following-char) (preceding-char . lexical--preceding-char)
+    (where-is-internal . lexical--where-is-internal)
+    (text-properties-at . lexical--text-properties-at)
+    (make-char-table . lexical--make-char-table)
+    (aref . lexical--aref) (char-syntax . lexical--char-syntax)
     (elt . lexical--elt) (append . lexical--append) (vconcat . lexical--vconcat)))
 
 (defun lexical--emit (form scope)

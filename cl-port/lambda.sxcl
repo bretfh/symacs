@@ -18,7 +18,7 @@ with a private cursor instead of binding incoming argument slots."
       (push (list tail (car input)) bindings)
       (when (eq (car params) '&whole)
         (pop params)
-        (push (list (sxcl--variable (pop params)) tail) bindings)))
+        (push (list (pop params) tail) bindings)))
     (dolist (item params)
       (cond
        ((eq section 'rest)

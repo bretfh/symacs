@@ -1,6 +1,27 @@
 ;;;; core.sxcl --- Initial macros written in the editor's Lisp
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;; Macroexpand to private compiler operations. Keeping the original
+;; operator in the expansion preserves source identity for definitions
+;; and avoids re-expanding a macro inside its own lowering.
+(defmacro return (&optional value) (list 'return-from nil value))
+(defmacro multiple-value-list (value) (list 'sxcl--primitive 'multiple-value-list value))
+(defmacro multiple-value-bind (variables expression &body forms)
+  (cons 'sxcl--primitive (cons 'multiple-value-bind (cons variables (cons expression forms)))))
+(defmacro handler-bind (handlers &body forms)
+  (cons 'sxcl--primitive (cons 'handler-bind (cons handlers forms))))
+(defmacro lambda (parameters &body forms)
+  (cons 'sxcl--primitive (cons 'lambda (cons parameters forms))))
+(defmacro defvar (&whole form name &optional value doc)
+  (declare (ignore name value doc))
+  (cons 'sxcl--primitive form))
+(defmacro defparameter (&whole form name value &optional doc)
+  (declare (ignore name value doc))
+  (cons 'sxcl--primitive form))
+(defmacro defun (&whole form name parameters &body forms)
+  (declare (ignore name parameters forms))
+  (cons 'sxcl--primitive form))
+
 (defmacro when (test &body forms)
   `(if ,test (progn ,@forms)))
 
@@ -57,7 +78,8 @@
 
 (defun fboundp (name)
   (let ((op (if (symbolp name) name (sxcl--function-name name))))
-    (if (or (elisp:fboundp op) (sxcl--global-macro op) (special-operator-p op)) t nil)))
+    (if (or (and (not (memq op '(declare ignore inline real))) (elisp:fboundp op))
+            (sxcl--global-macro op) (special-operator-p op)) t nil)))
 
 (defmacro define-symbol-macro (name expansion)
   (sxcl--variable name)

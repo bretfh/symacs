@@ -2167,6 +2167,25 @@ Example: (defsetf nth (n x) (v) (list 'setcar (list 'nthcdr n x) v))."
 		(nth 3 method) store-temp)
 	  (list 'nthcdr n-temp (nth 4 method)))))
 
+(defun cl--plist-set (plist property value predicate)
+  ;; GNU SETF prepends a missing pair, whereas PLIST-PUT appends it.
+  (let ((cell (plist-member plist property predicate)))
+    (if cell (progn (setcar (cdr cell) value) plist)
+      (cons property (cons value plist)))))
+
+(define-setf-method plist-get (place property &optional predicate)
+  (let ((method (get-setf-method place cl-macro-environment))
+        (key (make-symbol "property"))
+        (test (make-symbol "predicate"))
+        (store (make-symbol "value")))
+    (list (append (car method) (list key test))
+          (append (nth 1 method) (list property predicate))
+          (list store)
+          (list 'let (list (list (car (nth 2 method))
+                                 (list 'cl--plist-set (nth 4 method) key store test)))
+                (nth 3 method) store)
+          (list 'plist-get (nth 4 method) key test))))
+
 (define-setf-method getf (place tag &optional def)
   (let ((method (get-setf-method place cl-macro-environment))
 	(tag-temp (gensym "--getf-tag--"))

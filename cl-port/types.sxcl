@@ -90,7 +90,11 @@
       (and (sxcl--class-typep object op)
            (sxcl--type-bound object first t)
            (sxcl--type-bound object second nil)))
-     ((memq op '(array simple-array string simple-string simple-vector vector
+     ((memq op '(string simple-string))
+      (sxcl--type-arity form 0 1)
+      (and (if (eq op 'string) (stringp object) (simple-string-p object))
+           (or (null (cdr form)) (eq (cadr form) '*) (= (array-dimension object 0) (cadr form)))))
+     ((memq op '(array simple-array simple-vector vector
                        bit-vector simple-bit-vector))
       (sxcl--matches-array object (sxcl--array-type form env)))
      ((eq op 'complex)
@@ -114,8 +118,7 @@
     (when (and exhaustive (not retry)) (setq retry (sxcl--case-failure object clauses t)))
     (while clauses
       (destructuring-bind (type &body body) (pop clauses)
-        (let ((default (and (not exhaustive) (memq type '(t otherwise)))))
-          (when (and default clauses) (error "TYPECASE default must be last"))
+        (let ((default (and (not exhaustive) (null clauses) (memq type '(t otherwise)))))
           (push `(,(if default t `(typep ,object ',type)) (progn ,@body)) choices))))
     (when exhaustive
       (push `(t ,retry) choices))
@@ -127,6 +130,7 @@
 (defmacro etypecase (key &body clauses)
   (sxcl--typecase-form key clauses t))
 
+(deftype atom () '(not cons))
 (deftype fixnum () (list 'integer elisp:most-negative-fixnum elisp:most-positive-fixnum))
 
 (defun sxcl--typed-values (type &rest items)

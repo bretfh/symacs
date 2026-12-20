@@ -2116,7 +2116,7 @@ done:
 		bits &= ~key_ctrl;
 		c = c == '?' ? 127 : (c & 31);
 	}
-	return bits ? make_int(bits | c) : make_char(c);
+	return make_int(bits | c);
 }
 
 static int sxcl_source_p(Lisp_Object stream);
@@ -3473,13 +3473,12 @@ bad_intervals:
 				       list1(READCHARFUN_MAYBE
 					     (readcharfun)));
 
-		if (c == '\\') {
+		{
 			Lisp_Object lexical = find_symbol_value(Qlexical_binding);
 			if (!UNBOUNDP(lexical) && !NILP(lexical))
-				return read_lexical_key(readcharfun);
-			c = read_escape(readcharfun, 1);
+				return c == '\\' ? read_lexical_key(readcharfun) : make_int(c);
 		}
-		return make_char(c);
+		return make_char(c == '\\' ? read_escape(readcharfun, 1) : c);
 	}
 
 	case '\"':

@@ -108,6 +108,20 @@
       (wrong-type-argument
        (make-condition 'type-error :datum (caddr native)
                        :expected-type (list 'satisfies (cadr native))))
+      (invalid-function
+       (let ((fn (cadr native)))
+         (if (elisp:subrp fn)
+             (make-condition 'undefined-function :name (elisp:intern (elisp:subr-name fn)))
+           (make-condition 'simple-error :format-control (error-message-string native)))))
+      (relation-error
+       (let ((bad (find-if-not #'realp (cdr native))))
+         (if bad (make-condition 'type-error :datum bad :expected-type 'real)
+           (make-condition 'simple-error :format-control (error-message-string native)))))
+      (no-catch (make-condition 'control-error))
+      (malformed-property-list
+       (make-condition 'type-error :datum (cadr native) :expected-type '(satisfies elisp:proper-list-p)))
+      (malformed-list
+       (make-condition 'type-error :datum (cadr native) :expected-type '(satisfies elisp:proper-list-p)))
       (wrong-number-of-arguments
        (make-condition 'sxcl-argument-error :format-control (error-message-string native)))
       (void-variable (make-condition 'unbound-variable :name (cadr native)))
