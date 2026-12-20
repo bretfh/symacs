@@ -142,7 +142,9 @@ selected by EVAL-WHEN. Ordinary effects run at load time."
            (lambda (entry)
              (let ((sxcl--origin (list nil file (car entry))) (sxcl--class-source nil))
                (sxcl--build-at file (car entry) :compile)
-               (sxcl--top-level (sxcl--resolve-form (cdr entry) sxcl--read-resolved) nil :file)))
+               (let ((form (sxcl--resolve-form (cdr entry) sxcl--read-resolved)))
+                 (when sxcl--compile-report (sxcl--report-form form))
+                 (sxcl--top-level form nil :file))))
            file)
           (with-current-buffer sxcl--file-output
             (goto-char (point-min))
@@ -285,7 +287,9 @@ A staged build uses LOGICAL-FILE for the public load pathname."
              (sxcl--origin (list nil (car sxcl-file-data) (car sxcl-linked)))
              (sxcl--class-source (cadr sxcl-linked)))
         (sxcl--build-at (car sxcl-file-data) (car sxcl-linked) :load)
-        (setq sxcl-results (funcall (nth 2 sxcl-linked)))))
+        (setq sxcl-results (funcall (nth 2 sxcl-linked)))
+        (when (and sxcl--load-report sxcl-results)
+          (sxcl--report-form (car sxcl-results)))))
     sxcl-results))
 
 (provide 'sxcl-compile)

@@ -1479,8 +1479,8 @@ The default SXCL installation has no dependency on that checkout.
 
 At =bd780c8= the [[file:cl-port/miser-surface.el][inventory]] reads the 978 external names in
 =src/kernel/common-lisp.lisp= as data and asks the running CL package
-which it exports. SXCL exports 880 of those names. The remaining
-98 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
+which it exports. SXCL exports 915 of those names. The remaining
+63 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
 options in an exported operation need independent behavioral tests.
 
 The [[file:cl-port/miser-tests.el][client]] loads the original files from Miser's =src/compiler/= directory.
@@ -2100,18 +2100,29 @@ Newline, Linefeed, Backspace, Rubout and Page are case insensitive.
 The resulting characters and vectors are native editor objects. Elisp
 =read= and the bytecode loader retain SXEmacs syntax. The Elisp macro
 entry points apply the package resolver to forms already read by Elisp.
-Ordinary symbol names fold to lowercase internally. CL =symbol-name=
-and =string= expose uppercase names for interned symbols and omit the
-keyword colon. =elisp:symbol-name= keeps the editor spelling. Explicit
-=make-symbol= and =gensym= prefixes keep their case. The CL counter
-is independent of temporary symbols created by Elisp. An uninterned
-token such as =#:var0= reads as =VAR0=, while =#:|var0|= preserves the
-lowercase name. Escapes in printed symbols survive a read/write cycle.
-In CL source =?=
-is a constituent, and comma and backquote terminate unescaped tokens.
-Escaped case, full CL
-dispatch and package renaming remain open. Strings still use SXEmacs
-escapes.
+The default CL reader folds unescaped letters to uppercase. A backslash
+quotes one character and vertical bars preserve a run of characters.
+Only unescaped colons separate packages from names. =symbol-name= gives
+the CL spelling, without the keyword colon. Ordinary uppercase symbols
+keep their lowercase editor names so existing Elisp calls still work.
+
+Strings passed to =intern=, =find-symbol= and the symbol options of
+=defpackage= are exact. For example, =(find-symbol "CAR" :cl)= returns
+the external symbol and =(find-symbol "car" :cl)= returns two nils.
+The package name lookup itself still folds case. =make-symbol= and
+=gensym= keep their supplied spelling. The CL counter is independent
+of temporary symbols created by Elisp.
+
+#+begin_src lisp
+(defpackage :sample (:use :cl) (:export #:|Tag| #:tag))
+(defun sample:|Tag| () 17)
+(defun sample:tag () 42)
+(list (sample:|Tag|) (sample:tag) (find-symbol "tag" :sample))
+;; (17 42 NIL)
+#+end_src
+
+In CL source =?= is a constituent. Comma and backquote terminate
+unescaped tokens. Strings still use SXEmacs escapes.
 
 *** Reader macros in a live buffer
 
@@ -2189,8 +2200,46 @@ Copying first matters because =set-macro-character= mutates the table.
 Evaluating a buffer directly keeps the new table in that buffer.
 The editor may read preceding forms again to find the active package,
 so keep reader macros free of unrelated effects. Native syntax is
-only partly exposed by the getter functions. =readtable-case= and
-=set-syntax-from-char= remain open.
+only partly exposed by the getter functions. =set-syntax-from-char=
+copies native character syntax, user macros and dispatch tables.
+=(setf (readtable-case table) :invert)= switches the case of tokens
+whose unescaped letters all have one case. The other choices are
+=:upcase=, =:downcase= and =:preserve=.
+
+*** Numbers and printed names
+
+The [[file:src/lread.c][native reader]] accepts integers and ratios in bases 2 through 36.
+An explicit radix overrides =*read-base*=. A trailing point marks
+a decimal integer. The [[file:cl-port/printer.sxcl][printer]] quotes symbols that would otherwise
+read as numbers. The editor defaults to =*print-case*= of =:downcase=.
+=with-standard-io-syntax= selects =:upcase= and decimal input and output.
+
+#+begin_src lisp
+(let ((*read-base* 16))
+  (list (read-from-string "ff")
+        (read-from-string "10.")
+        (write-to-string #36rZ :base 2 :radix t)))
+;; (255 10 "#b100011")
+#+end_src
+
+*** Loading and inspecting code
+
+=(require :sample "sample.lisp")= loads the file unless =*modules*=
+already contains "SAMPLE". The file registers itself with
+=(provide :sample)=. An explicit list loads files in order. Without
+paths, SXCL tries the name, then its lowercase spelling with =.sxcl=
+and =.lisp= in the current directory. Elisp keeps its own feature list.
+
+=load= and =compile-file= accept =:verbose= and =:print=. Use =time=
+around a form to print elapsed and CPU microseconds on =*trace-output*=
+and keep all the form's values. =formatter= parses a literal control
+string during macro expansion and returns a function for =format=.
+
+=apropos-list= searches accessible names in a package. =find-all-symbols=
+looks for an exact name across packages. =describe= calls the generic
+function =describe-object=. Its default method prints the same fields
+as the [[file:cl-port/inspector.sxcl][live inspector]], including buffer and marker fields. A method on
+an application's class can write its own description to the stream.
 
 *** Reading arrays and shared objects
 
@@ -2390,7 +2439,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 395 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 415 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.

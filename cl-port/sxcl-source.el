@@ -236,6 +236,40 @@ With SXCL-COMPILE, run the byte compiler before executing the form."
                  (push (cons :tail (cdr node)) todo)
                  (push (cons :form (car node)) todo))))))))
 
+(defvar *read-base* 10)
+(put '*read-base* 'sxcl-special t)
+
+(defun sxcl--input-base ()
+  (unless (and (integerp *read-base*) (<= 2 *read-base*) (<= *read-base* 36))
+    (signal 'invalid-read-syntax (list "Invalid *read-base*" *read-base*)))
+  *read-base*)
+
+(defun sxcl--radix-number (text base &optional syntax-only)
+  ;; Return nil for a constituent token. An explicit #nR requires a
+  ;; number, while the ordinary token reader can still try a symbol.
+  (let* ((size (length text)) (sign (and (> size 0) (aref text 0)))
+         (i (if (memq sign '(?+ ?-)) 1 0)) (start i) (acc 0) numerator)
+    (catch 'token
+      (while (< i size)
+        (let ((c (aref text i)))
+          (if (and (eq c ?/) (not numerator) (> i start))
+              (setq numerator acc acc 0 start (1+ i))
+            (let ((d (cond ((and (>= c ?0) (<= c ?9)) (- c ?0))
+                           ((and (>= c ?A) (<= c ?Z)) (+ 10 (- c ?A)))
+                           ((and (>= c ?a) (<= c ?z)) (+ 10 (- c ?a)))
+                           (t base))))
+              (when (>= d base) (throw 'token nil))
+              (unless syntax-only (setq acc (+ (* acc base) d))))))
+        (setq i (1+ i)))
+      (when (> i start)
+        ;; The printer only needs to know whether to quote the token.
+        ;; Even F/0 needs quoting in hexadecimal.
+        (when syntax-only (throw 'token t))
+        (when numerator
+          (when (zerop acc) (signal 'invalid-read-syntax '("Zero denominator")))
+          (let ((common-lisp-slash t)) (setq acc (/ numerator acc))))
+        (if (eq sign ?-) (- acc) acc)))))
+
 (defvar *readtable* nil)
 (defvar sxcl--reader-stream nil)
 (defvar sxcl--reader-start 0)
@@ -356,6 +390,8 @@ With SXCL-COMPILE, run the byte compiler before executing the form."
   "Read one (POSITION . FORM) from this buffer, or nil at a clean EOF."
   (let* ((sxcl--read-buffer (current-buffer))
          (sxcl--reader-macros (sxcl--active-macros))
+         (sxcl--token-case (and sxcl--reader-macros (gethash :case sxcl--reader-macros)))
+         (sxcl--token-base (sxcl--input-base))
          (sxcl--reader-stream stream) (sxcl--reader-start (or start 0))
          sxcl--labels sxcl--references sxcl--array-read sxcl--structure-read
          (entry (sxcl--next-item delimiter)) (object (cdr entry)))
@@ -381,7 +417,9 @@ With SXCL-COMPILE, run the byte compiler before executing the form."
          entry next)
     (if nested
         (with-current-buffer sxcl--read-buffer
-          (let ((sxcl--reader-macros (sxcl--active-macros)))
+          (let* ((sxcl--reader-macros (sxcl--active-macros))
+                 (sxcl--token-case (and sxcl--reader-macros (gethash :case sxcl--reader-macros)))
+                 (sxcl--token-base (sxcl--input-base)))
             (goto-char (+ (point-min) (- start sxcl--reader-start)))
             (setq entry (sxcl--next-item delimiter)
                   next (+ sxcl--reader-start (- (point) (point-min))))))
@@ -479,7 +517,10 @@ SXCL-SOURCE can be a filename or a live buffer starting at position SXCL-START."
          (lambda (entry)
            (let* ((pos (+ (1- (or sxcl-start 1)) (car entry)))
                   (origin (sxcl--origin-at sxcl-source (sxcl--live-position pos (cdr sxcl-log)))))
-             (sxcl-eval-values (cdr entry) sxcl-compile origin sxcl--read-resolved)))
+             (let ((results (sxcl-eval-values (cdr entry) sxcl-compile origin sxcl--read-resolved)))
+               (when (and sxcl--load-report (stringp sxcl-source) results)
+                 (sxcl--report-form (car results)))
+               results)))
          (and (stringp sxcl-source) sxcl-source))
       (when (and sxcl-hook (buffer-live-p sxcl-source))
         (with-current-buffer sxcl-source
@@ -487,6 +528,8 @@ SXCL-SOURCE can be a filename or a live buffer starting at position SXCL-START."
 
 ;; File context is dynamic, including nested loads and unwinding. During
 ;; cold startup the earliest compiler modules precede the pathname class.
+(defvar sxcl--load-report nil)
+(defvar sxcl--compile-report nil)
 (defvar *load-pathname* nil)
 (defvar *load-truename* nil)
 (defvar *compile-file-pathname* nil)

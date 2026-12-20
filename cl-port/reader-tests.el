@@ -191,7 +191,7 @@
               (setq *readtable* (copy-readtable))
               (defparameter *later* @*earlier*)
               (copy-readtable nil *readtable*)
-              (values *later* *source-calls* (eq '@x (intern \"@x\")))" compiled)
+              (values *later* *source-calls* (eq '@x (intern \"@X\")))" compiled)
             '(42 3 t)) 'sequential-reader)
     (sxcl-check
      (condition-case err

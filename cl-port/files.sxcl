@@ -476,3 +476,59 @@
     (when (typep out 'sxcl-chunk-output)
       (setf (sxcl--output-chunks out) nil (sxcl--fresh-line-p out) t)))
   nil)
+
+;; Keep the module registry independent of Elisp's feature symbols.
+(defvar *modules* nil)
+(defvar sxcl--requiring nil)
+
+(defun provide (module)
+  (let ((name (string module)))
+    (pushnew name *modules* :test #'string=)
+    name))
+
+(defun require (module &optional paths)
+  (let ((name (string module)) (before *modules*))
+    (unless (member name before :test #'string=)
+      (when (member name sxcl--requiring :test #'string=)
+        (error "Recursive REQUIRE for %S" name))
+      (let ((sxcl--requiring (cons name sxcl--requiring)))
+        (if paths
+            (dolist (file (if (listp paths) paths (list paths))) (load file))
+          (let ((file (find-if #'elisp:file-exists-p
+                         (list name (concat (downcase name) ".sxcl") (concat (downcase name) ".lisp")))))
+            (unless file (error "Cannot locate module %S" name))
+            (load file)))))
+    (set-difference *modules* before :test #'string=)))
+
+(defun lisp-implementation-type () "SXCL")
+(defun lisp-implementation-version () elisp:emacs-version)
+(defun machine-instance () (elisp:system-name))
+(defun machine-type ()
+  (let ((config elisp:system-configuration))
+    (subseq config 0 (position #\- config))))
+(defun software-type () (elisp:symbol-name elisp:system-type))
+
+(defconstant internal-time-units-per-second 1000000)
+
+(defun get-internal-real-time ()
+  (values (floor (* internal-time-units-per-second (third (elisp:current-process-time))))))
+
+(defun get-internal-run-time ()
+  (let ((times (elisp:current-process-time)))
+    (values (floor (* internal-time-units-per-second (+ (first times) (second times)))))))
+
+(defun sleep (seconds)
+  (check-type seconds (real 0 *))
+  (elisp:sleep-for (float seconds))
+  nil)
+
+(defmacro time (expression)
+  (let ((wall (gensym)) (cpu (gensym)))
+    `(let ((,wall (get-internal-real-time)) (,cpu (get-internal-run-time)))
+       (multiple-value-prog1 ,expression
+         (format *trace-output* "~&~D us elapsed, ~D us CPU~%"
+                 (- (get-internal-real-time) ,wall) (- (get-internal-run-time) ,cpu))))))
+
+(defun file-author (path)
+  (let ((attributes (elisp:file-attributes (namestring (merge-pathnames path)))))
+    (when attributes (elisp:user-login-name (third attributes)))))

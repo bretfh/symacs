@@ -2107,7 +2107,7 @@ done:
 }
 
 static int sxcl_source_p(Lisp_Object stream);
-static Lisp_Object Vsxcl_reader_macros;
+static Lisp_Object Vsxcl_reader_macros, Vsxcl_token_case, Vsxcl_token_base;
 
 /* A readtable entry is (NONTERMINATING . HANDLER). Never call Lisp
    while an unfinished token lives in the shared atom buffer. */
@@ -2121,53 +2121,51 @@ static inline Lisp_Object sxcl_reader_entry(Lisp_Object stream, Emchar c)
 /* read symbol-constituent stuff into `Vread_buffer_stream'. */
 static Bytecount
 read_atom_0(Lisp_Object readcharfun, Emchar firstchar, int *saw_a_backslash,
-            int cl_uninterned)
+            int cl)
 {
-	/* This function can GC */
-	Emchar c = ((firstchar) >= 0 ? firstchar : readchar(readcharfun));
-	Lstream_rewind(XLSTREAM(Vread_buffer_stream));
-
+	Emchar c = firstchar >= 0 ? firstchar : readchar(readcharfun);
 	int quoted = 0;
+	Lstream_rewind(XLSTREAM(Vread_buffer_stream));
 	*saw_a_backslash = 0;
 
-	while (quoted || (c > 040
-	       && !((c == ',' || c == '`') && sxcl_source_p(readcharfun))
-	       && !(c == '\"' || c == '\'' || c == ';' || c == '(' || c == ')'
+	while (c >= 0) {
+		Lisp_Object entry = cl ? sxcl_reader_entry(readcharfun, c) : Qnil;
+		Emchar syntax = CHARP(entry) ? XCHAR(entry) : c;
+		if (!quoted) {
+			if (CONSP(entry)) {
+				if (NILP(XCAR(entry)))
+					break;
+			} else if (syntax <= 040 || syntax == '"' || syntax == '\''
+				   || syntax == ';' || syntax == '(' || syntax == ')'
+				   || syntax == '[' || syntax == ']' || syntax == '#'
 #ifndef HAVE_FPFLOAT
-		    /* If we have floating-point support, then we need
-		       to allow <digits><dot><digits>.  */
-		    || (c == '.' && !sxcl_source_p(readcharfun))
-#endif				/* not HAVE_FPFLOAT */
-		    || c == '[' || c == ']' || c == '#'))) {
-		Lisp_Object entry;
-		if (c < 0)
-			signal_error(Qend_of_file, list1(readcharfun));
-		entry = quoted ? Qnil : sxcl_reader_entry(readcharfun, c);
-		if (CONSP(entry) && NILP(XCAR(entry)))
-			break;
-		if (c == '\\') {
+				   || (!cl && syntax == '.')
+#endif
+				   || (cl && (syntax == ',' || syntax == '`')))
+				break;
+		}
+		if (syntax == '\\' && !CONSP(entry)) {
+			/* In CL the case conversion pass needs to know which
+			   letters were escaped, even for package names. */
+			if (cl) Lstream_put_emchar(XLSTREAM(Vread_buffer_stream), '\\');
 			c = readchar(readcharfun);
 			if (c < 0)
-				signal_error(Qend_of_file,
-					     list1(READCHARFUN_MAYBE
-						   (readcharfun)));
+				signal_error(Qend_of_file, list1(READCHARFUN_MAYBE(readcharfun)));
 			*saw_a_backslash = 1;
-		} else if (cl_uninterned) {
-			/* #: names never pass through package case folding. Keep
-			   escaped characters and fold only the ordinary ones. */
-			if (c == '|') {
-				quoted = !quoted;
-				QUIT;
-				c = readchar(readcharfun);
-				continue;
-			}
-			if (!quoted)
-				c = UPCASE(XBUFFER(readcharfun), c);
+		} else if (cl && syntax == '|' && !CONSP(entry)) {
+			quoted = !quoted;
+			*saw_a_backslash = 1;
+			c = '|';
+		} else if (cl && (c == '\\' || c == '|')) {
+			Lstream_put_emchar(XLSTREAM(Vread_buffer_stream), '\\');
+			*saw_a_backslash = 1;
 		}
 		Lstream_put_emchar(XLSTREAM(Vread_buffer_stream), c);
 		QUIT;
 		c = readchar(readcharfun);
 	}
+	if (quoted)
+		signal_error(Qend_of_file, list1(readcharfun));
 
 	if (c >= 0)
 		unreadchar(readcharfun, c);
@@ -2186,7 +2184,7 @@ read_atom(Lisp_Object readcharfun, Emchar firstchar, int uninterned_symbol)
 	/* This function can GC */
 	int saw_a_backslash;
 	Bytecount len = read_atom_0(readcharfun, firstchar, &saw_a_backslash,
-				  uninterned_symbol == 1 && sxcl_source_p(readcharfun));
+				  sxcl_source_p(readcharfun));
 	char *read_ptr = (char *)
 	    resizing_buffer_stream_ptr(XLSTREAM(Vread_buffer_stream));
 
@@ -2197,6 +2195,20 @@ read_atom(Lisp_Object readcharfun, Emchar firstchar, int uninterned_symbol)
 		if (len == 1)
 			return noseeum_cons(Qunbound, make_char('.'));
 		signal_error(Qinvalid_read_syntax, list1(build_string(read_ptr)));
+	}
+
+	/* In a non-decimal base letters (including exponent markers)
+	   may be digits. An explicit trailing dot still means decimal. */
+	if (sxcl_source_p(readcharfun) && !uninterned_symbol && !saw_a_backslash
+	    && INTP(Vsxcl_token_base) && XINT(Vsxcl_token_base) != 10
+	    && !memchr(read_ptr, '.', len)) {
+		Lisp_Object number = call2(intern("sxcl--radix-number"),
+			make_string((Bufbyte *)read_ptr, len), Vsxcl_token_base);
+		if (!NILP(number))
+			return number;
+		/* Do not retry an out-of-base integer as a decimal integer. */
+		if (!strpbrk(read_ptr, "eEdDfFlLsS"))
+			goto symbol;
 	}
 
 	/* Is it an integer? */
@@ -2278,6 +2290,13 @@ read_atom(Lisp_Object readcharfun, Emchar firstchar, int uninterned_symbol)
 			return read_quatern_string(read_ptr);
 #endif
 	}
+
+symbol:
+	if (sxcl_source_p(readcharfun) && (saw_a_backslash ||
+	    uninterned_symbol == 1 || !NILP(Vsxcl_token_case)))
+		return call2(intern("sxcl--reader-token"),
+			make_string((Bufbyte *)read_ptr, len),
+			uninterned_symbol == 1 ? Qt : Qnil);
 
 	/* check for resclass syntax */
 	if (ase_resc_rng_pred_f && ase_resc_rng_f &&
@@ -2384,7 +2403,17 @@ read_integer(Lisp_Object readcharfun, int base)
 {
 	/* This function can GC */
 	int saw_a_backslash;
-	Bytecount len = read_atom_0(readcharfun, -1, &saw_a_backslash, 0);
+	int cl = sxcl_source_p(readcharfun);
+	Bytecount len = read_atom_0(readcharfun, -1, &saw_a_backslash, cl);
+	if (cl) {
+		Bufbyte *buf = resizing_buffer_stream_ptr(XLSTREAM(Vread_buffer_stream));
+		if (!saw_a_backslash && base >= 2 && base <= 36) {
+			Lisp_Object value = call2(intern("sxcl--radix-number"),
+				make_string(buf, len), make_int(base));
+			if (!NILP(value)) return value;
+		}
+		read_syntax_error("Invalid radix or rational");
+	}
 	return (parse_integer
 		(resizing_buffer_stream_ptr(XLSTREAM(Vread_buffer_stream)),
 		 ((saw_a_backslash)
@@ -2637,9 +2666,10 @@ reader_nextchar_or_eof(Lisp_Object readcharfun)
 	if (c < 0)
 		return c;
 	Lisp_Object entry = sxcl_reader_entry(readcharfun, c);
-	if (c == '#' && sxcl_source_p(readcharfun)) {
+	Emchar syntax = CHARP(entry) ? XCHAR(entry) : c;
+	if (syntax == '#' && sxcl_source_p(readcharfun)) {
 		Emchar next = readchar(readcharfun);
-		if (next == '|' && (NILP(entry) ||
+		if (next == '|' && (NILP(entry) || CHARP(entry) ||
 		    (CONSP(entry) && HASH_TABLEP(XCDR(entry)) &&
 		     NILP(Fgethash(make_char('|'), XCDR(entry), Qnil))))) {
 			sxcl_skip_comment(readcharfun);
@@ -2650,11 +2680,11 @@ reader_nextchar_or_eof(Lisp_Object readcharfun)
 	if (CONSP(entry))
 		return c;
 
-	switch (c) {
+	switch (syntax) {
 	default:
 		{
 			/* Ignore whitespace and control characters */
-			if (c <= 040)
+			if (syntax <= 040)
 				goto retry;
 			return c;
 		}
@@ -2806,6 +2836,13 @@ retry:
 	c = reader_nextchar(readcharfun);
 
 	Lisp_Object entry = sxcl_reader_entry(readcharfun, c);
+	if (CHARP(entry)) {
+		Emchar syntax = XCHAR(entry);
+		if (syntax < 128 && strchr("()[]\"'#,`", syntax))
+			c = syntax;
+		else
+			return read_atom(readcharfun, c, 0);
+	}
 	if (CONSP(entry)) {
 		Lisp_Object result = call2(intern("sxcl--invoke-reader"), XCDR(entry), make_char(c));
 		if (CONSP(result))
@@ -3238,6 +3275,8 @@ bad_intervals:
 					RETURN_UNGCPRO(call2(intern("sxcl--label-end"),
 							     make_int(n), value));
 				}
+				if (c == 'r' || c == 'R')
+					return read_integer(readcharfun, n);
 				if (c == 'a' || c == 'A') {
 					value = read0(readcharfun);
 					GCPRO1(value);
@@ -4040,6 +4079,14 @@ void vars_of_lread(void)
 {
 	reinit_vars_of_lread();
 
+	DEFVAR_LISP("sxcl--token-case", &Vsxcl_token_case /*
+Case conversion for SXCL tokens. Nil selects the default uppercase reader.
+*/ );
+	Vsxcl_token_case = Qnil;
+	DEFVAR_LISP("sxcl--token-base", &Vsxcl_token_base /*
+Input base while reading an SXCL form.
+*/ );
+	Vsxcl_token_base = make_int(10);
 	DEFVAR_LISP("sxcl--reader-macros", &Vsxcl_reader_macros /*
 Custom syntax entries for the active SXCL input buffer.
 */ );

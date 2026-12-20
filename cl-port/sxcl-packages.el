@@ -80,7 +80,7 @@
 ;; This is the current language surface. Additional SXEmacs functions are
 ;; always accessible as elisp:name without importing the global obarray.
 (dolist (sym '(nil t &optional &rest &key &allow-other-keys &aux &body &whole &environment
-               *package* *readtable* *features* *read-suppress* *read-eval* *macroexpand-hook*
+               *package* *readtable* *read-base* *features* *read-suppress* *read-eval* *macroexpand-hook*
                inline notinline ftype type optimize dynamic-extent declaration variable
                speed safety debug space compilation-speed maphash
                *load-pathname* *load-truename* *compile-file-pathname* *compile-file-truename*
@@ -214,7 +214,12 @@
                 "pathname-name" "pathname-type" "pathname-directory" "*default-pathname-defaults*"
                 "parse-namestring" "make-pathname" "enough-namestring" "host-namestring"
                 "pathname-host" "pathname-device" "pathname-version" "user-homedir-pathname"
-                "wild-pathname-p" "pathname-match-p" "get-universal-time" "file-write-date"
+                "wild-pathname-p" "pathname-match-p" "get-universal-time" "file-write-date" "file-author"
+                "gentemp" "find-all-symbols" "apropos" "apropos-list" "with-hash-table-iterator"
+                "*compile-print*" "*compile-verbose*" "*load-print*" "*load-verbose*"
+                "*modules*" "provide" "require" "lisp-implementation-type" "lisp-implementation-version"
+                "machine-instance" "machine-type" "software-type" "get-internal-real-time"
+                "get-internal-run-time" "internal-time-units-per-second" "sleep" "time" "*trace-output*"
                 "encode-universal-time" "decode-universal-time" "get-decoded-time"
                 "ensure-directories-exist" "directory" "rename-file"
                 "merge-pathnames" "probe-file" "truename" "open" "file-stream"
@@ -227,11 +232,13 @@
                 "*standard-output*" "*standard-input*" "*error-output*" "write-string"
                 "write-char" "write-line" "terpri" "fresh-line" "princ" "princ-to-string" "prin1"
                 "print-object" "print-unreadable-object" "print-not-readable" "print-not-readable-object"
+                "*print-base*" "*print-radix*" "*print-case*" "*print-array*" "*print-gensym*"
                 "write" "write-to-string" "print" "*print-escape*" "*print-readably*"
                 "*print-level*" "*print-length*" "*print-circle*"
                 "listen" "read" "read-char" "unread-char" "peek-char" "read-line"
-                "read-preserving-whitespace" "read-delimited-list" "format"
-                "readtable" "readtablep" "copy-readtable"
+                "read-preserving-whitespace" "read-delimited-list" "format" "formatter"
+                "describe" "describe-object"
+                "readtable" "readtablep" "copy-readtable" "readtable-case" "set-syntax-from-char"
                 "set-macro-character" "get-macro-character" "make-dispatch-macro-character"
                 "get-dispatch-macro-character" "set-dispatch-macro-character"
                 "condition" "serious-condition" "warning" "simple-condition" "simple-warning"
@@ -345,14 +352,75 @@
         ((sxcl--exported sxcl--editor (symbol-name sym)) sxcl--editor)
         (t sxcl--user)))
 
+;; Ordinary uppercase CL names share their lowercase editor spelling.
+;; Give exact-case names a separate, reversible key in the same obarray.
+;; An escaped colon is part of a name, never a package separator.
+(defun sxcl--name-key (text)
+  (if (and (> (length text) 0) (equal text (upcase text))
+           (not (string-match "[:\037]" text)))
+      (downcase text)
+    (concat "\037" text)))
+
+(defun sxcl--key-name (key)
+  (if (and (> (length key) 0) (eq (aref key 0) (int-to-char 31)))
+      (substring key 1) (upcase key)))
+
+(defun sxcl--reader-token (text uninterned)
+  ;; Called only for escapes, #: or a non-default readtable case.
+  ;; Record the locations of unescaped colons before removing escapes.
+  (let ((i 0) (n 0) letters escaped quoted colons upper lower)
+    (while (< i (length text))
+      (let ((c (aref text i)) (literal quoted))
+        (setq i (1+ i))
+        (cond ((eq c ?|) (setq quoted (not quoted)))
+              (t
+               (when (eq c ?\\)
+                 (setq literal t c (aref text i) i (1+ i)))
+               (unless literal
+                 (cond ((eq c ?:) (push n colons))
+                       ((not (eq (upcase c) c)) (setq lower t))
+                       ((not (eq (downcase c) c)) (setq upper t))))
+               (push c letters)
+               (push literal escaped)
+               (setq n (1+ n))))))
+    (let* ((mode (if (eq sxcl--token-case :invert)
+                     (cond ((and upper lower) :preserve) (upper :downcase) (t :upcase))
+                   sxcl--token-case))
+           (name (make-string n ?\s)))
+      (while letters
+        (let ((c (pop letters)))
+          (setq n (1- n))
+          (aset name n (cond ((or (pop escaped) (eq mode :preserve)) c)
+                             ((eq mode :downcase) (downcase c))
+                             (t (upcase c))))))
+      (let ((symbol (make-symbol name)))
+        (unless uninterned (put symbol 'sxcl-token (cons name (nreverse colons))))
+        symbol))))
+
+(defun sxcl--resolve-token (token)
+  (let* ((text (car token)) (marks (cdr token)) (start (car marks))
+         (end (when marks (1+ (car (last marks)))))
+         (key (sxcl--name-key (if end (substring text end) text))))
+    (cond ((null marks) (car (sxcl--intern-entry key *package*)))
+          ((or (cddr marks) (and (cdr marks) (or (zerop start) (/= end (+ start 2)))))
+           (error "Invalid package markers in %s" text))
+          ((zerop start) (intern (concat ":" key)))
+          (t (let ((pkg (sxcl--package (substring text 0 start))))
+               (if (or (cdr marks) (eq pkg sxcl--elisp))
+                   (car (sxcl--intern-entry key pkg))
+                 (let ((entry (sxcl--lookup-symbol key pkg)))
+                   (unless (eq (cdr entry) :external)
+                     (error "No external symbol %s" text))
+                   (car entry))))))))
+
 (defun sxcl--cl-symbol-name (symbol)
   ;; The shared obarray and M-x use the editor spelling. Expose the CL
   ;; spelling to Lisp, without changing arbitrary MAKE-SYMBOL prefixes.
   (let ((name (symbol-name symbol)))
     (cond ((get symbol 'sxcl-original-name))
           ((null (sxcl-symbol-package symbol)) name)
-          ((keywordp symbol) (upcase (substring name 1)))
-          (t (upcase name)))))
+          ((keywordp symbol) (sxcl--key-name (substring name 1)))
+          (t (sxcl--key-name name)))))
 
 (defun sxcl--global-entry (name status)
   (let ((sym (intern-soft name)))
@@ -397,7 +465,7 @@
 (defun sxcl--symbol-entry (name package create)
   (unless (stringp name) (error "Expected a symbol name string"))
   (funcall (if create 'sxcl--intern-entry 'sxcl--lookup-symbol)
-           (downcase name) (sxcl--package package)))
+           (sxcl--name-key name) (sxcl--package package)))
 
 (defun sxcl--set-uses (package uses)
   (setf (sxcl--namespace-uses (sxcl--namespace package)) uses))
@@ -410,8 +478,12 @@
     (unless (memq sym (sxcl--namespace-shadows ns))
       (push sym (sxcl--namespace-shadows ns)))))
 
+(defun sxcl--command-key (key)
+  (if (and (> (length key) 0) (eq (aref key 0) (int-to-char 31)))
+      (substring key 1) key))
+
 (defun sxcl--command-alias (package name)
-  (concat (downcase (sxcl-package-name package)) ":" (symbol-name name)))
+  (concat (downcase (sxcl-package-name package)) ":" (sxcl--command-key (symbol-name name))))
 
 (defun sxcl--check-command-export (package name)
   (when (and (eq package (get name 'sxcl-home)) (commandp name))
@@ -455,7 +527,7 @@
 
 (defun sxcl--install-shadow (package sym)
   (let* ((ns (sxcl--namespace package))
-         (key (downcase (sxcl--designator sym)))
+         (key (sxcl--name-key (sxcl--cl-symbol-name sym)))
          (own (intern-soft key (sxcl--namespace-table ns)))
          (entry (or (sxcl--exported package key) (and own (cons own :internal))
                     (gethash key (sxcl--namespace-imports ns)))))
@@ -501,11 +573,20 @@
                                 (sxcl--namespace-local-names other))))
              sxcl--namespaces)))
 
+(defun sxcl--exact-designator (x)
+  (if (symbolp x) (sxcl--cl-symbol-name x) (sxcl--designator x)))
+
 (defun sxcl--defpackage (name options)
   (let* ((primary (sxcl--name name)) (names (list primary))
          (spec (mapcar (lambda (option)
                          (case (car option)
                            (:documentation option)
+                           ((:export :shadow)
+                            (cons (car option) (mapcar 'sxcl--exact-designator (cdr option))))
+                           ((:import-from :shadowing-import-from)
+                            (cons (car option)
+                                  (cons (sxcl--name (cadr option))
+                                        (mapcar 'sxcl--exact-designator (cddr option)))))
                            (:local-nicknames
                             (cons :local-nicknames
                                   (mapcar (lambda (pair) (mapcar 'sxcl--name pair))
@@ -547,19 +628,19 @@
             (progn
               (setf (sxcl--namespace-local-names ns) locals)
               (dolist (s shadows)
-                (push (sxcl--own-symbol pkg (downcase s)) (sxcl--namespace-shadows ns)))
+                (push (sxcl--own-symbol pkg (sxcl--name-key s)) (sxcl--namespace-shadows ns)))
               (dolist (item shadow-imports)
                 (let ((source (sxcl--package (car item))))
                   (dolist (key (cdr item))
-                    (let ((entry (sxcl--lookup-symbol (downcase key) source)))
+                    (let ((entry (sxcl--lookup-symbol (sxcl--name-key key) source)))
                       (unless entry (error "Missing shadowing import: %s" key))
-                      (when (or (member key shadows) (gethash (downcase key) table))
+                      (when (or (member key shadows) (gethash (sxcl--name-key key) table))
                         (error "Conflicting shadowing import: %s" key))
                       (sxcl--install-shadow pkg (car entry))))))
               (dolist (item imports)
                 (let ((source (sxcl--package (car item))))
                   (dolist (key (cdr item))
-                    (let* ((s (downcase key)) (entry (sxcl--lookup-symbol s source)))
+                    (let* ((s (sxcl--name-key key)) (entry (sxcl--lookup-symbol s source)))
                       (unless entry (error "Missing import: %s" s))
                       (when (or (member key shadows)
                                 (and (gethash s table)
@@ -575,7 +656,7 @@
                                (error "Conflicting inherited symbol: %s" key))))
                          (sxcl--namespace-exports (sxcl--namespace source))))
               (dolist (key exports)
-                (let ((s (downcase key)))
+                (let ((s (sxcl--name-key key)))
                   (sxcl--update-symbol :export pkg s (car (sxcl--intern-entry s pkg)))))
               (setq registered (sxcl--register pkg)))
           (unless registered (remhash pkg sxcl--namespaces)))))))
@@ -584,6 +665,7 @@
   (let* ((spelling (symbol-name sym)) (name (downcase spelling))
          (colon (string-match ":" name)))
     (cond
+     ((get sym 'sxcl-token) (sxcl--resolve-token (get sym 'sxcl-token)))
      ;; Preserve the reader's identity for #:foo, as well as compiler gensyms.
      ((not (eq sym (intern-soft spelling))) sym)
      ((memq sym '(backquote \, \,@ \,.)) sym)

@@ -25,6 +25,32 @@
 
 (defun readtablep (x) (typep x 'readtable))
 
+(defun readtable-case (table)
+  (or (gethash :case (sxcl--table-entries table)) :upcase))
+
+(defun (setf readtable-case) (mode table)
+  (check-type mode (member :upcase :downcase :preserve :invert))
+  (let ((entries (sxcl--table-entries table)))
+    (if (eq mode :upcase) (remhash :case entries)
+      (setf (gethash :case entries) mode)))
+  mode)
+
+(defun sxcl--copy-syntax (entry)
+  (if (consp entry)
+      (let ((fn (cdr entry)))
+        (cons (car entry) (if (elisp:hash-table-p fn) (elisp:copy-hash-table fn) fn)))
+    entry))
+
+(defun set-syntax-from-char (to from &optional (target *readtable*) source)
+  (check-type to character)
+  (check-type from character)
+  ;; A character entry names native syntax. A cons carries a Lisp
+  ;; macro or a dispatch table. Copy the entry, never a live alias.
+  (let ((entry (when source (gethash from (sxcl--table-entries source)))))
+    (setf (gethash to (sxcl--table-entries target))
+          (or (sxcl--copy-syntax entry) from)))
+  t)
+
 (defun copy-readtable (&optional (from *readtable*) to)
   ;; The native syntax is the empty overlay. Dispatch subtables are
   ;; independently mutable, but the functions inside them are shared.
@@ -36,10 +62,7 @@
         (when source
           (elisp:maphash
            (lambda (ch entry)
-             (let ((fn (cdr entry)))
-               (setf (gethash ch target)
-                     (cons (car entry) (if (elisp:hash-table-p fn)
-                                           (elisp:copy-hash-table fn) fn)))))
+             (setf (gethash ch target) (sxcl--copy-syntax entry)))
            source))))
     out))
 
@@ -65,8 +88,8 @@
 (defun sxcl--dispatch-table (char table create)
   (check-type char character)
   (let ((entry (when table (gethash char (sxcl--table-entries table)))))
-    (cond ((elisp:hash-table-p (cdr entry)) (cdr entry))
-          ((and (null entry) (char= char #\#))
+    (cond ((and (consp entry) (elisp:hash-table-p (cdr entry))) (cdr entry))
+          ((or (and (null entry) (char= char #\#)) (eql entry #\#))
            (when create
              (make-dispatch-macro-character char t table)
              (cdr (gethash char (sxcl--table-entries table)))))
@@ -118,7 +141,8 @@
 (defun get-macro-character (char &optional (table *readtable*))
   (check-type char character)
   (let ((entry (when table (gethash char (sxcl--table-entries table)))))
-    (cond (entry (values (if (elisp:hash-table-p (cdr entry)) #'sxcl--read-dispatch (cdr entry))
+    (cond ((characterp entry) (get-macro-character entry nil))
+          (entry (values (if (elisp:hash-table-p (cdr entry)) #'sxcl--read-dispatch (cdr entry))
                          (car entry)))
           ((char= char #\#) (values #'sxcl--read-dispatch t))
           ((char= char #\') (values #'sxcl--read-quote nil))

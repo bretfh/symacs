@@ -376,3 +376,16 @@
   "Inspect the current buffer."
   (interactive)
   (inspect (current-buffer)))
+
+(defgeneric describe-object (object stream))
+
+(defmethod describe-object ((object t) stream)
+  (let ((*print-circle* t) (*print-level* 3) (*print-length* 8))
+    (format stream "~&~S~%" (type-of object))
+    (dolist (row (sxcl-inspection-fields object))
+      (format stream "~A  ~S~%" (first row) (second row))))
+  (values))
+
+(defun describe (object &optional (stream *standard-output*))
+  (describe-object object (sxcl--output (if (eq stream t) *standard-output* stream)))
+  (values))

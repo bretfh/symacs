@@ -95,8 +95,8 @@
 
 (defun shadow (names &optional (target *package*))
   (let ((package (sxcl--mutable-package target)))
-    (dolist (name (mapcar #'sxcl--designator (sxcl--package-items names)))
-      (sxcl--shadow-name package (downcase name)))
+    (dolist (name (sxcl--package-items names))
+      (sxcl--shadow-name package (sxcl--name-key (string name))))
     t))
 
 (defun sxcl--change-symbols (operation symbols target)
@@ -106,7 +106,7 @@
     ;; Validate the entire request before publishing any symbols to the
     ;; reader, dependent packages or the editor command table.
     (dolist (sym (sxcl--package-items symbols))
-      (let* ((name (downcase (sxcl--designator sym)))
+      (let* ((name (sxcl--name-key (symbol-name sym)))
              (entry (sxcl--lookup-symbol name package))
              (previous (elisp:assoc name pending)))
         (unless (and (symbolp sym)
@@ -188,7 +188,7 @@
 
 (defun unintern (symbol &optional (target *package*))
   (let* ((package (sxcl--mutable-package target))
-         (name (downcase (sxcl--designator symbol)))
+         (name (sxcl--name-key (symbol-name symbol)))
          (entry (sxcl--lookup-symbol name package)))
     (when (and (memq (cdr entry) '(:external :internal)) (eq (car entry) symbol))
       (when (memq symbol (package-shadowing-symbols package))
@@ -223,10 +223,10 @@
      (lambda (key entry)
        (let ((symbol (car entry)))
          (when (and (eq pkg (symbol-package symbol)) (elisp:commandp symbol))
-           (let ((alias (elisp:intern-soft (concat prefix key))))
+           (let ((alias (elisp:intern-soft (concat prefix (sxcl--command-key key)))))
              (when (and alias (elisp:fboundp alias) (not (eq (elisp:symbol-function alias) symbol)))
                (sxcl--package-failure pkg "Command name in use: %s" alias))
-             (push (cons symbol key) commands)))))
+             (push (cons symbol (sxcl--command-key key)) commands)))))
      (sxcl--namespace-exports (sxcl--namespace pkg)))
     (sxcl--rename-namespace pkg names commands)
     pkg))
@@ -309,3 +309,56 @@
 
 (defmacro do-all-symbols ((var &optional result) &body body)
   (sxcl--do-package var '(list-all-packages) '(:external :internal) result body))
+
+(defun find-all-symbols (designator)
+  (let ((results nil) (name (string designator)))
+    (dolist (pkg (list-all-packages) results)
+      (multiple-value-bind (symbol status) (find-symbol name pkg)
+        (when (and status (not (eq status :inherited)) (string= (symbol-name symbol) name))
+          (pushnew symbol results :test #'eq))))))
+
+(defvar sxcl--gentemp-index 0)
+
+(defun gentemp (&optional (prefix "T") (package *package*))
+  (check-type prefix string)
+  (loop
+    (let ((name (concat prefix (elisp:number-to-string (incf sxcl--gentemp-index)))))
+      (unless (nth-value 1 (find-symbol name package))
+        (return (values (intern name package)))))))
+
+(defun apropos-list (designator &optional package)
+  (let ((needle (upcase (string designator))) (results nil)
+        (seen (make-hash-table :test 'eq)))
+    (labels ((visit (sym)
+               (unless (gethash sym seen)
+                 (setf (gethash sym seen) t)
+                 (when (search needle (upcase (symbol-name sym))) (push sym results)))))
+      (if package (do-symbols (sym package) (visit sym))
+        (do-all-symbols (sym) (visit sym))))
+    results))
+
+(defun apropos (designator &optional package)
+  (dolist (sym (apropos-list designator package))
+    (format t "~&~S" sym)
+    (when (fboundp sym) (write-string "  function"))
+    (when (boundp sym) (write-string "  variable"))
+    (terpri))
+  (values))
+
+(defun sxcl--hash-iterator (table)
+  ;; Snapshot keys only. A client may change a value or remove the
+  ;; current key without disturbing the next iteration.
+  (let ((keys nil))
+    (maphash (lambda (key value) (declare (ignore value)) (push key keys)) table)
+    (lambda ()
+      (block next
+        (while keys
+          (let ((key (pop keys)))
+            (multiple-value-bind (value present) (gethash key table)
+              (when present (return-from next (values t key value))))))
+        nil))))
+
+(defmacro with-hash-table-iterator ((name table) &body body)
+  (let ((iterator (gensym)))
+    `(let ((,iterator (sxcl--hash-iterator ,table)))
+       (macrolet ((,name () '(funcall ,iterator))) ,@body))))

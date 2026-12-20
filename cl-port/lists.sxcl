@@ -452,7 +452,7 @@ indicator, its value, and the tail of PLIST that starts with it."
                     cdaaar cdaadr cdadar cdaddr cddaar cddadr cdddar cddddr))
       (let* ((text (elisp:symbol-name name))
              (setter (if (char= (aref text 1) #\a) 'setcar 'setcdr))
-             (target (intern (concat "c" (substring text 2)) :cl)))
+             (target (intern (upcase (concat "c" (substring text 2))) :cl)))
         (push `(defun (setf ,name) (value items)
                  (,setter (,target items) value)) forms)))
     (cons 'progn forms)))

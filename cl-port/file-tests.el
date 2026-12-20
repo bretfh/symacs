@@ -15,6 +15,22 @@
   (dolist (compiled '(nil t))
     (let ((default-directory
            (file-name-as-directory (make-temp-file (expand-file-name "run-" out) t))))
+      (sxcl--file-output "local.lisp"
+        "(incf *module-load-count*) (provide :test-module) (+ 40 2)" :supersede)
+      (sxcl-check
+       (equal (sxcl-eval-string
+               "(defparameter *module-load-count* 0)
+                (let ((*modules* nil) (*load-verbose* t) (*compile-verbose* t)
+                      (*load-print* t) (*compile-print* t))
+                  (let ((log (with-output-to-string (*standard-output*)
+                               (compile-file \"local.lisp\")
+                               (require :test-module \"local.lisp.sxclc\")
+                               (require :test-module \"local.lisp\"))))
+                    (values *module-load-count* *modules*
+                            (and (search \"Compiling\" log) (search \"Loading\" log)
+                                 (search \"42\" log) t)
+                            (stringp (file-author \"local.lisp\")))))" compiled)
+              '(1 ("TEST-MODULE") t t)) 'compile-load-module)
       (sxcl-check
        (equal
         (sxcl-eval-string

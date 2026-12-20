@@ -82,6 +82,7 @@
 (defvar *error-output* (make-instance 'sxcl-editor-output :direction :output
                                      :destination #'elisp:external-debugging-output))
 (defvar *standard-input* nil)
+(defvar *trace-output* *standard-output*)
 
 (defun streamp (object) (typep object 'stream))
 (defun input-stream-p (stream)
@@ -512,7 +513,7 @@
   (let ((n (abs number)) (digits nil))
     (loop
       (multiple-value-bind (q r) (truncate n radix)
-        (push (aref "0123456789ABCDEF" r) digits)
+        (push (aref "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ" r) digits)
         (setq n q)
         (when (zerop n) (return))))
     (when (< number 0) (push #\- digits))
@@ -625,3 +626,9 @@
     (if (functionp control) (apply control out arguments)
       (sxcl--format-parts out (sxcl--format-scan (sxcl--sequence-value control) 0 nil) arguments))
     (when (null destination) (get-output-stream-string out))))
+
+(defmacro formatter (control)
+  (unless (stringp control) (error "FORMATTER requires a literal control string"))
+  (let ((parts (sxcl--format-scan control 0 nil)))
+    `(lambda (stream &rest arguments)
+       (sxcl--format-parts stream ',parts arguments))))
