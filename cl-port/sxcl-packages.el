@@ -270,6 +270,7 @@
                 "rename-package" "delete-package" "unintern" "shadowing-import"
                 "do-symbols" "do-external-symbols" "do-all-symbols" "with-package-iterator"
                 "package-error" "package-error-package" "class" "standard-class" "built-in-class" "allocate-instance"
+                "make-load-form" "make-load-form-saving-slots"
                 "change-class" "update-instance-for-different-class"
                 "make-instance" "initialize-instance" "shared-initialize"
                 "reinitialize-instance" "update-instance-for-redefined-class"

@@ -1572,8 +1572,8 @@ The default SXCL installation has no dependency on that checkout.
 
 At =bd780c8= the [[file:cl-port/miser-surface.el][inventory]] reads the 978 external names in
 =src/kernel/common-lisp.lisp= as data and asks the running CL package
-which it exports. SXCL exports 955 of those names. The remaining
-23 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
+which it exports. SXCL exports 957 of those names. The remaining
+21 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
 options in an exported operation need independent behavioral tests.
 
 The [[file:cl-port/miser-tests.el][client]] loads the original files from Miser's =src/compiler/= directory.
@@ -2413,6 +2413,34 @@ circular.
 
 ** Compiling an SXCL library
 
+Format 16 adds compiled creation and initialization forms for objects.
+The [[file:cl-port/structures.sxcl][load form protocol]] runs =make-load-form= once for each distinct
+instance in a file. The [[file:cl-port/sxcl-compile.el][linker]] resolves creation dependencies, then
+runs the initializers when every object in the record has an identity.
+References in later records use the same object. Each load starts with
+a fresh table. The reader checks literal numbers before any code runs.
+
+#+begin_src lisp
+(defclass link ()
+  ((next :accessor link-next)
+   (cache :initform (current-buffer))))
+
+(defmethod make-load-form ((object link) &optional environment)
+  (make-load-form-saving-slots object :slot-names '(next)
+                                      :environment environment))
+#+end_src
+
+Compile with the class and its method available, for example by placing
+the definitions in an =eval-when= with =:compile-toplevel= and
+=:load-toplevel=. The compiler follows only the objects in the returned
+forms. Here the cache can contain a live buffer and will be unbound
+after loading. The default slot selection skips shared class cells.
+The [[file:cl-port/load-form-tests.sxcl][fresh editor fixture]] covers mutual references, a table containing itself,
+class identity, omitted and unbound slots and a constructor depending
+on another constructor. It runs with the source reader and compiler
+disabled on reload. A circular dependency among creation forms signals
+an error. Put back references in the initialization form instead.
+
 Format 15 lets the checkout and the Guix package load each other's
 =.sxclc= files. Both builds must agree on the bytecode format, numeric
 editor release, fixnum range, Mule and numeric features. The Git label
@@ -2591,7 +2619,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 437 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 440 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.

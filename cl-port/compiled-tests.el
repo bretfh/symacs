@@ -8,7 +8,41 @@
 (defun sxcl-file-check (ok name)
   (unless ok (error "SXCL file check failed: %s" name)))
 
+(defconst sxcl-literal-output
+  (expand-file-name "load-forms.sxclc" (getenv "SXCL_BUILD_ROOT")))
+
+(defun sxcl-test-build-literals ()
+  (let ((*read-eval* t))
+    (sxcl-compile-file (expand-file-name "load-form-tests.sxcl" sxcl-directory)
+                       sxcl-literal-output))
+  (sxcl-file-check (equal (sxcl-eval-string
+                           "(values shipyard::*plans* shipyard::*initializations* shipyard::*defaults*)")
+                          '(2 0 2)) 'plan-once))
+
+(defun sxcl-test-load-literals ()
+  (sxcl-file-check (not (sxcl-find-package :shipyard)) 'fresh-literals)
+  (let ((bad (concat sxcl-literal-output ".bad")))
+    (with-temp-buffer
+      (let ((coding-system-for-read (sxcl--file-coding))
+            (coding-system-for-write (sxcl--file-coding)))
+        (insert-file-contents sxcl-literal-output)
+        (goto-char (point-min))
+        (re-search-forward ":load-ref [0-9]+")
+        (replace-match ":load-ref 9000")
+        (write-region (point-min) (point-max) bad nil 'silent)))
+    (sxcl-file-check
+     (condition-case err (progn (sxcl-load-compiled-file bad) nil)
+       (error (string-match "Invalid SXCL literal reference" (error-message-string err))))
+     'reject-forward-reference)
+    (sxcl-file-check (not (sxcl-find-package :shipyard)) 'validate-before-effects))
+  (sxcl-load-compiled-file sxcl-literal-output)
+  (garbage-collect)
+  (sxcl-file-check
+   (equal (sxcl (multiple-value-list (shipyard::check-graph)))
+          '(t t t :a :b nil nil :receiving 0 0 2 t 42 t t t)) 'literal-graph))
+
 (defun sxcl-test-build-library ()
+  (sxcl-test-build-literals)
   ;; Bytecode instruction strings use the entire C1 range.
   (dotimes (i 32)
     (let ((char (ucs-char (+ i 128))))
@@ -86,7 +120,7 @@
     (sxcl-compile-file plain custom)
     ;; Use the same fixture file to check rejection before linking. The
     ;; actual payload is valid, but an old header must block execution.
-    (dolist (version '(3 4 5 6 7 8 9 10 11 12 13 14 16))
+    (dolist (version '(3 4 5 6 7 8 9 10 11 12 13 14 17))
       (with-temp-buffer
         (let ((coding-system-for-read (sxcl--file-coding))
               (coding-system-for-write (sxcl--file-coding)))
@@ -144,6 +178,7 @@
         (progn
           (fset 'byte-compile (lambda (&rest args) (error "Recompiled at load time")))
           (fset 'sxcl--read-next (lambda (&rest args) (error "Read source at load time")))
+          (sxcl-test-load-literals)
           (sxcl-load-file (expand-file-name "reader-example.sxclc" (getenv "SXCL_BUILD_ROOT")))
           (sxcl-file-check (equal (sxcl-reader-example 20) 42) 'reader-free-load)
           (let ((result (sxcl-load-file sxcl-test-output)))

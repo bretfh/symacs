@@ -174,3 +174,68 @@
                     (copy-structure (sxcl--check-structure ,object ',name)))))
        ,@(nreverse definitions)
        ',name)))
+
+;; The two-stage protocol also works for structures. As in Miser
+;; src/kernel/objects.lisp and hash-tables.lisp (see MISER-LICENSE),
+;; quote the original objects in the initializer. The linker substitutes
+;; the new identities before it runs any of these assignments.
+(defgeneric make-load-form (object &optional environment))
+
+(defmethod make-load-form (object &optional environment)
+  (declare (ignore environment))
+  (error "Cannot save literal instance of ~S without a MAKE-LOAD-FORM method"
+         (class-name (class-of object))))
+
+(defmethod make-load-form ((object class) &optional environment)
+  (declare (ignore environment))
+  `(find-class ',(class-name object)))
+
+(defun sxcl--allocate-structure-literal (name slots)
+  (let ((class (find-class name)))
+    (unless (and (elisp:get name 'sxcl-structure)
+                 (equal slots (mapcar #'car (elisp:get name 'sxcl-slots))))
+      (error "Recompile after changing structure ~S" name))
+    (sxcl--blank-instance class)))
+
+(defun make-load-form-saving-slots (object &key (slot-names nil supplied) environment)
+  "Recreate an instance without running its constructor or slot initforms."
+  (declare (ignore environment))
+  (unless (sxcl--instance-class object)
+    (error 'type-error :datum object :expected-type '(or standard-object structure-object)))
+  (let* ((specs (sxcl--instance-slots object))
+         (name (class-name (class-of object))) (stores nil))
+    (when supplied
+      (dolist (key slot-names)
+        (unless (assq key specs) (error "No slot ~S in ~S" key name))))
+    (dolist (spec specs)
+      (let ((key (car spec)))
+        ;; Class cells belong to the receiving image. An explicit
+        ;; SLOT-NAMES can request one, but the default saves local slots.
+        (when (if supplied (memq key slot-names) (not (nth 3 spec)))
+          (push (if (slot-boundp object key)
+                    `(setf (slot-value ',object ',key) ',(slot-value object key))
+                  `(slot-makunbound ',object ',key))
+                stores))))
+    (values (if (elisp:get name 'sxcl-structure)
+                `(sxcl--allocate-structure-literal ',name ',(mapcar #'car specs))
+              `(allocate-instance (find-class ',name)))
+            `(progn ,@(nreverse stores)))))
+
+(defmethod make-load-form ((object structure-object) &optional environment)
+  (make-load-form-saving-slots object :environment environment))
+
+(defmethod make-load-form ((object hash-table) &optional environment)
+  (declare (ignore environment))
+  (let ((stores nil))
+    (maphash (lambda (key value)
+               (push `(setf (gethash ',key ',object) ',value) stores))
+             object)
+    (values `(make-hash-table :test ',(hash-table-test object)
+                             :size ,(hash-table-size object)
+                             :rehash-size ,(hash-table-rehash-size object)
+                             :rehash-threshold ,(hash-table-rehash-threshold object))
+            `(progn ,@(nreverse stores)))))
+
+(defun sxcl--literal-forms (object)
+  (multiple-value-bind (create initialize) (make-load-form object nil)
+    (vector create initialize)))

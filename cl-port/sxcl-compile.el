@@ -22,7 +22,9 @@
 ;; Version 14 links CL FBOUNDP and records closure names and lexical context.
 ;; Version 15 records the runtime ABI independently of the Git build label.
 ;; Bump the format for incompatible VM instructions or closure conventions.
-(defconst sxcl--file-version 15)
+;; Version 16 adds compiled creation and initialization forms and references
+;; to literals defined by earlier records of this file.
+(defconst sxcl--file-version 16)
 (defconst sxcl--vm-abi
   (vector 'sxcl-vm emacs-major-version emacs-minor-version emacs-patch-level
           emacs-beta-version most-positive-fixnum
@@ -32,49 +34,90 @@
 (defun sxcl--pathname-class-p (class)
   (and class (eq (aref class 1) (car (sxcl--exported sxcl--cl "pathname")))))
 
+;; Compiler keys are object identities, loader keys are file-local numbers.
+;; Nested COMPILE-FILE and LOAD calls bind their own table.
+(defvar sxcl--file-objects nil)
+
+(defun sxcl--note-literal (value)
+  ;; CL VECTORP also includes strings. Sharing of ordinary strings by
+  ;; the bootstrap compiler is incidental and must not alter the file.
+  (when (or (consp value) (vectorp value) (hash-table-p value)
+            (recordp value) (sxcl--instance-class value))
+    (setq sxcl--graph-unit :check)))
+
+(defun sxcl--literal-code (form)
+  (let* ((sxcl--load-forms nil) (sxcl--compiling t)
+         (code (sxcl--emit form nil nil)))
+    (sxcl--compile-lowered
+     (list 'lambda nil (lexical--finish (sxcl--prepend-load-forms code))))))
+
+(defun sxcl--literal-class-p (object)
+  (and (vectorp object) (= (length object) 2)
+       (eq (aref object 0) 'sxcl-class) (symbolp (aref object 1))
+       (eq object (get (aref object 1) 'sxcl-class))))
+
+(defun sxcl--literal-plan (object)
+  (let ((id (gethash object sxcl--file-objects)))
+    (if id (list :load-ref id)
+      (let ((forms (sxcl--literal-forms object))
+            (number (hash-table-count sxcl--file-objects)))
+        (puthash object number sxcl--file-objects)
+        (list :load-form
+              (vector number (sxcl--literal-code (aref forms 0))
+                      (and (aref forms 1) (sxcl--literal-code (aref forms 1)))))))))
+
 (defun sxcl--split-constants (fn)
   ;; The host bytecode printer already labels uninterned symbols. Give
   ;; each repeated container and each indirect array such a name.
   (let ((work (list fn)) (seen (make-hash-table :test 'eq))
-        (names (make-hash-table :test 'eq)) nodes bindings)
+        (names (make-hash-table :test 'eq))
+        (plans (make-hash-table :test 'eq))
+        (required (eq sxcl--graph-unit t)) nodes bindings)
     (while work
       (let ((item (pop work)))
         (cond ((compiled-function-p item)
                (push (compiled-function-constants item) work))
-              ((or (consp item) (arrayp item) (sxcl--complex-p item)
+              ((or (consp item) (arrayp item) (hash-table-p item) (sxcl--complex-p item)
                    (sxcl--array-header item) (sxcl--instance-class item))
-               (let ((old (gethash item seen)) (header (sxcl--array-header item))
-                     (class (sxcl--instance-class item)))
-                 (when (and class (not (sxcl--pathname-class-p class))
-                            (not (get (aref class 1) 'sxcl-structure)))
-                   (error "Cannot save literal instance of %S" (aref class 1)))
-                 (when (and (or old header class (sxcl--complex-p item)) (not (gethash item names)))
+               (let* ((old (gethash item seen)) (header (sxcl--array-header item))
+                      (class (sxcl--instance-class item))
+                      (custom (or (hash-table-p item) (sxcl--literal-class-p item)
+                                  (and class (not (sxcl--pathname-class-p class))))))
+                 (when (or header class custom (sxcl--complex-p item))
+                   (setq required t))
+                 (when (and (or old header class custom (sxcl--complex-p item))
+                            (not (gethash item names)))
                    (puthash item (make-symbol "literal") names)
                    (push item nodes))
                  (unless old
                    (puthash item t seen)
-                   (cond (class
-                          (dolist (pair (cdr (sxcl--instance-storage item)))
-                            (push (cdr pair) work)))
+                   (cond (custom
+                          ;; Follow only the constants in the specified forms.
+                          ;; An omitted slot can even hold an open editor buffer.
+                          (let ((plan (sxcl--literal-plan item)))
+                            (puthash item plan plans)
+                            (when (eq (car plan) :load-form)
+                              (push (aref (cadr plan) 1) work)
+                              (push (aref (cadr plan) 2) work))))
+                         (class nil)
                          (header (push (aref header 3) work))
                          ((consp item) (push (cdr item) work) (push (car item) work))
                          ((vectorp item)
                           (dotimes (i (length item)) (push (aref item i) work))))))))))
+    (unless required (setq nodes nil))
     (dolist (node nodes)
       (let* ((header (sxcl--array-header node))
              (class (sxcl--instance-class node))
-             (fields (cond ((sxcl--pathname-class-p class) (sxcl--path-text node))
-                           (class
-                            (let ((slots (cdr (sxcl--instance-storage node))))
-                              (vector (aref class 1) (mapcar 'car slots)
-                                      (vconcat (mapcar 'cdr slots)))))
+             (plan (gethash node plans))
+             (fields (cond (plan (cadr plan))
+                           ((sxcl--pathname-class-p class) (sxcl--path-text node))
                            (header header)
                            ((sxcl--complex-p node) (vector (aref node 1) (aref node 2)))
                            ((consp node) (vector (car node) (cdr node)))
                            (t (copy-sequence node)))))
         (push (list (gethash node names)
-                    (cond ((sxcl--pathname-class-p class) :pathname)
-                          (class :structure) (header :array) ((sxcl--complex-p node) :complex)
+                    (cond (plan (car plan)) ((sxcl--pathname-class-p class) :pathname)
+                          (header :array) ((sxcl--complex-p node) :complex)
                           ((consp node) :cons) (t :sequence))
                     (sxcl--map-symbols fields 'identity names 'sxcl--link-code))
               bindings)))
@@ -149,6 +192,7 @@ selected by EVAL-WHEN. Ordinary effects run at load time."
          (*compile-file-truename* (sxcl--file-context (file-truename file)))
          (sxcl--debug-build nil)
          (current-load-list (list file))
+         (sxcl--file-objects (make-hash-table :test 'eq))
          (sxcl--unit-count 0)
          (sxcl--file-output (generate-new-buffer " *sxcl-compile*")))
     (unwind-protect
@@ -189,44 +233,82 @@ selected by EVAL-WHEN. Ordinary effects run at load time."
            (compiled-function-doc-string fn)
            (cdr spec))))
 
-(defun sxcl--join-constants (nodes links)
-  ;; Allocate every identity before resolving any edges, including
-  ;; mutual references and references from nested functions.
-  (dolist (entry nodes)
-    (puthash (car entry)
+(defconst sxcl--creating-literal (make-symbol "creating-literal"))
+(defconst sxcl--missing-literal (make-symbol "missing-literal"))
+
+(defun sxcl--link-literal-fields (fields links pending)
+  (sxcl--map-symbols fields
+                     (lambda (name) (sxcl--resolve-literal name links pending))
+                     (make-hash-table :test 'eq) 'sxcl--link-code))
+
+(defun sxcl--resolve-literal (label links pending)
+  ;; Materialize dependencies before executing a creation form. Ordinary
+  ;; containers have identities already and can refer back to themselves.
+  (let ((entry (gethash label pending)) (value (gethash label links label)))
+    (cond ((eq entry sxcl--creating-literal)
+           (error "Circular dependency between MAKE-LOAD-FORM creation forms"))
+          ((null entry) value)
+          ((eq (cadr entry) :load-form)
+           (puthash label sxcl--creating-literal pending)
+           (let* ((plan (nth 2 entry))
+                  (create (sxcl--link-literal-fields (aref plan 1) links pending))
+                  (instance (funcall create)))
+             (puthash (aref plan 0) instance sxcl--file-objects)
+             (puthash label instance links)
+             (remhash label pending)
+             instance))
+          (t
+           (remhash label pending)
+           (let ((fields (sxcl--link-literal-fields (nth 2 entry) links pending)))
              (case (cadr entry)
-               (:pathname (funcall (car (sxcl--exported sxcl--cl "pathname")) (nth 2 entry)))
                (:structure
-                (let* ((symbol (aref (nth 2 entry) 0))
-                       (name (gethash symbol links symbol)))
-                  (unless (get name 'sxcl-structure)
-                    (error "Missing structure definition %S" name))
-                  (sxcl--blank-instance (get name 'sxcl-class))))
-               (:array (record sxcl--array-tag nil))
-               (:complex (record sxcl--complex-tag (aref (nth 2 entry) 0) (aref (nth 2 entry) 1)))
-               (:cons (cons nil nil))
-               (:sequence (nth 2 entry))
-               (t (error "Unknown SXCL constant kind")))
-             links))
-  (let ((seen (make-hash-table :test 'eq)))
+                ;; Original slot records in format 14 and 15.
+                (let ((slots (cdr (sxcl--instance-storage value))) (items (aref fields 2)) (i 0))
+                  (unless (and (equal (aref fields 1) (mapcar 'car slots))
+                               (= (length slots) (length items)))
+                    (error "Recompile after changing structure %S" (aref fields 0)))
+                  (dolist (slot slots)
+                    (setcdr slot (aref items i))
+                    (setq i (1+ i)))))
+               (:array (aset value 1 fields))
+               (:cons (setcar value (aref fields 0)) (setcdr value (aref fields 1)))
+               (:sequence (when (vectorp value)
+                            (dotimes (i (length value)) (aset value i (aref fields i)))))))
+           value))))
+
+(defun sxcl--join-constants (nodes links)
+  (let ((pending (make-hash-table :test 'eq)))
     (dolist (entry nodes)
-      (let* ((value (gethash (car entry) links))
-             (fields (sxcl--map-symbols (nth 2 entry)
-                                        (lambda (s) (gethash s links s))
-                                        seen 'sxcl--link-code)))
-        (case (cadr entry)
-          (:structure
-           (let ((slots (cdr (sxcl--instance-storage value))) (items (aref fields 2)) (i 0))
-             (unless (and (equal (aref fields 1) (mapcar 'car slots))
-                          (= (length slots) (length items)))
-               (error "Recompile after changing structure %S" (aref fields 0)))
-             (dolist (slot slots)
-               (setcdr slot (aref items i))
-               (setq i (1+ i)))))
-          (:array (aset value 1 fields))
-          (:cons (setcar value (aref fields 0)) (setcdr value (aref fields 1)))
-          (:sequence (when (vectorp value)
-                       (dotimes (i (length value)) (aset value i (aref fields i))))))))))
+      (let ((label (car entry)) (fields (nth 2 entry)))
+        (puthash label entry pending)
+        (puthash label
+                 (case (cadr entry)
+                   (:load-form nil)
+                   (:load-ref
+                    (let ((item (gethash fields sxcl--file-objects sxcl--missing-literal)))
+                      (when (eq item sxcl--missing-literal)
+                        (error "Unknown SXCL file literal %d" fields))
+                      item))
+                   (:pathname (funcall (car (sxcl--exported sxcl--cl "pathname")) fields))
+                   (:structure
+                    (let* ((symbol (aref fields 0))
+                           (name (gethash symbol links symbol)))
+                      (unless (get name 'sxcl-structure)
+                        (error "Missing structure definition %S" name))
+                      (sxcl--blank-instance (get name 'sxcl-class))))
+                   (:array (record sxcl--array-tag nil))
+                   (:complex (record sxcl--complex-tag (aref fields 0) (aref fields 1)))
+                   (:cons (cons nil nil))
+                   (:sequence fields)
+                   (t (error "Unknown SXCL constant kind")))
+                 links)))
+    (dolist (entry nodes)
+      (sxcl--resolve-literal (car entry) links pending))
+    ;; Initializers can now safely refer to any object in the graph.
+    (dolist (entry nodes)
+      (when (eq (cadr entry) :load-form)
+        (let ((init (aref (nth 2 entry) 2)))
+          (when init (funcall (sxcl--link-literal-fields init links pending))))))))
 
 (defun sxcl--link-unit (unit)
   (if (and (null (cadr unit)) (null (cdddr (car unit)))) (car unit)
@@ -256,6 +338,10 @@ selected by EVAL-WHEN. Ordinary effects run at load time."
   (and (listp entry) (= (length entry) 3) (symbolp (car entry))
        (let ((fields (nth 2 entry)))
          (case (cadr entry)
+           (:load-form (and (vectorp fields) (= (length fields) 3)
+                            (natnump (aref fields 0)) (compiled-function-p (aref fields 1))
+                            (or (null (aref fields 2)) (compiled-function-p (aref fields 2)))))
+           (:load-ref (natnump fields))
            (:pathname (stringp fields))
            (:complex (and (vectorp fields) (= (length fields) 2)
                           (numberp (aref fields 0)) (numberp (aref fields 1))))
@@ -272,14 +358,14 @@ selected by EVAL-WHEN. Ordinary effects run at load time."
   (with-temp-buffer
     (let ((coding-system-for-read (sxcl--file-coding))) (insert-file-contents file))
     (goto-char (point-min))
-    (let ((header (read (current-buffer))) units)
+    (let ((header (read (current-buffer))) (literal-count 0) units)
       (unless (and (eq (car-safe header) 'sxcl-bytecode)
                    (integerp (cadr header)) (stringp (nth 3 header))
                    (natnump (nth 4 header)))
         (error "Invalid SXCL bytecode header in %s" file))
       ;; Format 14 has the same records, but lacks information about the
       ;; VM. Keep its original exact build check when loading old libraries.
-      (unless (or (and (= (cadr header) sxcl--file-version)
+      (unless (or (and (memq (cadr header) (list 15 sxcl--file-version))
                        (equal (nth 2 header) sxcl--vm-abi))
                   (and (= (cadr header) 14) (equal (nth 2 header) emacs-version)))
         (error "Recompile %s from source for SXCL format %d and this VM"
@@ -291,6 +377,28 @@ selected by EVAL-WHEN. Ordinary effects run at load time."
                        (or (null (cdddr body))
                            (every 'sxcl--valid-node-p (cdddr body))))
             (error "Bad SXCL bytecode record %d in %s" (1+ i) file))
+          ;; References are file-local and may only name a previous
+          ;; record. Check the numbering before executing any code.
+          (when (cdddr body)
+            (let ((ids (make-hash-table :test 'eql))
+                  (labels (make-hash-table :test 'eq)))
+              (dolist (node (cdddr body))
+                (when (gethash (car node) labels)
+                  (error "Repeated SXCL literal label in %s" file))
+                (puthash (car node) t labels)
+                (case (cadr node)
+                  (:load-ref
+                   (unless (and (>= (cadr header) 16) (< (nth 2 node) literal-count))
+                     (error "Invalid SXCL literal reference in %s" file)))
+                  (:load-form
+                   (let ((id (aref (nth 2 node) 0)))
+                     (when (or (< (cadr header) 16) (gethash id ids))
+                       (error "Invalid SXCL literal definition in %s" file))
+                     (puthash id t ids)))))
+              (dotimes (j (hash-table-count ids))
+                (unless (gethash (+ literal-count j) ids)
+                  (error "Missing SXCL literal definition in %s" file)))
+              (setq literal-count (+ literal-count (hash-table-count ids)))))
           (push unit units)))
       (skip-chars-forward " \t\r\n")
       (unless (eobp) (error "Trailing data in %s" file))
@@ -301,16 +409,18 @@ selected by EVAL-WHEN. Ordinary effects run at load time."
 A staged build uses LOGICAL-FILE for the public load pathname."
   (interactive "fLoad compiled SXCL file: ")
   (let* ((sxcl-file-data (sxcl--read-compiled file))
+         (sxcl--file-objects (make-hash-table :test 'eql))
          (file (or logical-file file))
          (*load-pathname* (sxcl--file-context file))
          (*load-truename* (sxcl--file-context (file-truename file)))
          (*package* *package*) (*readtable* *readtable*) sxcl-results)
     (dolist (sxcl-unit (cdr sxcl-file-data))
-      (let* ((sxcl-linked (sxcl--link-unit sxcl-unit))
-             (sxcl--origin (list nil (car sxcl-file-data) (car sxcl-linked)))
-             (sxcl--class-source (cadr sxcl-linked)))
-        (sxcl--build-at (car sxcl-file-data) (car sxcl-linked) :load)
-        (setq sxcl-results (funcall (nth 2 sxcl-linked)))
+      (let* ((sxcl--origin (list nil (car sxcl-file-data) (caar sxcl-unit)))
+             (sxcl--class-source nil))
+        (sxcl--build-at (car sxcl-file-data) (caar sxcl-unit) :load)
+        (let ((linked (sxcl--link-unit sxcl-unit)))
+          (setq sxcl--class-source (cadr linked)
+                sxcl-results (funcall (nth 2 linked))))
         (when (and sxcl--load-report sxcl-results)
           (sxcl--report-form (car sxcl-results)))))
     sxcl-results))

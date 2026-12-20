@@ -376,7 +376,12 @@ and read-time evaluation must leave the workspace history alone."
     (unless *read-suppress*
       ;; #. can also produce a non-printable constant such as a pathname.
       (setq sxcl--graph-unit t)
-      (car (sxcl-eval-values form nil nil sxcl--read-resolved)))))
+      (unless sxcl--read-resolved (setq sxcl--read-resolved (make-hash-table :test 'eq)))
+      (let ((value (car (sxcl-eval-values form nil nil sxcl--read-resolved))))
+        ;; A read-time result is already resolved. Copying a class vector
+        ;; or a package would destroy its identity before compilation.
+        (puthash value value sxcl--read-resolved)
+        value))))
 
 (defun sxcl--read-feature (sign)
   ;; Preserve the outer label scope on the chosen branch. Names and

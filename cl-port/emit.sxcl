@@ -58,8 +58,12 @@
   (identity
    (cond
     ((symbolp form) (lexical--emit form scope))
-    ((atom form) form)
-    ((eq (car form) 'quote) form)
+    ((or (atom form) (eq (car form) 'quote))
+     ;; A macro can introduce live constants without any reader syntax.
+     ;; Both bootstrap and compiled emission use the same host predicate.
+     (when (and sxcl--file-output (not sxcl--graph-unit))
+       (sxcl--note-literal (if (consp form) (cadr form) form)))
+     form)
     ((eq (car form) 'sxcl--step) (sxcl--emit-step (cadr form) slot scope))
     ((eq (car form) 'load-time-value) (sxcl--load-value form))
     ((eq (car form) 'the)
