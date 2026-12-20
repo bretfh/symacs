@@ -164,9 +164,12 @@
     (let ((last (sxcl--emit (car forms) slot scope)))
       (if prefix (cons 'progn (nreverse (cons last prefix))) last))))
 
-(defun sxcl--inline-scope (decl scope)
-  (dolist (name (cdr decl) scope)
-    (push (cons (cons 'sxcl-inline (sxcl--function-name name)) (car decl)) scope)))
+(defun sxcl--function-declarations (decl scope)
+  (if (eq (car decl) 'ftype)
+      (dolist (name (cddr decl) scope)
+        (push (cons (cons 'sxcl-ftype (sxcl--function-name name)) (cadr decl)) scope))
+    (dolist (name (cdr decl) scope)
+      (push (cons (cons 'sxcl-inline (sxcl--function-name name)) (car decl)) scope))))
 
 (defun sxcl--compiler-macro (name scope)
   (let ((fn (get name 'sxcl-compiler-macro)))
@@ -176,18 +179,26 @@
       (sxcl--observe-expander name fn :compiler-macro))))
 
 (defvar sxcl--compiling nil)
-(defun sxcl--expand-code (form scope)
-  ;; MACROEXPAND and source interpretation only see ordinary macros.
-  ;; Returning the identical call declines expansion.
-  (setq form (sxcl--expand form scope))
-  (when sxcl--compiling
-    (let ((depth 0) macro next)
-      (while (and (consp form) (symbolp (car form))
-                  (setq macro (sxcl--compiler-macro (car form) scope))
-                  (not (eq form (setq next (sxcl--run-macro-hook macro form scope)))))
-        (when (> (setq depth (1+ depth)) 100) (error "Recursive compiler macro"))
-        (setq form (sxcl--expand next scope)))))
-  form)
+(defvar sxcl--compilation-unit nil)
+(defvar sxcl--compilation-caller nil)
+
+;; Record only calls that survived lexical lookup and compiler expansion.
+;; The unit has a definition set, first-use locations and source order.
+(defun sxcl--note-reference (name scope)
+  (unless (or (fboundp name) (get name 'sxcl-ftype) (get name 'sxcl-adapter)
+              (assoc (cons 'sxcl-ftype name) scope)
+              (gethash name (aref sxcl--compilation-unit 0))
+              (gethash name (aref sxcl--compilation-unit 1)))
+    (let* ((file (nth 1 sxcl--origin))
+           (line (when (and file (car-safe sxcl--scan-stream))
+                   (with-current-buffer (car sxcl--scan-stream)
+                     (line-number (nth 2 sxcl--origin))))))
+      (puthash name (list sxcl--compilation-caller file line (nth 2 sxcl--origin))
+               (aref sxcl--compilation-unit 1))
+      (push name (aref sxcl--compilation-unit 2)))))
+
+(defun sxcl--note-definition (name)
+  (puthash name t (aref sxcl--compilation-unit 0)))
 
 ;; The abbreviated declaration (type-name var ...) must name a type in
 ;; this package. A same-named private symbol is a different declaration.
@@ -217,7 +228,7 @@
       (dolist (spec (cdar body))
         (cond ((eq (car-safe spec) 'special)
                (setq specials (append (cdr spec) specials)))
-              ((memq (car-safe spec) '(inline notinline))
+              ((memq (car-safe spec) '(inline notinline ftype))
                (push spec policies))
               ((sxcl--declaration-hint-p spec))
               (t (error "Unsupported declaration: %S" spec))))
@@ -240,7 +251,7 @@
         (push name seen)
         (push (cons name (and var (cons flags var))) scope)
         (push (list (or var name) flags init) emitted)))
-    (dolist (policy (nreverse policies)) (setq scope (sxcl--inline-scope policy scope)))
+    (dolist (policy (nreverse policies)) (setq scope (sxcl--function-declarations policy scope)))
     (dolist (name specials)
       ;; A free SPECIAL shadows an outer lexical reference in the body.
       ;; It neither establishes a new value nor changes initializer scope.
@@ -291,6 +302,7 @@
          (parsed (sxcl--parameters params))
          (args (car parsed))
          (sxcl--debug-body sxcl--debug-build)
+         (sxcl--compilation-caller (or global sxcl--compilation-caller))
          (code (sxcl--bind (append (cadr parsed) context) body slot (cons boundary scope) t nil name args)))
     (when sxcl--debug-body
       (setq code (sxcl--debug-wrap name global args slot code)))
@@ -335,19 +347,19 @@
     (error "Cannot proclaim symbol macro %S special" name))
   (sxcl--writable (sxcl--variable name)))
 
-(defconst sxcl--default-macro-hook (car (sxcl--exported sxcl--cl "funcall")))
-(defvar *macroexpand-hook* sxcl--default-macro-hook)
+(defconst sxcl--funcall-symbol (car (sxcl--exported sxcl--cl "funcall")))
+(defvar *macroexpand-hook* sxcl--funcall-symbol)
 (put '*macroexpand-hook* 'sxcl-special t)
 
 (defun sxcl--run-macro-hook (macro form scope)
   ;; Ordinary SETF and type expanders have their own calling protocols.
-  (if (eq *macroexpand-hook* sxcl--default-macro-hook)
+  (if (eq *macroexpand-hook* sxcl--funcall-symbol)
       (sxcl--apply-expander macro form scope)
     (let ((sxcl--expansion-scope scope))
       (funcall *macroexpand-hook* macro form scope))))
 
 (defun sxcl--expand-symbol (binding form scope)
-  (if (eq *macroexpand-hook* sxcl--default-macro-hook)
+  (if (eq *macroexpand-hook* sxcl--funcall-symbol)
       (cdr binding)
     (sxcl--run-macro-hook (sxcl--symbol-expander (cdr binding)) form scope)))
 
@@ -460,7 +472,7 @@
     (put tag 'sxcl-used t)
     (sxcl--throw-form tag value scope)))
 
-(defun sxcl--macro-lambda (form scope)
+(defun sxcl--macro-lambda (form scope &optional compiler)
   ;; Every expander receives (form environment). Destructure the actual
   ;; argument spine, so &whole and dotted tails preserve source identity.
   (let ((remaining (sxcl--pattern-list (cadr form)))
@@ -482,7 +494,8 @@
     (when (memq (car names) (cdr names)) (error "Duplicate context variable"))
     (sxcl--lambda (list call env) (cddr form) scope (sxcl--variable (car form)) nil
                   (append (nreverse context)
-                          (sxcl--destructure (nreverse params) (list 'cdr call)
+                          (sxcl--destructure (nreverse params)
+                                             (list (if compiler 'sxcl--compiler-arguments 'cdr) call)
                                              (list names))))))
 
 (defun sxcl--macrolet-scope (defs scope)
@@ -524,7 +537,8 @@
   (sxcl--record-binding :function name sxcl--absent)
   (when (get name 'sxcl-compiler-macro)
     (sxcl--record-binding :compiler-macro name nil)
-    (put name 'sxcl-compiler-macro nil))
+    (put name 'sxcl-compiler-macro nil)
+    (put name 'sxcl-compiler-macro-doc nil))
   (sxcl--withdraw-command name)
   (put name 'sxcl-macro nil)
   (put name 'sxcl-function-doc nil)
@@ -598,8 +612,8 @@ Top-level and ordinary evaluation must see the same symbol macros."
                (dolist (name (cdr decl))
                  (when (memq name seen) (error "Special symbol macro: %S" name))
                  (push (list (sxcl--variable name)) scope)))
-              ((memq (car-safe decl) '(inline notinline))
-               (setq scope (sxcl--inline-scope decl scope)))
+              ((memq (car-safe decl) '(inline notinline ftype))
+               (setq scope (sxcl--function-declarations decl scope)))
               ((sxcl--declaration-hint-p decl))
               (t (error "Unsupported declaration: %S" decl)))))
     (cons scope body)))
@@ -644,7 +658,12 @@ Top-level and ordinary evaluation must see the same symbol macros."
            (push (sxcl--emit (or local op) nil scope) args)
            (setq op 'sxcl--cl-funcall))
           ((not (symbolp op)) (error "Invalid function name: %S" op))
-          (t (setq op (or (get op 'sxcl-adapter) op))))
+          (t
+           (when (and sxcl--compilation-unit sxcl--compiling)
+             (when (and (eq op 'sxcl--ensure-generic) (eq (car-safe (cadr form)) 'quote))
+               (sxcl--note-definition (cadr (cadr form))))
+             (sxcl--note-reference op scope))
+           (setq op (or (get op 'sxcl-adapter) op))))
     ;; Inline the slot protocol only after lexical and package lookup.
     (cond ((eq op 'sxcl--cl-values) (cons 'sxcl--values (cons slot args)))
           ((eq op 'sxcl--cl-values-list)

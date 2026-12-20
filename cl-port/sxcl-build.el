@@ -25,7 +25,10 @@
 
 (defun sxcl--binding-snapshot (kind name)
   (list kind name (sxcl--binding-value kind name)
-        (get name (if (eq kind :constant) 'variable-documentation 'sxcl-function-doc))
+        (get name (case kind
+                    (:constant 'variable-documentation)
+                    (:compiler-macro 'sxcl-compiler-macro-doc)
+                    (t 'sxcl-function-doc)))
         (get name (if (eq kind :constant) 'sxcl-constant 'sxcl-macro))))
 
 (defun sxcl--restore-binding (entry)
@@ -37,7 +40,9 @@
        (put name 'sxcl-constant (nth 4 entry)))
       (:symbol-macro (put name 'sxcl-symbol-macro value))
       (:combination (put name 'sxcl-combiner value))
-      (:compiler-macro (put name 'sxcl-compiler-macro value))
+      (:compiler-macro
+       (put name 'sxcl-compiler-macro value)
+       (put name 'sxcl-compiler-macro-doc (nth 3 entry)))
       (t
        (unless (eq kind :macro)
          (if (eq value sxcl--absent) (fmakunbound name) (fset name value)))

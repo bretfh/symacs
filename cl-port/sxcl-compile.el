@@ -128,6 +128,11 @@
 Compilation runs package declarations, macro definitions and helpers
 selected by EVAL-WHEN. Ordinary effects run at load time."
   (interactive "fCompile SXCL file: ")
+  (if (interactive-p)
+      (sxcl--compile-for-editor file output)
+    (sxcl--compile-file-1 file output)))
+
+(defun sxcl--compile-file-1 (file output)
   (let* ((file (expand-file-name file))
          (output (sxcl--compiled-path file output))
          (*package* *package*) (*readtable* *readtable*)
@@ -160,7 +165,6 @@ selected by EVAL-WHEN. Ordinary effects run at load time."
             (insert "\n")
             (let ((coding-system-for-write (sxcl--file-coding)))
               (write-region (point-min) (point-max) output nil 'silent)))
-          (when (interactive-p) (message "Compiled %s" output))
           output)
       (kill-buffer sxcl--file-output))))
 

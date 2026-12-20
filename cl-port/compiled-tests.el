@@ -28,7 +28,7 @@
   (sxcl-file-check (and (fboundp (sxcl--read-symbol 'phases::offset))
                         (not (fboundp (sxcl--read-symbol 'phases:answer)))) 'compile-only)
   (sxcl-file-check
-   (equal (sxcl (compile-file sxcl-test-library :output-file sxcl-test-output))
+   (equal (sxcl (namestring (compile-file sxcl-test-library :output-file sxcl-test-output)))
           sxcl-test-output) 'compile-file)
   (sxcl-file-check (and (eq *package* sxcl--user)
                         (not (boundp (sxcl--read-symbol 'trail::*loads*)))

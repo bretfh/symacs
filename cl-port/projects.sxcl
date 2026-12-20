@@ -50,19 +50,24 @@ Return changed unit names and the root output directory."
             (list (sxcl--build-graph (cdr root) outputs groups force) (car root)))))))))
 
 (defvar sxcl-current-project nil)
-(defvar sxcl-project-map
+(defvar sxcl-compilation-map
   (let ((map (make-sparse-keymap)))
-    (set-keymap-name map 'sxcl-project-map)
+    (set-keymap-name map 'sxcl-compilation-map)
     (define-key map "\r" 'sxcl-project-visit)
     (define-key map [return] 'sxcl-project-visit)
+    (define-key map "q" 'quit-window)
+    (define-key map "\e," 'sxcl-pop-definition)
+    map))
+
+(defvar sxcl-project-map
+  (let ((map (elisp:copy-keymap sxcl-compilation-map)))
+    (set-keymap-name map 'sxcl-project-map)
     (define-key map "g" 'sxcl-rebuild-project)
     (define-key map "r" 'sxcl-reload-project)
     (define-key map "d" 'sxcl-project-find-definition)
     (define-key map "e" 'sxcl-project-error)
     (define-key map "s" 'sxcl-project-search)
     (define-key map "f" 'sxcl-project-find-file)
-    (define-key map "q" 'quit-window)
-    (define-key map "\e," 'sxcl-pop-definition)
     map))
 
 (defun sxcl--project-field (key)
@@ -89,6 +94,42 @@ Return changed unit names and the root output directory."
   (goto-char (point-min))
   (forward-line 3)
   (set-buffer-modified-p nil))
+
+(defun sxcl--compile-for-editor (file output)
+  "Compile a saved source file and make each CL warning visitable."
+  (let ((warnings nil) (source (elisp:expand-file-name file)))
+    (multiple-value-bind (path warned failure)
+        (handler-bind
+            ((warning
+              (lambda (condition)
+                ;; The reader buffer is gone by the time a unit reports
+                ;; forward calls. Other warnings still have a live origin.
+                (let ((location
+                       (if (typep condition 'sxcl-undefined-function-warning)
+                           (sxcl--warning-location condition)
+                         (when (second elisp:sxcl--origin)
+                           (cons (second elisp:sxcl--origin) (third elisp:sxcl--origin))))))
+                  (push (list (princ-to-string condition) (or (car location) source)
+                              (cdr location)) warnings))
+                (when (find-restart 'muffle-warning condition) (muffle-warning condition)))))
+          (compile-file source :output-file output))
+      (let ((summary (elisp:format "Compiled %s%s" (namestring path)
+                                   (cond (failure " (warnings, failure-p true)")
+                                         (warned " (style warnings)") (t ""))))
+            (buffer "*SXCL Compilation*") (inhibit-read-only t))
+        (declare (special inhibit-read-only))
+        (when (or warnings (get-buffer buffer))
+          (when warnings (switch-to-buffer buffer))
+          (with-current-buffer buffer
+            (use-local-map sxcl-compilation-map)
+            (setq major-mode 'sxcl-compilation-mode mode-name "SXCL Compilation"
+                  buffer-read-only t)
+            (erase-buffer)
+            (insert summary "\nRET source   q quit\n\n")
+            (dolist (row (nreverse warnings)) (apply #'sxcl--project-row row))
+            (sxcl--project-finish)))
+        (message "%s" summary)
+        (namestring path)))))
 
 (defun sxcl--project-state (entry pending)
   (let* ((file (getf entry :source)) (buffer (elisp:get-file-buffer file))

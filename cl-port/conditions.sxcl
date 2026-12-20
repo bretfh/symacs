@@ -65,6 +65,8 @@
 (define-condition sxcl-argument-error (program-error simple-condition) ())
 (define-condition control-error (error) ())
 (define-condition style-warning (warning) ())
+(define-condition sxcl-undefined-function-warning (style-warning simple-condition)
+  ((location :initarg :location :initform nil :reader sxcl--warning-location)))
 (define-condition stream-error (error)
   ((stream :initarg :stream :reader stream-error-stream)))
 (define-condition end-of-file (stream-error) ())

@@ -147,6 +147,7 @@
                 "read-byte" "write-byte" "read-char-no-hang" "clear-input" "interactive-stream-p"
                 "stream-external-format" "file-string-length" "delete-file"
                 "declaim" "proclaim" "define-compiler-macro" "compiler-macro-function"
+                "compiler-macro" "with-compilation-unit"
                 "with-standard-io-syntax" "short-float" "long-float"
                 "array-dimension-limit" "array-total-size-limit"
                 "documentation" "do-external-symbols" "most-positive-fixnum" "most-negative-fixnum"

@@ -2,7 +2,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defconst sxcl-bootstrap-module "expand")
-(defconst sxcl-bootstrap-entries '(sxcl--expand sxcl--macro-function sxcl--symbol-macro))
+(defconst sxcl-bootstrap-entries '(sxcl--expand sxcl--macro-function sxcl--symbol-macro
+                                  sxcl--expand-code sxcl--compiler-call sxcl--compiler-arguments))
 
 (defun sxcl-expand-check-depth ()
   ;; A symbol macro with no terminal form must reach the recursion limit.

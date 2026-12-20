@@ -10,9 +10,9 @@
      ("cl-port/sxcl-packages.el" "sxcl--read-symbol")
      ("cl-port/packages.sxcl" "make-package" "use-package" "sxcl--change-symbols"))
     ("Expand the method"
-     ("cl-port/expand.sxcl" "sxcl--expand" "sxcl--macro-function" "sxcl--symbol-macro")
-     ("cl-port/sxcl.el" "sxcl--apply-expander" "sxcl--expand-code" "sxcl--compiler-macro")
-     ("cl-port/declarations.sxcl" "proclaim" "declaim" "define-compiler-macro" "compiler-macro-function")
+     ("cl-port/expand.sxcl" "sxcl--expand" "sxcl--expand-code" "sxcl--compiler-call" "sxcl--macro-function" "sxcl--symbol-macro")
+     ("cl-port/sxcl.el" "sxcl--apply-expander" "sxcl--compiler-macro")
+     ("cl-port/declarations.sxcl" "proclaim" "declaim" "with-compilation-unit" "sxcl--compilation-results" "define-compiler-macro" "compiler-macro-function")
      ("cl-port/core.sxcl" "defconstant" "constantp")
      ("cl-port/methods.sxcl" "defmethod" "sxcl--generic-form" "sxcl--register-method"
       "ensure-generic-function" "define-method-combination" "sxcl--long-form"))

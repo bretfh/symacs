@@ -136,7 +136,10 @@
   (when verbose (format t "~&Compiling ~A~%" (namestring file)))
   (let ((sxcl--compile-report print))
     (declare (special sxcl--compile-report))
-    (sxcl-compile-file (namestring file) (when output-file (namestring output-file)))))
+    (sxcl--compilation-results
+     (lambda ()
+       (truename (sxcl--compile-file-1 (namestring file)
+                                    (when output-file (namestring output-file))))))))
 
 (defun sxcl--cl-load (file &key (if-does-not-exist t) (verbose *load-verbose*) (print *load-print*))
   (when (or if-does-not-exist (file-exists-p (namestring file)))

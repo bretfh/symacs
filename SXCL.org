@@ -1545,8 +1545,8 @@ The default SXCL installation has no dependency on that checkout.
 
 At =bd780c8= the [[file:cl-port/miser-surface.el][inventory]] reads the 978 external names in
 =src/kernel/common-lisp.lisp= as data and asks the running CL package
-which it exports. SXCL exports 941 of those names. The remaining
-37 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
+which it exports. SXCL exports 943 of those names. The remaining
+35 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
 options in an exported operation need independent behavioral tests.
 
 The [[file:cl-port/miser-tests.el][client]] loads the original files from Miser's =src/compiler/= directory.
@@ -1832,7 +1832,31 @@ the code and retains the environment, arity, properties and documentation.
 The returned function and its siblings still share the captured cells.
 =compiled-function-p= distinguishes interpreted closures from compiled
 ones. =compile-file-pathname= uses the compiler's output naming rule.
-General warning and failure reporting remains open.
+Both =compile= and =compile-file= return two more values. A CL style
+warning sets =warnings-p=. Other CL warnings also set =failure-p=.
+Both flags stay nil on a clean build. Hard errors still signal and the
+Elisp byte compiler's own messages do not contribute to the flags.
+
+#+begin_src lisp
+(multiple-value-bind (fn warnings-p failure-p)
+    (compile nil '(lambda (x) (missing-helper x)))
+  (list (compiled-function-p fn) warnings-p failure-p))  ; (T T NIL)
+
+(with-compilation-unit ()
+  (compile-file "caller.lisp")
+  (compile-file "helpers.lisp"))
+#+end_src
+
+The [[file:cl-port/compilation-tests.el][compilation unit tests]] exercise the two-file case. A function defined
+in the second file satisfies a reference from the first without either
+file being loaded. Remaining names produce one style warning each
+at normal unit exit, in first-use order. An inner unit with
+=:override t= finishes independently. Warnings delayed by an enclosing
+unit arrive after each file's values have already been returned.
+
+=M-x sxcl-compile-file= shows warnings in =*SXCL Compilation*=.
+Use =RET= to visit the enclosing top-level form, =M-,= to return
+and =q= to leave the list. A clean recompile clears the list.
 
 =function-lambda-expression= returns the CL lambda when retained, a
 flag indicating a possible lexical environment, and the source name.
@@ -2030,9 +2054,12 @@ reading edited sources. Each rename is atomic. An interruption during
 publication can still require a rebuild.
 
 [[file:cl-port/declarations.sxcl][Declarations]] install global special bindings, type and optimization
-metadata and compiler macros. The emitter tries compiler macros on
-direct calls during compilation. It respects lexical function bindings,
-=notinline= and expanders returning the original form. Source evaluation
+metadata and compiler macros. The [[file:cl-port/expand.sxcl][expander]] recognizes both =(f x)= and
+=(funcall #'f x)= during compilation. The argument list starts at =x=
+in either case. =&whole= retains the exact call, including =funcall=.
+The expander respects lexical function bindings, =notinline=, computed
+function designators and expanders returning the original form.
+Use =(documentation 'f 'compiler-macro)= to read its documentation. Source evaluation
 and =macroexpand= use ordinary macros. Type and optimization declarations
 are hints. The compiler still emits editor bytecode.
 
@@ -2424,8 +2451,9 @@ keep their own identities. The loader reads the file before running any
 forms, then links each form after the preceding package declarations
 have run. Source locations still refer to the original file.
 
-- =compile-file= accepts a filename string and optional =:output-file=.
-  It returns the output path. A file named =notes.sxcl= produces
+- =compile-file= accepts a pathname designator and optional =:output-file=.
+  It returns the output truename, =warnings-p= and =failure-p=.
+  The Elisp interface =sxcl-compile-file= returns a filename string. A file named =notes.sxcl= produces
   =notes.sxclc= by default. Other names have =.sxclc= appended.
 - =load= returns true on success. With =:if-does-not-exist nil= a missing
   file returns nil. Elisp's =sxcl-load-file= returns the last form's
@@ -2441,8 +2469,6 @@ have run. Source locations still refer to the original file.
   or library sources. TTY and Wayland read the same
   =cl-port/.build/*.sxclc= files in source order. The Elisp bootstrap
   still loads from source. No automatic dependency rebuild happens on startup.
-- This subset lacks pathname objects and the secondary diagnostic values
-  of ANSI =compile-file=.
 
 ** When does a form run?
 
@@ -2517,7 +2543,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 430 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 434 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.

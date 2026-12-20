@@ -32,8 +32,52 @@
 (defun compile-file-pathname (file &key output-file &allow-other-keys)
   (pathname (sxcl--compiled-path (namestring file) (when output-file (namestring output-file)))))
 
+;; Like Miser's compiler/compile-file.lisp, report unresolved calls at
+;; normal unit exit. A later file may supply a definition without loading
+;; it into the running editor. See MISER-LICENSE.
+(defun sxcl--finish-compilation-unit (unit)
+  (dolist (name (reverse (aref unit 2)))
+    (unless (or (gethash name (aref unit 0)) (elisp:fboundp name)
+                (elisp:get name 'sxcl-ftype))
+      (destructuring-bind (caller file line position) (gethash name (aref unit 1))
+        (warn 'sxcl-undefined-function-warning
+              :location (when file (cons file position))
+              :format-control "~AUndefined function ~A~A"
+              :format-arguments
+              (list (if file (elisp:format "%s:%d: " file (or line 1)) "")
+                    (sxcl--build-label name)
+                    (if caller (concat " in " (sxcl--build-label caller)) "")))))))
+
+(defun sxcl--call-with-compilation-unit (override thunk)
+  (declare (special sxcl--compilation-unit))
+  (if (and sxcl--compilation-unit (not override))
+      (funcall thunk)
+    (let ((unit (vector (make-hash-table :test 'eq) (make-hash-table :test 'eq) nil)))
+      ;; Finish outside the binding so a handler can start its own compilation.
+      (multiple-value-prog1
+          (let ((sxcl--compilation-unit unit))
+            (declare (special sxcl--compilation-unit))
+            (funcall thunk))
+        (sxcl--finish-compilation-unit unit)))))
+
+(defmacro with-compilation-unit ((&key override) &body forms)
+  "Defer undefined function warnings until the outermost unit finishes."
+  `(sxcl--call-with-compilation-unit ,override (lambda () ,@forms)))
+
+(defun sxcl--compilation-results (thunk)
+  (let ((warnings nil) (failure nil))
+    (handler-bind ((warning (lambda (condition)
+                              (setq warnings t)
+                              (unless (typep condition 'style-warning) (setq failure t)))))
+      (let ((result (sxcl--call-with-compilation-unit nil thunk)))
+        (values result warnings failure)))))
+
 (defun compile (name &optional (definition nil supplied))
   "Compile a lambda, live closure or existing global definition."
+  (sxcl--compilation-results
+   (lambda () (sxcl--compile-definition name definition supplied))))
+
+(defun sxcl--compile-definition (name definition supplied)
   (let* ((op (and name (sxcl--function-name name)))
          (macro (and op (not supplied) (elisp:get op 'sxcl-macro)))
          (source (if supplied definition (or macro (fdefinition name))))
@@ -53,7 +97,7 @@
     (when info (elisp:puthash fn info sxcl--definitions))
     (let ((generic (elisp:gethash source sxcl--generic-names)))
       (when generic (elisp:puthash fn generic sxcl--generic-names)))
-    (values (or name fn) nil nil)))
+    (or name fn)))
 
 (defun proclaim (spec)
   (unless (consp spec) (error "Expected a declaration specifier"))
@@ -98,6 +142,8 @@
   (when environment (error "Cannot alter a lexical environment"))
   (sxcl--record-binding :compiler-macro (sxcl--function-name name) function)
   (when function (sxcl--remember-definition function nil))
+  (put (sxcl--function-name name) 'sxcl-compiler-macro-doc
+       (when function (elisp:documentation function t)))
   (put (sxcl--function-name name) 'sxcl-compiler-macro function)
   function)
 
@@ -105,12 +151,13 @@
   (let ((block (if (consp name) (cadr name) name)))
     `(eval-when (:compile-toplevel :load-toplevel :execute)
        (setf (compiler-macro-function ',name)
-             (sxcl--expander-lambda ,block ,params ,@body))
+             (sxcl--compiler-lambda ,block ,params ,@body))
        ',name)))
 
 (defun documentation (name kind)
   (case kind
     (function (elisp:get (sxcl--function-name name) 'sxcl-function-doc))
+    (compiler-macro (elisp:get (sxcl--function-name name) 'sxcl-compiler-macro-doc))
     (variable (elisp:get name 'variable-documentation))
     (method-combination (third (elisp:get name 'sxcl-combiner)))
     (type (elisp:get (if (symbolp name) name (class-name name)) 'sxcl-type-doc))
@@ -121,6 +168,7 @@
 (defun (setf documentation) (text name kind)
   (case kind
     (function (put (sxcl--function-name name) 'sxcl-function-doc text))
+    (compiler-macro (put (sxcl--function-name name) 'sxcl-compiler-macro-doc text))
     (variable (put name 'variable-documentation text))
     (method-combination
      (let ((info (elisp:get name 'sxcl-combiner)))
