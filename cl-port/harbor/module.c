@@ -58,6 +58,43 @@ Return milliseconds until queued input or the next repeat, or nil.
 	return delay ? make_int(delay) : Qnil;
 }
 
+static Lisp_Object view_string(const unsigned char *raw, size_t size)
+{
+	size_t used = 0;
+	Bufbyte *text;
+	XMALLOC_ATOMIC_OR_ALLOCA(text, (size + 1) * MAX_EMCHAR_LEN, Bufbyte);
+	for (size_t i = 0; i < size;) {
+		ucs4_t code;
+		int n = u8_mbtoucr(&code, raw + i, size - i);
+		if (n < 0) error("Invalid UTF-8 from Wayland");
+		i += n;
+		if (code == '\r' && i < size && raw[i] == '\n') continue;
+		Emchar c = code;
+		if (code >= 256) {
+			Lisp_Object ch = Fucs_char(make_int(code));
+			CHECK_CHAR(ch);
+			c = XCHAR(ch);
+		}
+		used += set_charptr_emchar(text + used, c);
+	}
+	return make_string(text, used);
+}
+
+DEFUN("sxview-caret", Fsxview_caret, 5, 5, 0, /*
+Set the input method's TARGET and caret rectangle in surface coordinates.
+A target of zero disables text input until another field gains focus.
+*/
+      (target, x, y, width, height))
+{
+	CHECK_INT(target);
+	CHECK_INT(x);
+	CHECK_INT(y);
+	CHECK_INT(width);
+	CHECK_INT(height);
+	view_caret(XINT(target), XINT(x), XINT(y), XINT(width), XINT(height));
+	return Qnil;
+}
+
 DEFUN("sxview-event", Fsxview_event, 0, 0, 0, /*
 Read a pending view event without blocking the editor.
 */
@@ -65,6 +102,20 @@ Read a pending view event without blocking the editor.
 {
 	struct view_event e = view_poll();
 	if (!e.type) return Qnil;
+	if (!strcmp(e.type, "composition")) {
+		int depth = specpdl_depth();
+		Lisp_Object commit = Qnil, preedit = Qnil;
+		struct gcpro gcpro1, gcpro2;
+		if (e.commit) record_unwind_protect(free_malloced_ptr, make_opaque_ptr(e.commit));
+		if (e.preedit) record_unwind_protect(free_malloced_ptr, make_opaque_ptr(e.preedit));
+		GCPRO2(commit, preedit);
+		if (e.commit) commit = view_string((unsigned char *)e.commit, strlen(e.commit));
+		if (e.preedit) preedit = view_string((unsigned char *)e.preedit, strlen(e.preedit));
+		Lisp_Object edit = list6(intern(e.type), make_int(e.target), commit, preedit,
+					 make_int(e.a), make_int(e.b));
+		UNGCPRO;
+		return unbind_to(depth, edit);
+	}
 	return list3(intern(e.type), make_int(e.a), make_int(e.b));
 }
 
@@ -83,29 +134,13 @@ With PRIMARY non-nil, fetch the current primary selection on every call.
       (primary))
 {
 	unsigned char *raw = NULL;
-	size_t size = 0, used = 0;
+	size_t size = 0;
 	int status = view_paste(&raw, &size, !NILP(primary));
 	if (!status) return Qnil;
 	if (status < 0) error("Cannot read Wayland clipboard (timeout or size limit)");
 	int depth = specpdl_depth();
 	record_unwind_protect(free_malloced_ptr, make_opaque_ptr(raw));
-	Bufbyte *text;
-	XMALLOC_ATOMIC_OR_ALLOCA(text, (size + 1) * MAX_EMCHAR_LEN, Bufbyte);
-	for (size_t i = 0; i < size;) {
-		ucs4_t code;
-		int n = u8_mbtoucr(&code, raw + i, size - i);
-		if (n < 0) error("Invalid UTF-8 on Wayland clipboard");
-		i += n;
-		if (code == '\r' && i < size && raw[i] == '\n') continue;
-		Emchar c = code;
-		if (code >= 256) {
-			Lisp_Object ch = Fucs_char(make_int(code));
-			CHECK_CHAR(ch);
-			c = XCHAR(ch);
-		}
-		used += set_charptr_emchar(text + used, c);
-	}
-	return unbind_to(depth, make_string(text, used));
+	return unbind_to(depth, view_string(raw, size));
 }
 
 DEFUN("sxview-copy", Fsxview_copy, 1, 2, 0, /*
@@ -396,6 +431,7 @@ void EMOD_PUBINIT(void)
 	DEFSUBR(Fsxview_copy);
 	DEFSUBR(Fsxview_close);
 	DEFSUBR(Fsxview_event);
+	DEFSUBR(Fsxview_caret);
 	DEFSUBR(Fsxview_wakeup_ms);
 	DEFSUBR(Fsxview_prompt);
 	DEFSUBR(Fsxview_begin);

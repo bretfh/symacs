@@ -127,6 +127,32 @@ An empty prompt can have both a count and a candidate overlay at point."
           (setq rows (subseq rows skip (+ skip limit)))))
       (list prefix suffix rows))))
 
+(defvar sxcl-view-caret nil)
+(defvar sxcl-view-preedit nil)
+(defvar sxcl-view-prompt-start nil)
+
+(defun sxcl-view-compose-at (x y cell size right)
+  ;; Preedit is display state. Keep it out of the buffer, undo history,
+  ;; clipboard, and the text seen by minibuffer completion functions.
+  (let* ((text (car sxcl-view-preedit))
+         (width (if text (sxcl-view-write -40 -40 text 'text size) cell))
+         (left (if text (min x (max 0 (- right width 2))) x))
+         (height (+ size 3)) (cursor left))
+    (when text
+      (let* ((a (cadr sxcl-view-preedit)) (b (nth 2 sxcl-view-preedit))
+             (end (if (< b 0) left
+                    (+ left (sxcl-view-write -40 -40 (substring text 0 b) 'text size)))))
+        (when (>= a 0)
+          (setq cursor (+ left (sxcl-view-write -40 -40 (substring text 0 a) 'text size))))
+        (sxcl-view-box left y (+ width 2) height 'paper)
+        (when (and (>= a 0) (>= b 0) (/= a b))
+          (sxcl-view-box (min cursor end) y (abs (- end cursor)) height 'selection))
+        (sxcl-view-write left (+ y size) text 'text size)
+        (sxcl-view-box left (+ y height -1) width 1 'cyan)
+        (when (>= a 0) (sxcl-view-box cursor y 2 height 'cursor))))
+    (setq sxcl-view-caret (list cursor y cell height))
+    (+ left width 2)))
+
 (defun sxcl-view-message (width top hint)
   (let* ((s (or sxcl-view-prompt sxcl-view-echo))
          (prefix (car sxcl-view-mini))
@@ -135,6 +161,13 @@ An empty prompt can have both a count and a candidate overlay at point."
     (sxview-clip 0 top width height)
     (sxcl-view-box 0 top width height 'paper)
     (let ((x (if prefix (+ 8 (sxcl-view-write 8 (+ top 20) prefix 'cyan 14)) 8)))
+      (when sxcl-view-prompt-start
+        (setq x (+ x (sxcl-view-write x (+ top 20) sxcl-view-prompt-start 'text 14))
+              s (substring s (length sxcl-view-prompt-start)))
+        (if sxcl-view-preedit
+            (setq x (sxcl-view-compose-at x (+ top 6) 2 14 width)
+                  s (substring s 1))
+          (setq sxcl-view-caret (list x (+ top 6) 2 17))))
       (sxcl-view-write x (+ top 20) (concat (or s hint) (cadr sxcl-view-mini))
                        (if s 'text 'silver) 14))
     (dolist (row (nth 2 sxcl-view-mini))
@@ -217,12 +250,15 @@ An empty prompt can have both a count and a candidate overlay at point."
                   (unless (zerop (logand row (ash 1 (- w col 1))))
                     (sxcl-view-box (+ x col) (+ top y) 1 1 'annotation)))))))))))
 
-(defun sxcl-view-row (row x y cell size skip selected)
+(defun sxcl-view-row (row x y cell size skip selected right)
   ;; Each discontinuity maps a displayed column back to a buffer
   ;; position. Tabs and invisible text need not have a 1:1 mapping.
   (let* ((text (aref row 1)) (cursor (aref row 2)) (changes (aref row 3))
-         (index skip) (offset (aref row 0)) (baseline (+ y size)))
+         (index skip) (offset (aref row 0)) (baseline (+ y size))
+         (compose (and selected cursor sxcl-view-preedit)))
     (while (< index (length text))
+      (when (and compose (= cursor index))
+        (setq x (sxcl-view-compose-at x y cell size right)))
       (while (and changes (<= (caar changes) index))
         (setq offset (- (cdar changes) (caar changes)) changes (cdr changes)))
       (let* ((pos (+ offset index))
@@ -236,6 +272,7 @@ An empty prompt can have both a count and a candidate overlay at point."
                               (next-single-property-change pos 'font-lock-face nil boundary))
                          offset)
                     limit)))
+        (when (and compose (< index cursor) (< cursor end)) (setq end cursor))
         (when face (setq face (sxcl-view-face face)))
         (when (memq face '(highlight zmacs-region isearch))
           (sxcl-view-box x y (* cell (- end index)) (+ size 3) face)
@@ -245,9 +282,12 @@ An empty prompt can have both a count and a candidate overlay at point."
     (when (and cursor (>= cursor skip) (or selected cursor-in-non-selected-windows))
       (let ((cx (+ x (* cell (- cursor index))))
             (block (or selected (eq cursor-in-non-selected-windows 'box))))
-        (sxcl-view-box cx y (if block cell 2) (+ size 3) 'cursor)
-        (when (and block (< cursor (length text)))
-          (sxcl-view-write cx baseline (substring text cursor (1+ cursor)) 'paper size))))))
+        (if compose
+            (when (>= cursor index) (sxcl-view-compose-at cx y cell size right))
+          (sxcl-view-box cx y (if block cell 2) (+ size 3) 'cursor)
+          (when (and block (< cursor (length text)))
+            (sxcl-view-write cx baseline (substring text cursor (1+ cursor)) 'paper size))
+          (when selected (setq sxcl-view-caret (list cx y cell (+ size 3)))))))))
 
 (defun sxcl-view-row-point (row column)
   "Translate COLUMN in a redisplay ROW to its buffer position."
@@ -669,7 +709,7 @@ small child when resizing its parent."
     (while (and rows (> visible 0))
       (when (> fringe 0)
         (sxcl-view-fringe (aref (car rows) 0) left y fringe pitch))
-      (sxcl-view-row (pop rows) (+ left fringe sxcl-view-text-inset) y cell size skip selected)
+      (sxcl-view-row (pop rows) (+ left fringe sxcl-view-text-inset) y cell size skip selected (+ left content))
       (setq y (+ y pitch) visible (1- visible)))
     (sxview-clip left top width height)
     (when (and (>= width 12) (>= height sxcl-view-modeline-height))

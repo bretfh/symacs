@@ -6,13 +6,14 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
 os.chdir(root)
-if set(sys.argv[1:]) - {'--inside', '--latency', '--trace', '--compiled', '--wtype', '--clipboard', '--minibuffer', '--editing', '--geometry', '--completion', '--evil', '--org', '--transient', '--magit', '--project', '--review'}:
-    sys.exit('usage: cl-port/harbor/test [--compiled] [--wtype] [--clipboard] [--minibuffer] [--latency] [--trace] [--editing] [--geometry] [--completion] [--evil] [--org] [--transient] [--magit] [--project] [--review]')
+if set(sys.argv[1:]) - {'--inside', '--ime', '--latency', '--trace', '--compiled', '--wtype', '--clipboard', '--minibuffer', '--editing', '--geometry', '--completion', '--evil', '--org', '--transient', '--magit', '--project', '--review'}:
+    sys.exit('usage: cl-port/harbor/test [--compiled] [--wtype] [--ime] [--clipboard] [--minibuffer] [--latency] [--trace] [--editing] [--geometry] [--completion] [--evil] [--org] [--transient] [--magit] [--project] [--review]')
 trace_only = '--trace' in sys.argv
 latency = '--latency' in sys.argv
 mini_only = '--minibuffer' in sys.argv
 clipboard_only = '--clipboard' in sys.argv
-editing_only = '--editing' in sys.argv
+ime = '--ime' in sys.argv
+editing_only = ime or '--editing' in sys.argv
 geometry_only = '--geometry' in sys.argv
 completion_only = '--completion' in sys.argv
 evil_only = '--evil' in sys.argv
@@ -22,8 +23,8 @@ magit_only = '--magit' in sys.argv
 project_only = '--project' in sys.argv
 review_only = '--review' in sys.argv
 load_asd = review_only and bool(os.environ.get('SXCL_REVIEW_LIBRARY'))
-launcher = trace_only or latency or review_only or project_only or magit_only or transient_only or org_only or evil_only or geometry_only or completion_only or ((editing_only or clipboard_only or mini_only) and os.environ.get('SXCL_TEST_LAUNCHER') in ('1', '2'))
-no_tty = trace_only or latency or review_only or project_only or launcher and os.environ.get('SXCL_TEST_LAUNCHER') == '2'
+launcher = ime or trace_only or latency or review_only or project_only or magit_only or transient_only or org_only or evil_only or geometry_only or completion_only or ((editing_only or clipboard_only or mini_only) and os.environ.get('SXCL_TEST_LAUNCHER') in ('1', '2'))
+no_tty = ime or trace_only or latency or review_only or project_only or launcher and os.environ.get('SXCL_TEST_LAUNCHER') == '2'
 installed = launcher and os.environ.get('SXCL_TEST_EXECUTABLE')
 standalone = launcher or os.environ.get('SXCL_EXIT_ON_CLOSE') == '1'
 if sum((trace_only, latency, mini_only, clipboard_only, editing_only, geometry_only, completion_only, evil_only, org_only, transient_only, magit_only, project_only, review_only)) > 1:
@@ -42,6 +43,11 @@ if '--inside' not in sys.argv:
         subprocess.run(['cl-port/harbor/build', '--if-needed'], check=True)
     if compiled and not installed:
         subprocess.run(['cl-port/run', '-batch', '-f', 'sxcl-compile-library'], check=True)
+    if ime:
+        os.environ['SXCL_PROBE_IME'] = '1'
+        os.environ['IM_XML'] = str(Path(subprocess.check_output(
+            ['guix', 'build', '--source', 'wlroots'], text=True).strip())
+            / 'protocol/input-method-unstable-v2.xml')
     os.environ['VK_XML'] = str(Path(subprocess.check_output(
         ['guix', 'build', '--source', 'wtype'], text=True).strip())
         / 'protocol/virtual-keyboard-unstable-v1.xml')
@@ -82,6 +88,8 @@ if editing_only:
             profile += '-no-tty'
         if os.environ.get('SXCL_TEST_CLEAN_EXIT') == '1':
             profile += '-clean'
+if ime:
+    profile += '-ime'
 if installed:
     profile += '-installed'
 build = Path(os.environ.get('SXCL_BUILD_ROOT') or root / 'cl-port/.build')
@@ -94,6 +102,12 @@ for name, xml in [('pointer', pointer_xml), ('keyboard', os.environ['VK_XML'])]:
 flags = subprocess.check_output(['pkg-config','--cflags','--libs','wayland-client','xkbcommon'], text=True).split()
 subprocess.run(['gcc','-Wall','-Wextra','-I',out,'cl-port/harbor/test-keys.c',
                 out/'keyboard.c',out/'pointer.c','-o',out/'test-keys',*flags],check=True)
+if ime:
+    for mode, suffix in [('client-header', 'h'), ('private-code', 'c')]:
+        subprocess.run(['wayland-scanner', mode, os.environ['IM_XML'],
+                        out / ('input-method.' + suffix)], check=True)
+    subprocess.run(['gcc','-Wall','-Wextra','-I',out,'cl-port/harbor/test-ime.c',
+                    out/'input-method.c','-o',out/'test-ime',*flags], check=True)
 runtime = Path(tempfile.mkdtemp(prefix='seat-', dir=out.parent.parent))
 os.environ.update(XDG_RUNTIME_DIR=str(runtime), WLR_BACKENDS='headless',
                   WLR_HEADLESS_OUTPUTS='1', WLR_LIBINPUT_NO_DEVICES='1',
@@ -410,6 +424,38 @@ def editing_test():
     def visit():
         expect(lambda: chord('C-x C-f', *ctrl('x', 'f')), 'find-file prompt')
         expect(lambda: type_keys('~/harbor.txt', '-k', 'Return'), 'selected harbor.txt')
+    if ime:
+        # Send preedit and commits through another Wayland connection.
+        # No Elisp evaluation, keyboard injection or shared clipboard.
+        with sockets.socket(sockets.AF_UNIX) as client:
+            client.connect(str(socket))
+            fd = client.fileno()
+            method = subprocess.Popen([out/'test-ime', str(fd)], pass_fds=(fd,), stdin=subprocess.PIPE)
+        def compose(line):
+            method.stdin.write((line + '\n').encode())
+            method.stdin.flush()
+        with method:
+            visit()
+            expect(lambda: compose('pかな'), 'preedit 2 1 2')
+            shot('preedit')
+            assert target.read_bytes() == original.encode()
+            expect(lambda: compose('x'), 'preedit clear')
+            expect(lambda: compose('b仮名'), 'preedit 3 2 2', f'edit dirty {len(original)+2} 3')
+            expect(lambda: compose('c入力'), 'preedit clear', f'edit dirty {len(original)+4} 5')
+            expect(lambda: chord('C-x u', *ctrl('x'), 'u'), 'undo', f'edit dirty {len(original)+2} 3')
+            expect(lambda: compose('c入力'), f'edit dirty {len(original)+4} 5')
+            expect(lambda: chord('C-x C-s', *ctrl('x', 's')), 'save-buffer')
+            assert target.read_bytes() == ('仮名入力' + original).encode()
+            expect(lambda: chord('C-x C-f', *ctrl('x', 'f')), 'find-file prompt')
+            expect(lambda: compose('pかな'), 'preedit 2 1 2')
+            shot('mini-preedit')
+            expect(lambda: compose('c入力'), 'preedit clear', 'mini commit')
+            expect(lambda: chord('C-g', *ctrl('g')), 'selected harbor.txt')
+            method.stdin.close()
+            assert method.wait(5) == 0
+        run('swaymsg','[app_id="sxemacs-cl"] kill')
+        expect_exit()
+        return
     visit()
     expect(lambda: type_keys('discard'), f'edit dirty {len(original)+7} 8')
     expect(lambda: chord('C-x u', *ctrl('x'), 'u'), 'undo', f'edit clean {len(original)} 1')
@@ -921,6 +967,9 @@ try:
         sys.exit(0)
     if editing_only:
         editing_test()
+        if ime:
+            print('Wayland input method passed preedit, cancel, commit, save and minibuffer', profile)
+            sys.exit(0)
         print('Wayland editing passed visit, undo, search, save, kill, reopen, Dired jump, RET and close', profile)
         sys.exit(0)
     if clipboard_only:

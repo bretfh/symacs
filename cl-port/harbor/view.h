@@ -1,5 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-struct view_event { const char *type; int a, b; };
+struct view_event {
+	const char *type;
+	int a, b, target;
+	char *commit, *preedit; /* owned by the queue until view_poll */
+};
+void view_caret(int target, int x, int y, int width, int height);
 int view_open(void);
 int view_watch_fd(void);
 void view_close(void);

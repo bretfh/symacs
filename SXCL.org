@@ -4480,12 +4480,26 @@ The private Wayland =--editing= test uses a German keyboard to type
 =éœ@= with a dead accent, Compose and AltGr. It saves, reopens and
 compares the UTF-8 bytes after visiting the file through Dired.
 
+On compositors advertising =zwp_text_input_manager_v3=, Harbor enables
+text input for a writable buffer or minibuffer. [[file:cl-port/harbor/view.c::input_done][Wayland callbacks]]
+queue a complete edit at =done=. The [[file:cl-port/harbor/view.el::(defun sxcl-view-composition][editor command]] checks the
+destination before inserting literal text. [[file:cl-port/harbor/paint.el::(defun sxcl-view-compose-at][Preedit]] draws a temporary
+underlined run, selection and caret. It stays out of undo, completion
+and the saved file. Losing focus clears it. Only the caret rectangle
+and content type go to the compositor. Harbor does not advertise
+surrounding text or apply requests to delete it.
+
+=cl-port/check --wayland --ime= connects a [[file:cl-port/harbor/test-ime.c][second client]] to a private
+Sway seat. It cancels preedit, combines a commit with the next preedit,
+undoes a commit, saves and compares the UTF-8 file, then composes inside
+the find-file prompt. This checks the protocol independently of a
+particular desktop input method.
+
 *** What remains
 
 Harbor supports one graphical frame. Very tight splits may clip. The
 view still copies completed display rows on refresh. Direct glyph
-output is open. Compositor input methods
-and cluster-aware editing still need work. File prompts use the editor
+output and cluster-aware editing still need work. File prompts use the editor
 minibuffer. The menu bar accepts package keymaps and Easy Menu definitions.
 Graphical file dialogs are still open.
 

@@ -85,6 +85,7 @@
     (setq sxcl-view-watch nil))
   (when sxcl-view-timer (disable-timeout sxcl-view-timer))
   (setq sxcl-view-timer nil sxcl-view-pending nil sxcl-view-size nil sxcl-view-decoration nil sxcl-view-main nil
+        sxcl-view-field nil sxcl-view-preedit nil
         sxcl-view-stamp nil sxcl-view-hits nil sxcl-harbor-pane nil
         sxcl-view-extent nil sxcl-view-layout nil sxcl-view-cell nil
         sxcl-view-x-edges nil sxcl-view-y-edges nil)
@@ -125,16 +126,41 @@
           (when prefix (setq text (concat prefix (substring text (1- pos))))))))
     text))
 
+(defvar sxcl-view-field nil)
+(defvar sxcl-view-target 0)
+
+(defun sxcl-view-text-field ()
+  (let ((window (selected-window)))
+    (and (not sxcl-menu-open) (not sxcl-view-exit-query)
+         (not (buffer-local-value 'buffer-read-only (window-buffer window)))
+         (list window (window-buffer window) (minibuffer-depth)))))
+
+(defun sxcl-view-composition (event)
+  ;; Run as an editor command. A commit is literal text, even when it
+  ;; contains a newline or something bound to a shortcut in this map.
+  (when (and sxcl-view-field (= (cadr event) sxcl-view-target)
+             (equal sxcl-view-field (sxcl-view-text-field)))
+    (setq sxcl-view-preedit nil)
+    (when (nth 2 event)
+      (with-current-buffer (window-buffer (selected-window))
+        (insert (nth 2 event))))
+    (when (nth 3 event)
+      (setq sxcl-view-preedit (nthcdr 3 event)))))
+
 (defun sxcl-view-draw ()
   (let* ((active (selected-window))
          (mini (eq active (minibuffer-window)))
+         (field (sxcl-view-text-field))
+         (sxcl-view-caret nil)
+         (sxcl-view-prompt-start nil)
          (sxcl-view-prompt
           ;; Hide a preexisting prompt while asking to save in the echo
           ;; area. A new minibuffer, e.g. exit confirmation, takes priority.
           (when (and mini (not (eq sxcl-view-exit-query (minibuffer-depth))))
             (with-current-buffer (window-buffer active)
-              (concat (sxcl-view-prompt-text)
-                      (buffer-substring (point-min) (point)) "|"
+              (setq sxcl-view-prompt-start
+                    (concat (sxcl-view-prompt-text) (buffer-substring (point-min) (point))))
+              (concat sxcl-view-prompt-start "|"
                       (buffer-substring (point) (point-max))))))
          (sxcl-view-echo (or (and sxcl-view-exit-query (current-message))
                              (and sxcl-menu-open "RET  Choose     Arrows  Navigate     ESC  Cancel")
@@ -156,16 +182,23 @@
                     (sxcl-view-snapshots)))
          (buffer (if (and mini (buffer-live-p sxcl-view-main))
                      sxcl-view-main (window-buffer active))))
+    (unless (equal field sxcl-view-field)
+      (setq sxcl-view-field field sxcl-view-preedit nil
+            sxcl-view-target (1+ sxcl-view-target)))
     (setq sxcl-view-main buffer)
     (with-current-buffer buffer
       (unless mini (sxcl-menu-sync))
       (let ((stamp (list sxcl-view-size active windows
                          sxcl-view-prompt sxcl-view-echo sxcl-menu-open
                          sxcl-menu-index sxcl-control-down sxcl-control-hover
-                         sxcl-view-mini sxcl-menu-titles sxcl-menu-revision)))
+                         sxcl-view-mini sxcl-menu-titles sxcl-menu-revision
+                         sxcl-view-target sxcl-view-preedit)))
         (when (and (not (equal sxcl-view-stamp stamp)) (sxview-begin))
           (unwind-protect
               (progn (sxcl-harbor-paint sxcl-harbor-pane buffer windows)
+                     (if (and field sxcl-view-caret)
+                         (apply 'sxview-caret sxcl-view-target sxcl-view-caret)
+                       (sxview-caret 0 0 0 0 0))
                      (setq sxcl-view-stamp stamp))
             (sxview-end)))))))
 
@@ -219,6 +252,11 @@
                        (kill-emacs 1)))
                     ((and sxcl-view-exit-query (not (memq (car event) '(key size decoration))))
                      nil)
+                    ((eq (car event) 'composition)
+                     (setq budget 0)
+                     (push (make-event 'misc-user
+                                       (list 'function 'sxcl-view-composition 'object event))
+                           input))
                     ((eq (car event) 'decoration)
                      (setq sxcl-view-decoration (if (= (cadr event) 1) 'server 'client)))
                     ((eq (car event) 'size)

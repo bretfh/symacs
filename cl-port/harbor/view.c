@@ -20,6 +20,7 @@
 #include "decoration.h"
 #include "viewporter.h"
 #include "fractional.h"
+#include "text-input.h"
 #include "view.h"
 #include "clipboard.h"
 
@@ -60,6 +61,10 @@ static struct {
 	int width, height, closed, configured;
 	struct image images[2], *drawing;
 	cairo_t *cr;
+	struct zwp_text_input_manager_v3 *inputs;
+	struct zwp_text_input_v3 *input;
+	int focused, target, composing, cx, cy, cw, ch;
+	struct view_event edit;
 	struct wl_array events;
 	size_t head;
 	uint32_t repeating;
@@ -83,7 +88,7 @@ static void emit(const char *type, int a, int b)
 	}
 	struct view_event *event = wl_array_add(&v.events, sizeof(*event));
 	if (!event) { v.closed = 1; return; }
-	*event = (struct view_event){type, a, b};
+	*event = (struct view_event){.type = type, .a = a, .b = b};
 }
 
 /* The editor owns the process locale. Choose the user's Compose table
@@ -108,6 +113,125 @@ static void reset_input(void)
 }
 
 #define UNUSED __attribute__((unused))
+/* Optional text-input-v3. Never send surrounding buffer contents.
+   The only client state is which field has focus and its logical caret
+   rectangle. Only done publishes the input method's double-buffered edit. */
+static void discard_input(void)
+{
+	free(v.edit.commit);
+	free(v.edit.preedit);
+	v.edit = (struct view_event){.type = "composition", .a = -1, .b = -1};
+}
+
+static void queue_input(void)
+{
+	/* Empty acknowledgements and focus changes should not interrupt
+	   the editor's current prefix or enter its command history. */
+	if (!v.composing && !v.edit.commit && !v.edit.preedit) return;
+	v.composing = v.edit.preedit != NULL;
+	struct view_event *event = wl_array_add(&v.events, sizeof(*event));
+	if (!event) { discard_input(); v.closed = 1; return; }
+	v.edit.target = v.target;
+	*event = v.edit;
+	v.edit.commit = v.edit.preedit = NULL;
+	discard_input();
+}
+
+static void input_enable(void)
+{
+	if (!v.target) return;
+	zwp_text_input_v3_enable(v.input);
+	zwp_text_input_v3_set_content_type(v.input, ZWP_TEXT_INPUT_V3_CONTENT_HINT_NONE,
+					  ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_NORMAL);
+	zwp_text_input_v3_set_cursor_rectangle(v.input, v.cx, v.cy, v.cw, v.ch);
+	zwp_text_input_v3_commit(v.input);
+}
+
+void view_caret(int target, int x, int y, int w, int h)
+{
+	if (!v.input) return;
+	int changed = target != v.target;
+	if (!changed && v.cx == x && v.cy == y && v.cw == w && v.ch == h) return;
+	v.cx = x; v.cy = y; v.cw = w; v.ch = h;
+	if (changed) {
+		discard_input();
+		if (v.focused && v.target) {
+			zwp_text_input_v3_disable(v.input);
+			zwp_text_input_v3_commit(v.input);
+		}
+		v.target = target;
+		v.composing = 0;
+		if (v.focused) input_enable();
+	} else if (v.focused && target) {
+		zwp_text_input_v3_set_cursor_rectangle(v.input, x, y, w, h);
+		zwp_text_input_v3_commit(v.input);
+	}
+}
+
+static void input_enter(void *data UNUSED, struct zwp_text_input_v3 *input UNUSED,
+			struct wl_surface *surface)
+{
+	if (surface != v.surface) return;
+	discard_input();
+	v.focused = 1;
+	input_enable();
+}
+
+static void input_leave(void *data UNUSED, struct zwp_text_input_v3 *input UNUSED,
+			struct wl_surface *surface UNUSED)
+{
+	discard_input();
+	if (v.focused && v.target) queue_input();
+	v.focused = 0;
+}
+
+static void replace_input(char **dst, const char *text)
+{
+	free(*dst);
+	*dst = text && *text ? strdup(text) : NULL;
+	if (text && *text && !*dst) v.closed = 1;
+}
+
+static int input_offset(const char *text, int offset)
+{
+	if (!text || offset < 0 || (size_t)offset > strlen(text) ||
+	    u8_check((const uint8_t *)text, offset)) return -1;
+	return u8_mbsnlen((const uint8_t *)text, offset);
+}
+
+static void input_preedit(void *data UNUSED, struct zwp_text_input_v3 *input UNUSED,
+			  const char *text, int32_t begin, int32_t end)
+{
+	replace_input(&v.edit.preedit, text);
+	v.edit.a = input_offset(text, begin);
+	v.edit.b = input_offset(text, end);
+}
+
+static void input_commit(void *data UNUSED, struct zwp_text_input_v3 *input UNUSED,
+			 const char *text)
+{
+	replace_input(&v.edit.commit, text);
+}
+
+static void input_delete(void *data UNUSED, struct zwp_text_input_v3 *input UNUSED,
+			 uint32_t before UNUSED, uint32_t after UNUSED)
+{
+	/* No set_surrounding_text, so there is no advertised range to delete. */
+}
+
+static void input_done(void *data UNUSED, struct zwp_text_input_v3 *input UNUSED,
+		       uint32_t serial UNUSED)
+{
+	/* A stale serial still delivers text. No surrounding state is echoed. */
+	if (v.focused && v.target) queue_input();
+	else discard_input();
+}
+
+static const struct zwp_text_input_v3_listener input_events = {
+	.enter = input_enter, .leave = input_leave, .preedit_string = input_preedit,
+	.commit_string = input_commit, .delete_surrounding_text = input_delete, .done = input_done
+};
+
 static void keymap(void *p UNUSED, struct wl_keyboard *kb UNUSED,
 		   uint32_t format, int fd, uint32_t size)
 {
@@ -356,6 +480,8 @@ static const struct xdg_wm_base_listener wm_listener = { .ping = ping };
 static void global(void *p UNUSED, struct wl_registry *r, uint32_t id,
 		   const char *interface, uint32_t version)
 {
+	if (!strcmp(interface, "zwp_text_input_manager_v3"))
+		v.inputs = wl_registry_bind(r, id, &zwp_text_input_manager_v3_interface, 1);
 	if (!strcmp(interface, "wl_data_device_manager")) clipboard_bind(r, id);
 	if (!strcmp(interface, "zwp_primary_selection_device_manager_v1")) primary_bind(r, id);
 	if (!strcmp(interface, "wl_compositor") && !v.compositor)
@@ -465,6 +591,10 @@ int view_open(void)
 	}
 	open_compose();
 	clipboard_open(v.seat);
+	if (v.inputs && v.seat) {
+		v.input = zwp_text_input_manager_v3_get_text_input(v.inputs, v.seat);
+		zwp_text_input_v3_add_listener(v.input, &input_events, NULL);
+	}
 	v.scale = 120;
 	v.surface = wl_compositor_create_surface(v.compositor);
 	wl_surface_add_listener(v.surface, &buffer_events, NULL);
@@ -541,7 +671,7 @@ struct view_event view_poll(void)
 		/* Preserve phase across late wakeups, skipping missed ticks. */
 		if (v.due) v.due += (1 + (now_us() - v.due) / interval) * interval;
 	}
-	if (v.closed) return (struct view_event){"close", 0, 0};
+	if (v.closed) return (struct view_event){.type = "close"};
 	if (v.events.size) {
 		struct view_event e = ((struct view_event *)v.events.data)[v.head++];
 		if (v.head * sizeof(e) == v.events.size) v.head = v.events.size = 0;
@@ -665,6 +795,14 @@ void view_close(void)
 	if (v.cursors) wl_cursor_theme_destroy(v.cursors);
 	if (v.keyboard) wl_keyboard_destroy(v.keyboard);
 	clipboard_close();
+	discard_input();
+	while (v.head < v.events.size / sizeof(struct view_event)) {
+		struct view_event *event = (struct view_event *)v.events.data + v.head++;
+		free(event->commit);
+		free(event->preedit);
+	}
+	if (v.input) zwp_text_input_v3_destroy(v.input);
+	if (v.inputs) zwp_text_input_manager_v3_destroy(v.inputs);
 	if (v.seat) wl_seat_destroy(v.seat);
 	xkb_state_unref(v.state);
 	xkb_compose_state_unref(v.compose);

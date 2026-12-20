@@ -342,6 +342,17 @@
        (sxcl-probe-log (format "repaint error %S" err))
        (signal (car err) (cdr err))))))
 
+(when (getenv "SXCL_PROBE_IME")
+  (defalias 'sxcl-probe-ime-submit (symbol-function 'sxview-end))
+  (defun sxview-end ()
+    (prog1 (sxcl-probe-ime-submit)
+      (if sxcl-view-preedit
+          (sxcl-probe-log (format "preedit %d %d %d" (length (car sxcl-view-preedit))
+                                  (cadr sxcl-view-preedit) (nth 2 sxcl-view-preedit)))
+        (sxcl-probe-log "preedit clear"))
+      (when (and sxcl-view-prompt (string-match "入力" sxcl-view-prompt))
+        (sxcl-probe-log "mini commit")))))
+
 ;; Observe the submitted frame, not just the command or the buffer change.
 (when (getenv "SXCL_PROBE_LATENCY")
   (remove-hook 'post-command-hook 'sxcl-probe-command)
