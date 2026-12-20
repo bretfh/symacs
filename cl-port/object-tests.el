@@ -695,6 +695,36 @@
  '("0.12|1.00e+1|-12.50" "abcdef    z" ("5" -323 nil) ("0" 1 t)
    ("1000" 2 nil) :stopped "xxx" "003,004b"))
 
+(sxcl-object-check
+ "(let ((x 3) (y 4))
+    (values (handler-case
+                (setf (the (values integer integer) (values x y)) (values 9 :bad))
+              (type-error (c) (type-error-datum c)))
+            x y))"
+ '(:bad 3 4))
+(sxcl-object-check
+ "(let ((x 0))
+    (values (multiple-value-list (setf (values (values) x) (values 1 2))) x))"
+ '((nil 2) 2))
+
+(sxcl-object-check
+ "(loop for op in '(+ - * = /= abs zerop)
+        collect (handler-case (funcall op :bad)
+                  (type-error (c)
+                    (and (eq (type-error-expected-type c) 'number)
+                         (eq (type-error-datum c) :bad)))))"
+ '((t t t t t t t)))
+
+;; SXCL divides the exact represented inputs, including subnormals.
+(sxcl-object-check
+ "(let ((tiny least-positive-double-float) (big most-positive-double-float))
+    (multiple-value-bind (q r) (floor 1 0.1d0)
+      (values q (= 1 (+ (* q (rational 0.1d0)) (rational r)))
+              (= (truncate big tiny) (/ (rational big) (rational tiny)))
+              (eql (sqrt 9/4) 3/2)
+              (eql (sqrt (ash 1 2400)) (ash 1 1200)))))"
+ '(9 t t t t))
+
 ;; Every path must retain the CL operator and the original argument list.
 (sxcl-object-check
  "(let ((seen nil))

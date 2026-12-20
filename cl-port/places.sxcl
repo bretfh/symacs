@@ -60,10 +60,12 @@
   (let ((temps nil) (inputs nil) (stores nil) (writers nil) (readers nil))
     (dolist (place places)
       (multiple-value-bind (vars forms new write read) (get-setf-expansion place env)
-        (unless (= (length new) 1) (error "Expected a single-valued subplace"))
-        (setq temps (append temps vars)
-              inputs (append inputs forms)
-              stores (cons (car new) stores)
+        ;; VALUES distributes one value per subplace. Keep any secondary
+        ;; stores local to that subplace and initialize them to nil. An
+        ;; empty VALUES place consumes its position without writing it.
+        (setq temps (append temps vars (cdr new))
+              inputs (append inputs forms (mapcar (lambda (store) nil) (cdr new)))
+              stores (cons (or (car new) (gensym)) stores)
               writers (cons write writers)
               readers (cons read readers))))
     (values temps inputs (nreverse stores)

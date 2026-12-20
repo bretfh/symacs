@@ -27,14 +27,8 @@
 
 (defun integer-length (integer)
   "Count significant bits, excluding leading copies of the sign bit."
-  (unless (integerp integer) (error "Expected an integer: %S" integer))
-  (let ((n (if (< integer 0) (- -1 integer) integer)) (bits 0))
-    ;; Arithmetic shifts in the editor use a machine word. Divide instead
-    ;; so bignums keep their high bits and huge width specs cost nothing.
-    (while (> n 0)
-      (setq n (truncate n 2))
-      (incf bits))
-    bits))
+  (unless (integerp integer) (error 'type-error :datum integer :expected-type 'integer))
+  (elisp:integer-length integer))
 
 (defun sxcl--type-bound (object bound lower)
   (cond ((eq bound '*) t)
@@ -156,8 +150,7 @@
 
 (define-setf-expander the (type place &environment env)
   (multiple-value-bind (vars inputs stores write read) (get-setf-expansion place env)
-    (unless (= (length stores) 1) (error "THE needs one store variable"))
-    (let ((store (car stores)))
-      (values vars inputs stores
-              `(let ((,store (the ,type ,store))) ,write)
-              `(the ,type ,read)))))
+    ;; Validate the complete tuple before running any of the writers.
+    (values vars inputs stores
+            `(progn (the ,type (values ,@stores)) ,write)
+            `(the ,type ,read))))
