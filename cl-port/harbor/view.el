@@ -151,10 +151,11 @@
                      sxcl-view-main (window-buffer active))))
     (setq sxcl-view-main buffer)
     (with-current-buffer buffer
+      (unless mini (sxcl-menu-sync))
       (let ((stamp (list sxcl-view-size active windows
                          sxcl-view-prompt sxcl-view-echo sxcl-menu-open
                          sxcl-menu-index sxcl-control-down sxcl-control-hover
-                         sxcl-view-mini)))
+                         sxcl-view-mini sxcl-menu-titles sxcl-menu-revision)))
         (when (and (not (equal sxcl-view-stamp stamp)) (sxview-begin))
           (unwind-protect
               (progn (sxcl-harbor-paint sxcl-harbor-pane buffer windows)

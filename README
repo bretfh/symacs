@@ -24,6 +24,12 @@ defines the function at point. M-x sxcl-example opens a small example.
 C-c C-e shows the values in a second window. Switch to it with C-x o,
 press g to reevaluate, RET to inspect an object or d to visit source.
 
+M-x sxcl-enable-completion enables Vertico and Orderless. Try
+M-x consult-line for the current buffer, consult-buffer for open buffers
+and consult-ripgrep from a Git checkout. Return visits the previewed
+match. C-g returns to the original location. The Wayland menu bar
+follows the current mode. Try Org > Show/Hide in an .org file.
+
 M-x sxcl-load-asd builds a trusted local Common Lisp system in the
 running editor. See “Loading local Common Lisp systems” in SXCL.org
 for the supported ASDF subset and dependency search path.

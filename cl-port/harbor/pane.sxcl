@@ -58,6 +58,15 @@
 (defun sxcl-harbor-view (pane)
   (third (harbor/ui:parts (harbor/wayland:tree pane))))
 
+(defun sxcl-harbor-set-menus (pane titles width)
+  ;; Preserve the viewport, splits, toolbar and echo area on mode changes.
+  (let* ((parts (harbor/ui:parts (harbor/wayland:tree pane)))
+         (strip (sxcl-harbor-strip :menu 31 titles)))
+    (harbor/ui:with-pass
+      (harbor/ui:lay strip sxcl-harbor-medium 0 0 width 31))
+    (setf (sxcl-strip-controls strip) (sxcl-harbor-controls strip)
+          (car parts) strip)))
+
 (defun sxcl-harbor-resize (pane width height &optional (echo-height 30))
   (setf (harbor/ui:min-height (car (last (harbor/ui:parts (harbor/wayland:tree pane)))))
         echo-height)

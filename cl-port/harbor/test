@@ -864,6 +864,16 @@ try:
             raise
         wait_for(lambda: seen('org visible TODO'), 'visit project.org')
         shot('visit')
+        # The unmodified Org package contributes these submenus through
+        # easy-menu-define. Enter, return and invoke with real seat events.
+        expect(lambda: click(430, 15), 'menu Org', 'menu item Show/Hide')
+        shot('org-menu')
+        expect(lambda: type_keys('-k', 'Right'), 'menu depth 1', 'menu item Cycle Visibility')
+        shot('org-submenu')
+        expect(lambda: type_keys('-k', 'Left'), 'menu depth 0', 'menu item Show/Hide')
+        expect(lambda: click(478, 41), 'menu depth 1', 'menu item Cycle Visibility')
+        expect(lambda: type_keys('-k', 'Return'), 'menu closed', 'org folded TODO')
+        execute_extended('org-fold-show-subtree', 'org visible TODO')
         try:
             expect(lambda: type_keys('-k', 'Tab'), 'org folded TODO')
         except RuntimeError:

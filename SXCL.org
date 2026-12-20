@@ -4101,8 +4101,19 @@ The toolbar is another Harbor row. [[file:cl-port/harbor/icons.awk][The build]] 
 [[file:etc/toolbar/][XPM artwork]] into Cairo pixel data. The raised file button invokes
 =find-file=, which reads from the ordinary minibuffer. The folder
 runs GNU =dired=, as does the File menu. The other menus
-are a curated set of editor commands. Only the SXCL menu directly
-consumes the existing mode menu definition.
+provide the core editor commands. SXCL reads its own mode menu directly.
+The [[file:lisp/easymenu.el][Easy Menu implementation]] installs package menus on their mode maps.
+[[file:cl-port/harbor/menu.el][Harbor]] reads ordered bindings, including nested menu keymaps, and
+refreshes the strip when the active maps or =keymap-tick= change.
+Click a submenu or press Right to enter it. Left or Escape returns
+to the previous menu and =C-g= closes the menu. A narrow strip groups
+excess titles under More. Long menus have a More entry as well.
+
+The [[file:cl-port/harbor/test][Wayland Org session]] visits a file, opens Org, enters Show/Hide,
+returns to the parent, reopens the submenu by mouse and runs Cycle
+Visibility from the package. It then changes a TODO and saves.
+Menus use a single panel with a Back row. Package-supplied icons,
+floating context menus and hover-open cascading panels remain open.
 
 The [[file:cl-port/harbor/view.el][current view]] runs selected classes and layout methods inside SXCL
 and reads the frame's leaf windows. C handles the surface and input.
@@ -4226,9 +4237,10 @@ Closing this development view leaves the terminal running. The
 - [[file:src/events/event-stream.c][The command loop]] runs =after-idle-redisplay-hook= after updating native
   rows and before waiting for another event. Harbor reads the window
   mirrors there. A new completion height moves the boundary between
-  the viewport and the echo area. Strip geometry survives until the
-  next resize. Menus recheck commands, key bindings and predicates on
-  every open and reuse the last matching layout per title.
+  the viewport and the echo area. The strips retain their geometry
+  until a resize or title change. Menus recheck commands, key bindings
+  and predicates on every open. A bounded cache shares Harbor layouts
+  between menus with the same geometry, separators and enabled rows.
 
 *** Input latency
 

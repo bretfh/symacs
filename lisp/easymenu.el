@@ -85,10 +85,8 @@
 ;; ;;;###autoload
 (defmacro easy-menu-define (symbol maps doc menu)
   "Define a menu bar submenu in maps MAPS, according to MENU.
-The arguments SYMBOL and DOC are ignored; they are present for
-compatibility only.  SYMBOL is not evaluated.  In other Emacs versions
-these arguments may be used as a variable to hold the menu data, and a
-doc string for that variable.
+SYMBOL names the menu and DOC documents it.  A nil symbol installs
+the menu without creating a global binding.
 
 The first element of MENU must be a string.  It is the menu bar item name.
 The rest of the elements are menu items.
@@ -147,18 +145,98 @@ The first element should be the submenu name.  That's used as the
 menu item in the top-level menu.  The cdr of the submenu list
 is a list of menu items, as above."
   `(progn
-     (defvar ,symbol nil ,doc)
+     ,@(when symbol (list `(defvar ,symbol nil ,doc)))
      (easy-menu-do-define (quote ,symbol) ,maps ,doc ,menu)))
 
+;; In builds without the X menubar, put menus in the same keymaps
+;; as GNU packages.  Define-key, lookup-key and map-keymap can then
+;; update them after installation, even before a frame is created.
+(defun easy-menu--event (title)
+  (if (stringp title)
+      ;; The native key reader reserves symbols of the form M-x.
+      (intern (if (and (> (length title) 1) (eq (aref title 1) ?-))
+                  (concat "menu-" title) title))
+    title))
+
+(defun easy-menu--entry (item)
+  (cond
+   ((stringp item) (list 'menu-item item nil))
+   ((keymapp item) (list 'menu-item (or (keymap-prompt item) "Menu") item))
+   ((vectorp item)
+    (let ((props (nthcdr 2 (append item nil))))
+      (when (and props (not (keywordp (car props))))
+        (setq props (cons :enable props)))
+      (append (list 'menu-item (aref item 0) (aref item 1)) props)))
+   ((eq (car-safe item) 'menu-item) item)
+   ((and (stringp (car-safe item)) (cdr item) (not (listp (cdr item))))
+    (list 'menu-item (car item) (cdr item)))
+   ((stringp (car-safe item))
+    (let ((title (car item)) (tail (cdr item)) props)
+      (while (and tail (keywordp (car tail)))
+        (setq props (append props (list (car tail) (cadr tail))) tail (cddr tail)))
+      (append (list 'menu-item title (easy-menu-create-menu title tail)) props)))))
+
+(defun easy-menu-create-menu (title items)
+  "Create an ordered keymap for TITLE from easy menu ITEMS."
+  (let ((map (make-sparse-keymap title)) seen)
+    (dolist (item items)
+      (let* ((entry (easy-menu--entry item))
+             (label (cadr entry))
+             (key (and (stringp label) (easy-menu--event label))))
+        (when entry
+          (when (or (not key) (string-match "\\`-+" label)
+                    (memq key seen))
+            (setq key (make-symbol "menu-item")))
+          (push key seen)
+          (define-key-after map (vector key) entry))))
+    map))
+
+(defun easy-menu--install (map entry)
+  ;; Do not mutate an inherited bar when installing a derived mode.
+  (let ((bar (catch 'local
+               (map-keymap (lambda (key binding)
+                             (when (eq key 'menu-bar) (throw 'local binding))) map)
+               nil)))
+    (unless (keymapp bar)
+      (setq bar (make-sparse-keymap))
+      (define-key map [menu-bar] bar))
+    (define-key-after bar (vector (easy-menu--event (downcase (cadr entry)))) entry)))
+
 (defun easy-menu-do-define (symbol maps doc menu)
-  (when (featurep 'menubar)
-    (set symbol menu)
-    (fset symbol `(lambda (e)
-		    ,doc
-		    (interactive "@e")
-		    (run-hooks 'activate-menubar-hook)
-		    (setq zmacs-region-stays 't)
-		    (popup-menu ,symbol)))))
+  (if (featurep 'menubar)
+      (when symbol
+        (set symbol menu)
+        (fset symbol `(lambda (e)
+                        ,doc
+                        (interactive "@e")
+                        (run-hooks 'activate-menubar-hook)
+                        (setq zmacs-region-stays 't)
+                        (popup-menu ,symbol))))
+    (let* ((entry (easy-menu--entry menu)) (binding (nth 2 entry)))
+      (when symbol (set symbol binding) (fset symbol binding))
+      (dolist (map (if (keymapp maps) (list maps) maps))
+        (when map (easy-menu--install map entry)))
+      binding)))
+
+(defun easy-menu--lookup (menu path)
+  (let ((map (if menu (if (symbolp menu) (symbol-value menu) menu)
+               (lookup-key (or (current-local-map) global-map) [menu-bar]))))
+    (dolist (part path)
+      (let ((entry (easy-menu--find map part)))
+        (setq map (and entry (lookup-key map (vector (car entry)))))))
+    (and (keymapp map) map)))
+
+(defun easy-menu--find (map name)
+  (when map
+    (catch 'found
+      (map-keymap (lambda (key binding)
+                    (when (or (eq key name) (equal (car-safe (cdr-safe binding)) name))
+                      (throw 'found (cons key binding))))
+                  map)
+      nil)))
+
+(defun easy-menu--result (entry)
+  (when entry (cons (nth 2 entry) (nth 3 entry))))
 
 (defun easy-menu-binding (menu &optional item-name)
   "Return a mouse command which opens MENU at the current event."
@@ -167,9 +245,10 @@ is a list of menu items, as above."
         '(run-hooks 'activate-menubar-hook)
         (list 'popup-menu (list 'quote menu))))
 
-(defun easy-menu-change (&rest args)
-  (when (featurep 'menubar)
-    (apply 'add-menu args)))
+(defun easy-menu-change (path name items &optional before)
+  (if (featurep 'menubar)
+      (add-menu path name items before)
+    (easy-menu-add-item nil path (cons name items) before)))
 
 ;; This variable hold the easy-menu mode menus of all major and
 ;; minor modes currently in effect in the current buffer.
@@ -178,7 +257,10 @@ is a list of menu items, as above."
 
 (defun easy-menu-add (menu &optional map)
   "Add MENU to the current menu bar."
-  (when (featurep 'menubar)
+  (if (not (featurep 'menubar))
+      (when (and menu (or map (current-local-map)))
+        (easy-menu--install (or map (current-local-map)) (easy-menu--entry menu)))
+
     (unless (member menu easy-menu-all-popups)
       (push menu easy-menu-all-popups))
     (setq mode-popup-menu (if (> (length easy-menu-all-popups) 1)
@@ -206,7 +288,10 @@ is a list of menu items, as above."
 
 (defun easy-menu-remove (menu)
   "Remove MENU from the current menu bar."
-  (when (featurep 'menubar)
+  (if (not (featurep 'menubar))
+      (when (current-local-map)
+        (easy-menu-remove-item nil nil (if (keymapp menu) (keymap-prompt menu) (car menu))))
+
     (setq easy-menu-all-popups (delq menu easy-menu-all-popups)
 	  mode-popup-menu (if (< (length easy-menu-all-popups) 1)
 			      (cons (easy-menu-title)
@@ -242,8 +327,24 @@ submenu is then traversed recursively with the remaining elements of PATH.
 ITEM is either defined as in `easy-menu-define', a menu defined earlier
 by `easy-menu-define' or `easy-menu-create-menu' or an item returned
 from `easy-menu-item-present-p' or `easy-menu-remove-item'."
-  (when (featurep 'menubar)
-    (add-menu-button path item before (easy-menu-normalize menu))))
+  (if (featurep 'menubar)
+      (add-menu-button path item before (easy-menu-normalize menu))
+    (let* ((map (easy-menu--lookup menu path))
+           (entry (easy-menu--entry item))
+           (label (cadr entry))
+           (old (easy-menu--find map label)))
+      (when (and map entry)
+        (cond (old (define-key map (vector (car old)) entry))
+              ((and before (easy-menu--find map before))
+               (let ((target (car (easy-menu--find map before))) previous)
+                 (catch 'done
+                   (map-keymap (lambda (key binding)
+                                 (when (eq key target) (throw 'done t))
+                                 (setq previous key)) map))
+                 (if previous
+                     (define-key-after map (vector (easy-menu--event label)) entry previous)
+                   (define-key map (vector (easy-menu--event label)) entry))))
+              (t (define-key-after map (vector (easy-menu--event label)) entry)))))))
 
 (defun easy-menu-item-present-p (menu path name)
   "In submenu of MENU with path PATH, return true iff item NAME is present.
@@ -254,7 +355,7 @@ The return value can be used as an argument to `easy-menu-add-item'."
   (if (featurep 'menubar)
       (car (find-menu-item (or (easy-menu-normalize menu) current-menubar)
 			   (append path (list name))))
-    nil))
+    (easy-menu--result (easy-menu--find (easy-menu--lookup menu path) name))))
 
 (defun easy-menu-remove-item (menu path name)
   "From submenu of MENU with path PATH, remove item NAME.
@@ -262,9 +363,10 @@ MENU and PATH are defined as in `easy-menu-add-item'.
 NAME should be a string, the name of the element to be removed.
 
 The return value can be used as an argument to `easy-menu-add-item'."
-  (when (featurep 'menubar)
-    (delete-menu-item (append path (list name))
-		      (easy-menu-normalize menu))))
+  (if (featurep 'menubar)
+      (delete-menu-item (append path (list name)) (easy-menu-normalize menu))
+    (let* ((map (easy-menu--lookup menu path)) (old (easy-menu--find map name)))
+      (when old (define-key map (vector (car old)) nil) (easy-menu--result old)))))
 
 
 

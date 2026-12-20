@@ -25,6 +25,10 @@ mkdir -p "$home"
     [[ $(< "$home/editor.pid") == "$editor" ]]
     installed --batch -l "$tests"
     installed --batch -eval '
+      (dolist (program (quote ("git" "find" "rg")))
+        (unless (executable-find program)
+          (error "Missing search program %s" program)))'
+    installed --batch -eval '
       (let ((dir (expand-file-name "gnu-dired/" (getenv "SXCL_BUILD_ROOT"))))
         (dired dir)
         (unless (and (eq major-mode (quote dired-mode))
@@ -64,6 +68,7 @@ mkdir -p "$home"
 )
 SXCL_TEST_EXECUTABLE=$pkg/bin/sxcl cl-port/check-org
 SXCL_TEST_EXECUTABLE=$pkg/bin/sxcl cl-port/check-magit
+SXCL_TEST_EXECUTABLE=$pkg/bin/sxcl cl-port/check-consult
 if [[ ${1:-} == --wayland ]]; then
     export SXCL_TEST_EXECUTABLE=$pkg/bin/sxcl SXCL_TEST_LAUNCHER=2
     export XDG_CONFIG_HOME=$home/.config

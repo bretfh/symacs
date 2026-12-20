@@ -12,8 +12,12 @@ git -C "$SXCL_SEARCH_PROJECT" add target.txt
 gnu=(guix shell emacs-minimal -- emacs)
 if [[ -n ${GNU_EMACS:-} ]]; then gnu=("$GNU_EMACS"); fi
 cp "$port/consult-tests.el" "$out/client.el"
+reference="$root/gnu-editor/consult.el"
+if [[ -n ${SXCL_TEST_EXECUTABLE:-} ]]; then
+    reference="$(dirname "$SXCL_TEST_EXECUTABLE")/../libexec/sxcl/cl-port/.build/gnu-editor/consult.el"
+fi
 compat=${SXCL_GNU_COMPAT:-$(guix build emacs-compat)/share/emacs/site-lisp}
-"${gnu[@]}" -Q --batch -L "$compat"/compat-*/ -l "$root/gnu-editor/consult.el" \
+"${gnu[@]}" -Q --batch -L "$compat"/compat-*/ -l "$reference" \
     -l "$out/client.el" -f sxcl-test-consult </dev/null >"$out/gnu.txt"
 test -s "$out/gnu.txt"
 sx=("${SXCL_TEST_EXECUTABLE:-$port/../sxcl}" -Q --batch)
