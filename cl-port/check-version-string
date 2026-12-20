@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Exercise the upstream library against a private Git repository.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+port=$(cd "$(dirname "$0")" && pwd)
+if [[ $# != 1 || ! -r "$1/version-string.asd" ]]; then
+    echo 'usage: check-version-string CL-VERSION-STRING-DIRECTORY' >&2
+    exit 2
+fi
+export SXCL_VERSION_ASD=$(realpath "$1/version-string.asd")
+out=${SXCL_BUILD_ROOT:-$port/.build}/version-string
+mkdir -p "$out"
+export SXCL_VERSION_CACHE=$(realpath "$out")/cache/
+sxcl=$(realpath "${SXCL_TEST_EXECUTABLE:-$port/../sxcl}")
+cd "$(mktemp -d "$out/repo.XXXXXXXX")"
+git -c init.defaultBranch=main init --quiet
+echo 'first' >sample
+git add sample
+git -c user.name=SXCL -c user.email=sxcl@localhost -c commit.gpgSign=false commit -qm initial
+check_version() {
+    SXCL_EXPECTED_SUFFIX=$1 "$sxcl" -Q --eval '
+      (setq sxcl-asd-cache-directory (elisp:getenv "SXCL_VERSION_CACHE"))
+      (asdf:load-asd (elisp:getenv "SXCL_VERSION_ASD"))
+      (asdf:load-system :version-string)
+      (let* ((suffix (elisp:getenv "SXCL_EXPECTED_SUFFIX"))
+             (want (if (char= #\- (char suffix 0))
+                       (concatenate (quote string) (asdf:component-version :version-string) suffix)
+                       suffix))
+             (got (version-string:make-version-string :version-string :include-git-p t)))
+        (assert (equal want got)) got)' </dev/null
+}
+check_version "-g$(git rev-parse --short=7 HEAD)"
+git -c tag.gpgSign=false tag release-1.0
+check_version release-1.0
+echo 'changed' >>sample
+check_version release-1.0+dirty
+echo 'Upstream version-string reported Git revision, tag and modified file.'

@@ -5,8 +5,11 @@
   (:use :cl)
   (:export :*central-registry* :load-asd :load-system :system :find-system
            :component-name :component-version :system-description :system-depends-on
+           :operation :load-op :test-op :program-op :operate :perform :test-system
            :primary-system-name
            :system-source-file :system-source-directory :system-relative-pathname))
+
+(defpackage :asdf-user (:use :cl :asdf :uiop))
 
 (defvar asdf:*central-registry* nil
   "Directories containing trusted NAME.asd files, in lookup order.")
@@ -141,6 +144,78 @@
     (let ((name (sxcl--system-name system)))
       (unless (equal name "uiop") (sxcl--asd-load name force)))
     t))
+
+;; Treat operations as ordinary generic functions on the same classes
+;; that extension code can specialize. Discovery never evaluates :PERFORM.
+(defclass asdf:operation () ())
+(defclass asdf:load-op (asdf:operation) ())
+(defclass asdf:test-op (asdf:operation) ())
+(defclass asdf:program-op (asdf:operation) ())
+(defgeneric asdf:perform (operation component))
+
+(defmethod asdf:perform ((op asdf:load-op) (system asdf:system))
+  (asdf:load-system system))
+
+(defmethod asdf:perform ((op asdf:test-op) (system asdf:system))
+  (let ((args (cddr (sxcl--asd-form system)))
+        (*package* (find-package :asdf-user))
+        (*load-pathname* (asdf:system-source-file system)))
+    (let ((*load-truename* *load-pathname*))
+      (loop while args do
+        (let ((key (pop args)) (spec (pop args)))
+          (when (eq key :perform)
+            (unless (and (sxcl--asd-test-op-p spec) (= (length (second spec)) 2)
+                         (every #'symbolp (second spec)))
+              (error "Invalid TEST-OP action ~S" spec))
+            ;; Resolve symbols only after all components have installed
+            ;; their packages. Pass the live operation and system objects.
+            (funcall (eval (sxcl--resolve-form (cons 'lambda (cdr spec)))) op system)))))))
+
+(defun sxcl--test-plan (system)
+  ;; Resolve and check the complete dependency graph before running a
+  ;; single test. Each invocation gets a fresh visit table.
+  (let ((state (make-hash-table :test 'equal)) (order nil))
+    (labels ((visit (object)
+               (let ((name (asdf:component-name object)))
+                 (case (gethash name state)
+                   (:active (error "Circular TEST-OP dependency at ~A" name))
+                   (:done nil)
+                   (otherwise
+                    (setf (gethash name state) :active)
+                    (let ((options (cddr (sxcl--asd-form object))))
+                      (sxcl--asd-options :system options)
+                      (loop while options do
+                        (let ((key (pop options)) (clauses (pop options)))
+                          (when (eq key :in-order-to)
+                            (dolist (entry clauses)
+                              (dolist (edge (cdr entry))
+                                (unless (and (sxcl--asd-test-op-p edge) (cdr edge))
+                                  (error "Unsupported TEST-OP dependency ~S" edge))
+                                (dolist (id (cdr edge)) (visit (asdf:find-system id)))))))))
+                    (setf (gethash name state) :done)
+                    (push object order))))))
+      (visit system))
+    (nreverse order)))
+
+(defun asdf:operate (operation system &key force)
+  (let* ((op (if (symbolp operation) (make-instance operation) operation))
+         (object (asdf:find-system system)))
+    (check-type op asdf:operation)
+    (cond ((typep op 'asdf:test-op)
+           (let ((plan (sxcl--test-plan object)))
+             (asdf:load-system object :force force)
+             (dolist (item plan)
+               (unless (eq item object) (asdf:load-system item))
+               (asdf:perform op item))))
+          ((typep op 'asdf:load-op)
+           (when force (asdf:load-system object :force t))
+           (asdf:perform op object))
+          (t (asdf:perform op object)))
+    op))
+
+(defun asdf:test-system (system &key force)
+  (asdf:operate 'asdf:test-op system :force force)
+  t)
 
 (defun sxcl--call-with-asd (file fn)
   (let* ((name (asdf:load-asd file))

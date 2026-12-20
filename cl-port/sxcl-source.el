@@ -397,7 +397,7 @@ and read-time evaluation must leave the workspace history alone."
 
 (defun sxcl--refill-reader ()
   ;; Keep point and all native reader state, including graph labels.
-  (sxcl--fill-terminal sxcl--reader-stream nil))
+  (sxcl--refill-input sxcl--reader-stream nil))
 
 (defun sxcl--extend-reader (text)
   (with-current-buffer sxcl--read-buffer
@@ -412,7 +412,7 @@ and read-time evaluation must leave the workspace history alone."
          (sxcl--token-case (and sxcl--reader-macros (gethash :case sxcl--reader-macros)))
          (sxcl--token-base (sxcl--input-base))
          (sxcl--reader-stream stream) (sxcl--reader-start (or start 0))
-         (sxcl--read-refill (and stream (eq stream sxcl--terminal-input)
+         (sxcl--read-refill (and stream (sxcl--live-input-p stream)
                                  'sxcl--refill-reader))
          sxcl--labels sxcl--references sxcl--array-read sxcl--structure-read
          (entry (sxcl--next-item delimiter)) (object (cdr entry)))

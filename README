@@ -32,11 +32,14 @@ follows the current mode. Try Org > Show/Hide in an .org file.
 
 M-x sxcl-load-asd builds a trusted local Common Lisp system in the
 running editor. See “Loading local Common Lisp systems” in SXCL.org
-for the supported ASDF subset and dependency search path.
+for the supported ASDF subset and dependency search path. For systems
+with test-op hooks, evaluate (asdf:test-system :your-system).
 
 Try the shared runtime from the shell
 
     ./sxcl --eval '(let ((f (compile nil (lambda (x) (+ x 2))))) (values (funcall f 40) (compiled-function-p f)))'
+
+    ./sxcl --eval '(uiop:run-program (list "git" "status" "--short") :output :lines)'
 
 See SXCL.org for the architecture, supported language features and
 remaining gaps. The section “Review edits across buffers” builds a CL
@@ -46,7 +49,8 @@ It is optional. Loading an extension executes trusted source and bytecode.
 Checks
 
     cl-port/check
-    cl-port/check-conformance
+    cl-port/check --reference
+    cl-port/check --wayland --ime
     cl-port/check-chain
     cl-port/check-package --wayland
 

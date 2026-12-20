@@ -1776,8 +1776,8 @@ modules, =:serial=, relative =:pathname=, =:if-feature= and =:depends-on=
 with =:feature= and numeric =:version= requirements. A version can be
 a literal string or =(:read-file-form "version.sexp")=. A changed version
 invalidates cached macro clients. Static files are skipped. Computed
-definitions, custom operations and network installation remain outside
-this loader. =sxcl-asd-units= selects the first definition in each file
+definitions, arbitrary build operations and network installation remain
+outside this loader. =sxcl-asd-units= selects the first definition in each file
 for callers building a combined graph.
 
 A secondary system like =parse-number/tests= resolves through the
@@ -1789,9 +1789,17 @@ primary file =parse-number.asd=. Inspect it without loading its sources.
   (values (asdf:component-name tests)
           (asdf:component-version (asdf:primary-system-name tests))
           (asdf:system-depends-on tests)))
-(asdf:load-system "parse-number/tests")
-(org.mapcar.parse-number-tests:run-tests)
+(asdf:test-system :parse-number)
 #+end_src
+
+=asdf:test-system= follows =:in-order-to= edges between test operations.
+It rejects cycles before running tests and visits shared dependencies
+once per invocation. Loading a system alone never runs its tests.
+For an explicit test, =asdf:perform= runs the supported =:perform=
+body in =ASDF-USER= with the live operation and system after loading
+the components. The body is trusted Lisp code. You can specialize the
+generic function on =asdf:test-op= and individual systems. This does
+not implement ASDF's general action planner or standalone delivery.
 
 [[file:cl-port/check-parse-number][check-parse-number]] takes a trusted parse-number checkout. Revision
 =cb9e487= passes the upstream tests in a clean build and a second editor
@@ -1834,8 +1842,40 @@ in the second case.
 The [[file:cl-port/uiop.sxcl][UIOP subset]] is included in the runtime. Systems may declare
 =:depends-on (:uiop)=. It covers local namestrings, directory and file
 queries, relative paths, text input, environment variables and the
-current editor directory. Process execution and temporary-file macros
-are outside this subset.
+current editor directory. CL programs also share the editor's process
+objects, event loop and UTF-8 coding machinery.
+
+#+begin_src lisp
+(uiop:run-program '("git" "status" "--short")
+                  :output :lines :error-output :string)
+
+(let* ((p (uiop:launch-program '("cat") :input :stream :output :stream))
+       (in (uiop:process-info-input p)))
+  (unwind-protect
+       (progn
+         (write-line "(40 2)" in)
+         (close in)
+         (values (apply #'+ (read (uiop:process-info-output p)))
+                 (uiop:wait-process p)))
+    (uiop:close-streams p)))
+#+end_src
+
+The second expression returns =42= and =0=. Use an argument list to pass
+literal arguments. A command string runs through the shell by default.
+=run-program= returns processed stdout, processed stderr and the exit
+code. Nonzero status signals =uiop:subprocess-error= unless requested
+otherwise. =launch-program= exposes live character streams. Finish or
+close the input before waiting for a child that needs data or EOF.
+The synchronous API buffers input and captured output in memory.
+Binary pipes, interactive terminals and arbitrary external formats
+remain outside this subset.
+
+[[file:cl-port/check-uiop][check-uiop]] runs the same tests on SBCL, SXCL source and compiled code
+in two processes. It exercises live Lisp reads, a line split across
+pipe buffers and simultaneous 128 KiB input, output and error streams.
+Run =cl-port/check-version-string /path/to/cl-version-string= to exercise
+the unmodified library (=668f2fa=) on a new Git repository, before and
+after tagging and modifying a tracked file.
 
 The [[file:cl-port/check-trivial-mimes][trivial-mimes check]] builds upstream revision =98641f2= with
 trusted read-time evaluation enabled. Its library locates =mime.types=

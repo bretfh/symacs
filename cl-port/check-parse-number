@@ -25,6 +25,7 @@ for stage in build reload; do
         (error "Unexpected compilation list %S" result))
       (unless (equal (sxcl-eval-string "(org.mapcar.parse-number-tests:run-tests)") (list t))
         (error "parse-number tests failed"))
+      (sxcl-eval-string "(asdf:test-system :parse-number)")
       (princ (format "\nparse-number %s passed in %s.\n"
                      (car (sxcl-eval-string "(asdf:component-version :parse-number)"))
                      (getenv "SXCL_PARSE_STAGE"))))' </dev/null

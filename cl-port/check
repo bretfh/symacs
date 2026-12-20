@@ -116,6 +116,7 @@ case ${1:-} in
     --reference)
         "$port/check-conformance"
         "$port/check-loop"
+        "$port/check-uiop"
         # Optional development check only. No editor subprocess protocol.
         if [ -z "${MISER:-}" ]; then
             MISER="$(guix build -f "$port/miser.scm")/bin/miser"

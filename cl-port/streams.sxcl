@@ -81,8 +81,19 @@
 (defvar *standard-output* (make-instance 'sxcl-editor-output :direction :output :destination nil))
 (defvar *error-output* (make-instance 'sxcl-editor-output :direction :output
                                      :destination #'elisp:external-debugging-output))
+(defclass sxcl-pipe-output (sxcl-chunk-output)
+  ((process :initarg :process :reader sxcl--output-process)))
+
+(defun sxcl--flush-pipe (stream)
+  (let ((chunks (sxcl--output-chunks stream)))
+    (when chunks
+      (elisp:process-send-string (sxcl--output-process stream)
+                                (mapconcat #'identity (reverse chunks) ""))
+      (setf (sxcl--output-chunks stream) nil))))
+
 (defclass sxcl-editor-input (sxcl-text-input)
-  ((carry :initform "" :accessor sxcl--terminal-carry)
+  ((refill :initarg :refill :initform nil :reader sxcl--input-refill)
+   (carry :initform "" :accessor sxcl--terminal-carry)
    (eof :initform nil :accessor sxcl--terminal-eof)))
 
 (defvar sxcl--terminal-input
@@ -132,9 +143,13 @@
 (defun close (stream &key abort)
   (when (open-stream-p stream)
     (unwind-protect
-        (when (and (typep stream 'file-stream) (output-stream-p stream))
+        (when (or (typep stream 'sxcl-pipe-output)
+                  (and (typep stream 'file-stream) (output-stream-p stream)))
           (unless abort (finish-output stream))
-          (setf (sxcl--output-chunks stream) nil))
+          (setf (sxcl--output-chunks stream) nil)
+          (when (and (typep stream 'sxcl-pipe-output)
+                     (elisp:process-live-p (sxcl--output-process stream)))
+            (elisp:process-send-eof (sxcl--output-process stream))))
       (setf (open-stream-p stream) nil)))
   t)
 
@@ -290,8 +305,12 @@
           (return (elisp:decode-coding-string (substring bytes 0 end) (sxcl--file-coding))))
         (unless chunk (return nil))))))
 
-(defun sxcl--fill-terminal (in nowait)
-  (let ((piece (sxcl--terminal-chunk in nowait)))
+(defun sxcl--live-input-p (in)
+  (typep in 'sxcl-editor-input))
+
+(defun sxcl--refill-input (in nowait)
+  (let* ((refill (sxcl--input-refill in))
+         (piece (if refill (funcall refill nowait) (sxcl--terminal-chunk in nowait))))
     (when (stringp piece)
       (if (eq in elisp:sxcl--reader-stream)
           (progn
@@ -323,9 +342,9 @@
    (t
     (unless (eq binary (and (typep in 'file-stream) (sxcl--binary-file-p in)))
       (error 'stream-error :stream in))
-    (when (and (eq in sxcl--terminal-input)
-               (= (sxcl--input-position in) (sxcl--input-end in))
-               (eq (sxcl--fill-terminal in nowait) t))
+    (when (and (= (sxcl--input-position in) (sxcl--input-end in))
+               (sxcl--live-input-p in)
+               (eq (sxcl--refill-input in nowait) t))
       (return-from sxcl--take-unit t))
     (let ((at (sxcl--input-position in)))
       (when (< at (sxcl--input-end in))
@@ -358,7 +377,7 @@
 
 (defun clear-input (&optional stream)
   (let ((in (sxcl--input stream)))
-    (when (eq in sxcl--terminal-input)
+    (when (sxcl--live-input-p in)
       (setf (sxcl--input-position in) (sxcl--input-end in)
             (sxcl--input-previous in) nil)))
   nil)
@@ -398,7 +417,23 @@
 (defun read-line (&optional stream (errorp t) value recursive)
   (declare (ignore recursive))
   (let ((in (sxcl--character-input stream)))
-    (unless (and (typep in 'sxcl-text-input) (not (eq in sxcl--terminal-input)))
+    (when (sxcl--live-input-p in)
+      ;; A single line can span many pipe reads. Keep all consumed
+      ;; fragments until a newline or actual EOF, then join them once.
+      (let ((pieces nil))
+        (loop
+          (when (and (= (sxcl--input-position in) (sxcl--input-end in))
+                     (not (sxcl--refill-input in nil)))
+            (return-from read-line
+              (values (if pieces (mapconcat #'identity (nreverse pieces) "")
+                        (sxcl--end-of-input in errorp value)) t)))
+          (multiple-value-bind (line partial) (sxcl--read-text-line in errorp value)
+            (unless partial
+              (return-from read-line
+                (values (if pieces (mapconcat #'identity (nreverse (cons line pieces)) "")
+                          line) nil)))
+            (push line pieces)))))
+    (unless (typep in 'sxcl-text-input)
       (let ((chars nil))
         (loop
           (let ((ch (sxcl--take-unit in nil nil)))
@@ -471,8 +506,8 @@
     ;; Let the native reader refill it, then echo only the consumed span.
     ;; Nested reader macros already contribute to the outer span.
     (when (and (typep in 'echo-stream)
-               (eq (sxcl--input (sxcl--paired-input in)) sxcl--terminal-input))
-      (let ((source sxcl--terminal-input) (repeat (sxcl--echo-repeat in)))
+               (sxcl--live-input-p (sxcl--input (sxcl--paired-input in))))
+      (let ((source (sxcl--input (sxcl--paired-input in))) (repeat (sxcl--echo-repeat in)))
         (unwind-protect
             (return-from sxcl--read-stream
               (sxcl--read-stream source errorp value preserve recursive delimiter))
@@ -483,7 +518,7 @@
                             :start (if repeat 1 0) :end end))))))
     ;; Discard the consumed prefix between top-level reads. During a
     ;; recursive read, positions still refer to the outer reader buffer.
-    (when (and (eq in sxcl--terminal-input) (not (eq in elisp:sxcl--reader-stream))
+    (when (and (sxcl--live-input-p in) (not (eq in elisp:sxcl--reader-stream))
                (plusp (sxcl--input-position in)))
       (setf (slot-value in 'text) (substring (sxcl--input-text in) (sxcl--input-position in))
             (slot-value in 'end) (length (sxcl--input-text in))
@@ -525,8 +560,7 @@
 (defun read-sequence (sequence stream &key (start 0) end)
   (let* ((in (sxcl--input stream))
          (stop (sxcl--sequence-end sequence start end)))
-    (unless (and (typep in 'sxcl-text-input) (not (eq in sxcl--terminal-input))
-                 (eq (stream-element-type in) 'character))
+    (unless (and (typep in 'sxcl-text-input) (eq (stream-element-type in) 'character))
       (let ((binary (consp (stream-element-type in))))
         (while (< start stop)
           (let ((unit (sxcl--take-unit in nil binary)))
@@ -534,13 +568,18 @@
             (setf (elt sequence start) unit)
             (incf start)))
         (return-from read-sequence start)))
-    (let* ((at (sxcl--input-position in))
-           (count (min (- stop start) (- (sxcl--input-end in) at))))
-      (when (plusp count)
-        (replace sequence (sxcl--input-text in) :start1 start :end1 (+ start count)
-                 :start2 at :end2 (+ at count))
-        (setf (sxcl--input-position in) (+ at count) (sxcl--input-previous in) nil))
-      (+ start count))))
+    ;; Copy a whole available span per refill. In particular a child
+    ;; process can produce many pipe buffers while a reader is suspended.
+    (loop while (< start stop) do
+      (let ((at (sxcl--input-position in)))
+        (if (= at (sxcl--input-end in))
+            (unless (and (sxcl--live-input-p in) (sxcl--refill-input in nil)) (return))
+          (let ((count (min (- stop start) (- (sxcl--input-end in) at))))
+            (replace sequence (sxcl--input-text in) :start1 start :end1 (+ start count)
+                     :start2 at :end2 (+ at count))
+            (setf (sxcl--input-position in) (+ at count) (sxcl--input-previous in) nil)
+            (incf start count)))))
+    start))
 
 (defun write-sequence (sequence stream &key (start 0) end)
   (let ((out (sxcl--output stream)) (stop (sxcl--sequence-end sequence start end)))

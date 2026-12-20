@@ -393,6 +393,7 @@
   (let ((out (sxcl--output stream)))
     (when (typep out 'broadcast-stream)
       (dolist (target (broadcast-stream-streams out)) (finish-output target)))
+    (when (typep out 'sxcl-pipe-output) (sxcl--flush-pipe out))
     (when (typep out 'sxcl-file-output) (sxcl--publish-file out)))
   nil)
 
