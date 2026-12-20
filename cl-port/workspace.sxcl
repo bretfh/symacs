@@ -67,7 +67,7 @@
     (when (marker-buffer where)
       (with-current-buffer (marker-buffer where)
         (goto-char where)
-        (insert "\n;; => " text "\n")))))
+        (insert #E"\n;; => " text #E"\n")))))
 
 (defun sxcl-eval-defun (&optional compilep)
   "Evaluate the enclosing definition. A prefix argument compiles it."
@@ -128,22 +128,22 @@
   (let ((map (make-sparse-keymap)))
     (set-keymap-name map 'sxcl-mode-map)
     (set-keymap-parents map (list emacs-lisp-mode-map))
-    (define-key map "\C-j" 'sxcl-eval-print-last-sexp)
-    (define-key map "\C-x\C-e" 'sxcl-eval-last-sexp)
-    (define-key map "\e\C-x" 'sxcl-eval-defun)
-    (define-key map "\C-c\C-s" 'sxcl-save-and-rebuild-project)
-    (define-key map "\C-c\C-x" 'sxcl-project-run-command)
-    (define-key map "\C-c\C-p" 'sxcl-project-status)
-    (define-key map "\C-c\C-l" 'sxcl-rebuild-project)
-    (define-key map "\C-c\C-k" 'sxcl-eval-buffer)
-    (define-key map "\C-c\C-r" 'sxcl-eval-region)
-    (define-key map "\C-c\C-d" 'sxcl-debug-defun)
-    (define-key map "\C-c\C-b" 'sxcl-debug-buffer)
-    (define-key map "\C-c\C-i" 'sxcl-inspect-last-sexp)
-    (define-key map "\C-c\C-m" 'sxcl-macroexpand-last-sexp)
-    (define-key map "\e." 'sxcl-find-definition)
-    (define-key map "\e," 'sxcl-pop-definition)
-    (define-key map "\e:" 'sxcl-eval-expression)
+    (define-key map #E"\C-j" 'sxcl-eval-print-last-sexp)
+    (define-key map #E"\C-x\C-e" 'sxcl-eval-last-sexp)
+    (define-key map #E"\e\C-x" 'sxcl-eval-defun)
+    (define-key map #E"\C-c\C-s" 'sxcl-save-and-rebuild-project)
+    (define-key map #E"\C-c\C-x" 'sxcl-project-run-command)
+    (define-key map #E"\C-c\C-p" 'sxcl-project-status)
+    (define-key map #E"\C-c\C-l" 'sxcl-rebuild-project)
+    (define-key map #E"\C-c\C-k" 'sxcl-eval-buffer)
+    (define-key map #E"\C-c\C-r" 'sxcl-eval-region)
+    (define-key map #E"\C-c\C-d" 'sxcl-debug-defun)
+    (define-key map #E"\C-c\C-b" 'sxcl-debug-buffer)
+    (define-key map #E"\C-c\C-i" 'sxcl-inspect-last-sexp)
+    (define-key map #E"\C-c\C-m" 'sxcl-macroexpand-last-sexp)
+    (define-key map #E"\e." 'sxcl-find-definition)
+    (define-key map #E"\e," 'sxcl-pop-definition)
+    (define-key map #E"\e:" 'sxcl-eval-expression)
     map))
 
 (defun sxcl-mode ()
@@ -187,16 +187,16 @@
 
 (defun sxcl--insert-example ()
   (when (= (buffer-size) 0)
-    (insert ";; SXCL   |   C-j prints values   C-x C-e echoes   C-M-x defines\n"
-            ";; C-c C-k evaluates this buffer.  A prefix compiles each form.\n"
-            ";; C-c C-i inspects the preceding form.  M-. visits source.\n"
-            ";; C-c C-d debugs a definition. C-c C-b debugs this buffer.\n"
-            ";; Edit n below, then C-c C-e.  C-x o visits the values.\n\n"
-            "(defvar *count* 0)\n\n"
-            "(defun count-up (&optional (step 1))\n"
-            "  \"Advance a buffer-independent counter by STEP.\"\n"
-            "  (interactive \"p\")\n"
-            "  (message \"Count is %d\" (incf *count* step)))\n\n"
-            "(let ((n 6))\n"
+    (insert #E";; SXCL   |   C-j prints values   C-x C-e echoes   C-M-x defines\n"
+            #E";; C-c C-k evaluates this buffer.  A prefix compiles each form.\n"
+            #E";; C-c C-i inspects the preceding form.  M-. visits source.\n"
+            #E";; C-c C-d debugs a definition. C-c C-b debugs this buffer.\n"
+            #E";; Edit n below, then C-c C-e.  C-x o visits the values.\n\n"
+            #E"(defvar *count* 0)\n\n"
+            #E"(defun count-up (&optional (step 1))\n"
+            #E"  \"Advance a buffer-independent counter by STEP.\"\n"
+            #E"  (interactive \"p\")\n"
+            #E"  (message \"Count is %d\" (incf *count* step)))\n\n"
+            #E"(let ((n 6))\n"
             "  (values (* n 7) (/ n 4) (current-buffer)))")
     (set-buffer-modified-p nil)))

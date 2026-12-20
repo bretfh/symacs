@@ -2595,34 +2595,63 @@ or DEFAULT if PROPERTY is not one of the properties on the list.
 	return UNBOUNDP(value) ? default_ : value;
 }
 
-static Lisp_Object plist_find(Lisp_Object plist, Lisp_Object property,
-			     Lisp_Object predicate, int return_tail)
+enum plist_op { PLIST_LOOKUP, PLIST_MEMBER, PLIST_STORE };
+
+static Lisp_Object plist_find(Lisp_Object head, Lisp_Object property,
+			      Lisp_Object predicate, enum plist_op op, Lisp_Object value)
 {
-	struct gcpro gcpro1, gcpro2, gcpro3, gcpro4, gcpro5;
-	Lisp_Object slow = plist, cell = Qnil;
+	struct gcpro gcpro1, gcpro2, gcpro3, gcpro4;
+	Lisp_Object cursor = head, slow = head, cell = Qnil, last = Qnil;
 	int advance_slow = 0;
 
-	/* A predicate can collect garbage or detach the current value cell.
-	   Hold the cells directly, never a pointer into a cons. */
-	GCPRO5(plist, property, predicate, slow, cell);
-	while (CONSP(plist) && CONSP(XCDR(plist))) {
-		cell = XCDR(plist);
-		if (NILP(predicate) ? EQ(XCAR(plist), property)
-		    : !NILP(call2(predicate, XCAR(plist), property)))
-			RETURN_UNGCPRO(return_tail ? plist : XCAR(cell));
-		plist = XCDR(cell);
-		/* Move both cursors by whole pairs.  An odd-length cycle
-		   can put a value in the key position on the next lap. */
+	/* HEAD, PROPERTY, PREDICATE and VALUE are rooted by the caller.
+	   Hold the cells directly across callbacks that can collect or
+	   detach a tail. A successful lookup need not examine the rest. */
+	GCPRO4(cursor, slow, cell, last);
+	while (CONSP(cursor)) {
+		cell = XCDR(cursor);
+		if (op != PLIST_MEMBER && !CONSP(cell))
+			goto malformed;
+		if (NILP(predicate) ? EQ(XCAR(cursor), property)
+		    : !NILP(call2(predicate, XCAR(cursor), property))) {
+			if (op == PLIST_MEMBER)
+				RETURN_UNGCPRO(cursor);
+			if (op == PLIST_LOOKUP)
+				RETURN_UNGCPRO(XCAR(cell));
+			Fsetcar(cell, value);
+			RETURN_UNGCPRO(head);
+		}
+		if (!CONSP(cell)) {
+			if (NILP(cell))
+				RETURN_UNGCPRO(Qnil);
+			goto malformed;
+		}
+		last = cell;
+		cursor = XCDR(cell);
 		if (advance_slow) {
 			if (!CONSP(slow) || !CONSP(XCDR(slow)))
-				break;
+				goto malformed;
 			slow = XCDR(XCDR(slow));
 		}
 		advance_slow = !advance_slow;
-		if (EQ(plist, slow))
-			break;
+		if (EQ(cursor, slow))
+			goto malformed;
 		QUIT;
 	}
+	if (!NILP(cursor))
+		goto malformed;
+	if (op == PLIST_STORE) {
+		cell = list2(property, value);
+		if (NILP(last))
+			RETURN_UNGCPRO(cell);
+		Fsetcdr(last, cell);
+		RETURN_UNGCPRO(head);
+	}
+	RETURN_UNGCPRO(Qnil);
+
+malformed:
+	if (op != PLIST_LOOKUP)
+		Fsignal(Qwrong_type_argument, list2(intern("plistp"), head));
 	RETURN_UNGCPRO(Qnil);
 }
 
@@ -2634,23 +2663,24 @@ a default value instead of a predicate, see `plist-get-default'.
 */
       (plist, property, predicate))
 {
-	return plist_find(plist, property, predicate, 0);
+	return plist_find(plist, property, predicate, PLIST_LOOKUP, Qnil);
 }
 
-DEFUN("plist-put", Fplist_put, 3, 3, 0,	/*
-Change value in PLIST of PROPERTY to VALUE.
-PLIST is a property list, which is a list of the form
-\(PROPERTY1 VALUE1 PROPERTY2 VALUE2 ...).
-PROPERTY is usually a symbol and VALUE is any object.
-If PROPERTY is already a property on the list, its value is set to VALUE,
-otherwise the new PROPERTY VALUE pair is added.
-The new plist is returned; use `(setq x (plist-put x property value))'
-to be sure to use the new value.  PLIST is modified by side effect.
-*/
-      (plist, property, value))
+/* Native clients use the SXEmacs insertion policy. */
+Lisp_Object Fplist_put(Lisp_Object plist, Lisp_Object property, Lisp_Object value)
 {
 	external_plist_put(&plist, property, value, 0, ERROR_ME);
 	return plist;
+}
+
+DEFUN("plist-put", Fgnu_plist_put, 3, 4, 0, /*
+Set PROPERTY in PLIST to VALUE. PREDICATE compares keys, defaulting to eq.
+Change the first matching pair in place or append a new pair.
+Return the updated list, including when PLIST was nil.
+*/
+      (plist, property, value, predicate))
+{
+	return plist_find(plist, property, predicate, PLIST_STORE, value);
 }
 
 DEFUN("plist-remprop", Fplist_remprop, 2, 2, 0,	/*
@@ -2673,7 +2703,7 @@ PREDICATE compares keys with PROPERTY and defaults to eq.
 */
       (plist, property, predicate))
 {
-	return plist_find(plist, property, predicate, 1);
+	return plist_find(plist, property, predicate, PLIST_MEMBER, Qnil);
 }
 
 DEFUN("check-valid-plist", Fcheck_valid_plist, 1, 1, 0,	/*
@@ -2934,7 +2964,10 @@ See also `get', `remprop', and `object-plist'.
 {
 	CHECK_LISP_WRITEABLE(object);
 
-	if (LRECORDP(object) && XRECORD_LHEADER_IMPLEMENTATION(object)->putprop) {
+	if (SYMBOLP(object)) {
+		XSYMBOL(object)->plist = plist_find(XSYMBOL(object)->plist,
+						  property, Qnil, PLIST_STORE, value);
+	} else if (LRECORDP(object) && XRECORD_LHEADER_IMPLEMENTATION(object)->putprop) {
 		if (!XRECORD_LHEADER_IMPLEMENTATION(object)->putprop
 		    (object, property, value))
 			signal_simple_error("Can't set property on object",
@@ -4124,7 +4157,7 @@ void syms_of_fns(void)
 	DEFSUBR(Flax_plists_equal);
 	DEFSUBR(Fplist_get);
 	DEFSUBR(Fgnu_plist_get);
-	DEFSUBR(Fplist_put);
+	DEFSUBR(Fgnu_plist_put);
 	DEFSUBR(Fplist_remprop);
 	DEFSUBR(Fplist_member);
 	DEFSUBR(Fcheck_valid_plist);

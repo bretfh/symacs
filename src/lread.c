@@ -60,6 +60,7 @@ Lisp_Object Qvariable_domain;	/* I18N3 */
 Lisp_Object Vvalues, Vstandard_input, Vafter_load_alist;
 Lisp_Object Qcurrent_load_list;
 Lisp_Object Qload, Qload_file_name;
+static Lisp_Object Qeval_buffer_list;
 static Lisp_Object Qread_symbol_shorthands, Qlexical_shorthands;
 static Lisp_Object Qlexical_binding, Qlexical_header, Qlexical_buffer_p;
 static Lisp_Object Qmacroexp_dynvars, Qlexical_eval_top;
@@ -1627,6 +1628,7 @@ point remains at the end of the last character read from the buffer.
 	specbind(Qstandard_output, tem);
 	record_unwind_protect(save_excursion_restore, save_excursion_save());
 	BUF_SET_PT(XBUFFER(buf), BUF_BEGV(XBUFFER(buf)));
+	specbind(Qeval_buffer_list, Fcons(buf, Fsymbol_value(Qeval_buffer_list)));
 	readevalloop(buf, XBUFFER(buf)->filename, 0, !NILP(printflag));
 
 	return unbind_to(speccount, Qnil);
@@ -1683,6 +1685,7 @@ see some text temporarily disappear because of this.
 	/* This both uses start and checks its type.  */
 	Fgoto_char(start, cbuf);
 	Fnarrow_to_region(make_int(BUF_BEGV(current_buffer)), end, cbuf);
+	specbind(Qeval_buffer_list, Fcons(cbuf, Fsymbol_value(Qeval_buffer_list)));
 	readevalloop(cbuf, XBUFFER(cbuf)->filename, 0, !NILP(stream));
 
 	return unbind_to(speccount, Qnil);
@@ -2118,6 +2121,15 @@ done:
 
 static int sxcl_source_p(Lisp_Object stream);
 static Lisp_Object Vsxcl_reader_macros, Vsxcl_token_case, Vsxcl_token_base;
+static Lisp_Object Qsxcl_read_suppress;
+
+/* A discarded feature branch can bind this while a recursive call to
+   the native reader is already in progress. Consult the live binding. */
+static int sxcl_suppress_p(void)
+{
+	Lisp_Object flag = find_symbol_value(Qsxcl_read_suppress);
+	return !UNBOUNDP(flag) && !NILP(flag);
+}
 
 /* A readtable entry is (NONTERMINATING . HANDLER). Never call Lisp
    while an unfinished token lives in the shared atom buffer. */
@@ -2147,7 +2159,7 @@ read_atom_0(Lisp_Object readcharfun, Emchar firstchar, int *saw_a_backslash,
 					break;
 			} else if (syntax <= 040 || syntax == '"' || syntax == '\''
 				   || syntax == ';' || syntax == '(' || syntax == ')'
-				   || syntax == '[' || syntax == ']' || syntax == '#'
+				   || syntax == '[' || syntax == ']' || (!cl && syntax == '#')
 #ifndef HAVE_FPFLOAT
 				   || (!cl && syntax == '.')
 #endif
@@ -2233,6 +2245,20 @@ read_atom(Lisp_Object readcharfun, Emchar firstchar, int uninterned_symbol)
 
 		if (*p1 == '+' || *p1 == '-')
 			p1++;
+
+		/* GNU Elisp prints its non-finite numbers with an exponent
+		   suffix. Require a decimal mantissa and the entire suffix. */
+		if (!sxcl_source_p(readcharfun) && len >= 8 &&
+		    p[-5] == 'e' && p[-4] == '+') {
+			char *dot = p1 + strspn(p1, "0123456789");
+			if (dot > p1 && *dot == '.' && dot + 1 < p - 5 &&
+			    dot + 1 + strspn(dot + 1, "0123456789") == p - 5) {
+				if (!strcmp(p - 3, "INF"))
+					return *read_ptr == '-' ? Vninfinity : Vpinfinity;
+				if (!strcmp(p - 3, "NaN"))
+					return Vnot_a_number;
+			}
+		}
 		if (p1 != p) {
 			int c;
 
@@ -2416,6 +2442,8 @@ read_integer(Lisp_Object readcharfun, int base)
 	int cl = sxcl_source_p(readcharfun);
 	Bytecount len = read_atom_0(readcharfun, -1, &saw_a_backslash, cl);
 	if (cl) {
+		if (sxcl_suppress_p())
+			return Qnil;
 		Bufbyte *buf = resizing_buffer_stream_ptr(XLSTREAM(Vread_buffer_stream));
 		if (!saw_a_backslash && base >= 2 && base <= 36) {
 			Lisp_Object value = call2(intern("sxcl--radix-number"),
@@ -2434,6 +2462,23 @@ read_integer(Lisp_Object readcharfun, int base)
 static Lisp_Object
 read_bit_vector(Lisp_Object readcharfun)
 {
+	if (sxcl_source_p(readcharfun)) {
+		/* Read the whole token. An invalid digit cannot silently
+		   start a second object, even with a length prefix. */
+		int escaped;
+		Bytecount length = read_atom_0(readcharfun, -1, &escaped, 1);
+		if (sxcl_suppress_p())
+			return Qnil;
+		const Bufbyte *digits = resizing_buffer_stream_ptr(XLSTREAM(Vread_buffer_stream));
+		if (escaped || (Bytecount)strspn((const char *)digits, "01") != length)
+			read_syntax_error("Invalid bit vector");
+		Lisp_Object bits = make_bit_vector(length, Qzero);
+		for (Bytecount i = 0; i < length; i++)
+			if (digits[i] == '1')
+				set_bit_vector_bit(XBIT_VECTOR(bits), i, 1);
+		return bits;
+	}
+
 	unsigned_char_dynarr *dyn = Dynarr_new(unsigned_char);
 	Lisp_Object val;
 
@@ -2622,8 +2667,12 @@ sxcl_read_character(Lisp_Object stream)
 			if (CONSP(entry) && NILP(XCAR(entry)))
 				break;
 		}
-		if (len == sizeof(name) - 1)
-			read_syntax_error("SXCL character name too long");
+		if (len == sizeof(name) - 1) {
+			if (!sxcl_suppress_p())
+				read_syntax_error("SXCL character name too long");
+			c = readchar(stream);
+			continue;
+		}
 		if (c >= 'A' && c <= 'Z')
 			c += 'a' - 'A';
 		name[len++] = c > 127 ? '?' : (char)c;
@@ -2631,6 +2680,8 @@ sxcl_read_character(Lisp_Object stream)
 	}
 	if (len)
 		unreadchar(stream, c);
+	if (sxcl_suppress_p())
+		return Qnil;
 	if (len <= 1)
 		return make_char(first);
 	name[len] = '\0';
@@ -2745,8 +2796,10 @@ static Lisp_Object list2_pure(int pure, Lisp_Object a, Lisp_Object b)
    or dot followed by a non-number).  To filter this stuff out,
    use read0(). */
 
+enum string_syntax { ELISP_STRING, RAW_STRING, CL_STRING };
+
 static Lisp_Object
-read_string(Lisp_Object readcharfun, Emchar delim, int raw)
+read_string(Lisp_Object readcharfun, Emchar delim, enum string_syntax syntax)
 {
 #ifdef I18N3
 	/* #### If the input stream is translating, then the string
@@ -2761,7 +2814,13 @@ read_string(Lisp_Object readcharfun, Emchar delim, int raw)
 	Lstream_rewind(XLSTREAM(Vread_buffer_stream));
 	while ((c = readchar(readcharfun)) >= 0 && c != delim) {
 		if (c == '\\') {
-			if (raw) {
+			if (syntax == CL_STRING) {
+				/* A single escape quotes exactly one character, even
+				   when that character is a newline or a digit. */
+				c = readchar(readcharfun);
+				if (c < 0)
+					break;
+			} else if (syntax == RAW_STRING) {
 				/* For raw strings, insert the
 				   backslash and the next char, */
 				Lstream_put_emchar(
@@ -2812,7 +2871,7 @@ read_raw_string(Lisp_Object readcharfun)
 	/* case ':': */
 		/* #r"my raw string" -- raw string */
 	case '\"':
-		return read_string(readcharfun, '\"', 1);
+		return read_string(readcharfun, '\"', RAW_STRING);
 		/* invalid syntax */
 	default: {
 		unreadchar(readcharfun, c);
@@ -3018,6 +3077,13 @@ retry:
 			}
 			if (c == '.')
 				return call0(intern("sxcl--read-evaluated"));
+			if (c == 'E' || c == 'e') {
+				/* Explicit editor string, useful for key sequences. */
+				if (readchar(readcharfun) != '"')
+					return Fsignal(Qinvalid_read_syntax,
+						       list1(build_string("Expected a string after #E")));
+				return read_string(readcharfun, '"', ELISP_STRING);
+			}
 			if (c == 'P' || c == 'p') {
 				Lisp_Object name = read0(readcharfun);
 				struct gcpro gcpro1;
@@ -3070,7 +3136,7 @@ retry:
 			} while (digit >= '0' && digit <= '9');
 			if (digit != '"')
 				signal_error(Qinvalid_read_syntax, build_string("Missing bit vector data"));
-			Lisp_Object data = read_string(readcharfun, '"', 0);
+			Lisp_Object data = read_string(readcharfun, '"', ELISP_STRING);
 			int bytes = n / 8 + (n % 8 != 0);
 			if (XSTRING_CHAR_LENGTH(data) != bytes)
 				signal_error(Qinvalid_read_syntax, build_string("Wrong bit vector length"));
@@ -3216,7 +3282,7 @@ bad_intervals:
 			return read_structure(readcharfun);
 		case '<': {
 			/* Check user readers */
-			Lisp_Object uoname = read_string(readcharfun, ' ', 0);
+			Lisp_Object uoname = read_string(readcharfun, ' ', ELISP_STRING);
 			Lisp_Object ureader = ureader_find(uoname);
 			if (!NILP(ureader))
 				return ureader_read(ureader, readcharfun);
@@ -3276,12 +3342,24 @@ bad_intervals:
 				/* A label is in scope inside its own definition.
 				   Resolve the back edges after the outer READ. */
 				if (c == '#')
-					return call1(intern("sxcl--label-reference"), make_int(n));
+					return sxcl_suppress_p() ? Qnil :
+						call1(intern("sxcl--label-reference"), make_int(n));
 				if (c == '=') {
+					if (sxcl_suppress_p()) {
+						read0(readcharfun);
+						return Qnil;
+					}
 					call1(intern("sxcl--label-start"), make_int(n));
 					value = read0(readcharfun);
 					GCPRO1(value);
 					RETURN_UNGCPRO(call2(intern("sxcl--label-end"),
+							     make_int(n), value));
+				}
+				if (c == '(' || c == '*') {
+					value = c == '(' ? read_vector(readcharfun, ')')
+							 : read_bit_vector(readcharfun);
+					GCPRO1(value);
+					RETURN_UNGCPRO(call2(intern("sxcl--reader-vector"),
 							     make_int(n), value));
 				}
 				if (c == 'r' || c == 'R')
@@ -3295,10 +3373,8 @@ bad_intervals:
 			}
 			found = assq_no_quit(make_int(n), Vread_objects);
 			if (c == '=') {
-				/* #n=object returns object, but associates it
-				   #with
-				   n for #n#.  */
-				Lisp_Object obj;
+				struct gcpro gcpro1, gcpro2;
+				Lisp_Object obj = Qnil;
 				if (CONSP(found))
 					return
 						Fsignal
@@ -3307,16 +3383,25 @@ bad_intervals:
 						 (build_translated_string
 						  ("Multiply defined symbol label"),
 						  make_int(n)));
+				/* Record the label before descending. Only allocate
+				   a placeholder when the object refers to itself. */
+				found = Fcons(make_int(n), Qunbound);
+				GCPRO2(found, obj);
+				Vread_objects = Fcons(found, Vread_objects);
 				obj = read0(readcharfun);
-				Vread_objects =
-					Fcons(Fcons
-					      (make_int(n), obj),
-					      Vread_objects);
-				return obj;
+				if (!UNBOUNDP(XCDR(found))) {
+					if (EQ(obj, XCDR(found)))
+						read_syntax_error("Label refers only to itself");
+					call2(intern("read--finish-circle"), obj, XCDR(found));
+				}
+				XCDR(found) = obj;
+				RETURN_UNGCPRO(obj);
 			} else if (c == '#') {
-				/* #n# returns a previously read object.  */
-				if (CONSP(found))
+				if (CONSP(found)) {
+					if (UNBOUNDP(XCDR(found)))
+						XCDR(found) = Fmake_symbol(build_string("read-circle"));
 					return XCDR(found);
+				}
 				else
 					return
 						Fsignal
@@ -3412,7 +3497,8 @@ bad_intervals:
 
 	case '\"':
 		/* String */
-		return read_string(readcharfun, '\"', 0);
+		return read_string(readcharfun, '\"', sxcl_source_p(readcharfun)
+				   ? CL_STRING : ELISP_STRING);
 
 	default: {
 		/* Ignore whitespace and control characters */
@@ -4043,10 +4129,12 @@ void syms_of_lread(void)
 	DEFSUBR(Feval_region);
 
 	defsymbol(&Qstandard_input, "standard-input");
+	defsymbol(&Qsxcl_read_suppress, "*read-suppress*");
 	defsymbol(&Qread_char, "read-char");
 	defsymbol(&Qcurrent_load_list, "current-load-list");
 	defsymbol(&Qload, "load");
 	defsymbol(&Qload_file_name, "load-file-name");
+	defsymbol(&Qeval_buffer_list, "eval-buffer-list");
 	defsymbol(&Qafter_load_pending, "after-load--pending");
 	/* Built-in features can be provided before vars_of_lread. */
 	Vafter_load_alist = Qnil;

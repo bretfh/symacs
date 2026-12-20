@@ -172,31 +172,32 @@ and read-time evaluation must leave the workspace history alone."
       (signal 'invalid-read-syntax (list "Label must define an object" number)))
     (setcdr entry object)))
 
+(defun sxcl--label-container (node)
+  (when (sxcl--structure-form-p node) (setq node (aref node 1)))
+  (if (sxcl--array-header node) (aref (sxcl--array-header node) 3) node))
+
 (defun sxcl--finish-labels (root)
-  ;; The native reader has finished building the containers. Only replace
-  ;; references into already-open definitions. No global symbol is special.
-  (let ((todo (list root)) (seen (make-hash-table :test 'eq)) node edge)
-    (while todo
-      (setq node (pop todo))
-      (when (sxcl--structure-form-p node)
-        (setq node (aref node 1)))
-      (when (sxcl--array-header node)
-        (setq node (aref (sxcl--array-header node) 3)))
-      (unless (gethash node seen)
-        (cond ((consp node)
-               (puthash node t seen)
-               (if (setq edge (gethash (car node) sxcl--references))
-                   (setcar node (cdr edge)) (push (car node) todo))
-               (if (setq edge (gethash (cdr node) sxcl--references))
-                   (setcdr node (cdr edge)) (push (cdr node) todo)))
-              ((vectorp node)
-               (puthash node t seen)
-               (dotimes (index (length node))
-                 (if (setq edge (gethash (aref node index) sxcl--references))
-                     (aset node index (cdr edge)) (push (aref node index) todo)))))))
-    root))
+  (read--resolve-labels root sxcl--references #'sxcl--label-container))
+
+(defun sxcl--reader-vector (size elements)
+  ;; A numeric prefix requests a final length. Repetition is by identity,
+  ;; including when the last element is a pending reader label.
+  (unless *read-suppress*
+    (let ((count (length elements)))
+      (cond ((= size count) elements)
+            ((or (zerop count) (> count size))
+             (signal 'invalid-read-syntax (list "Invalid vector length" size count)))
+            (t (let* ((last (aref elements (1- count)))
+                      (result (if (bit-vector-p elements)
+                                  (make-bit-vector size last)
+                                (make-vector size last))))
+                 (dotimes (i (1- count)) (aset result i (aref elements i)))
+                 result))))))
 
 (defun sxcl--reader-array (rank contents)
+  (unless *read-suppress* (sxcl--build-reader-array rank contents)))
+
+(defun sxcl--build-reader-array (rank contents)
   ;; Validate the complete rectangle before allocating storage. A ragged
   ;; first row must not determine the size of an untrusted allocation.
   (setq sxcl--array-read t)

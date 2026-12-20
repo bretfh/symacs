@@ -1156,6 +1156,27 @@ The first command includes the [[file:cl-port/editor-api-tests.el][editor API co
 [[file:cl-port/check-process][process tests]]. The second checks discovery and interactive dispatch in
 a fresh process, then compares the bundled packages with GNU Emacs.
 
+The [[file:cl-port/check-ert][ERT check]] runs GNU's test runner against source and freshly loaded
+bytecode. The Guix build runs it with the installed executable. It checks that
+a deliberately failing assertion prints its condition and exits with
+status 1. To run upstream files unchanged, give it a GNU Emacs source
+directory or the Guix source archive. With no suite names the upstream
+selection is =seq=, =map=, =cl-extra=, =cl-seq= and =cl-lib=.
+
+#+begin_src sh
+cl-port/check --ert /gnu/store/*-emacs-30.2.tar.zst
+#+end_src
+
+These five files define 183 tests in Emacs 30.2. ERT counts expected
+failures according to the upstream declarations. A clean run means
+zero unexpected results. It does not measure all of GNU Elisp.
+
+[[file:src/eval.c][The evaluator]] enumerates frames directly and reports dynamic bindings.
+The debugger cannot recover unnamed lexical slots from bytecode.
+[[file:lisp/lexical.el][The Elisp compiler]] converts string elements to integer codes for
+sequence functions. CL keeps character objects, and both languages
+keep the same list, vector and editor object identities.
+
 - [[file:cl-port/check-dirvish][Dirvish]] enables its Dired override, opens a real directory in one
   pane, selects fixture.txt and binds =q= to =dirvish-quit=. The
   preview test dispatches two messages into a reused buffer. The
@@ -2508,7 +2529,8 @@ The bytecode linker always resolves canonical package names.
 =#+= and =#-= test the dynamically bound =*features*= list. It starts
 with =:sxcl=, =:common-lisp= and =:unix=. Skipped forms bind
 =*read-suppress*=, discard their labels and bypass package resolution.
-The native reader still requires valid token and delimiter syntax.
+The reader still checks delimiters. It skips validation of character names,
+explicit radices, bit vectors and array dimensions in discarded forms.
 Elisp keeps its existing =featurep= behavior.
 
 During a file load, =(load (merge-pathnames "child.sxcl" *load-truename*))=
@@ -2561,7 +2583,27 @@ of temporary symbols created by Elisp.
 #+end_src
 
 In CL source =?= is a constituent. Comma and backquote terminate
-unescaped tokens. Strings still use SXEmacs escapes.
+unescaped tokens. A sharp sign inside a token is a constituent, so
+=foo#bar= names one symbol.
+
+A backslash in a CL string quotes exactly the next character. This
+includes digits and physical line breaks. Use =#E= before the opening
+quote for an editor string with Elisp escapes. Earlier SXCL files that
+used Elisp escapes in ordinary strings need this prefix. The Elisp
+reader still reads strings inside an embedded =(sxcl ...)= form.
+
+#+begin_src lisp
+(string= "\n" "n")                 ; T
+(char= (char #E"\n" 0) #\Newline)  ; T
+(length #E"\C-x\C-f")              ; 2
+(equalp #5(1 2) #(1 2 2 2 2))      ; T
+(equal #5*01 #*01111)              ; T
+#+end_src
+
+A vector length prefix repeats the last object by identity. Both
+readers resolve circular lists and vectors after reading their contents.
+CL also resolves references through structures and multidimensional
+arrays. Each top-level read starts a fresh set of labels.
 
 *** Reader macros in a live buffer
 
@@ -2937,7 +2979,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 490 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 502 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.

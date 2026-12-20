@@ -870,6 +870,8 @@ Make a record with TYPE at index zero and SLOTS fields initialized to INIT.
 	return make_elisp_record(fields);
 }
 
+static int old_struct_compat;
+
 DEFUN("type-of", Ftype_of, 1, 1, 0,	/*
 Return a symbol representing the type of OBJECT.
 */
@@ -882,6 +884,18 @@ Return a symbol representing the type of OBJECT.
 			if (ELISP_RECORDP(tag) && XVECTOR_LENGTH(XELISP_FIELDS(tag)) > 1)
 				tag = XVECTOR_DATA(XELISP_FIELDS(tag))[1];
 			return tag;
+		}
+		/* Legacy GNU records carry a witness in the function cell of
+		   the tag and the class descriptor in its value cell. */
+		if (old_struct_compat && VECTORP(object) && XVECTOR_LENGTH(object)) {
+			Lisp_Object tag = XVECTOR_DATA(object)[0];
+			if (SYMBOLP(tag) && EQ(XSYMBOL(tag)->function,
+					       intern(":quick-object-witness-check"))) {
+				Lisp_Object cls = find_symbol_value(tag);
+				if (ELISP_RECORDP(cls) && XVECTOR_LENGTH(XELISP_FIELDS(cls)) > 1 &&
+				    EQ(XVECTOR_DATA(XELISP_FIELDS(cls))[0], intern("cl-structure-class")))
+					return XVECTOR_DATA(XELISP_FIELDS(cls))[1];
+			}
 		}
 		if (XRECORD_LHEADER_IMPLEMENTATION(object)->
 		    lrecord_type_index != lrecord_type_dynacat)
@@ -3328,6 +3342,10 @@ void vars_of_data(void)
 	/* This must not be staticpro'd */
 	Vall_weak_lists = Qnil;
 	dump_add_weak_object_chain(&Vall_weak_lists);
+	DEFVAR_BOOL("cl-old-struct-compat-mode", &old_struct_compat /*
+Recognize legacy GNU structure vectors in type-of.
+*/);
+	old_struct_compat = 0;
 
 #ifdef DEBUG_SXEMACS
 	DEFVAR_BOOL("debug-issue-ebola-notices", &debug_issue_ebola_notices	/*

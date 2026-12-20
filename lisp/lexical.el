@@ -262,6 +262,39 @@ literals here. Loading Lisp must not run file-local variable hooks."
             handlers))
     (cons 'condition-case (cons temp (cons protected (nreverse handlers))))))
 
+;; GNU Elisp exposes string elements as character codes. Keep the native
+;; character objects used by dynamic SXEmacs libraries and the CL compiler
+;; at their own entry points. Only lower the GNU Elisp sequence operations.
+(defun lexical--string-codes (sequence)
+  (if (stringp sequence) (mapcar 'char-int sequence) sequence))
+
+(defun lexical--mapcar (function sequence)
+  (mapcar function (lexical--string-codes sequence)))
+
+(defun lexical--mapc (function sequence)
+  (mapc function (lexical--string-codes sequence))
+  sequence)
+
+(defun lexical--elt (sequence index)
+  (let ((item (elt sequence index)))
+    (if (stringp sequence) (char-int item) item)))
+
+(defun lexical--append (&rest sequences)
+  ;; The final argument is the shared tail and can be any Lisp object.
+  (let ((items sequences) converted)
+    (while (and (cdr items) (not (stringp (car items)))) (setq items (cdr items)))
+    (if (not (cdr items)) (apply #'append sequences)
+      (while (cdr sequences)
+        (push (lexical--string-codes (pop sequences)) converted))
+      (apply #'append (nconc (nreverse converted) sequences)))))
+
+(defun lexical--vconcat (&rest sequences)
+  (apply #'vconcat (mapcar #'lexical--string-codes sequences)))
+
+(defconst lexical--sequence-ops
+  '((mapcar . lexical--mapcar) (mapc . lexical--mapc)
+    (elt . lexical--elt) (append . lexical--append) (vconcat . lexical--vconcat)))
+
 (defun lexical--emit (form scope)
   (let ((op (car-safe form)))
     (cond
@@ -278,9 +311,11 @@ literals here. Loading Lisp must not run file-local variable hooks."
      ((eq op 'quote) form)
      ((eq op 'function)
       (let ((fn (cadr form)))
-        (if (eq (car-safe fn) 'lambda)
-            (lexical--lambda (cadr fn) (cddr fn) scope)
-          form)))
+        (cond ((eq (car-safe fn) 'lambda)
+               (lexical--lambda (cadr fn) (cddr fn) scope))
+              ((assq fn lexical--sequence-ops)
+               (list 'function (cdr (assq fn lexical--sequence-ops))))
+              (t form))))
      ((eq op 'lambda) (lexical--lambda (cadr form) (cddr form) scope))
      ((eq (car-safe op) 'lambda)
       (cons 'funcall (cons (lexical--emit op scope) (lexical--body (cdr form) scope))))
@@ -298,6 +333,13 @@ literals here. Loading Lisp must not run file-local variable hooks."
       (when (eq (car-safe (cadr form)) 'quote)
         (push (cadr (cadr form)) macroexp--dynvars))
       (cons op (lexical--body (cdr form) scope)))
+     ((and lexical--symbol-macros (memq op '(cl-letf cl-letf*)))
+      (let (bindings)
+        (dolist (binding (cadr form))
+          (let ((place (lexical--symbol-macro (car binding) scope)))
+            (push (if place (cons (cdr place) (cdr binding)) binding) bindings)))
+        (lexical--emit (cons (if (eq op 'cl-letf) 'letf 'letf*)
+                             (cons (nreverse bindings) (cddr form))) scope)))
      ((eq op 'condition-case) (lexical--condition-case form scope))
      ((eq op 'cond)
       (cons 'cond (mapcar (lambda (clause) (lexical--body clause scope)) (cdr form))))
@@ -306,7 +348,8 @@ literals here. Loading Lisp must not run file-local variable hooks."
       (funcall (get op 'lexical-emitter) form scope))
      (t (let ((expanded (lexical--expand form)))
           (if (eq expanded form)
-              (cons op (lexical--body (cdr form) scope))
+              (cons (or (cdr (assq op lexical--sequence-ops)) op)
+                    (lexical--body (cdr form) scope))
             (lexical--emit expanded scope)))))))
 
 (defun lexical--prepare-eval (form environment)

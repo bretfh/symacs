@@ -50,6 +50,7 @@ If TYPE is `defvar', then variable definitions are acceptable.
 return faces created with `make-face' or `copy-face', just those created
 with `defface' and `custom-declare-face'."
   (interactive "SFind source file for symbol: ") ; XEmacs
+  (unless (symbolp sym) (return-from symbol-file nil))
   (let (built-in-file autoload-cons symbol-details)
     (cond ((and (eq 'autoload
 		    (car-safe
@@ -88,6 +89,12 @@ with `defface' and `custom-declare-face'."
 	(if (string-match "\.elc?$" built-in-file)
 	    (concat lisp-directory built-in-file)
 	  (concat source-directory "/src/" built-in-file))))))
+
+(defun find-lisp-object-file-name (object type)
+  "Return the source file of OBJECT given its definition TYPE or function."
+  (when (symbolp object)
+    (symbol-file object (cond ((functionp type) 'defun)
+                              ((memq type '(defun defvar defface)) type)))))
 
 (defun feature-symbols (feature)
   "Return the file and list of symbols associated with a given FEATURE."

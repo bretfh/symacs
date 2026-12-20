@@ -5,13 +5,24 @@
 ;; these macros in the caller's Elisp environment.  No SXCL loader is needed.
 ;; cl.el, cl-extra.el and cl-seq.el are already part of the dumped editor.
 (require 'cl)
+(require 'gv)
+
+;; Keep the editor's specific comparison condition and its arithmetic
+;; ancestry. GNU code catches an invalid comparison by operand type.
+(define-error 'relation-error (get 'relation-error 'error-message)
+  '(arith-error wrong-type-argument))
+
+(defvar cl--gensym-counter 0)
 
 (defun cl-gensym (&optional prefix)
   "Make an uninterned symbol with optional string or numeric PREFIX."
-  (gensym prefix))
+  (if (integerp prefix) (gensym prefix)
+    (prog1 (make-symbol (format "%s%d" (or prefix "G") cl--gensym-counter))
+      (setq cl--gensym-counter (1+ cl--gensym-counter)))))
 
 (defun cl-evenp (integer)
   "Return non-nil if INTEGER is even."
+  (unless (integerp integer) (signal 'wrong-type-argument (list 'integerp integer)))
   (zerop (logand integer 1)))
 
 (defun cl-oddp (integer)
@@ -237,6 +248,177 @@ KEYS may include :test, :test-not and :key."
       (list 'cl-flet (list (car bindings)) (cons 'cl-flet* (cons (cdr bindings) body)))
     (cons 'progn body)))
 
+(defmacro cl-macrolet (bindings &rest body)
+  "Expand BODY with local macros defined by BINDINGS."
+  (cons 'macrolet (cons bindings body)))
+
+(defmacro cl-ecase (expr &rest clauses)
+  "Select a clause by the value of EXPR, signaling on a miss."
+  (cons 'ecase (cons expr clauses)))
+
+(put 'cl-macrolet 'lisp-indent-function 1)
+(put 'cl-ecase 'lisp-indent-function 1)
+
+(defun cl-lib--chars (items)
+  (mapcar (lambda (x) (if (integerp x) (int-char x) x)) items))
+
+(defun cl-map (type function sequence &rest sequences)
+  "Apply FUNCTION across SEQUENCES and collect results of TYPE."
+  (if (null type)
+      (progn (apply #'cl-mapc function sequence sequences) nil)
+    (let ((items (apply #'cl-mapcar function sequence sequences)))
+      (if (eq type 'string) (concat (cl-lib--chars items)) (coerce items type)))))
+
+(defun cl-mapc (function sequence &rest sequences)
+  "Call FUNCTION on corresponding elements and return SEQUENCE."
+  (apply #'mapc function (mapcar #'cl-lib--input (cons sequence sequences)))
+  sequence)
+
+(defun cl-maplist (function list &rest lists)
+  "Collect FUNCTION's results on successive tails of LIST and LISTS."
+  (apply #'maplist function list lists))
+
+(defun cl-mapl (function list &rest lists)
+  "Call FUNCTION on successive tails and return LIST."
+  (apply #'mapl function list lists))
+
+(defun cl-mapcon (function list &rest lists)
+  "Destructively concatenate FUNCTION's results on successive tails."
+  (apply #'mapcon function list lists))
+
+(defun cl-concatenate (type &rest sequences)
+  "Join SEQUENCES, returning a fresh sequence of TYPE."
+  (apply #'concatenate type
+         (if (eq type 'string)
+             (mapcar (lambda (s) (if (stringp s) s (cl-lib--chars s))) sequences)
+           (mapcar #'cl-lib--input sequences))))
+
+(defun cl-make-random-state (&optional state)
+  "Make an independent random state, optionally copying STATE."
+  (make-random-state state))
+
+(defun cl-search (pattern sequence &rest keys)
+  "Find PATTERN in SEQUENCE, returning its start index or nil."
+  (apply #'search (cl-lib--input pattern) (cl-lib--input sequence) keys))
+
+(defun cl-fill (sequence item &rest keys)
+  "Fill the selected range of SEQUENCE with ITEM."
+  (apply #'fill sequence
+         (if (and (stringp sequence) (integerp item)) (int-char item) item) keys))
+
+(defun cl-replace (target source &rest keys)
+  "Copy the selected portion of SOURCE into TARGET, allowing overlap."
+  (apply #'replace target
+         (cond ((eq (stringp target) (stringp source)) source)
+               ((stringp source) (cl-lib--input source))
+               (t (cl-lib--chars source)))
+         keys))
+
+(defun cl-nsubstitute (new old sequence &rest keys)
+  "Destructively replace OLD by NEW in SEQUENCE."
+  (if (stringp sequence)
+      (cl-replace sequence (apply #'nsubstitute new (cl-lib--item old sequence)
+                                   (cl-lib--input sequence) keys))
+    (apply #'nsubstitute new old sequence keys)))
+
+(defun cl-ldiff (list tail)
+  "Copy LIST up to the sublist identical to TAIL."
+  (ldiff list tail))
+
+(defun cl-rassoc (item alist &rest keys)
+  "Find the pair in ALIST whose cdr matches ITEM."
+  (apply #'rassoc* item alist keys))
+
+(defun cl-constantly (value)
+  "Return a function returning VALUE regardless of its arguments."
+  (apply-partially (lambda (saved &rest ignored) saved) value))
+
+(defun cl-endp (list)
+  "Return t for nil, nil for a cons, and signal for other objects."
+  (unless (listp list) (signal 'wrong-type-argument (list 'listp list)))
+  (null list))
+
+(defun cl-nth-value (index values)
+  "Select INDEX from the list returned by Elisp's cl-values."
+  (nth index values))
+
+(defmacro cl-the (type form)
+  "Check the value of FORM against TYPE and return it."
+  (let ((value (make-symbol "value")))
+    (list 'let (list (list value form))
+          (list 'cl-check-type value type) value)))
+
+(defun cl-digit-char-p (character &optional radix)
+  "Return the weight of CHARACTER in RADIX, or nil."
+  (setq radix (or radix 10))
+  (unless (<= 2 radix 36) (signal 'args-out-of-range (list radix 2 36)))
+  (let* ((code (if (characterp character) (char-int character) character))
+         (digit (cond ((<= 48 code 57) (- code 48))
+                      ((<= 65 code 90) (- code 55))
+                      ((<= 97 code 122) (- code 87)))))
+    (and digit (< digit radix) digit)))
+
+(defun cl-parse-integer (string &rest options)
+  "Parse STRING with :start, :end, :radix and :junk-allowed."
+  (let ((pos (or (plist-get options :start) 0))
+        (end (or (plist-get options :end) (length string)))
+        (radix (or (plist-get options :radix) 10))
+        (sign 1) digit value)
+    (unless (<= 0 pos end (length string))
+      (signal 'args-out-of-range (list string pos end)))
+    (unless (<= 2 radix 36) (signal 'args-out-of-range (list radix 2 36)))
+    (while (and (< pos end) (memq (char-int (aref string pos)) '(9 10 11 12 13 32)))
+      (setq pos (1+ pos)))
+    (when (and (< pos end) (memq (char-int (aref string pos)) '(43 45)))
+      (when (= (char-int (aref string pos)) 45) (setq sign -1))
+      (setq pos (1+ pos)))
+    (while (and (< pos end) (setq digit (cl-digit-char-p (aref string pos) radix)))
+      (setq value (+ (* (or value 0) radix) digit) pos (1+ pos)))
+    (unless (plist-get options :junk-allowed)
+      (while (and (< pos end) (memq (char-int (aref string pos)) '(9 10 11 12 13 32)))
+        (setq pos (1+ pos)))
+      (unless (and value (= pos end)) (error "Invalid integer %S" string)))
+    (and value (* sign value))))
+
+(defun cl-lib--slot-index (struct slot object)
+  (let ((name (cl--struct-defining-name struct)))
+    (unless (cl-typep object name)
+      (signal 'wrong-type-argument (list name object)))
+    (cl-struct-slot-offset name slot)))
+
+(defun cl-struct-slot-value (struct slot object)
+  "Return SLOT in OBJECT, checked against STRUCT."
+  (let ((index (cl-lib--slot-index struct slot object)))
+    (if (listp object) (nth index object) (aref object index))))
+
+(defun cl-lib--set-slot (struct slot object value)
+  (let ((index (cl-lib--slot-index struct slot object)))
+    (if (listp object) (setcar (nthcdr index object) value) (aset object index value))))
+
+(defsetf cl-struct-slot-value cl-lib--set-slot)
+
+(defun cl-first (list) (nth 0 list))
+(defun cl-third (list) (nth 2 list))
+(defun cl-fourth (list) (nth 3 list))
+(defun cl-fifth (list) (nth 4 list))
+(defun cl-sixth (list) (nth 5 list))
+(defun cl-seventh (list) (nth 6 list))
+(defun cl-eighth (list) (nth 7 list))
+(defun cl-ninth (list) (nth 8 list))
+(defun cl-tenth (list) (nth 9 list))
+
+(defun cl-mismatch (left right &rest keys)
+  "Return the first mismatch in LEFT, using GNU character codes."
+  (apply #'mismatch (cl-lib--input left) (cl-lib--input right) keys))
+
+(defun cl-remprop (symbol property)
+  "Remove PROPERTY from SYMBOL and return non-nil if it was present."
+  (remprop symbol property))
+
+(defun cl-second (list)
+  "Return the second element of LIST."
+  (cadr list))
+
 (defmacro cl-case (expr &rest clauses)
   (cons 'case (cons expr clauses)))
 
@@ -268,24 +450,43 @@ place is evaluated once when entering the binding."
 
 (defun cl-plusp (number)
   "Return non-nil if NUMBER is positive."
-  (> number 0))
+  (and (not (eq number not-a-number)) (> number 0)))
 
 (defun cl-minusp (number)
   "Return non-nil if NUMBER is negative."
-  (< number 0))
+  (and (not (eq number not-a-number)) (< number 0)))
 
 (defmacro cl-remf (place property)
   "Remove PROPERTY from the plist in PLACE, returning whether it was present."
   (list 'remf place property))
 
+(defun cl-get (symbol property &optional default)
+  "Read PROPERTY from SYMBOL, distinguishing absence from an explicit nil."
+  (cl-getf (symbol-plist symbol) property default))
+
 (defun cl-getf (plist property &optional default)
-  "Read PROPERTY from PLIST or return DEFAULT for a missing key."
-  (plist-get-default plist property default))
+  "Read PROPERTY from PLIST, ignoring any trailing key without a value."
+  (let ((pair (plist-member plist property)))
+    (if (cdr pair) (cadr pair) default)))
+
+(defun cl-lib--putf (plist property value)
+  (let ((pair (plist-member plist property)))
+    (if (cdr pair)
+        (progn (setcar (cdr pair) value) plist)
+      (cons property (cons value plist)))))
 
 (define-setf-method cl-getf (place property &optional default)
-  ;; The native GETF expander also writes a newly allocated list back
-  ;; through the enclosing place, including structure accessors.
-  (get-setf-method (list 'getf place property default) cl-macro-environment))
+  ;; Keep the enclosing store form, including its once-only temporaries.
+  (let* ((method (get-setf-method place cl-macro-environment))
+         (key (make-symbol "key")) (fallback (make-symbol "default"))
+         (value (make-symbol "value")) (read (nth 4 method)))
+    (list (append (car method) (list key fallback))
+          (append (nth 1 method) (list property default))
+          (list value)
+          (list 'let (list (list (car (nth 2 method))
+                                 (list 'cl-lib--putf read key value)))
+                (nth 3 method) value)
+          (list 'cl-getf read key fallback))))
 
 (defmacro cl-declaim (&rest declarations)
   "Process DECLARATIONS in the editor at compile time and load time."
@@ -300,13 +501,24 @@ place is evaluated once when entering the binding."
   "Define an Elisp macro with a destructuring argument list."
   (cons 'defmacro* (cons name (cons args body))))
 
+(defun cl-lib--number (value)
+  (unless (number-or-marker-p value)
+    (signal 'wrong-type-argument (list 'number-or-marker-p value)))
+  value)
+
+(defun cl-lib--add (value delta)
+  (+ (cl-lib--number value) (cl-lib--number delta)))
+
+(defun cl-lib--subtract (value delta)
+  (- (cl-lib--number value) (cl-lib--number delta)))
+
 (defmacro cl-incf (place &optional delta)
   "Increment PLACE by DELTA, or one."
-  (list 'incf place delta))
+  (list 'cl-callf 'cl-lib--add place (or delta 1)))
 
 (defmacro cl-decf (place &optional delta)
   "Decrement PLACE by DELTA, or one."
-  (list 'decf place delta))
+  (list 'cl-callf 'cl-lib--subtract place (or delta 1)))
 
 (defmacro cl-pushnew (item place &rest keys)
   "Push ITEM onto PLACE unless it is already present."
@@ -378,7 +590,7 @@ work with structures.  The underlying representation is SXEmacs's."
     (char-table array) (function atom) (subr compiled-function)
     (primitive-function subr) (compiled-function function) (closure function)
     (interpreted-function closure) (byte-code-function compiled-function closure)
-    (oclosure closure) (hash-table atom) (buffer atom) (frame atom)
+    (accessor oclosure) (oclosure closure) (hash-table atom) (buffer atom) (frame atom)
     (window atom) (window-configuration atom) (process atom) (record atom)))
 
 (defun cl--describe-slot (spec)
@@ -426,6 +638,60 @@ work with structures.  The underlying representation is SXEmacs's."
   (put name 'cl--class class))
 
 (defsetf cl--find-class cl--register-class)
+
+(defun cl-old-struct-compat-mode (&optional arg)
+  "Enable recognition of tagged vectors from older cl-defstruct libraries."
+  (interactive "P")
+  (setq cl-old-struct-compat-mode
+        (if (eq arg 'toggle) (not cl-old-struct-compat-mode)
+          (> (prefix-numeric-value arg) 0))))
+
+(defun cl--struct-get-class (name)
+  "Resolve a structure name or a descriptor."
+  (if (symbolp name)
+      (or (cl--find-class name)
+          (and (get name 'cl-struct-type) (cl--refresh-structure-class name))
+          (error "Unknown structure %S" name))
+    name))
+
+(defun cl-struct-define (name doc parent type named slots children tag print)
+  "Install the layout supplied by a GNU cl-defstruct expansion."
+  (when (or (not (symbolp name)) (assq name cl--builtin-parents))
+    (signal 'wrong-type-argument (list 'cl--struct-name-p name)))
+  (let* ((legacy (null type))
+         (record (eq type 'record))
+         (data (if (and (or legacy record) (eq (caar slots) 'cl-tag-slot))
+                   (cdr slots) slots))
+         (class (or (get name 'cl--class) (cl--struct-new name)))
+         (index (make-hash-table :test 'eq))
+         (position (if (or record legacy) 1 0)))
+    (dolist (slot data)
+      (puthash (car slot) position index)
+      (setq position (1+ position)))
+    (setf (cl--class-docstring class) doc
+          (cl--class-parents class)
+          (list (cl--struct-get-class (or parent (if (eq type 'list) 'cons
+                                                  (or type 'record)))))
+          (cl--class-slots class) (vconcat (mapcar #'cl--describe-slot data))
+          (cl--class-index-table class) index
+          (cl--struct-class-tag class) tag
+          (cl--struct-class-children-sym class) children
+          (cl--struct-class-type class) (unless record type)
+          (cl--struct-class-named class) named
+          (cl--struct-class-print class) print)
+    (if (boundp children) (add-to-list children tag) (set children (list tag)))
+    (put name 'cl--class class)
+    (put name 'cl-struct-type (list (if (eq type 'list) 'list 'vector) named))
+    (put name 'cl-struct-include parent)
+    (put name 'cl-struct-slots
+         (if (or record legacy) (cons '(cl-tag-slot) data) data))
+    (put name 'cl--struct-index-table index)
+    (put name 'cl--record-layout record)
+    (when legacy
+      (set tag class)
+      (fset tag :quick-object-witness-check)
+      (cl-old-struct-compat-mode 1))
+    class))
 
 (defun cl-find-class (type)
   "Return the Elisp class named TYPE, or nil."
@@ -483,7 +749,9 @@ work with structures.  The underlying representation is SXEmacs's."
   (coerce object type))
 (defun cl-substitute (new old sequence &rest keywords)
   "Return a copy of SEQUENCE with matching elements replaced by NEW."
-  (apply #'substitute new old sequence keywords))
+  (cl-lib--result sequence
+                  (apply #'substitute (cl-lib--item new sequence)
+                         (cl-lib--item old sequence) (cl-lib--input sequence) keywords)))
 
 (defmacro cl-typecase (expression &rest clauses)
   "Evaluate EXPRESSION once and run the first matching type clause."
@@ -526,7 +794,12 @@ work with structures.  The underlying representation is SXEmacs's."
 
 (defmacro cl-symbol-macrolet (bindings &rest body)
   "Expand references to the names in BINDINGS within BODY."
-  (cons 'symbol-macrolet (cons bindings body)))
+  ;; macroexpand-all can visit this form before the lexical pass. Use
+  ;; the same binding-identity rules in that order as in ordinary source.
+  (if lexical-binding
+      (lexical--finish
+       (lexical--symbol-macrolet (cons 'cl-symbol-macrolet (cons bindings body)) nil))
+    (cons 'symbol-macrolet (cons bindings body))))
 
 (lexical-register-emitter 'cl-symbol-macrolet 'lexical--symbol-macrolet)
 (put 'cl-symbol-macrolet 'lisp-indent-function 1)

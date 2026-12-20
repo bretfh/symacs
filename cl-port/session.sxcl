@@ -12,7 +12,7 @@
 (defun sxcl--local-name-p (path)
   ;; Don't trigger remote handlers or remember Git's transient edit buffers.
   (and (elisp:stringp path) (> (length path) 1) (char= (char path 0) #\/)
-       (not (string-match "[\n\r\t]" path))
+       (not (string-match #E"[\n\r\t]" path))
        (not (string-match "/\\.git/" path))
        (not (find-file-name-handler path 'insert-file-contents))
        (not (equal path sxcl--session-file))))
@@ -30,7 +30,7 @@
       (with-temp-buffer
         (insert (sxcl--file-input sxcl--session-file))
         (goto-char (point-min))
-        (while (re-search-forward "^\\([0-9]+\\|M\\)\t\\(.+\\)$" nil t)
+        (while (re-search-forward #E"^\\([0-9]+\\|M\\)\t\\(.+\\)$" nil t)
           (let ((kind (match-string 1)) (text (match-string 2)))
             (cond ((equal kind "M") (push text commands))
                   ((and (< (length kind) 16) (sxcl--local-name-p text))
@@ -42,7 +42,7 @@
     (dolist (item items (nreverse result))
       (let ((key (if (consp item) (car item) item)))
         (when (and (> left 0) (elisp:stringp key) (not (gethash key seen))
-                   (not (string-match "[\n\r\t]" key)))
+                   (not (string-match #E"[\n\r\t]" key)))
           (puthash key t seen)
           (decf left)
           (push item result))))))
@@ -89,9 +89,9 @@
               (unless (file-symlink-p file)
                 (with-temp-buffer
                   (dolist (entry (sxcl--recent-first (append local old)))
-                    (insert (elisp:format "%d\t%s\n" (cdr entry) (car entry))))
+                    (insert (elisp:format #E"%d\t%s\n" (cdr entry) (car entry))))
                   (dolist (cmd (sxcl--recent-first (append (nreverse commands) history)))
-                    (insert "M\t" cmd "\n"))
+                    (insert #E"M\t" cmd #E"\n"))
                   (sxcl--file-output file (buffer-string) :supersede)
                   (set-file-modes file #o600))))))
       (error (e) (message "Could not save SXCL history: %s" e)))))
@@ -131,5 +131,5 @@
     (when (and (file-regular-p (car entry)) (file-readable-p (car entry)))
       (return (find-file (car entry))))))
 
-(unless (lookup-key global-map "\C-xrf")
-  (define-key global-map "\C-xrf" 'sxcl-recent-file))
+(unless (lookup-key global-map #E"\C-xrf")
+  (define-key global-map #E"\C-xrf" 'sxcl-recent-file))

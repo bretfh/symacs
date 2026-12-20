@@ -1011,6 +1011,69 @@ Return non-nil if any character changed.  OBJECT defaults to this buffer."
   "Return OBJECT if a list, otherwise a one-element list containing it."
   (if (listp object) object (list object)))
 
+(defun read--resolve-labels (root references &optional unwrap)
+  ;; The native reader has finished building the containers. Only replace
+  ;; references into already-open definitions. No global symbol is special.
+  (let ((todo (list root)) (seen (make-hash-table :test 'eq)) node edge)
+    (while todo
+      (setq node (pop todo))
+      (when unwrap (setq node (funcall unwrap node)))
+      (unless (gethash node seen)
+        (cond ((consp node)
+               (puthash node t seen)
+               (if (setq edge (gethash (car node) references))
+                   (setcar node (cdr edge)) (push (car node) todo))
+               (if (setq edge (gethash (cdr node) references))
+                   (setcdr node (cdr edge)) (push (cdr node) todo)))
+              ((vectorp node)
+               (puthash node t seen)
+               (dotimes (index (length node))
+                 (if (setq edge (gethash (aref node index) references))
+                     (aset node index (cdr edge)) (push (aref node index) todo)))))))
+    root))
+
+(defun read--finish-circle (root marker)
+  (let ((references (make-hash-table :test 'eq)))
+    (puthash marker (cons nil root) references)
+    (read--resolve-labels root references)))
+
+(defun function-alias-p (function &optional noerror)
+  "Return the successive symbol targets of FUNCTION, or nil."
+  (let (chain)
+    (while (and (symbolp function) (fboundp function)
+                (setq function (symbol-function function))
+                (symbolp function))
+      (when (memq function chain)
+        (signal 'cyclic-function-indirection (list function)))
+      (push function chain))
+    (nreverse chain)))
+
+(defvar print-circle nil "Enable shared object labels in the Elisp pretty printer.")
+(defvar print-quoted t "Use abbreviated quotation syntax in the Elisp pretty printer.")
+(defvar print-gensym nil "Print uninterned symbols with a prefix.")
+
+(defvar debugger-stack-frame-as-list nil
+  "Whether the Elisp debugger prints a frame as a list.")
+
+
+(defun always (&rest arguments)
+  "Return t for any arguments."
+  t)
+
+(defun xor (a b)
+  "Return the sole non-nil argument, or nil."
+  (if a (and (not b) a) b))
+
+(defun proper-list-p (object)
+  "Return the length of a proper list, nil for dotted or circular lists."
+  (let ((slow object) (size 0))
+    (while (consp object)
+      (setq object (cdr object) size (1+ size))
+      (when (zerop (logand size 1))
+        (setq slow (cdr slow))
+        (when (eq object slow) (setq object 'cycle))))
+    (and (null object) size)))
+
 (defun apply-partially (function &rest args)
   "Return a closure applying FUNCTION to ARGS followed by later arguments."
   (sxcl--make-closure
@@ -1653,6 +1716,48 @@ and `call-with-condition-handler'."
                   start (1+ end)))))
       (concat out (substring text start)))))
 
+(defmacro and-let* (bindings &rest body)
+  "Stop on a nil binding, otherwise return BODY or the last binding."
+  (if body (cons 'when-let* (cons bindings body))
+    (if (null bindings) t
+      (let* ((last (car (last bindings)))
+             (value (cond ((symbolp last) last)
+                          ((cdr last) (cadr last))
+                          (t (car last)))))
+        (list 'when-let* (butlast bindings) value)))))
+
+(defun take (n list)
+  "Return a list of the first N elements of LIST."
+  (let (head)
+    (while (and (> n 0) list)
+      (push (car list) head)
+      (setq n (1- n) list (cdr list)))
+    (nreverse head)))
+
+(defun ensure-empty-lines (&optional lines)
+  "Leave LINES blank lines immediately before point, by default one."
+  (interactive "p")
+  (unless (bolp) (insert "\n"))
+  (let* ((end (point))
+         (count (save-excursion
+                  (skip-chars-backward "\n")
+                  (- end (point) (if (bobp) 0 1))))
+         (delta (- (or lines 1) count)))
+    (cond ((> delta 0) (insert (make-string delta ?\n)))
+          ((< delta 0) (delete-region (+ end delta) end)))))
+
+(defun string-lines (string &optional omit-nulls keep-newlines)
+  "Split STRING at newlines, optionally dropping empty lines or retaining delimiters."
+  (let ((start 0) (size (length string)) end lines)
+    (when (and (zerop size) (not omit-nulls)) (push "" lines))
+    (while (< start size)
+      (setq end (or (string-search "\n" string start) size))
+      (unless (and omit-nulls (= start end))
+        (push (substring string start (if (and keep-newlines (< end size)) (1+ end) end))
+              lines))
+      (setq start (1+ end)))
+    (nreverse lines)))
+
 (defmacro if-let* (bindings then &rest else)
   "Evaluate BINDINGS in order, skipping initializers after the first nil.
 Run THEN on success or ELSE with the remaining bindings set to nil."
@@ -1722,6 +1827,42 @@ yourself.]"
 (defun defined-error-p (sym)
   "Returns non-nil if SYM names a currently-defined error."
   (and (symbolp sym) (not (null (get sym 'error-conditions)))))
+
+(defvar eval-buffer-list nil
+  "Buffers currently being evaluated, innermost first.")
+
+(defun handler-bind--dispatch (handlers condition)
+  (let ((types (get (car condition) 'error-conditions)))
+    (while handlers
+      (let ((names (car handlers)))
+        (while (and names (not (or (eq (car names) t)
+                                   (memq (car names) types))))
+          (setq names (cdr names)))
+        (when names (funcall (cadr handlers) condition)))
+      (setq handlers (cddr handlers)))))
+
+(defun handler-bind-1 (body &rest handlers)
+  "Call BODY with alternating condition lists and handler functions.
+A handler sees the signaling stack and can return to continue the search."
+  (let ((tail handlers))
+    (while tail
+      (unless (and (consp (cdr tail)) (listp (car tail)))
+        (error "Invalid condition handlers %S" tail))
+      (setq tail (cddr tail))))
+  (call-with-condition-handler
+   (apply-partially #'handler-bind--dispatch handlers) body))
+
+(defmacro handler-bind (handlers &rest body)
+  "Call each matching handler at the signal site while evaluating BODY.
+Each clause is (CONDITIONS HANDLER), where CONDITIONS is a symbol or
+list of symbols and HANDLER evaluates to a function of one argument."
+  (let (args)
+    (dolist (entry handlers)
+      (let ((names (car entry)))
+        (push (list 'quote (if (listp names) names (list names))) args)
+        (push (cadr entry) args)))
+    (cons 'handler-bind-1
+          (cons (list 'function (cons 'lambda (cons nil body))) (nreverse args)))))
 
 (defun backtrace-in-condition-handler-eliminating-handler (handler-arg-name)
   "Return a backtrace inside of a condition handler, eliminating the handler.
@@ -1973,6 +2114,16 @@ properties to add to the result."
 			 properties
 			 str)
     str))
+
+(defvar filter-buffer-substring-function #'filter-buffer-substring--default
+  "Function used to extract text for copying or deletion.")
+
+(defun filter-buffer-substring--default (start end delete)
+  (if delete (delete-and-extract-region start end) (buffer-substring start end)))
+
+(defun filter-buffer-substring (start end &optional delete)
+  "Return the filtered text between START and END, optionally deleting it."
+  (funcall filter-buffer-substring-function start end delete))
 
 ;; `delete-and-extract-region' is a builtin in GNU Emacs 21.
 (defun delete-and-extract-region (start end)

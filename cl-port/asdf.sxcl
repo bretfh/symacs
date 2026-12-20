@@ -242,7 +242,7 @@
 
 (defun sxcl-load-asd (file &optional read-eval)
   "Load a trusted local system. With a prefix enable #. in component source."
-  (interactive "fLoad trusted system definition: \nP")
+  (interactive #E"fLoad trusted system definition: \nP")
   (let ((*read-eval* (or read-eval *read-eval*)))
     (sxcl--call-with-asd
      file (lambda (name)

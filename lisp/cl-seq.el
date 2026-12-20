@@ -177,7 +177,7 @@ Keywords supported:  :start :end"
   (cl-parsing-keywords ((:start 0) :end) ()
     (if (listp seq)
 	(let ((p (nthcdr cl-start seq))
-	      (n (if cl-end (- cl-end cl-start) 8000000)))
+	      (n (if cl-end (- cl-end cl-start) most-positive-fixnum)))
 	  (while (and p (>= (setq n (1- n)) 0))
 	    (setcar p item)
 	    (setq p (cdr p))))
@@ -208,16 +208,16 @@ Keywords supported:  :start1 :end1 :start2 :end2"
 			    (elt cl-seq2 (+ cl-start2 cl-n))))))
       (if (listp cl-seq1)
 	  (let ((cl-p1 (nthcdr cl-start1 cl-seq1))
-		(cl-n1 (if cl-end1 (- cl-end1 cl-start1) 4000000)))
+		(cl-n1 (if cl-end1 (- cl-end1 cl-start1) most-positive-fixnum)))
 	    (if (listp cl-seq2)
 		(let ((cl-p2 (nthcdr cl-start2 cl-seq2))
 		      (cl-n (min cl-n1
-				 (if cl-end2 (- cl-end2 cl-start2) 4000000))))
+				 (if cl-end2 (- cl-end2 cl-start2) most-positive-fixnum))))
 		  (while (and cl-p1 cl-p2 (>= (setq cl-n (1- cl-n)) 0))
 		    (setcar cl-p1 (car cl-p2))
 		    (setq cl-p1 (cdr cl-p1) cl-p2 (cdr cl-p2))))
 	      (setq cl-end2 (min (or cl-end2 (length cl-seq2))
-				 (+ cl-start2 cl-n1)))
+				 (if cl-end1 (+ cl-start2 cl-n1) (length cl-seq2))))
 	      (while (and cl-p1 (< cl-start2 cl-end2))
 		(setcar cl-p1 (aref cl-seq2 cl-start2))
 		(setq cl-p1 (cdr cl-p1) cl-start2 (1+ cl-start2)))))
@@ -241,9 +241,9 @@ to avoid corrupting the original SEQ.
 Keywords supported:  :test :test-not :key :count :start :end :from-end"
   (cl-parsing-keywords (:test :test-not :key :if :if-not :count :from-end
 			(:start 0) :end) ()
-    (if (<= (or cl-count (setq cl-count 8000000)) 0)
+    (if (<= (or cl-count (setq cl-count most-positive-fixnum)) 0)
 	cl-seq
-      (if (or (nlistp cl-seq) (and cl-from-end (< cl-count 4000000)))
+      (if (or (nlistp cl-seq) (and cl-from-end (< cl-count most-positive-fixnum)))
 	  (let ((cl-i (cl-seq--position cl-item cl-seq cl-start cl-end
 				   cl-from-end)))
 	    (if cl-i
@@ -255,7 +255,7 @@ Keywords supported:  :test :test-not :key :count :start :end :from-end"
 		  (if (listp cl-seq) cl-res
 		    (if (stringp cl-seq) (concat cl-res) (vconcat cl-res))))
 	      cl-seq))
-	(setq cl-end (- (or cl-end 8000000) cl-start))
+	(setq cl-end (- (or cl-end most-positive-fixnum) cl-start))
 	(if (= cl-start 0)
 	    (while (and cl-seq (> cl-end 0)
 			(cl-check-test cl-item (car cl-seq))
@@ -298,10 +298,10 @@ This is a destructive function; it reuses the storage of SEQ whenever possible.
 Keywords supported:  :test :test-not :key :count :start :end :from-end"
   (cl-parsing-keywords (:test :test-not :key :if :if-not :count :from-end
 			(:start 0) :end) ()
-    (if (<= (or cl-count (setq cl-count 8000000)) 0)
+    (if (<= (or cl-count (setq cl-count most-positive-fixnum)) 0)
 	cl-seq
       (if (listp cl-seq)
-	  (if (and cl-from-end (< cl-count 4000000))
+	  (if (and cl-from-end (< cl-count most-positive-fixnum))
 	      (let (cl-i)
 		(while (and (>= (setq cl-count (1- cl-count)) 0)
 			    (setq cl-i (cl-seq--position cl-item cl-seq cl-start
@@ -311,7 +311,7 @@ Keywords supported:  :test :test-not :key :count :start :end :from-end"
 		      (setcdr cl-tail (cdr (cdr cl-tail)))))
 		  (setq cl-end cl-i))
 		cl-seq)
-	    (setq cl-end (- (or cl-end 8000000) cl-start))
+	    (setq cl-end (- (or cl-end most-positive-fixnum) cl-start))
 	    (if (= cl-start 0)
 		(progn
 		  (while (and cl-seq
@@ -423,7 +423,7 @@ Keywords supported:  :test :test-not :key :count :start :end :from-end"
   (cl-parsing-keywords (:test :test-not :key :if :if-not :count
 			(:start 0) :end :from-end) ()
     (if (or (eq cl-old cl-new)
-	    (<= (or cl-count (setq cl-from-end nil cl-count 8000000)) 0))
+	    (<= (or cl-count (setq cl-from-end nil cl-count most-positive-fixnum)) 0))
 	cl-seq
       (let ((cl-i (cl-seq--position cl-old cl-seq cl-start cl-end)))
 	(if (not cl-i)
@@ -455,10 +455,10 @@ This is a destructive function; it reuses the storage of SEQ whenever possible.
 Keywords supported:  :test :test-not :key :count :start :end :from-end"
   (cl-parsing-keywords (:test :test-not :key :if :if-not :count
 			(:start 0) :end :from-end) ()
-    (or (eq cl-old cl-new) (<= (or cl-count (setq cl-count 8000000)) 0)
-	(if (and (listp cl-seq) (or (not cl-from-end) (> cl-count 4000000)))
+    (or (eq cl-old cl-new) (<= (or cl-count (setq cl-count most-positive-fixnum)) 0)
+	(if (and (listp cl-seq) (or (not cl-from-end) (= cl-count most-positive-fixnum)))
 	    (let ((cl-p (nthcdr cl-start cl-seq)))
-	      (setq cl-end (- (or cl-end 8000000) cl-start))
+	      (setq cl-end (- (or cl-end most-positive-fixnum) cl-start))
 	      (while (and cl-p (> cl-end 0) (> cl-count 0))
 		(if (cl-check-test cl-old (car cl-p))
 		    (progn
@@ -525,7 +525,7 @@ Keywords supported:  :test :test-not :key :start :end :from-end"
 (defun cl-seq--position (cl-item cl-seq cl-start &optional cl-end cl-from-end)
   (if (listp cl-seq)
       (let ((cl-p (nthcdr cl-start cl-seq)))
-	(or cl-end (setq cl-end 8000000))
+	(or cl-end (setq cl-end most-positive-fixnum))
 	(let ((cl-res nil))
 	  (while (and cl-p (< cl-start cl-end) (or (not cl-res) cl-from-end))
 	    (if (cl-check-test cl-item (car cl-p))
@@ -677,7 +677,7 @@ Keywords supported:  :test :test-not :key"
 	(while (and cl-list (not (cl-check-test cl-item (car cl-list))))
 	  (setq cl-list (cdr cl-list)))
 	cl-list)
-    (if (and (numberp cl-item) (not (integerp cl-item)))
+    (if (numberp cl-item)
 	(member cl-item cl-list)
       (memq cl-item cl-list))))
 
@@ -715,7 +715,7 @@ Keywords supported:  :test :test-not :key"
 			(not (cl-check-test cl-item (car (car cl-alist))))))
 	  (setq cl-alist (cdr cl-alist)))
 	(and cl-alist (car cl-alist)))
-    (if (and (numberp cl-item) (not (integerp cl-item)))
+    (if (numberp cl-item)
 	(assoc cl-item cl-alist)
       (assq cl-item cl-alist))))
 
@@ -758,7 +758,7 @@ This is a non-destructive function; it makes a copy of the data if necessary
 to avoid corrupting the original LIST1 and LIST2.
 Keywords supported:  :test :test-not :key"
   (cond ((null cl-list1) cl-list2) ((null cl-list2) cl-list1)
-	((equal cl-list1 cl-list2) cl-list1)
+	((and (null cl-keys) (equal cl-list1 cl-list2)) cl-list1)
 	(t
 	 (or (>= (length cl-list1) (length cl-list2))
 	     (setq cl-list1 (prog1 cl-list2 (setq cl-list2 cl-list1))))
@@ -959,6 +959,7 @@ Keywords supported:  :test :test-not :key"
   (and (not (consp cl-x)) (not (consp cl-y)) (cl-check-match cl-x cl-y)))
 
 
+(provide 'cl-seq)
 (run-hooks 'cl-seq-load-hook)
 
 ;;; cl-seq.el ends here

@@ -303,7 +303,7 @@
   (when (sxcl--terminal-eof in) (return-from sxcl--terminal-chunk nil))
   (unless elisp:noninteractive
     (return-from sxcl--terminal-chunk
-      (if nowait t (concat (elisp:read-string "SXCL input: ") "\n"))))
+      (if nowait t (concat (elisp:read-string "SXCL input: ") #E"\n"))))
   (loop
     (let ((chunk (elisp:sxcl--stdin-chunk nowait)))
       (when (eq chunk t) (return t))
@@ -494,7 +494,7 @@
               (sxcl--input-position in) next (sxcl--input-previous in) nil)
         (values (car entry) (null (cdr entry)))))
      (t
-      (let* ((match (save-match-data (string-match "\n" text start)))
+      (let* ((match (save-match-data (string-match #E"\n" text start)))
              (newline (and match (< match end) match)))
         (setf (sxcl--input-position in) (if newline (1+ newline) end)
               (sxcl--input-previous in) nil)

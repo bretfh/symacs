@@ -237,7 +237,7 @@ Supply dependencies explicitly in any order. Return SXCL-BUILD-SYSTEM units."
 
 (defun sxcl--system-data (path)
   (let* ((text (sxcl--file-input path)) (read (elisp:read-from-string text)))
-    (when (elisp:string-match "[^ \t\r\n]" text (cdr read))
+    (when (elisp:string-match #E"[^ \t\r\n]" text (cdr read))
       (error "Extra data in %s" path))
     (car read)))
 
@@ -254,7 +254,7 @@ Supply dependencies explicitly in any order. Return SXCL-BUILD-SYSTEM units."
       (mapcar (lambda (name)
                 (unless (and (sxcl--unit-name-p name) (not (position #\@ name))) (error "Invalid unit in %s" path))
                 (list :name name :artifact (concat name ".sxclc")))
-              (elisp:split-string text "\n" t)))))
+              (elisp:split-string text #E"\n" t)))))
 
 (defun sxcl-load-system (directory)
   "Load a trusted compiled system and its libraries in the recorded order."
@@ -326,7 +326,7 @@ Supply dependencies explicitly in any order. Return SXCL-BUILD-SYSTEM units."
           (setf (getf entry :artifact) path)
           (push entry entries))))
     (sxcl--file-output (sxcl--manifest-path directory)
-                       (concat (elisp:prin1-to-string (cons :sxcl-system-2 (nreverse entries))) "\n")
+                       (concat (elisp:prin1-to-string (cons :sxcl-system-2 (nreverse entries))) #E"\n")
                        :supersede)))
 
 (defun sxcl--build-graph (order outputs groups force &optional resident metadata)

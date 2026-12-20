@@ -3,7 +3,7 @@
 (defun heading-level ()
   (save-excursion
     (beginning-of-line)
-    (when (elisp:looking-at "^\\(\\*+\\)[ \t]")
+    (when (elisp:looking-at #E"^\\(\\*+\\)[ \t]")
       (- (elisp:match-end 1) (elisp:match-beginning 1)))))
 
 (defmacro with-heading ((level) &body body)

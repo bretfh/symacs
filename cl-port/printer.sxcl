@@ -57,7 +57,7 @@
   (if (or *print-escape* *print-readably*)
       (progn
         (write-string "#P" stream)
-        (write-string (sxcl--print-editor-object (namestring object)) stream))
+        (print-object (namestring object) stream))
     (write-string (namestring object) stream))
   object)
 
@@ -190,8 +190,12 @@
   object)
 
 (defmethod print-object ((object string) stream)
-  (let ((text (sxcl--sequence-value object)))
-    (write-string (if *print-escape* (elisp:prin1-to-string text) text) stream))
+  (let ((text (sxcl--sequence-value object))
+        (elisp:print-escape-newlines nil)
+        (elisp:print-string-length nil))
+    (declare (special elisp:print-escape-newlines elisp:print-string-length))
+    (write-string (if (or *print-escape* *print-readably*)
+                      (elisp:prin1-to-string text) text) stream))
   object)
 
 (defun sxcl--write-dimension (array stream dims start stride)

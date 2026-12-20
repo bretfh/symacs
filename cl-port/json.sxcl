@@ -37,7 +37,7 @@
           (aref out 3) (getf args :false-object :false))
     out))
 
-(defun space-skip () (elisp:skip-chars-forward " \t\n\r"))
+(defun space-skip () (elisp:skip-chars-forward #E" \t\n\r"))
 
 (defun take (char)
   (when (eq (elisp:char-after) char) (elisp:forward-char 1) t))

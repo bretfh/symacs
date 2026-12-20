@@ -256,7 +256,7 @@ Supports Common Lisp lambda lists."
     (let ((save-args args)
 	  (restarg (memq '&rest args))
 	  (safety (if (cl-compiling-file) cl-optimize-safety 3))
-	  (keys nil)
+	  (keys nil) (has-keys (memq '&key args))
 	  (laterarg nil) (exactarg nil) minarg)
       (or num (setq num 0))
       (if (listp (cadr restarg))
@@ -355,7 +355,7 @@ Supports Common Lisp lambda lists."
 				  bind-inits)))))))
       (setq keys (nreverse keys))
       (or (and (eq (car args) '&allow-other-keys) (cl-pop args))
-	  (null keys) (= safety 0)
+	  (not has-keys) (= safety 0)
 	  (let* ((var (gensym "--keys--"))
 		 (allow '(:allow-other-keys))
 		 (check (list
@@ -367,7 +367,7 @@ Supports Common Lisp lambda lists."
 				(list 'setq var (list 'cdr (list 'cdr var))))
 			  (list (list 'car
 				      (list 'cdr
-					    (list 'memq (cons 'quote allow)
+					    (list 'memq (list 'quote :allow-other-keys)
 						  restarg)))
 				(list 'setq var nil))
 			  (list t
@@ -2776,14 +2776,32 @@ copier, a `NAME-p' predicate, and setf-able `NAME-SLOT' accessors."
 		       (cons '&key (delq nil (copy-sequence slots))))
 		 constrs))
     (while constrs
-      (let* ((name (caar constrs))
-	     (args (cadr (cl-pop constrs)))
+      (let* ((constructor (cl-pop constrs))
+	     (name (car constructor))
+	     (args (cadr constructor))
+	     (documentation (nth 2 constructor))
 	     (anames (cl-arglist-args args))
 	     (make (mapcar* #'(lambda (s d) (if (memq s anames) s d))
 			    slots defaults)))
-	(cl-push (list 'defsubst* name
-		       (list* '&cl-defs (list 'quote (cons nil descs)) args)
-		       (cons (if record-layout 'record type) make)) forms)
+	;; Leave simple positional and optional arguments in the native
+	;; signature. Auxiliary bindings are local to the constructor.
+	(let* ((aux (memq '&aux args))
+	       (params (ldiff args aux))
+	       (simple (and gnu
+	                    (every (lambda (param)
+	                             (and (symbolp param)
+	                                  (or (eq param '&optional)
+	                                      (not (memq param lambda-list-keywords)))))
+	                           params)
+	                    (not (some (lambda (param) (cadr (assq param descs)))
+	                               (cdr (memq '&optional params))))))
+	       (body (cons (if record-layout 'record type) make)))
+	  (cl-push (append (list (if simple 'defsubst 'defsubst*) name
+	                         (if simple params
+	                           (list* '&cl-defs (list 'quote (cons nil descs)) args)))
+	                   (and documentation (list documentation))
+	                   (list (if (and simple aux) (list 'let* (cdr aux) body) body)))
+	           forms))
 	(if (cl-safe-expr-p (cons 'progn (mapcar 'second descs)))
 	    (cl-push (cons name t) side-eff))))
     (if print-auto (nconc print-func (list '(princ ")" cl-s) t)))

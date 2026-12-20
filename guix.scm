@@ -122,6 +122,8 @@
             (unsetenv "SXCL_BUILD_ROOT")))
         (add-after 'install 'test-installed-editor
           (lambda _
+            (setenv "SXCL_TEST_EXECUTABLE" (string-append #$output "/bin/sxcl"))
+            (invoke "bash" "cl-port/check-ert")
             (with-directory-excursion "/tmp"
               (invoke (string-append #$output "/bin/sxcl") "--compiled" "--batch"
                       "-eval" "(progn (unless sxcl-restored-p (error \"Missing saved CL heap\")) (require 'timer) (load (expand-file-name \"harbor/import.el\" sxcl-directory) nil t) (unless (equal (sxcl-eval-string \"(+ 40 2)\") '(42)) (error \"SXCL startup failed\")))")))))))

@@ -97,7 +97,7 @@
     (unless (and (eq (current-buffer) (marker-buffer where))
                  (<= start (marker-position where) end))
       (error "Visit the active review line first"))
-    (when (elisp:string-match "[\n\r]" text) (error "Expected one line"))
+    (when (elisp:string-match #E"[\n\r]" text) (error "Expected one line"))
     (delete-region start end)
     (goto-char start)
     (insert text)

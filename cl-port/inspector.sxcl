@@ -233,15 +233,15 @@
             (incf i)))))
     (setf (sxcl-inspection-rows state) fields)
     (erase-buffer)
-    (insert (elisp:format "SXCL    %s    %s\n"
+    (insert (elisp:format #E"SXCL    %s    %s\n"
                     (sxcl-prin1-to-string (class-name (class-of object)))
                     (sxcl--preview object)))
     (insert (if (or (typep object 'condition) (typep object 'restart))
                 "RET follow  R restart  b back  d source  p print  g refresh  q close"
               "RET follow  b back  c class  e edit  d source  p print  g refresh  q close")
-            "\n\n")
+            #E"\n\n")
     (dolist (entry fields)
-      (insert (elisp:format "%s %-18s  %s\n" (if (nth 2 entry) "*" " ")
+      (insert (elisp:format #E"%s %-18s  %s\n" (if (nth 2 entry) "*" " ")
                       (car entry) (sxcl--preview (cadr entry)))))
     (goto-char (point-min))
     (forward-line (+ 3 (min index (max 0 (1- (length fields))))))
@@ -268,7 +268,7 @@
       (setq major-mode 'sxcl-heap-mode mode-name "SXCL Heap" buffer-read-only t)
       (buffer-disable-undo))
     (erase-buffer)
-    (insert text "\ng collect and refresh   q quit\n")
+    (insert text #E"\ng collect and refresh   q quit\n")
     (goto-char (point-min))
     (set-buffer-modified-p nil)))
 
@@ -398,8 +398,8 @@
 
 (defvar sxcl-inspector-map
   (let ((map (make-sparse-keymap)))
-    (define-key map "\r" 'sxcl-inspector-follow)
-    (define-key map "\C-c\C-l" 'sxcl-inspector-rebuild)
+    (define-key map #E"\r" 'sxcl-inspector-follow)
+    (define-key map #E"\C-c\C-l" 'sxcl-inspector-rebuild)
     (define-key map "c" 'sxcl-inspector-class)
     (define-key map "b" 'sxcl-inspector-back)
     (define-key map "e" 'sxcl-inspector-edit)

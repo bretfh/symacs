@@ -5243,13 +5243,104 @@ Set SYMBOL's top-level default to VALUE, preserving active let bindings.
 /*			      Backtraces				*/
 /************************************************************************/
 
-DEFUN("backtrace-debug", Fbacktrace_debug, 2, 2, 0,	/*
+/* Frame records live on the C stack. Only hold offsets into specpdl
+   across Lisp calls, as a callback can grow the binding stack. */
+static struct backtrace *frame_at_base(Lisp_Object base)
+{
+	struct backtrace *bt = backtrace_list;
+	if (!NILP(base)) {
+		Lisp_Object target = indirect_function(base, 0);
+		for (; bt; bt = bt->next) {
+			Lisp_Object fn = *bt->function;
+			if (EQ(fn, base) || (!UNBOUNDP(target)
+					     && EQ(indirect_function(fn, 0), target)))
+				break;
+		}
+	}
+	return bt;
+}
+
+static Lisp_Object apply_backtrace_frame(Lisp_Object function, struct backtrace *bt)
+{
+	Lisp_Object flags = Qnil, args = Qnil;
+	struct gcpro gcpro1, gcpro2;
+	if (!bt)
+		return Qnil;
+	GCPRO2(flags, args);
+	if (bt->debug_on_exit)
+		flags = list2(intern(":debug-on-exit"), Qt);
+	args = bt->nargs == UNEVALLED || bt->nargs == MANY
+		? *bt->args : Flist(bt->nargs, bt->args);
+	RETURN_UNGCPRO(call4(function, bt->nargs == UNEVALLED ? Qnil : Qt,
+			     *bt->function, args, flags));
+}
+
+DEFUN("mapbacktrace", Fmapbacktrace, 1, 2, 0, /*
+Call FUNCTION with EVALUATED, FUNCTION-NAME, ARGS and FLAGS for each frame.
+Start at the innermost invocation of BASE if given. Return nil.
+*/
+      (function, base))
+{
+	struct backtrace *bt;
+	for (bt = frame_at_base(base); bt; bt = bt->next)
+		apply_backtrace_frame(function, bt);
+	return Qnil;
+}
+
+DEFUN("backtrace-frame--internal", Fbacktrace_frame_internal, 2, 3, 0, /*
+Call FUNCTION on frame LEVEL counting from BASE, as in mapbacktrace.
+*/
+      (function, level, base))
+{
+	struct backtrace *bt = frame_at_base(base);
+	CHECK_NATNUM(level);
+	for (EMACS_INT i = XINT(level); bt && i > 0; i--)
+		bt = bt->next;
+	return apply_backtrace_frame(function, bt);
+}
+
+DEFUN("backtrace--locals", Fbacktrace_locals, 1, 2, 0, /*
+Return dynamic bindings of the frame LEVEL calls above BASE.
+Lexical cells which were compiled into unnamed slots are not included.
+*/
+      (level, base))
+{
+	struct backtrace *bt = frame_at_base(base);
+	int end = specpdl_depth();
+	Lisp_Object result = Qnil, value = Qnil;
+	struct gcpro gcpro1, gcpro2;
+	CHECK_NATNUM(level);
+	for (EMACS_INT i = XINT(level); bt && i > 0; i--) {
+		end = bt->pdlcount;
+		bt = bt->next;
+	}
+	if (!bt)
+		return Qnil;
+	GCPRO2(result, value);
+	for (int i = bt->pdlcount; i < end; i++) {
+		Lisp_Object name = specpdl[i].symbol;
+		if (specpdl[i].func || NILP(name))
+			continue;
+		/* A newer binding saved this frame's value when it shadowed
+		   the name. Never unwind the running editor to inspect it. */
+		int j = i + 1;
+		while (j < specpdl_depth() && (specpdl[j].func || !EQ(specpdl[j].symbol, name)))
+			j++;
+		value = j == specpdl_depth() ? find_symbol_value(name)
+			: specpdl[j].old_value;
+		if (!UNBOUNDP(value))
+			result = Fcons(Fcons(name, value), result);
+	}
+	RETURN_UNGCPRO(result);
+}
+
+DEFUN("backtrace-debug", Fbacktrace_debug, 2, 3, 0,	/*
 Set the debug-on-exit flag of eval frame LEVEL levels down to FLAG.
 The debugger is entered when that frame exits, if the flag is non-nil.
 */
-      (level, flag))
+      (level, flag, base))
 {
-	REGISTER struct backtrace *backlist = backtrace_list;
+	REGISTER struct backtrace *backlist = frame_at_base(base);
 	REGISTER int i;
 
 	CHECK_INT(level);
@@ -5412,7 +5503,7 @@ unwind-protects, as well as function calls, were made.
 	return Qnil;
 }
 
-DEFUN("backtrace-frame", Fbacktrace_frame, 1, 1, 0,	/*
+DEFUN("backtrace-frame", Fbacktrace_frame, 1, 2, 0,	/*
 Return the function and arguments NFRAMES up from current execution point.
 If that frame has not evaluated the arguments yet (or is a special form),
 the value is (nil FUNCTION ARG-FORMS...).
@@ -5423,9 +5514,9 @@ FUNCTION is whatever was supplied as car of evaluated list,
 or a lambda expression for macro calls.
 If NFRAMES is more than the number of frames, the value is nil.
 */
-      (nframes))
+      (nframes, base))
 {
-	REGISTER struct backtrace *backlist = backtrace_list;
+	REGISTER struct backtrace *backlist = frame_at_base(base);
 	REGISTER int i;
 	Lisp_Object tem;
 
@@ -5579,6 +5670,9 @@ void syms_of_eval(void)
 	DEFSUBR(Frun_hook_with_args);
 	DEFSUBR(Frun_hook_with_args_until_success);
 	DEFSUBR(Frun_hook_with_args_until_failure);
+	DEFSUBR(Fmapbacktrace);
+	DEFSUBR(Fbacktrace_frame_internal);
+	DEFSUBR(Fbacktrace_locals);
 	DEFSUBR(Fbacktrace_debug);
 	DEFSUBR(Fbacktrace);
 	DEFSUBR(Fbacktrace_frame);

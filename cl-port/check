@@ -19,7 +19,9 @@ case ${1:-} in
         "$port/check-dirvish"
         "$port/check-evil"
         exit ;;
+    --ert) shift; exec "$port/check-ert" "$@" ;;
     --compat)
+        "$port/check-ert"
         "$port/check-xml"
         "$port/check-json"
         "$port/check-jsonrpc"
@@ -141,7 +143,7 @@ case ${1:-} in
         echo "SXCL and SBCL agree on the reader, destructuring and EVAL-WHEN at compile time, compiled load and source load."
         exit ;;
     ""|--all) ;;
-    *) echo "usage: cl-port/check [--wayland|--all|--compat|--packages|--reference|--editor-api|--editing|--face|--menu-keys|--identity-hash|--struct-slots|--timer|--cl-lib|--lexical|--lexical-cl-lib|--alist|--lexical-alist|--fundoc|--libraries|--properties]" >&2; exit 2 ;;
+    *) echo "usage: cl-port/check [--wayland|--all|--ert|--compat|--packages|--reference|--editor-api|--editing|--face|--menu-keys|--identity-hash|--struct-slots|--timer|--cl-lib|--lexical|--lexical-cl-lib|--alist|--lexical-alist|--fundoc|--libraries|--properties]" >&2; exit 2 ;;
 esac
 mkdir -p "$out/home"
 export HOME="$out/home"

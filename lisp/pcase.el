@@ -44,6 +44,8 @@
                (mapcar (lambda (arg) (if (eq arg '_) input arg)) (cdr function))))
         (t (append function (list input)))))
 
+(defvar pcase--targets nil)
+
 (defun pcase--compile (pending names success check)
   (if (null pending) success
     (let* ((pattern (caar pending))
@@ -65,10 +67,19 @@
        ((symbolp pattern)
         (if (memq pattern names)
             (setq test (list 'equal pattern input))
+          (when pcase--targets
+            (unless (memq pattern (cdr pcase--targets))
+              (setcdr pcase--targets (cons pattern (cdr pcase--targets)))))
           (push pattern names)
           (push (list pattern input) bindings)))
        ((memq op '(backquote \`))
         (push (cons (pcase--template (cadr pattern)) input) rest))
+       ((eq op 'bq-list*)
+        ;; The editor's backquote expander can lower a dotted pattern
+        ;; before a surrounding macro hands it to pcase.
+        (let* ((parts (reverse (cdr pattern))) (tail (pop parts)))
+          (dolist (part parts) (setq tail (list 'pcase--cons part tail)))
+          (push (cons tail input) rest)))
        ((eq op 'list)
         (let ((tail '(quote nil)))
           (dolist (element (reverse (cdr pattern)))
@@ -165,6 +176,28 @@ Supports literals, bindings, backquoted conses and vectors, and, or, guard, let,
         (push (cons (car binding) input) pending)))
     (list 'let (nreverse inputs)
           (pcase--compile (nreverse pending) nil (macroexp-progn body) nil))))
+
+(defun pcase--assignment (pattern expression)
+  ;; Destructure using the same lowering as pcase-let. Save the values
+  ;; before leaving its scope so the writes reach the original bindings.
+  (let* ((input (make-symbol "input")) (values (make-symbol "values"))
+         (pcase--targets (list 'list))
+         (match (pcase--compile (list (cons pattern input)) nil pcase--targets nil))
+         stores)
+    (dolist (name (cdr pcase--targets))
+      (push (list 'setq name (list 'pop values)) stores))
+    (cons 'let* (cons (list (list input expression) (list values match))
+                      (nconc (nreverse stores) (list input))))))
+
+;;;###autoload
+(defmacro pcase-setq (&rest pairs)
+  "Destructure and assign each PATTERN EXPRESSION pair in order."
+  (let (assignments)
+    (while pairs
+      (unless (cdr pairs) (error "Missing pcase-setq expression"))
+      (push (pcase--assignment (car pairs) (cadr pairs)) assignments)
+      (setq pairs (cddr pairs)))
+    (macroexp-progn (nreverse assignments))))
 
 ;;;###autoload
 (defmacro pcase-let* (bindings &rest body)

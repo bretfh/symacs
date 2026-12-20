@@ -19,6 +19,18 @@
 (dolist (compiled '(nil t))
   (sxcl-check
    (equal (sxcl-eval-string
+           "(values \"\\n\" #E\"\\n\" #e\"\\t\" \"\\123\" #E\"\\123\")" compiled)
+          '("n" "\n" "\t" "123" "S"))
+   'language-string-syntax)
+  (let ((print-escape-newlines t) (print-string-length 2))
+    (sxcl-check
+     (equal (sxcl-eval-string
+             "(let ((s #E\"hi\\nthere\"))
+                (string= (read-from-string (prin1-to-string s)) s))" compiled)
+            '(t))
+     'reader-printer-bindings))
+  (sxcl-check
+   (equal (sxcl-eval-string
            "#| ( #| ) |# \" |# (values (length #()) (aref #(#X2a #b10 #O7) 0)
               (char= #\\SpAcE #\\ ) (char= #\\Newline #\\Linefeed)
               (char= #\\a #\\A) (length #(#\\) #\\( #\\; #\\\" #\\\\ #\\# #|#| |#|#))
@@ -139,12 +151,13 @@
                        (write-to-string x :circle t))")
                    '("#1=#<link #1#>")) 'method-printer-cycle)
 
-;; The compiler's own label reader retains the host's historical rules.
-(let ((pair (read "(#1=(a b) #1#)")))
-  (sxcl-check (eq (car pair) (cadr pair)) 'host-labels))
-(dolist (source '("#2A((1))" "#1=(1 . #1#)"))
-  (sxcl-check (condition-case nil (progn (read source) nil) (error t))
-              (list 'host-dispatch source)))
+;; Both readers preserve sharing and cycles. Only SXCL accepts #nA.
+(let ((pair (read "(#1=(a b) #1#)"))
+      (cycle (read "#1=(1 . #1#)")))
+  (sxcl-check (eq (car pair) (cadr pair)) 'host-labels)
+  (sxcl-check (eq cycle (cdr cycle)) 'host-cycle))
+(sxcl-check (condition-case nil (progn (read "#2A((1))") nil)
+              (invalid-read-syntax t)) 'host-dispatch)
 (let ((*readtable* (car (sxcl-eval-string "(copy-readtable nil)"))))
   (sxcl-eval-string
    "(set-macro-character #\\@ (lambda (s ch) (list '1+ (read s t nil t))))

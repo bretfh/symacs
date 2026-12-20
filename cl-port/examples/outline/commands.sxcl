@@ -17,7 +17,7 @@
   (interactive)
   (let ((start (point)))
     (elisp:end-of-line)
-    (if (elisp:re-search-forward "^\\*+[ \t]" nil t)
+    (if (elisp:re-search-forward #E"^\\*+[ \t]" nil t)
         (beginning-of-line)
       (progn (goto-char start) (message "Last heading")))))
 
@@ -25,7 +25,7 @@
   (interactive)
   (let ((start (point)))
     (beginning-of-line)
-    (unless (elisp:re-search-backward "^\\*+[ \t]" nil t)
+    (unless (elisp:re-search-backward #E"^\\*+[ \t]" nil t)
       (goto-char start)
       (message "First heading"))))
 

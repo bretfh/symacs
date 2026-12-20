@@ -4111,7 +4111,13 @@ as the second argument.")
   "Maximum size of the \" *Message-Log*\" buffer.  See `log-message'."
   :type 'integer
   :group 'log-message)
-(make-compatible-variable 'message-log-max 'log-message-max-size)
+(defvar message-log-max 1000
+  "Maximum number of messages to keep.  Nil disables logging, t removes the line limit.")
+
+(defun messages-buffer ()
+  "Return the live buffer used by the editor's message log."
+  (get-buffer-create " *Message-Log*"))
+
 
 ;; We used to reject quite a lot of stuff here, but it was a bad idea,
 ;; for two reasons:
@@ -4212,7 +4218,7 @@ leave it as is."
 (defun show-message-log ()
   "Show the \" *Message-Log*\" buffer, which contains old messages and errors."
   (interactive)
-  (pop-to-buffer (get-buffer-create " *Message-Log*")))
+  (pop-to-buffer (messages-buffer)))
 
 (defvar log-message-filter-function 'log-message-filter
   "Value must be a function of two arguments: a symbol (label) and
@@ -4242,12 +4248,12 @@ or whose label appears in `log-message-ignore-labels' are not saved."
 if it satisfies the `log-message-filter-function'.
 
 For use on `remove-message-hook'."
-  (when (and (not noninteractive)
+  (when (and message-log-max (not noninteractive)
 	     (funcall log-message-filter-function label message))
     ;; Use save-excursion rather than save-current-buffer because we
     ;; change the value of point.
     (save-excursion
-      (set-buffer (get-buffer-create " *Message-Log*"))
+      (set-buffer (messages-buffer))
       (goto-char (point-max))
       ;(insert (concat (upcase (symbol-name label)) ": "  message "\n"))
       (let (extent)
@@ -4259,6 +4265,11 @@ For use on `remove-message-hook'."
 	(insert message "\n")
 	(when extent
 	  (set-extent-property extent 'end-open t)))
+      (when (and (integerp message-log-max) (>= message-log-max 0)
+                 (> (buffer-size) message-log-max))
+        (save-excursion
+          (forward-line (- message-log-max))
+          (delete-region (point-min) (point))))
       (when (> (point-max) (max log-message-max-size (point-min)))
 	;; Trim log to ~90% of max size.
 	(goto-char (max (- (point-max)
