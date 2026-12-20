@@ -29,6 +29,7 @@
     `(make-instance 'map-key :value ',(payload object))))
 
 (eval-when (:compile-toplevel)
+  (setf (logical-pathname-translations "SHIPYARD") nil)
   (defparameter *root*
     (let ((a (make-instance 'berth :name :a))
           (b (make-instance 'berth :name :b)))
@@ -47,7 +48,15 @@
             (gethash "Berths" table) (vector *root* *root*))
       table))
 
+(defun source-path () #.(logical-pathname "SHIPYARD:SRC;MAP.LISP.7"))
+(defun literal-star () #.(make-pathname :name "a*b"))
+
 (defun check-graph ()
+  (unless (and (typep (source-path) 'logical-pathname)
+               (equal (pathname-directory (source-path)) '(:absolute "SRC"))
+               (eql (pathname-version (source-path)) 7)
+               (not (wild-pathname-p (literal-star))))
+    (error "Compiled pathname lost its components"))
   (let* ((a (first-berth)) (b (neighbor a)) (table (index))
          (pair (gethash "BERTHS" table)))
     (values (eq a (neighbor b)) (eq a (same-berth)) (eq b (other-berth))

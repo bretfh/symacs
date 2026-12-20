@@ -42,7 +42,10 @@
          (if (and (consp a) (consp b)) nil (sxcl--cl-equal a b)))
         ((and (sxcl--pathname-class-p (sxcl--instance-class a))
               (sxcl--pathname-class-p (sxcl--instance-class b)))
-         (equal (sxcl--path-text a) (sxcl--path-text b)))
+         (and (eq (sxcl--instance-class a) (sxcl--instance-class b))
+              (equal (sxcl--path-text a) (sxcl--path-text b))
+              (or (not (save-match-data (string-match "[*?]" (sxcl--path-text a))))
+                  (sxcl--same-pattern-p a b))))
         ((or (sxcl--array-header a) (sxcl--array-header b))
          (and (or (and (sxcl--cl-stringp a) (sxcl--cl-stringp b))
                   (and (sxcl--bit-vector-p a) (sxcl--bit-vector-p b)))
@@ -857,7 +860,7 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
 
 (defconst sxcl-library
   '("core" "sequences" "places" "lambda" "expand" "emit" "control" "lists" "arithmetic" "recovery" "classes"
-    "methods" "class-syntax" "types" "subtype" "arrays" "conversions" "conditions" "bits" "packages" "declarations" "numbers" "strings" "structures" "streams" "files" "readtable" "printer" "pprint" "restarts" "systems" "uiop" "asdf" "editor" "session" "workspace" "projects" "headings" "inspector" "debugger"))
+    "methods" "class-syntax" "types" "subtype" "arrays" "conversions" "conditions" "bits" "packages" "declarations" "numbers" "strings" "structures" "streams" "pathnames" "files" "readtable" "printer" "pprint" "restarts" "systems" "uiop" "asdf" "editor" "session" "workspace" "projects" "headings" "inspector" "debugger"))
 
 (defun sxcl--library-file (name compiled)
   (if compiled

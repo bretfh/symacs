@@ -17,7 +17,7 @@
   "Resolve against the current editor buffer's working directory."
   (pathname (elisp:file-name-as-directory elisp:default-directory)))
 
-(defun native-namestring (path) (namestring path))
+(defun native-namestring (path) (namestring (translate-logical-pathname path)))
 (defun parse-native-namestring (text) (pathname text))
 
 (defun absolute-pathname-p (path)

@@ -82,6 +82,33 @@
                   (load unit)
                   (sxcl-file-client))" compiled)
               '(42)) 'pathname-compiler)
+      (sxcl-check
+       (equal (sxcl-eval-string
+               "(let ((*sxcl-logical-hosts* nil))
+                  (setf (logical-pathname-translations \"SYS\")
+                        (list (list \"**;*.*.*\" (elisp:expand-file-name \"tree/**/*.*\"))))
+                  (ensure-directories-exist \"SYS:SITE;LOCAL.TRANSLATIONS\")
+                  (with-open-file (s \"SYS:SITE;LOCAL.TRANSLATIONS\" :direction :output)
+                    (write '((\"**;*.*.*\" \"SYS:LIB;**;*.*.*\")) :stream s))
+                  (load-logical-pathname-translations \"LOCAL\")
+                  (ensure-directories-exist \"local:src;demo.lisp\")
+                  (with-open-file (s \"LOCAL:SRC;DEMO.LISP\" :direction :output)
+                    (write-line \"(defun sxcl-logical-demo () 42)\" s))
+                  (compile-file \"LOCAL:SRC;DEMO.LISP\" :output-file \"LOCAL:DEMO.SXCLC\")
+                  (load \"LOCAL:DEMO.SXCLC\")
+                  (values (sxcl-logical-demo) (length (directory \"LOCAL:**;*.LISP\"))
+                          (load-logical-pathname-translations \"LOCAL\")
+                          (file-namestring (truename \"LOCAL:SRC;DEMO.LISP\"))))" compiled)
+              '(42 1 nil "demo.lisp")) 'logical-files)
+      (sxcl-check
+       (equal (sxcl-eval-string
+               "(setf (logical-pathname-translations \"CYCLE\") '((\"**;*.*.*\" \"CYCLE:**;*.*.*\")))
+                (values (handler-case
+                            (setf (logical-pathname-translations \"CYCLE\") '((\"bad name\" \"/tmp/\")))
+                          (error () :invalid))
+                        (handler-case (translate-logical-pathname \"CYCLE:X.LISP\")
+                          (file-error (c) (namestring (file-error-pathname c)))))" compiled)
+              '(:invalid "CYCLE:X.LISP")) 'logical-translation-errors)
       (let ((bytes (apply 'string (mapcar 'int-to-char '(99 97 102 195 169 32 206 187 10)))))
         (let ((coding-system-for-write 'binary))
           (with-temp-buffer

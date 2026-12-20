@@ -30,7 +30,9 @@
       (values nil t nil))))
 
 (defun compile-file-pathname (file &key output-file &allow-other-keys)
-  (pathname (sxcl--compiled-path (namestring file) (when output-file (namestring output-file)))))
+  (pathname (sxcl--compiled-path
+             (namestring (translate-logical-pathname file))
+             (when output-file (namestring (translate-logical-pathname output-file))))))
 
 ;; Like Miser's compiler/compile-file.lisp, report unresolved calls at
 ;; normal unit exit. A later file may supply a definition without loading

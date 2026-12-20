@@ -1572,8 +1572,8 @@ The default SXCL installation has no dependency on that checkout.
 
 At =bd780c8= the [[file:cl-port/miser-surface.el][inventory]] reads the 978 external names in
 =src/kernel/common-lisp.lisp= as data and asks the running CL package
-which it exports. SXCL exports 957 of those names. The remaining
-21 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
+which it exports. SXCL exports 962 of those names. The remaining
+16 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
 options in an exported operation need independent behavioral tests.
 
 The [[file:cl-port/miser-tests.el][client]] loads the original files from Miser's =src/compiler/= directory.
@@ -1604,7 +1604,7 @@ and binds =*print-case*= to =:upcase= for the literal comparisons.
 The same command runs the [[file:cl-port/miser-library-tests.el][upstream harness]] from =tests/lisp/harness.lisp=.
 The only VM primitive it needs is =%exit=. Here that throws a status back
 to the batch driver. Test registration, assertions and reporting all run
-in SXCL. All 23 groups below pass from source and in a new process that
+in SXCL. All 25 groups below pass from source and in a new process that
 loads the compiled tests.
 
 | Upstream input | Groups | What runs here |
@@ -1615,6 +1615,7 @@ loads the compiled tests.
 | =numbers.lisp= | 3 | Public numeric bindings, integer logic and byte field evaluation |
 | =arrays.lisp= | 1 | All bit operations, displaced input and destination arrays, in-place complement and rank-two arrays |
 | =streams.lisp= | 1 | Composite streams, including byte I/O in a private fixture directory |
+| =pathnames.lisp= | 2 | Wildcard captures, substitution and logical host rules on Unix |
 
 [[file:cl-port/strings.sxcl][String comparisons]] return character indices in the original string.
 Case conversion works in place on adjustable strings and on selected
@@ -2619,7 +2620,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 440 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 443 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.
@@ -2780,9 +2781,7 @@ This returns the filename and =(:answer 42)=. Both =load= and
 =compile-file= accept these pathname objects. An empty
 =*default-pathname-defaults*= resolves relative names against the
 editor buffer's directory. =merge-pathnames= handles Unix directories
-and inherited file names and types. The supported model is local Unix
-paths. Logical hosts, device specifications and versioned filesystems
-are outside this subset. With a nonzero =:start=, =parse-namestring=
+and inherited file names and types. With a nonzero =:start=, =parse-namestring=
 returns the stopping index in the original string. The tested SBCL gives
 a count relative to =:start= for this case.
 
@@ -2791,6 +2790,25 @@ a count relative to =:start= for this case.
                               :name :wild :type "sxcl")))
   (mapcar #'file-namestring (directory pattern)))
 #+end_src
+
+[[file:cl-port/pathnames.sxcl][Logical pathnames]] let a library name its tree before it knows where it
+will be installed. The first matching rule wins. Wildcards capture whole
+components, substrings or a run of directories. A target can name another
+host. A missing rule or a translation cycle signals =file-error=.
+
+#+begin_src lisp
+(setf (logical-pathname-translations "EDITOR")
+      '(("**;*.*.*" "cl-port/**/*.*")))
+(namestring (translate-logical-pathname "EDITOR:FILES.SXCL"))
+;; => "cl-port/files.sxcl"
+(with-open-file (source "EDITOR:FILES.SXCL") (read-line source))
+#+end_src
+
+Logical versions participate in matching. The Unix target has no device
+or file version. =load-logical-pathname-translations= reads a rule list
+from =SYS:SITE;HOST.TRANSLATIONS= with read-time evaluation disabled.
+Compiled objects retain their logical components even if the receiving
+editor has yet to configure that host.
 
 =directory= follows directory links and records each resolved directory
 and remaining pattern to avoid cycles. =pathname-match-p= compares

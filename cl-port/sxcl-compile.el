@@ -32,7 +32,8 @@
           (featurep 'bigfloat) (featurep 'fpfloat)))
 
 (defun sxcl--pathname-class-p (class)
-  (and class (eq (aref class 1) (car (sxcl--exported sxcl--cl "pathname")))))
+  (and class (or (eq (aref class 1) (car (sxcl--exported sxcl--cl "pathname")))
+                 (eq (aref class 1) (car (sxcl--exported sxcl--cl "logical-pathname"))))))
 
 ;; Compiler keys are object identities, loader keys are file-local numbers.
 ;; Nested COMPILE-FILE and LOAD calls bind their own table.
@@ -82,7 +83,8 @@
                (let* ((old (gethash item seen)) (header (sxcl--array-header item))
                       (class (sxcl--instance-class item))
                       (custom (or (hash-table-p item) (sxcl--literal-class-p item)
-                                  (and class (not (sxcl--pathname-class-p class))))))
+                                  (and class (or (not (sxcl--pathname-class-p class))
+                                                 (sxcl--path-components item))))))
                  (when (or header class custom (sxcl--complex-p item))
                    (setq required t))
                  (when (and (or old header class custom (sxcl--complex-p item))

@@ -47,6 +47,17 @@ awk '
     take { print }
     END { if (helper != 1 || group != 1) exit 1 }
 ' "$MISER_SOURCE/tests/lisp/streams.lisp" > "$out/stream-tests.lisp"
+awk '
+    BEGIN {
+        print "(defpackage :sxcl-path-tests (:use :cl :miser-internal/tests/lisp/harness))"
+        print "(in-package :sxcl-path-tests)"
+    }
+    /^\(defun %posix / { take = 1 }
+    /^\(defun %windows / { take = 0 }
+    /^\(deftest wild-pathnames$/ { take = 1 }
+    take { print }
+    END { if (!take) exit 1 }
+' "$MISER_SOURCE/tests/lisp/pathnames.lisp" > "$out/path-tests.lisp"
 # Skip the host cross-compiler setup and call SXCL's public CL entry points.
 {
     echo '(defpackage :sxcl-pprint-tests (:use :cl))'
