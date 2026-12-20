@@ -19,6 +19,7 @@
     (:constant (if (boundp name) (symbol-value name) sxcl--absent))
     (:macro (get name 'sxcl-macro))
     (:symbol-macro (get name 'sxcl-symbol-macro))
+    (:combination (get name 'sxcl-combiner))
     (:compiler-macro (get name 'sxcl-compiler-macro))
     (t (if (fboundp name) (symbol-function name) sxcl--absent))))
 
@@ -35,6 +36,7 @@
        (put name 'variable-documentation (nth 3 entry))
        (put name 'sxcl-constant (nth 4 entry)))
       (:symbol-macro (put name 'sxcl-symbol-macro value))
+      (:combination (put name 'sxcl-combiner value))
       (:compiler-macro (put name 'sxcl-compiler-macro value))
       (t
        (unless (eq kind :macro)
@@ -84,7 +86,7 @@
       ;; C-M-x may have replaced the original closure from the same
       ;; source. Keep unrelated replacements made outside the project.
       (when (or (eq (car item) live)
-                (and (memq kind '(:macro :symbol-macro :compiler-macro :function))
+                (and (memq kind '(:macro :symbol-macro :compiler-macro :combination :function))
                      (not (symbolp live)) (equal file (nth 2 (sxcl-definition live)))))
         (push (sxcl--binding-snapshot kind name) sxcl--generation-undo)
         (sxcl--restore-binding before)))))

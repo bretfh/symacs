@@ -2965,6 +2965,12 @@ retains one compiled result. Replacing the combination or changing the
 ordered method identities forces recompilation. Alternating between
 different sets of applicable methods can therefore recompile often.
 
+A macro can also call a generic while compiling a client. The build
+records which unit supplied its combination. Changing only the ordering
+in that unit can change a literal in the client. [[file:cl-port/system-tests.el][The rebuild test]]
+checks that the caller is recompiled, that an intervening failed load
+restores the old order, and that a saved generic still works after GC.
+
 [[https://www.lispworks.com/documentation/HyperSpec/Body/f_ensure.htm][ensure-generic-function]] creates a generic or updates it in place. A
 generic created without a lambda list learns its argument shape from
 its first method. Updating options keeps inline methods. Pass the

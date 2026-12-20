@@ -448,11 +448,14 @@
   (let* ((gf #'sxcl-edit-item) (b (current-buffer))
          (m (find-method gf '(:edit :buffer) (list (find-class 'buffer)))))
     (values (documentation 'sxcl-edit 'method-combination)
-            (funcall gf b) (funcall gf b) *sxcl-plans*
+            (funcall gf b)
+            (progn (setf (documentation 'sxcl-edit 'method-combination) \"Edited.\")
+                   (documentation (sxcl-method-combination gf) t))
+            (funcall gf b) *sxcl-plans*
             (second (assoc \"Qualifiers\" (sxcl-inspection-fields m) :test #'equal))
             (progn (remove-method gf m) (funcall gf b))
             (progn (add-method gf m) (funcall gf b)) *sxcl-plans*))"
- '("Run editor actions." (t :base) (t :base) 1 (:edit :buffer) (:base) (t :base) 3))
+ '("Run editor actions." (t :base) "Edited." (t :base) 1 (:edit :buffer) (:base) (t :base) 3))
 (sxcl-object-check
  "(defmethod sxcl-edit-item :edit :buffer ((x buffer)) :new)
   (sxcl-edit-item (current-buffer))"

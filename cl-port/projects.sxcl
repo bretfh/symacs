@@ -170,7 +170,7 @@ Return changed unit names and the root output directory."
              (elisp:format "         %s %s    %s"
                            (case (second use)
                              (:macro "macro") (:symbol-macro "symbol macro")
-                             (:compiler-macro "compiler macro")
+                             (:compiler-macro "compiler macro") (:combination "method combination")
                              (:helper "compile-time call") (:constant "constant")
                              (:generic "generic") (:method "method") (:class "class"))
                            (third use) (car use))

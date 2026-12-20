@@ -35,6 +35,7 @@ A generated accessor points at the DEFCLASS form that created it."
                        (and (fboundp object) (indirect-function object)))
                    sxcl--definitions)
           (gethash (get object 'sxcl-symbol-macro) sxcl--definitions)
+          (gethash (get object 'sxcl-combiner) sxcl--definitions)
           (gethash (get object 'sxcl-class) sxcl--definitions))
     (gethash object sxcl--definitions)))
 
@@ -593,7 +594,7 @@ Descend only through forms whose bodies are processed at top level."
               (sxcl--read-next)
               (unless (member op '("progn" "locally")) (sxcl--read-next))
               (setq positions (nconc (sxcl--source-definitions name) positions)))))
-         ((and *package* (member op '("defun" "defmacro" "define-symbol-macro" "defclass" "defstruct" "define-condition" "deftype" "defgeneric" "defmethod")))
+         ((and *package* (member op '("defun" "defmacro" "define-symbol-macro" "define-method-combination" "defclass" "defstruct" "define-condition" "deftype" "defgeneric" "defmethod")))
           (when (sxcl--source-defines-p
                  (if (and (equal op "defstruct") (consp (cadr form)))
                      (caadr form) (cadr form)) name)

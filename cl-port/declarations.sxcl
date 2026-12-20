@@ -114,7 +114,9 @@
     (variable (elisp:get name 'variable-documentation))
     (method-combination (third (elisp:get name 'sxcl-combiner)))
     (type (elisp:get (if (symbolp name) name (class-name name)) 'sxcl-type-doc))
-    (otherwise nil)))
+    (otherwise
+     (when (and (eq kind t) (typep name 'method-combination))
+       (documentation (car (slot-value name 'sxcl--options)) 'method-combination)))))
 
 (defun (setf documentation) (text name kind)
   (case kind
@@ -123,7 +125,9 @@
     (method-combination
      (let ((info (elisp:get name 'sxcl-combiner)))
        (unless info (error "Undefined method combination %S" name))
-       (put name 'sxcl-combiner (list (car info) (cadr info) text))))
+       ;; Keep the identity that records the defining unit and is
+       ;; checked by the effective method cache.
+       (setf (cdr (cdr info)) (list text))))
     (type (put (if (symbolp name) name (class-name name)) 'sxcl-type-doc text))
     (otherwise (error "Unsupported documentation type %S" kind)))
   text)

@@ -98,6 +98,12 @@
 (defvar sxcl--combining nil)
 (defvar sxcl--effective-methods nil)
 
+(defun sxcl--install-combiner (name info)
+  (sxcl--record-binding :combination name info)
+  (sxcl--remember-definition info nil)
+  (put name 'sxcl-combiner info)
+  name)
+
 (defun sxcl--long-combination-p (option)
   (and option (eq (car (elisp:get (car option) 'sxcl-combiner)) :long)))
 
@@ -225,23 +231,20 @@
     (while (and options (or (eq (car-safe (car options)) 'declare)
                             (and (null doc) (cdr options) (stringp (car options)))))
       (if (stringp (car options)) (setq doc (pop options)) (push (pop options) decls)))
-    `(progn
-       (when elisp:sxcl--generation-files (sxcl--touch-clos :name ',name))
-       (put ',name 'sxcl-combiner
-            (list :long
-              (lambda (,gf ,methods ,args ,extra)
-                (apply (lambda ,params
-                         ,@(nreverse decls)
-                         (destructuring-bind ,(mapcar #'car groups)
-                             (sxcl--partition-methods ,methods (list ,@(mapcar #'sxcl--group-form groups)))
-                           (let (,@(when (car arg-plan) (list (list (car arg-plan) args)))
-                                 ,@(mapcar (lambda (var id) (list var (list 'quote id)))
-                                           (second arg-plan) ids))
-                             (sxcl--bind-effective-arguments
-                              ',arg-plan ',ids ,args (block ,name ,@options)))))
-                       ,extra))
-              ,doc))
-       ',name)))
+    `(sxcl--install-combiner ',name
+       (list :long
+         (lambda (,gf ,methods ,args ,extra)
+           (apply (lambda ,params
+                    ,@(nreverse decls)
+                    (destructuring-bind ,(mapcar #'car groups)
+                        (sxcl--partition-methods ,methods (list ,@(mapcar #'sxcl--group-form groups)))
+                      (let (,@(when (car arg-plan) (list (list (car arg-plan) args)))
+                            ,@(mapcar (lambda (var id) (list var (list 'quote id)))
+                                      (second arg-plan) ids))
+                        (sxcl--bind-effective-arguments
+                         ',arg-plan ',ids ,args (block ,name ,@options)))))
+                  ,extra))
+         ,doc))))
 
 ;; CALL-METHOD is local to the generated function. Refer to actual
 ;; methods by position so the byte compiler never has to copy an editor
@@ -314,10 +317,7 @@
            (setq doc (pop options))
            (unless (stringp doc) (error "Expected documentation string")))
           (otherwise (error "Invalid method combination option %S" key)))))
-    `(progn
-       (when elisp:sxcl--generation-files (sxcl--touch-clos :name ',name))
-       (put ',name 'sxcl-combiner (list ',operator ,identity ,doc))
-       ',name)))
+    `(sxcl--install-combiner ',name (list ',operator ,identity ,doc))))
 
 (defun sxcl--check-combination (option)
   (when option
@@ -376,6 +376,11 @@
          (generic (elisp:get name 'sxcl-generic)))
     (sxcl--check-keywords name args all)
     (unless all (return-from sxcl--dispatch (apply #'no-applicable-method generic args)))
+    (when combination
+      (let ((info (elisp:get (car combination) 'sxcl-combiner)))
+        (unless info (error "Undefined method combination %S" (car combination)))
+        (when elisp:sxcl--observed-macros
+          (sxcl--observe-expander (car combination) info :combination))))
     (when (sxcl--long-combination-p combination)
       (return-from sxcl--dispatch (sxcl--run-effective name combination all args)))
     (let ((primary (sxcl--qualified all (car combination)))
