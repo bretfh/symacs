@@ -1894,8 +1894,8 @@ The dependency between libraries comes from the system's =:depends-on= clause.
 This two-library fixture uses one output directory. The project builder
 below can share a separate library directory across client builds.
 Macro use tracking covers units in the current build graph. The =equalp= table
-adapter scans keys on lookup and update. Decimal =format= handles the
-fixed and exponential controls used here, with limited scale parameters.
+adapter scans keys on lookup and update. The decimal
+formatter uses integer arithmetic for scaling and rounding.
 =compile= accepts a lambda expression, an existing SXCL closure or a
 global function or macro name. For an interpreted closure the [[file:src/eval.c::Fsxcl_compile_closure][VM]] compiles
 the code and retains the environment, arity, properties and documentation.
@@ -4245,7 +4245,20 @@ determine wrapping. In the geometry test a 1120 by 720 surface had
 109 columns and 30 rows with a 57 by 14 terminal, a 162 by 48 terminal
 and no controlling terminal. With three panes, resizing from 900 by
 600 to 1270 by 799 changed the grid from 84 by 23 to 121 by 33 while
-the cells stayed 10 by 20 pixels.
+the cells stayed 10 by 20 logical pixels.
+
+Harbor negotiates per-surface fractional scaling with =wp_viewporter=
+and =wp_fractional_scale_v1=. It also handles integer buffer scale
+events on version 6 compositor surfaces. With neither available it
+uses the original 1x surface. Cairo draws into a buffer sized for the
+output. The cursor, window edges, click targets and cell grid stay in
+logical coordinates. Each glyph starts on the grid, so a run of 100
+cells at 12.5 physical pixels per cell still occupies 1250 pixels.
+
+The =--geometry= test holds the surface at 1120 by 720 and checks actual
+committed buffers of 1400 by 900, 2240 by 1440 and 1120 by 720. It
+clicks the same two characters after each scale change. Inspect the
+current buffer size with =(sxview-pixel-size)= from Elisp.
 
 *** Keyboard layouts and composed text
 
@@ -4268,7 +4281,7 @@ compares the UTF-8 bytes after visiting the file through Dired.
 Harbor supports one graphical frame. Very tight splits may clip. The
 view still copies completed display rows on refresh. Direct glyph
 output and damage-driven painting are open. Font
-fallback, input method protocols, HiDPI and full
+fallback, input method protocols and full
 text shaping still need work or testing. File prompts use the editor
 minibuffer. There is no graphical file dialog or general adapter for
 arbitrary package menus yet.

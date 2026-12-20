@@ -12,4 +12,5 @@ void view_fill(int x, int y, int width, int height, int color);
 int view_icon(int x, int y, const char *name, int len);
 int view_text(int x, int y, const unsigned int *chars, int n, int color, int size, int label);
 void view_end(void);
+void view_pixels(int *, int *);
 struct _cairo *view_context(void);

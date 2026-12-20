@@ -69,7 +69,9 @@ static void select_font(cairo_t *cr, int size, int label)
 /* Configure events arrive before we have a compositor buffer to paint. */
 int view_cell_width(int size)
 {
+	static int widths[257];
 	if (size < 1 || size > 256) return 0;
+	if (widths[size]) return widths[size];
 	cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
 	cairo_t *cr = cairo_create(surface);
 	cairo_text_extents_t extents;
@@ -78,7 +80,25 @@ int view_cell_width(int size)
 	int width = cairo_status(cr) == CAIRO_STATUS_SUCCESS ? (int)(extents.x_advance + 0.5) : 0;
 	cairo_destroy(cr);
 	cairo_surface_destroy(surface);
+	widths[size] = width;
 	return width;
+}
+
+/* A ten-unit cell at 125 percent needs alternating 12 and 13 pixel
+   advances. Never accumulate the rounded advance of an individual glyph. */
+static int draw_grid(cairo_t *cr, const char *buf, int length, int x, int y, int cell)
+{
+	cairo_glyph_t local[160], *glyphs = local;
+	int count = sizeof(local) / sizeof(*local);
+	cairo_status_t status = cairo_scaled_font_text_to_glyphs(cairo_get_scaled_font(cr),
+		x, y, buf, length, &glyphs, &count, NULL, NULL, NULL);
+	if (status == CAIRO_STATUS_SUCCESS) {
+		for (int i = 0; i < count; ++i)
+			glyphs[i].x = x + (double)i * cell;
+		cairo_show_glyphs(cr, glyphs, count);
+	}
+	if (glyphs != local) cairo_glyph_free(glyphs);
+	return status == CAIRO_STATUS_SUCCESS ? count * cell : 0;
 }
 
 int view_text(int x, int y, const unsigned int *chars, int n, int color, int size, int label)
@@ -102,6 +122,8 @@ int view_text(int x, int y, const unsigned int *chars, int n, int color, int siz
 	*p = 0;
 	select_font(view_context(), size, label);
 	ink(color);
+	if (!label)
+		return draw_grid(view_context(), buf, p - buf, x, y, view_cell_width(size));
 	cairo_move_to(view_context(), x, y);
 	cairo_show_text(view_context(), buf);
 	double end, baseline;

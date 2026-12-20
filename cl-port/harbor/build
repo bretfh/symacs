@@ -24,6 +24,12 @@ LC_ALL=C awk -f "$src/icons.awk" etc/toolbar/*-up.xpm > "$out/icons.h"
 protocols=$(pkg-config --variable=pkgdatadir wayland-protocols)
 xdg=$protocols/stable/xdg-shell/xdg-shell.xml
 primary=$protocols/unstable/primary-selection/primary-selection-unstable-v1.xml
+fractional=$protocols/staging/fractional-scale/fractional-scale-v1.xml
+viewporter=$protocols/stable/viewporter/viewporter.xml
+wayland-scanner client-header "$fractional" "$out/fractional.h"
+wayland-scanner private-code "$fractional" "$out/fractional.c"
+wayland-scanner client-header "$viewporter" "$out/viewporter.h"
+wayland-scanner private-code "$viewporter" "$out/viewporter.c"
 wayland-scanner client-header "$primary" "$out/primary.h"
 wayland-scanner private-code "$primary" "$out/primary.c"
 decoration=$protocols/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml
@@ -35,5 +41,6 @@ gcc -std=gnu17 -O2 -Wall -fno-strict-aliasing -fPIC -I"$inc/tty/src" -I"$inc/tty
   -I"$inc/source/src" -I"$inc/source" -c "$src/module.c" -o "$out/module.o"
 gcc -std=gnu17 -O2 -Wall -Wextra -fPIC -shared -I"$out" -o "$out/sxview.so.tmp" \
   "$out/module.o" "$src/draw.c" "$src/view.c" "$src/clipboard.c" "$out/primary.c" "$out/xdg.c" "$out/decoration.c" \
+  "$out/fractional.c" "$out/viewporter.c" \
   -lunistring $(pkg-config --cflags --libs wayland-client wayland-cursor xkbcommon cairo)
 mv -f "$out/sxview.so.tmp" "$out/sxview.so"

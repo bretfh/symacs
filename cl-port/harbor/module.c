@@ -139,6 +139,16 @@ With PRIMARY non-nil, offer it as the primary selection.
 	return unbind_to(depth, clipboard_copy(text, used, !NILP(primary)) ? Qt : Qnil);
 }
 
+DEFUN("sxview-pixel-size", Fsxview_pixel_size, 0, 0, 0, /*
+Return (WIDTH HEIGHT) in pixels of the last committed Wayland buffer.
+*/
+      ())
+{
+	int w, h;
+	view_pixels(&w, &h);
+	return list2(make_int(w), make_int(h));
+}
+
 DEFUN("sxview-begin", Fsxview_begin, 0, 0, 0, /*
 Begin a frame when a drawing buffer is available.
 */
@@ -387,6 +397,7 @@ void EMOD_PUBINIT(void)
 	DEFSUBR(Fsxview_wakeup_ms);
 	DEFSUBR(Fsxview_prompt);
 	DEFSUBR(Fsxview_begin);
+	DEFSUBR(Fsxview_pixel_size);
 	DEFSUBR(Fsxview_clip);
 	DEFSUBR(Fsxview_display_lines);
 	DEFSUBR(Fsxview_display_modeline);

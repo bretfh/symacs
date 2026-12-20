@@ -368,6 +368,16 @@ def geometry_test():
         shot(f'grid-{width}')
     window_key('1', 'delete-other-windows', 'layout single')
     check(1270, 799, 1, 1, 1)
+    # Keep the logical surface at 1120x720 while changing physical pixels.
+    # The same mouse position must keep mapping to the same character.
+    for scale, w, h in [(1.25, 1400, 900), (2, 2240, 1440), (1, 1120, 720)]:
+        start = len(probe.read_text())
+        run('swaymsg', f'output HEADLESS-1 mode {w}x{h} scale {scale}')
+        wait_for(lambda: f'pixels ({w} {h})' in probe.read_text()[start:], f'pixels at {scale}')
+        assert check(1120, 720, 1, 1, 1) == initial
+        expect(lambda: click(30, 82), 'source-point 3')
+        expect(lambda: click(50, 82), 'source-point 5')
+        shot(f'scale-{scale}')
     run('swaymsg','[app_id="sxemacs-cl"] kill')
     expect_exit()
 
@@ -876,7 +886,7 @@ try:
         sys.exit(0)
     if geometry_only:
         geometry_test()
-        print('Standalone Wayland geometry passed terminal isolation, split grids, clicks and resize', profile)
+        print('Wayland geometry passed terminal isolation, split grids, clicks and 1/1.25/2 scales', profile)
         sys.exit(0)
     if editing_only:
         editing_test()

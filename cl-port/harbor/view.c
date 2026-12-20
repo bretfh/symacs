@@ -18,6 +18,8 @@
 #include <xkbcommon/xkbcommon.h>
 #include "xdg.h"
 #include "decoration.h"
+#include "viewporter.h"
+#include "fractional.h"
 #include "view.h"
 #include "clipboard.h"
 
@@ -33,6 +35,11 @@ static struct {
 	struct wl_registry *registry;
 	struct wl_compositor *compositor;
 	struct wl_surface *surface;
+	struct wp_viewporter *viewporter;
+	struct wp_viewport *viewport;
+	struct wp_fractional_scale_manager_v1 *scale_manager;
+	struct wp_fractional_scale_v1 *fractional;
+	int scale, last_width, last_height;
 	struct wl_shm *shm;
 	struct wl_seat *seat;
 	struct wl_keyboard *keyboard;
@@ -351,7 +358,11 @@ static void global(void *p UNUSED, struct wl_registry *r, uint32_t id,
 	if (!strcmp(interface, "wl_data_device_manager")) clipboard_bind(r, id);
 	if (!strcmp(interface, "zwp_primary_selection_device_manager_v1")) primary_bind(r, id);
 	if (!strcmp(interface, "wl_compositor") && !v.compositor)
-		v.compositor = wl_registry_bind(r, id, &wl_compositor_interface, 1);
+		v.compositor = wl_registry_bind(r, id, &wl_compositor_interface, version < 6 ? version : 6);
+	if (!strcmp(interface, "wp_viewporter") && !v.viewporter)
+		v.viewporter = wl_registry_bind(r, id, &wp_viewporter_interface, 1);
+	if (!strcmp(interface, "wp_fractional_scale_manager_v1") && !v.scale_manager)
+		v.scale_manager = wl_registry_bind(r, id, &wp_fractional_scale_manager_v1_interface, 1);
 	if (!strcmp(interface, "wl_shm") && !v.shm)
 		v.shm = wl_registry_bind(r, id, &wl_shm_interface, 1);
 	if (!strcmp(interface, "wl_seat") && !v.seat) {
@@ -368,6 +379,33 @@ static void global(void *p UNUSED, struct wl_registry *r, uint32_t id,
 }
 static void removed(void *p UNUSED, struct wl_registry *r UNUSED, uint32_t id UNUSED) {}
 static const struct wl_registry_listener registry_listener = {global, removed};
+
+/* Keep editor geometry, hits and pointer events in surface coordinates.
+   Only the two shm images and Cairo need to know the raster scale. */
+static void scale_to(uint32_t scale)
+{
+	if (!scale || scale > 8 * 120 || scale == (uint32_t)v.scale) return;
+	v.scale = scale;
+	if (v.configured) emit("size", v.width, v.height);
+}
+static void preferred_scale(void *p UNUSED, struct wp_fractional_scale_v1 *s UNUSED,
+			    uint32_t scale)
+{
+	scale_to(scale);
+}
+static const struct wp_fractional_scale_v1_listener scale_events = {
+	.preferred_scale = preferred_scale
+};
+static void buffer_scale(void *p UNUSED, struct wl_surface *s UNUSED, int32_t scale)
+{
+	if (!v.fractional && scale > 0 && scale <= 8) scale_to(120 * scale);
+}
+static void output_change(void *p UNUSED, struct wl_surface *s UNUSED, struct wl_output *o UNUSED) {}
+static void transform(void *p UNUSED, struct wl_surface *s UNUSED, uint32_t t UNUSED) {}
+static const struct wl_surface_listener buffer_events = {
+	.enter = output_change, .leave = output_change, .preferred_buffer_scale = buffer_scale,
+	.preferred_buffer_transform = transform
+};
 
 static void decoration_configure(void *p UNUSED,
 				 struct zxdg_toplevel_decoration_v1 *it UNUSED,
@@ -426,7 +464,14 @@ int view_open(void)
 	}
 	open_compose();
 	clipboard_open(v.seat);
+	v.scale = 120;
 	v.surface = wl_compositor_create_surface(v.compositor);
+	wl_surface_add_listener(v.surface, &buffer_events, NULL);
+	if (v.viewporter && v.scale_manager) {
+		v.viewport = wp_viewporter_get_viewport(v.viewporter, v.surface);
+		v.fractional = wp_fractional_scale_manager_v1_get_fractional_scale(v.scale_manager, v.surface);
+		wp_fractional_scale_v1_add_listener(v.fractional, &scale_events, NULL);
+	}
 	v.xdg = xdg_wm_base_get_xdg_surface(v.wm, v.surface);
 	xdg_surface_add_listener(v.xdg, &surface_listener, NULL);
 	v.top = xdg_surface_get_toplevel(v.xdg);
@@ -519,11 +564,13 @@ static void discard(struct image *i)
 
 static int prepare(struct image *i)
 {
-	if (i->w == v.width && i->h == v.height && i->buffer) return 1;
+	/* The fractional scale protocol specifies nearest-integer rounding. */
+	if (v.width > 16384 || v.height > 16384) return 0;
+	int w = (v.width * v.scale + 60) / 120, h = (v.height * v.scale + 60) / 120;
+	if (i->w == w && i->h == h && i->buffer) return 1;
+	if (!w || !h || w > 16384 || h > 16384 || (size_t)w * h > 32u * 1024 * 1024) return 0;
 	discard(i);
-	if (v.width > 16384 || v.height > 16384 ||
-	    (size_t)v.width * v.height > 32u * 1024 * 1024) return 0;
-	size_t size = (size_t)v.width * v.height * 4;
+	size_t size = (size_t)w * h * 4;
 	int fd = memfd_create("sxcl-view", MFD_CLOEXEC);
 	if (fd < 0) return 0;
 	if (ftruncate(fd, size) < 0) { close(fd); return 0; }
@@ -532,8 +579,8 @@ static int prepare(struct image *i)
 	struct wl_shm_pool *pool = wl_shm_create_pool(v.shm, fd, size);
 	close(fd);
 	i->data = data;
-	i->w = v.width;
-	i->h = v.height;
+	i->w = w;
+	i->h = h;
 	i->size = size;
 	i->buffer = wl_shm_pool_create_buffer(pool, 0, i->w, i->h, 4 * i->w,
 					     WL_SHM_FORMAT_ARGB8888);
@@ -550,6 +597,7 @@ int view_begin(void)
 	if (!prepare(i)) { v.closed = 1; return 0; }
 	cairo_surface_t *s = cairo_image_surface_create_for_data(i->data,
 		CAIRO_FORMAT_ARGB32, i->w, i->h, 4 * i->w);
+	cairo_surface_set_device_scale(s, (double)i->w / v.width, (double)i->h / v.height);
 	v.cr = cairo_create(s);
 	cairo_surface_destroy(s);
 	v.drawing = i;
@@ -565,10 +613,21 @@ void view_end(void)
 	v.cr = NULL;
 	v.drawing = NULL;
 	i->busy = 1;
+	if (v.viewport) wp_viewport_set_destination(v.viewport, v.width, v.height);
+	else if (wl_surface_get_version(v.surface) >= WL_SURFACE_SET_BUFFER_SCALE_SINCE_VERSION)
+		wl_surface_set_buffer_scale(v.surface, v.scale / 120);
 	wl_surface_attach(v.surface, i->buffer, 0, 0);
-	wl_surface_damage(v.surface, 0, 0, i->w, i->h);
+	wl_surface_damage(v.surface, 0, 0, v.width, v.height);
+	v.last_width = i->w;
+	v.last_height = i->h;
 	wl_surface_commit(v.surface);
 	wl_display_flush(v.display);
+}
+
+void view_pixels(int *w, int *h)
+{
+	*w = v.last_width;
+	*h = v.last_height;
 }
 
 void view_close(void)
@@ -590,6 +649,10 @@ void view_close(void)
 	if (v.decorations) zxdg_decoration_manager_v1_destroy(v.decorations);
 	if (v.top) xdg_toplevel_destroy(v.top);
 	if (v.xdg) xdg_surface_destroy(v.xdg);
+	if (v.fractional) wp_fractional_scale_v1_destroy(v.fractional);
+	if (v.scale_manager) wp_fractional_scale_manager_v1_destroy(v.scale_manager);
+	if (v.viewport) wp_viewport_destroy(v.viewport);
+	if (v.viewporter) wp_viewporter_destroy(v.viewporter);
 	if (v.surface) wl_surface_destroy(v.surface);
 	if (v.wm) xdg_wm_base_destroy(v.wm);
 	if (v.shm) wl_shm_destroy(v.shm);

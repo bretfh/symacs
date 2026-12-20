@@ -584,20 +584,27 @@ small child when resizing its parent."
     (sxcl-view-relief x y width sxcl-view-modeline-height 'silver 'raised 'shadow)
     (setq x (+ x 2))
     (sxview-clip x (+ y 2) (max 0 (- width 4)) 24)
-    (sxcl-view-write x base text 'ink size)
-    (when start
-      (sxcl-view-box (+ x (* cell (1- start))) (+ y 2)
-                     (* cell (+ 2 (length name))) 24 'paper)
-      (sxcl-view-write (+ x (* cell start)) base name 'name size)
-      (when (string-match "^[-%*][-%*]" text)
-        (sxcl-view-write x base (substring text 0 2) 'major size)))
-    (when mode
-      (let* ((major-start (1+ mode)) (minor-start (+ major-start (length mode-name)))
-             (close (string-match ")" text minor-start)))
-        (sxcl-view-write (+ x (* cell major-start)) base mode-name 'major size)
-        (when close
-          (sxcl-view-write (+ x (* cell minor-start)) base
-                           (substring text minor-start close) 'minor size))))))
+    ;; Paint each span once. Overprinting the colored spans on top of
+    ;; black text leaves a shadow around antialiased glyphs.
+    (let ((at 0))
+      (when start
+        (when (and (>= start 2) (string-match "^[-%*][-%*]" text))
+          (sxcl-view-write x base (substring text 0 2) 'major size)
+          (setq at 2))
+        (sxcl-view-write (+ x (* cell at)) base (substring text at start) 'ink size)
+        (sxcl-view-box (+ x (* cell start)) (+ y 2) (* cell (length name)) 24 'paper)
+        (sxcl-view-write (+ x (* cell start)) base name 'name size)
+        (setq at end))
+      (when mode
+        (let* ((major-start (1+ mode)) (minor-start (+ major-start (length mode-name)))
+               (close (string-match ")" text minor-start)))
+          (sxcl-view-write (+ x (* cell at)) base (substring text at major-start) 'ink size)
+          (sxcl-view-write (+ x (* cell major-start)) base mode-name 'major size)
+          (when close
+            (sxcl-view-write (+ x (* cell minor-start)) base
+                             (substring text minor-start close) 'minor size))
+          (setq at (or close minor-start))))
+      (sxcl-view-write (+ x (* cell at)) base (substring text at) 'ink size))))
 
 (defun sxcl-view-paint-leaf (leaf left top width height)
   ;; The bevel belongs to the whole leaf. Scrollbars, modeline and hit
