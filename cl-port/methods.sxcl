@@ -82,18 +82,29 @@
       (unless (memq key (cdr method))
         (error "Method of %S does not accept %S" name key)))))
 
+(defun sxcl--validate-keys (args keys allow)
+  ;; Dispatch checks names without binding values. The ordinary lambda
+  ;; list parser handles errors and leftmost :allow-other-keys semantics.
+  (let ((tail args))
+    (while tail
+      (unless (and (consp tail) (consp (cdr tail)) (symbolp (car tail))
+                   (or allow (memq (car tail) keys)))
+        (return-from sxcl--validate-keys (sxcl--keywords args keys allow)))
+      (setq tail (cddr tail)))))
+
 (defun sxcl--check-keywords (name args methods)
   (let ((shape (elisp:get name 'sxcl-method-shape)))
     (when (caddr shape)
       (let ((tail (nthcdr (+ (car shape) (cadr shape)) args))
             (policy (elisp:get name 'sxcl-generic-keys)))
         (when tail
-          (dolist (method methods)
-            (let ((more (aref method 3)))
-              (when more
-                (setq policy (cons (or (car policy) (car more))
-                                   (append (cdr more) (cdr policy)))))))
-          (when policy (sxcl--keywords tail (cdr policy) (car policy))))))))
+          (unless (car policy)
+            (dolist (method methods)
+              (let ((more (aref method 3)))
+                (when more
+                  (setq policy (cons (car more) (append (cdr more) (cdr policy))))
+                  (when (car policy) (return))))))
+          (when policy (sxcl--validate-keys tail (cdr policy) (car policy))))))))
 
 (defun sxcl--method-params (params policy)
   ;; Check names once at dispatch. Let each method bind just its keys
@@ -723,16 +734,15 @@
 ;; INITIALIZE-INSTANCE method does not license it on REINITIALIZE-INSTANCE.
 (defun sxcl--check-initargs (object args names calls)
   (when args
-    (let ((keys (when (sxcl--class-symbol object) '(:name :direct-superclasses)))
-          (allow nil))
-      (dolist (spec (sxcl--instance-slots object))
-        (setq keys (append (cadr spec) keys)))
+    (let ((keys (aref (car (sxcl--current-storage object)) 2)) (allow nil))
+      (when (sxcl--class-symbol object)
+        (setq keys (list* :name :direct-superclasses keys)))
       (dolist (call (cons (list 'shared-initialize object names) calls))
         (dolist (method (sxcl--dispatch-methods (car call) (cdr call)))
           (let ((policy (aref method 3)))
             (when (car policy) (setq allow t))
-            (setq keys (append (cdr policy) keys)))))
-      (sxcl--keywords args keys allow))))
+            (when (cdr policy) (setq keys (append (cdr policy) keys))))))
+      (sxcl--validate-keys args keys allow))))
 
 (defgeneric shared-initialize (object names &rest args &key &allow-other-keys))
 (defmethod shared-initialize ((object standard-object) names &rest args)

@@ -19,7 +19,7 @@
 ;; Establish the metaclass cycle before the ordinary superclass graph.
 ;; The three kernel metaclasses have no user slots.  Their instances
 ;; share an empty layout until a custom metaclass supplies its own.
-(defvar sxcl--empty-class-layout (vector nil nil))
+(defvar sxcl--empty-class-layout (vector nil nil nil))
 (dolist (name '(standard-class built-in-class structure-class))
   (unless (find-class name nil)
     (put name 'sxcl-class
@@ -87,14 +87,17 @@
          (pop old))))
 
 (defun sxcl--publish-layout (name specs force)
-  (let ((old (elisp:get name 'sxcl-layout)))
+  ;; All instances of this layout accept the same slot initargs. Method
+  ;; keys depend on the operation and the actual arguments at dispatch.
+  (let ((old (elisp:get name 'sxcl-layout)) (keys nil))
+    (dolist (spec specs) (setq keys (append (cadr spec) keys)))
     (when elisp:sxcl--generation-files
       (sxcl--touch-clos :name name)
       (when old (sxcl--touch-clos :layout old)))
     (if (and old (not force)
              (sxcl--same-storage-p specs (aref old 0)))
-        (setf (aref old 0) specs)
-      (let ((new (vector specs nil)))
+        (progn (setf (aref old 0) specs) (setf (aref old 2) keys))
+      (let ((new (vector specs nil keys)))
         (when old (setf (aref old 1) new))
         (put name 'sxcl-layout new)))))
 
@@ -340,27 +343,42 @@
   value)
 
 (defun sxcl--fill-slots (object names args)
-  (let ((slots (sxcl--instance-slots object)))
-    (dolist (spec slots)
-      (let ((slot (car spec)) (keys (cadr spec)) (init (nth 2 spec)) (tail args))
+  ;; Allocation and migration both produce cells in effective slot order.
+  ;; An initform can run arbitrary Lisp, including changing the class.
+  ;; Switch back to named access if it invalidates this walk.
+  (let* ((storage (sxcl--current-storage object))
+         (cells (cdr storage)))
+    (dolist (spec (aref (car storage) 0))
+      (let* ((cell (pop cells)) (slot (car spec)) (keys (cadr spec))
+             (init (nth 2 spec)) (tail (and keys args)))
         (while (and tail (not (memq (car tail) keys))) (setq tail (cddr tail)))
-        (cond (tail (setf (slot-value object slot) (cadr tail)))
-              ((and init (not (nth 3 spec)) (or (eq names t) (memq slot names))
-                    (not (slot-boundp object slot)))
-               (setf (slot-value object slot) (funcall init))))))
+        (when (or tail (and init (not (nth 3 spec)) (or (eq names t) (memq slot names))
+                            (if cell (eq (cdr cell) sxcl--unbound-slot)
+                              (not (slot-boundp object slot)))))
+          (let ((value (if tail (cadr tail) (funcall init))))
+            (when (and cell (not tail)
+                       (or (aref (car storage) 1)
+                           (not (eq storage (sxcl--instance-storage object)))))
+              (setq cells nil cell nil))
+            (if cell
+                (progn
+                  (when elisp:sxcl--generation-files (sxcl--touch-clos :slot cell))
+                  (setcdr cell value))
+              (setf (slot-value object slot) value))))))
     object))
 
 (defun sxcl--default-initargs (name args)
-  ;; Each initform closes over the DEFCLASS environment. A supplied NIL
-  ;; shadows a default, as does an earlier class in the precedence list.
-  (let ((seen (sxcl--keywords args nil t)) (extra nil))
+  ;; MAKE-INSTANCE already checked the argument shape. Build the index
+  ;; only if there is a default to shadow. A supplied NIL counts.
+  (let ((seen nil) (extra nil))
     (dolist (base (elisp:get name 'sxcl-cpl))
       (dolist (entry (elisp:get base 'sxcl-default-initargs))
+        (unless seen (setq seen (sxcl--keywords args nil t)))
         (unless (assq (car entry) seen)
           (push entry seen)
           (push (car entry) extra)
           (push (funcall (cdr entry)) extra))))
-    (append args (nreverse extra))))
+    (if extra (append args (nreverse extra)) args)))
 
 (defun sxcl--blank-instance (class &optional args)
   (let ((name (class-name class)))

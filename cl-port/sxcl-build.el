@@ -145,7 +145,7 @@
            (remhash generic sxcl--generic-names))))
       (:origin (if old (puthash object old sxcl--definitions)
                  (remhash object sxcl--definitions)))
-      (:layout (aset object 0 (aref old 0)) (aset object 1 (aref old 1)))
+      (:layout (dotimes (i (length old)) (aset object i (aref old i))))
       (:method (aset object 5 old))
       (:slot (setcdr object old))
       (:instance (sxcl--swap-instance-state object (sxcl--allocate-instance (car old) (cdr old))))

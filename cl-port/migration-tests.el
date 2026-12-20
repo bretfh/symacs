@@ -248,4 +248,36 @@
 (sxcl-source-error "(defclass odd-default () () (:default-initargs :x))")
 (sxcl-source-error "(allocate-instance (find-class 'integer))")
 (sxcl-source-error "(change-class (make-instance 'lexical-default) 'integer)")
+;; A same-shape superclass edit can replace the entire keyword set.
+(sxcl-object-check
+ "(defclass key-source () ((x :initarg :old)))
+  (defclass key-child (key-source) ())
+  (defparameter *key-child* (make-instance 'key-child :old 1))
+  (defclass key-source () ((x :initarg :new :initarg :alias)))
+  (values (handler-case (reinitialize-instance *key-child* :old 3)
+            (error (e) :rejected))
+          (slot-value *key-child* 'x)
+          (slot-value (make-instance 'key-child :alias nil :new 4) 'x)
+          (slot-value (make-instance 'key-child :new 5 :unknown 1
+                                     :allow-other-keys t :allow-other-keys nil) 'x)
+          (handler-case (make-instance 'key-child :unknown 1
+                                       :allow-other-keys nil :allow-other-keys t)
+            (error (e) :rejected)))"
+ '(:rejected 1 nil 5 :rejected))
+
+;; An initializer may move the object to another layout halfway through
+;; SHARED-INITIALIZE. Both this value and the next must reach the new cells.
+(sxcl-object-check
+ "(defparameter *switching* nil)
+  (defclass init-target () (y x))
+  (defclass init-source ()
+    ((x :initform (progn (change-class *switching* 'init-target) 7))
+     (y :initarg :y)))
+  (setq *switching* (allocate-instance (find-class 'init-source)))
+  (shared-initialize *switching* t :y 9)
+  (values (typep *switching* 'init-target)
+          (slot-value *switching* 'x) (slot-value *switching* 'y))"
+ '(t 7 9))
+(sxcl-source-error "(make-instance 'key-child :new)")
+(sxcl-source-error "(make-instance 'key-child 5 9 :allow-other-keys t)")
 (princ "SXCL class redefinition and live migration checks passed\n")
