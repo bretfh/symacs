@@ -12,7 +12,7 @@
 (let ((mode (getenv "SXCL_IR_MODE"))
       (source (expand-file-name "tests/lisp/" (getenv "MISER_SOURCE")))
       (out (getenv "SXCL_IR_OUTPUT")))
-  (dolist (suite '("harness" "lists" "sequences" "integer-tests" "string-tests" "stream-tests" "path-tests"))
+  (dolist (suite '("harness" "lists" "sequences" "loop" "integer-tests" "string-tests" "stream-tests" "path-tests"))
     (let ((file (expand-file-name (concat suite ".lisp")
                                   (if (member suite '("integer-tests" "string-tests" "stream-tests" "path-tests")) out source)))
           (unit (expand-file-name (concat suite ".sxclc") out)))

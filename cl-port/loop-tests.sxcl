@@ -5,6 +5,24 @@
 
 (defun results ()
   (list
+   (loop with count fixnum and rate of-type double-float
+         return (list count (floatp rate) (zerop rate)))
+   (loop with (a . b) of-type (fixnum . float)
+         return (list a (floatp b)))
+   (loop for i of-type float below 3.0 by 1.0 collect (list (floatp i) (truncate i)))
+   (loop repeat 0 sum 17 of-type fixnum)
+   (loop for (tag . amount) of-type (symbol . fixnum) in '((:a . 3) (:b . 5))
+         collect (list tag amount))
+   (let ((table (make-hash-table)) (calls 0))
+     (setf (gethash 1 table) 10 (gethash 2 table) 20)
+     (list (loop for k being the hash-keys of (progn (incf calls) table)
+                 using (hash-value v) sum (+ k v)) calls
+           (loop for v being each hash-value in table using (hash-key k)
+                 sum (- v k))))
+   (let ((table (make-hash-table)))
+     (setf (gethash nil table) nil (gethash t table) 1)
+     (loop for key being the hash-keys of table
+           do (remhash key table) count t into n finally (return (list n (hash-table-count table)))))
    ;; Named exits preserve multiple values and skip FINALLY.
    (multiple-value-list
     (loop named scan for n below 10

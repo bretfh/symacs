@@ -1637,7 +1637,7 @@ and binds =*print-case*= to =:upcase= for the literal comparisons.
 The same command runs the [[file:cl-port/miser-library-tests.el][upstream harness]] from =tests/lisp/harness.lisp=.
 The only VM primitive it needs is =%exit=. Here that throws a status back
 to the batch driver. Test registration, assertions and reporting all run
-in SXCL. All 25 groups below pass from source and in a new process that
+in SXCL. All 32 groups below pass from source and in a new process that
 loads the compiled tests.
 
 | Upstream input | Groups | What runs here |
@@ -1649,6 +1649,7 @@ loads the compiled tests.
 | =arrays.lisp= | 1 | All bit operations, displaced input and destination arrays, in-place complement and rank-two arrays |
 | =streams.lisp= | 1 | Composite streams, including byte I/O in a private fixture directory |
 | =pathnames.lisp= | 2 | Wildcard captures, substitution and logical host rules on Unix |
+| =loop.lisp= | 7 | Entire file, including parallel bindings, typed initialization, hash and package iteration, and expansion at runtime |
 
 [[file:cl-port/strings.sxcl][String comparisons]] return character indices in the original string.
 Case conversion works in place on adjustable strings and on selected
@@ -3047,8 +3048,10 @@ and tails, vectors, numeric ranges, stepping expressions, =repeat=,
 =while=, =until=, =initially=, =finally=, =do=, nested conditionals, and early returns.
 List patterns can skip fields with nil. Use =and= to step variables
 in parallel, =into= for separate accumulators and =named= to target a
-nonlocal exit. [[file:cl-port/check-loop][check-loop]] compares 35 examples with SBCL in source,
-in memory and after reloading bytecode. Typed iteration remains open.
+nonlocal exit. [[file:cl-port/check-loop][check-loop]] compares 42 examples with SBCL in source,
+in memory and after reloading bytecode. Type specifiers select
+implicit initial values, including destructured bindings and floating
+accumulators. They do not coerce later assignments.
 
 #+begin_src lisp
 (loop for (label amount) in '((a 17) (b 25) (c -1))
