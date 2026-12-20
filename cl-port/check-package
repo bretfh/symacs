@@ -74,6 +74,7 @@ SXCL_TEST_EXECUTABLE=$pkg/bin/sxcl cl-port/check-org
 SXCL_TEST_EXECUTABLE=$pkg/bin/sxcl cl-port/check-magit
 SXCL_TEST_EXECUTABLE=$pkg/bin/sxcl cl-port/check-consult
 SXCL_TEST_EXECUTABLE=$pkg/bin/sxcl cl-port/check-json
+SXCL_TEST_EXECUTABLE=$pkg/bin/sxcl cl-port/check-jsonrpc
 if [[ ${1:-} == --wayland ]]; then
     export SXCL_TEST_EXECUTABLE=$pkg/bin/sxcl SXCL_TEST_LAUNCHER=2
     export XDG_CONFIG_HOME=$home/.config

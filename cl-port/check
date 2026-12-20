@@ -22,6 +22,7 @@ case ${1:-} in
     --compat)
         "$port/check-xml"
         "$port/check-json"
+        "$port/check-jsonrpc"
         for suite in cl-lib lexical-cl-lib lexical alist lexical-alist fundoc \
                      libraries properties editing face menu-keys identity-hash struct-slots timer editor-api; do
             "$port/check" "--$suite"

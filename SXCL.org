@@ -583,7 +583,7 @@ build root and a failed stage prints the tail of its log.
 
 The Guix build first compiles the library with its installation paths.
 [[file:cl-port/save-image][save-image]] starts a fresh editor without a dump. [[file:cl-port/preload.el][preload.el]] loads
-the editor bootstrap and the 43 compiled CL modules. A custom build
+the editor bootstrap and the 44 compiled CL modules. A custom build
 can then load a trusted CL file before the native dumper walks the graph.
 The launcher selects the saved heap for ordinary startup and =--compiled=,
 or the bootstrap heap for =--source=. Each process modifies a private
@@ -1867,6 +1867,35 @@ then CL reads the new text after a collection. This works with ST-JSON
 #+begin_src sh
 cl-port/check-json /path/to/ST-JSON
 #+end_src
+
+The editor also implements the four GNU entry points =json-parse-string=,
+=json-parse-buffer=, =json-insert= and =json-serialize= in [[file:cl-port/json.sxcl][Common Lisp]].
+Their function names are in the Elisp package. A call from Elisp
+passes the actual plist, vector or hash table to the CL function.
+The parser reads the current accessible region and restores point on
+failure. Encoding finishes in a temporary buffer before inserting.
+Nested input is bounded and a cycle in the output is an error.
+
+#+begin_src lisp
+(getf (elisp:json-parse-string "{\"answer\":42}" :object-type 'elisp:plist)
+      :answer)
+#+end_src
+
+The staged GNU libraries are available to =require= at startup. GNU
+=jsonrpc.el= uses these CL functions for requests and responses. Its
+process filter needs UTF-8 byte counts, independent of the Mule
+representation. [[file:src/mule/file-coding.c::utf8_position][The position conversions]] count from the real beginning
+of the buffer even when narrowed. They assume UTF-8 text. SXCL still
+lacks GNU's distinct unibyte string representation.
+
+[[file:cl-port/check-jsonrpc][check-jsonrpc]] runs a client from source and bytecode, comparing with
+GNU Emacs. The private Python peer splits a header and a four-byte
+character across writes, sends two notifications in one write and
+answers synchronous and asynchronous requests. The client checks a
+remote error and a timeout, then uses the same connection again. When
+the filter queues several timers for exactly the same instant, the
+last one registered runs first. This preserves wire order because the
+filter queues its messages in reverse.
 
 Run =cl-port/check-binding-arrows /path/to/binding-arrows= with revision
 =46bcba8=. The [[file:cl-port/binding-arrows-tests.el][driver]] implements the three test forms used by this
@@ -4411,11 +4440,11 @@ Closing this development view leaves the terminal running. The
   Harbor's graph, theme system, WM, and Wayflan display pump. The native
   surface and shell slots of the Harbor pane are unused.
 - A batch =sxcl-compile-library= builds seven Harbor modules after the
-  43 core modules. The selected forms keep their character positions
+  44 core modules. The selected forms keep their character positions
   in the original files. [[file:cl-port/harbor/import.el][Startup]] loads the complete set of Harbor
   bytecode only when the compiler generation, source paths, contents
   and output files match. A different =SXCL_HARBOR= in a development
-  checkout selects source. =cl-port/check-chain= compares all 50 units
+  checkout selects source. =cl-port/check-chain= compares all 51 units
   across builds and tests source navigation after changing checkouts.
   The manifest keeps the source roots and unit headers as text so Guix
   can rewrite their store paths during grafting. It checks the contents

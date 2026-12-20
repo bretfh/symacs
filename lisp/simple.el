@@ -4564,6 +4564,7 @@ See also `log-warning-minimum-level' and `display-warning-minimum-level'."
 ;; to the warning system.
 
 (defvar before-init-deferred-warnings nil)
+(defvar display-warning-pending-buffer nil)
 
 (defun after-init-display-warnings ()
   "Display warnings deferred till after the init file is run.
@@ -4576,7 +4577,9 @@ suppression in the .emacs file will be honored."
 
 (add-hook 'after-init-hook 'after-init-display-warnings)
 
-(defun display-warning (class message &optional level)
+(defvaralias 'warning-minimum-level 'display-warning-minimum-level)
+
+(defun display-warning (class message &optional level buffer-name)
   "Display a warning message.
 CLASS should be a symbol describing what sort of warning this is, such
 as `resource' or `key-mapping'.  A list of such symbols is also
@@ -4584,14 +4587,14 @@ accepted. (Individual classes can be suppressed; see
 `display-warning-suppressed-classes'.)  Optional argument LEVEL can
 be used to specify a priority for the warning, other than default priority
 `warning'. (See `display-warning-minimum-level').  The message is
-inserted into the *Warnings* buffer, which is made visible at appropriate
-times."
+inserted into BUFFER-NAME (default *Warnings*), which is made visible
+at appropriate times."
   (or level (setq level 'warning))
   (or (listp class) (setq class (list class)))
   (check-argument-type 'warning-level-p level)
   (if (and (not (featurep 'infodock))
 	   (not init-file-loaded))
-      (push (list class message level) before-init-deferred-warnings)
+      (push (list class message level buffer-name) before-init-deferred-warnings)
     (catch 'ignored
       (let ((display-p t)
 	    (level-num (cdr (assq level warning-level-alist))))
@@ -4607,11 +4610,12 @@ times."
 	(if (and display-p
 		 (intersection class display-warning-suppressed-classes))
 	    (setq display-p nil))
-	(let ((buffer (get-buffer-create "*Warnings*")))
+	(let ((buffer (get-buffer-create (or buffer-name "*Warnings*"))))
 	  (when display-p
 	    ;; The C code looks at display-warning-tick to determine
 	    ;; when it should call `display-warning-buffer'.  Change it
 	    ;; to get the C code's attention.
+	    (setq display-warning-pending-buffer buffer)
 	    (incf display-warning-tick))
 	  (with-current-buffer buffer
 	    (goto-char (point-max))
@@ -4624,6 +4628,8 @@ times."
 	    (princ message buffer)
 	    (terpri buffer)
 	    (terpri buffer)))))))
+
+(provide 'warnings)
 
 (defun warn (&rest args)
   "Display a warning message.
@@ -4641,8 +4647,8 @@ accepted. (Individual classes can be suppressed; see
 `display-warning-suppressed-classes'.)  If non-nil, LEVEL can be used
 to specify a priority for the warning, other than default priority
 `warning'. (See `display-warning-minimum-level').  The message is
-inserted into the *Warnings* buffer, which is made visible at appropriate
-times.
+inserted into BUFFER-NAME (default *Warnings*), which is made visible
+at appropriate times.
 
 The rest of the arguments are passed to `format'."
   (display-warning class (apply 'format args)
@@ -4657,7 +4663,10 @@ The rest of the arguments are passed to `format'."
 (defun display-warning-buffer ()
   "Make the buffer that contains the warnings be visible.
 The C code calls this periodically, right before redisplay."
-  (let ((buffer (get-buffer-create "*Warnings*")))
+  (let ((buffer (if (buffer-live-p display-warning-pending-buffer)
+                    display-warning-pending-buffer
+                  (get-buffer-create "*Warnings*"))))
+    (setq display-warning-pending-buffer nil)
     (when (or (not warning-marker)
 	      (not (eq (marker-buffer warning-marker) buffer)))
       (setq warning-marker (make-marker))

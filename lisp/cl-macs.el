@@ -315,11 +315,14 @@ Supports Common Lisp lambda lists."
 	  (let ((arg (cl-pop args)))
 	    (or (consp arg) (setq arg (list arg)))
 	    (let* ((karg (if (consp (car arg)) (caar arg)
-			   (intern (format ":%s" (car arg)))))
+			   ;; GNU cl-lib removes one unused-variable prefix.
+                           (let ((name (symbol-name (car arg))))
+                             (intern (concat ":" (if (and (> (length name) 0) (eq (aref name 0) ?_))
+                                                     (substring name 1) name))))))
 		   (varg (if (consp (car arg)) (cadar arg) (car arg)))
 		   (def (if (cdr arg) (cadr arg)
 			  (or (car bind-defs) (cadr (assq varg bind-defs)))))
-		   (look (list 'memq (list 'quote karg) restarg)))
+		   (look (list 'plist-member restarg (list 'quote karg))))
 	      (and def bind-enquote (setq def (list 'quote def)))
 	      (if (cddr arg)
 		  (let* ((temp (or (nth 2 arg) (gensym)))
@@ -342,7 +345,11 @@ Supports Common Lisp lambda lists."
 					  (list nil (cl-const-expr-val def)))
 				       (list 'list nil def))))))))
 	      (cl-push karg keys)
-	      (if (= (aref (symbol-name karg) 0) ?:)
+	      ;; Interned keywords are already self-evaluating. Adding
+              ;; redundant assignments wraps FUNCTION in a PROGN that
+              ;; prevents cl-defmethod from extracting the lambda list.
+              (if (and (= (aref (symbol-name karg) 0) ?:)
+                       (not (boundp karg)))
 		  (progn (set karg karg)
 			 (cl-push (list 'setq karg (list 'quote karg))
 				  bind-inits)))))))
@@ -2087,6 +2094,7 @@ Example: (defsetf nth (n x) (v) (list 'setcar (list 'nthcdr n x) v))."
 (defsetf mouse-position (scr) (store)
   (list 'set-mouse-position scr (list 'car store) (list 'cadr store)
 	(list 'cddr store)))
+(defsetf process-get process-put)
 (defsetf overlay-get overlay-put)
 (defsetf overlay-start (ov) (store)
   (list 'progn (list 'move-overlay ov store (list 'overlay-end ov)) store))

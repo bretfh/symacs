@@ -3657,6 +3657,73 @@ Return the UCS code (a positive integer) corresponding to CHARACTER.
 	return Fget_char_table(character, mule_to_ucs_table);
 }
 
+/* Protocols such as JSON-RPC count encoded bytes, while buffer
+   positions count characters. Mule's private bytes are neither. */
+static int utf8_character_bytes(Emchar c)
+{
+	if (c < 128)
+		return 1;
+	Lisp_Object u = Fchar_ucs(make_char(c));
+	EMACS_INT scalar = INTP(u) ? XINT(u) : 0x3013;
+	return scalar < 0x80 ? 1 : scalar < 0x800 ? 2 : scalar < 0x10000 ? 3 : 4;
+}
+
+DEFUN("string-bytes", Fstring_bytes, 1, 1, 0, /*
+Return the number of bytes in the UTF-8 encoding of STRING.
+*/
+      (string))
+{
+	CHECK_STRING(string);
+	const Bufbyte *p = XSTRING_DATA(string), *end = p + XSTRING_LENGTH(string);
+	Bytecount size = 0;
+	while (p < end) {
+		size += utf8_character_bytes(charptr_emchar(p));
+		INC_CHARPTR(p);
+	}
+	return make_int(size);
+}
+
+static Lisp_Object utf8_position(EMACS_INT target, int from_bytes)
+{
+	struct buffer *b = current_buffer;
+	Bufpos pos = BUF_BEG(b);
+	Bytind at = BI_BUF_BEG(b);
+	Bytecount byte = 1;
+	if (target < 1 || (!from_bytes && target > BUF_Z(b)))
+		return Qnil;
+	if (BI_BUF_Z(b) == BUF_Z(b))
+		return target <= BUF_Z(b) ? make_int(target) : Qnil;
+	while (at < BI_BUF_Z(b) && (from_bytes ? byte : pos) < target) {
+		byte += utf8_character_bytes(BI_BUF_FETCH_CHAR(b, at));
+		if (from_bytes && byte > target)
+			return make_int(pos);
+		INC_BYTIND(b, at);
+		pos++;
+	}
+	if (from_bytes)
+		return byte == target ? make_int(pos) : Qnil;
+	return make_int(byte);
+}
+
+DEFUN("position-bytes", Fposition_bytes, 1, 1, 0, /*
+Return the one-based UTF-8 byte position of POSITION, or nil outside the buffer.
+The origin is the start of the buffer even when narrowed.
+*/
+      (position))
+{
+	CHECK_INT_COERCE_MARKER(position);
+	return utf8_position(XINT(position), 0);
+}
+
+DEFUN("byte-to-position", Fbyte_to_position, 1, 1, 0, /*
+Return the position containing one-based UTF-8 BYTE, or nil outside the buffer.
+*/
+      (byte))
+{
+	CHECK_INT(byte);
+	return utf8_position(XINT(byte), 1);
+}
+
 /* Decode a UCS-4 character into a buffer.  If the lookup fails, use
    <GETA MARK> (U+3013) of JIS X 0208, which means correct character
    is not found, instead.
@@ -5803,6 +5870,9 @@ void syms_of_file_coding(void)
 	DEFSUBR(Fucs_char);
 	DEFSUBR(Fset_char_ucs);
 	DEFSUBR(Fchar_ucs);
+	DEFSUBR(Fstring_bytes);
+	DEFSUBR(Fposition_bytes);
+	DEFSUBR(Fbyte_to_position);
 #endif				/* MULE */
 	defsymbol(&Qcoding_systemp, "coding-system-p");
 	defsymbol(&Qno_conversion, "no-conversion");

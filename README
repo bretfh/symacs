@@ -64,6 +64,7 @@ Checks
 
     cl-port/check
     cl-port/check --reference
+    cl-port/check-jsonrpc
     cl-port/check --wayland --ime
     cl-port/check-chain
     cl-port/check-image

@@ -184,6 +184,19 @@ Use `timer-activate' to schedule it on the event queue."
   (let ((timer (car event)))
     (when (eq event (timer--event timer))
       (unless (timer--repeat-delay timer)
+        ;; GNU inserts equal deadlines newest first. The native queue
+        ;; can wake the oldest first instead. Give the remaining wakeup
+        ;; to the displaced timer before calling Lisp, so even a throw
+        ;; or cancellation inside the callback cannot drop a message.
+        (let ((pending timer-list))
+          (while (and pending (not (eq (car pending) timer)))
+            (let ((other (pop pending)))
+              (when (and (timer--event other)
+                         (not (timer--repeat-delay other))
+                         (equal (timer--time other) (timer--time timer)))
+                (setf (timer--event timer) (timer--event other))
+                (setcar (timer--event timer) timer)
+                (setq timer other pending nil)))))
         (setf (timer--event timer) nil)
         (setq timer-list (delq timer timer-list)))
       (timer--call timer))))

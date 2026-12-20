@@ -880,7 +880,7 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
 
 (defconst sxcl-library
   '("core" "sequences" "places" "lambda" "expand" "emit" "control" "lists" "arithmetic" "recovery" "classes"
-    "methods" "class-syntax" "types" "subtype" "arrays" "conversions" "conditions" "bits" "packages" "declarations" "numbers" "strings" "structures" "streams" "pathnames" "files" "readtable" "digits" "printer" "pprint" "format" "restarts" "systems" "uiop" "asdf" "editor" "session" "workspace" "projects" "headings" "inspector" "debugger"))
+    "methods" "class-syntax" "types" "subtype" "arrays" "conversions" "conditions" "bits" "packages" "declarations" "numbers" "strings" "structures" "streams" "pathnames" "files" "readtable" "digits" "printer" "pprint" "format" "restarts" "systems" "uiop" "asdf" "json" "editor" "session" "workspace" "projects" "headings" "inspector" "debugger"))
 
 (defun sxcl--library-file (name compiled)
   (if compiled
@@ -943,6 +943,10 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
 (defvar sxcl-restored-p nil
   "Non-nil when startup restored an already populated Common Lisp heap.")
 (defun sxcl--startup-extensions ()
+  ;; REQUIRE must also work from init and --batch, before the first
+  ;; interactive package command. Preserve the editor's own libraries.
+  (let ((gnu (expand-file-name "gnu-editor" (file-name-directory (sxcl-harbor-generation)))))
+    (when (file-directory-p gnu) (add-to-list 'load-path gnu t)))
   (load (expand-file-name "elisp-version.el" sxcl-directory) nil t)
   (load (expand-file-name "sxcl-dired.el" sxcl-directory) nil t)
   (when (getenv "SXCL_COMPLETION_DIR")

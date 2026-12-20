@@ -6,6 +6,10 @@
 ;; cl.el, cl-extra.el and cl-seq.el are already part of the dumped editor.
 (require 'cl)
 
+(defun cl-gensym (&optional prefix)
+  "Make an uninterned symbol with optional string or numeric PREFIX."
+  (gensym prefix))
+
 (defun cl-evenp (integer)
   "Return non-nil if INTEGER is even."
   (zerop (logand integer 1)))
@@ -261,6 +265,18 @@ place is evaluated once when entering the binding."
 (defmacro cl-defun (name args &rest body)
   "Define NAME with an extended argument list and an implicit named block."
   (cons 'defun* (cons name (cons args body))))
+
+(defun cl-plusp (number)
+  "Return non-nil if NUMBER is positive."
+  (> number 0))
+
+(defun cl-minusp (number)
+  "Return non-nil if NUMBER is negative."
+  (< number 0))
+
+(defmacro cl-remf (place property)
+  "Remove PROPERTY from the plist in PLACE, returning whether it was present."
+  (list 'remf place property))
 
 (defun cl-getf (plist property &optional default)
   "Read PROPERTY from PLIST or return DEFAULT for a missing key."
