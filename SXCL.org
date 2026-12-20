@@ -1186,7 +1186,7 @@ escape-quoted files remain readable. =cl-port/check-process= compares
 source and reloaded Elisp with GNU Emacs, including an empty argument,
 shell metacharacters, Latin-1 and CJK text.
 
-*** Elpaca on a local package
+*** Elpaca on local files and Git repositories
 
 =cl-port/check-elpaca /path/to/elpaca= copies the upstream Lisp sources
 into a fresh HOME under the test build. This keeps GNU bytecode out of
@@ -1211,6 +1211,31 @@ mode as Elisp. A single =--eval= remains an SXCL expression. Use
 =-eval= for a single Elisp action. The reader distinguishes a backtick
 from an explicit call to =backquote= inside a template. Elpaca uses
 this distinction to construct the forms it sends to subprocesses.
+
+The same test makes a Git package containing two Elisp modules and
+a dependency from the file backend. It pins the first commit, leaves
+a broken commit at the tip and makes an unstaged edit. Elpaca clones
+the repository, checks out the pin and runs its ordinary build. A
+fresh editor discovers the autoload with the same completion query as
+=M-x=. After collection a CL caller invokes the compiled Elisp closure
+and checks both the inserted text and the identity of the live buffer.
+
+To install a trusted local package with Elpaca, give [[file:cl-port/install-elisp][install-elisp]]
+a new output directory and a checkout of Elpaca. Pass each dependency
+as a =.el= file or as =--git NAME LOCAL-REPOSITORY REVISION=. This
+example expects a Git checkout of goto-chg.
+
+#+begin_src sh
+cl-port/install-elisp "$PWD/packages" "$ELPACA" --git goto-chg "$GOTO_CHG" HEAD
+./sxcl -Q -l "$PWD/packages/activate.el"
+#+end_src
+
+The build records the resolved commit under =packages/local/= and
+checks it before writing =activate.el=. The clone has its own working
+tree. Packages should have a main library with the package name and
+fit Elpaca's default file selection. Keep the output directory in place.
+The activation file adds the builds to the load path and loads their
+autoloads. Building a package can run arbitrary code.
 
 Elpaca itself is an optional source checkout. This test does not cover
 network recipes, external dependency resolution or the manager UI.
@@ -1251,7 +1276,7 @@ and types =C-u M-x sxcl-load-asd= on a fresh cache. It verifies that
 compiler warnings leave the original window layout in place.
 
 [[file:cl-port/install-elisp][install-elisp]] accepts a new directory, an Elpaca checkout and one or
-more trusted single-file packages. It leaves =activate.el= beside the
+more trusted local packages. It leaves =activate.el= beside the
 private Elpaca installation. Keep the directory in place. This build
 runs offline and ignores the GNU Emacs version dependency in the build
 process. The CL side uses the same Alexandria component reader as the

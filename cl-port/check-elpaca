@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Exercise upstream Elpaca's local-file backend without using the user's queues.
+# Exercise upstream Elpaca's local file and Git backends without using the user's queues.
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
 port=$(cd "$(dirname "$0")" && pwd)
@@ -43,3 +43,62 @@ export SXCL_ELPACA_MAIN=$HOME/local/sxcl-sample.el
 cd "$HOME"
 timeout 30 "${SXCL_TEST_EXECUTABLE:-$port/../sxcl}" -Q --batch -L "$src" \
     -l "$port/elpaca-tests.el" </dev/null
+
+# A Git order must use the pinned commit, even with a broken newer
+# revision and local edits. Exercise default file selection and a
+# file-backend dependency in the same queue.
+repo="$HOME/client 100% local"
+git init -q -b main "$repo"
+git -C "$repo" config user.name SXCL
+git -C "$repo" config user.email sxcl@localhost
+cat > "$repo/sxcl-client.el" <<'EOF'
+;;; sxcl-client.el --- Elpaca Git fixture -*- lexical-binding: t; -*-
+;; Version: 1.0
+;; Package-Requires: ((sxcl-support "1.1"))
+;;; Code:
+(require 'sxcl-client-helper)
+;;;###autoload
+(defun sxcl-client ()
+  "Return an editor closure for the live buffer."
+  (interactive)
+  (sxcl-client-helper (current-buffer)))
+(provide 'sxcl-client)
+;;; sxcl-client.el ends here
+EOF
+cat > "$repo/sxcl-client-helper.el" <<'EOF'
+;;; sxcl-client-helper.el --- Helper -*- lexical-binding: t; -*-
+(require 'sxcl-support)
+(defun sxcl-client-helper (buffer)
+  (lambda (n)
+    (with-current-buffer buffer
+      (insert (number-to-string (sxcl-support-add n 2)))
+      buffer)))
+(provide 'sxcl-client-helper)
+;;; sxcl-client-helper.el ends here
+EOF
+git -C "$repo" add .
+git -C "$repo" commit -qm usable
+echo '(error "wrong revision")' > "$repo/sxcl-client-helper.el"
+git -C "$repo" commit -qam later
+echo '; preserved edit' >> "$repo/sxcl-client.el"
+"$port/install-elisp" "$HOME/git-install" "$src" --git sxcl-client "$repo" HEAD^ \
+    "$HOME/local/sxcl-support.el"
+test "$(git -C "$repo" branch --show-current)" = main
+grep -qx '; preserved edit' "$repo/sxcl-client.el"
+test "$(git -C "$repo" rev-parse HEAD^)" = \
+     "$(git -C "$HOME/git-install/elpaca/sources/sxcl-client" rev-parse HEAD)"
+"${SXCL_TEST_EXECUTABLE:-$port/../sxcl}" -Q --batch -l "$HOME/git-install/activate.el" -eval '
+  (progn
+    (unless (and (not (featurep (quote sxcl-client)))
+                 (member "sxcl-client" (all-completions "sxcl-client" obarray (quote commandp))))
+      (error "Missing M-x autoload after restarting"))
+    (with-temp-buffer
+      (let ((fn (sxcl-client)))
+        (garbage-collect)
+        (dolist (name (quote (sxcl-client sxcl-client-helper sxcl-support-add)))
+          (unless (compiled-function-p (symbol-function name))
+            (error "Missing compiled %s" name)))
+        (unless (and (eq (current-buffer) (sxcl (funcall fn 40)))
+                     (equal (buffer-string) "42"))
+          (error "Pinned Elpaca client lost the live buffer"))))
+    (princ "Pinned Git order, file dependency, M-x and shared CL buffer passed after restart.\n"))' </dev/null

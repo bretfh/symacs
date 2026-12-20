@@ -57,6 +57,10 @@ running editor. See “Loading local Common Lisp systems” in SXCL.org
 for the supported ASDF subset and dependency search path. For systems
 with test-op hooks, evaluate (asdf:test-system :your-system).
 
+To activate a trusted GNU package from a local Git checkout, see
+“Elpaca on local files and Git repositories” in SXCL.org. The package
+and its dependencies are built with SXCL in a separate directory.
+
 Try the shared runtime from the shell
 
     ./sxcl --eval '(let ((f (compile nil (lambda (x) (+ x 2))))) (values (funcall f 40) (compiled-function-p f)))'

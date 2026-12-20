@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
 if (( $# < 3 )); then
-    echo 'usage: install-elisp NEW-DIRECTORY ELPACA-SOURCE PACKAGE.el ...' >&2
+    echo 'usage: install-elisp NEW-DIRECTORY ELPACA-SOURCE {PACKAGE.el | --git PACKAGE REPOSITORY REVISION} ...' >&2
     exit 2
 fi
 port=$(cd "$(dirname "$0")" && pwd)
@@ -16,11 +16,30 @@ shift 2
 src=$home/elpaca/sources/elpaca
 mkdir -p "$src" "$home/local"
 cp "$source"/elpaca*.el "$src/"
-for file in "$@"; do
-    name=${file##*/}
-    [[ $name =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*\.el$ && ! -e $home/local/$name ]] ||
+while (( $# )); do
+    if [[ $1 == --git ]]; then
+        (( $# >= 4 )) || { echo 'Expected --git PACKAGE REPOSITORY REVISION' >&2; exit 2; }
+        name=$2
+    else
+        file=${1##*/}
+        [[ $file == *.el ]] || { echo "Expected a .el file: $1" >&2; exit 2; }
+        name=${file%.el}
+    fi
+    [[ $name != elpaca && $name =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ && ! -e $home/local/$name.el && ! -e $home/local/$name.git ]] ||
         { echo "Invalid or duplicate package name $name" >&2; exit 2; }
-    cp "$file" "$home/local/$name"
+    if [[ $1 == --git ]]; then
+        repo=$(realpath -- "$3")
+        rev=$(git -C "$repo" rev-parse --verify --end-of-options "$4^{commit}")
+        # An absolute :repo makes Elpaca use the caller's checkout in
+        # place. file:// makes it clone before checking out the pin.
+        repo=${repo//%/%25}
+        repo=${repo//$'\n'/%0A}
+        printf 'file://%s\n%s\n' "$repo" "$rev" > "$home/local/$name.git"
+        shift 4
+    else
+        cp -- "$1" "$home/local/$name.el"
+        shift
+    fi
 done
 cd "$home"
 export HOME=$home XDG_CONFIG_HOME=$home/.config XDG_CACHE_HOME=$home/.cache

@@ -1,4 +1,4 @@
-;;; elpaca-build.el --- Build a set of single-file packages offline -*- lexical-binding: t; -*-
+;;; elpaca-build.el --- Build trusted local packages with Elpaca -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (unless (and noninteractive (file-directory-p "local")
@@ -10,11 +10,19 @@
 ;; compatibility. Leave package-to-package requirements and versions intact.
 (setq elpaca-menu-functions nil elpaca-log-functions nil)
 (push 'emacs elpaca-ignored-dependencies)
-(let (orders)
-  (dolist (file (directory-files "local" t "\\.el\\'"))
-    (let ((id (intern (file-name-sans-extension (file-name-nondirectory file)))))
-      (elpaca-try `(,id :type file :inherit nil :main ,file
-                     :files (,(file-name-nondirectory file))))
+(let (orders pins)
+  (dolist (file (directory-files "local" t "\\.\\(el\\|git\\)\\'"))
+    (let* ((name (file-name-sans-extension (file-name-nondirectory file)))
+           (id (intern name)))
+      (if (equal (file-name-extension file) "git")
+          (let ((pin (with-temp-buffer
+                       (insert-file-contents file)
+                       (split-string (buffer-string) "\n" t))))
+            (push (cons id (cadr pin)) pins)
+            (elpaca-try `(,id :type git :inherit nil :repo (,(car pin) . ,name)
+                             :ref ,(cadr pin) :depth nil)))
+        (elpaca-try `(,id :type file :inherit nil :main ,file
+                       :files (,(file-name-nondirectory file)))))
       (push (elpaca-get id) orders)))
   (elpaca-process-queues)
   (let ((tries 1800))
@@ -31,6 +39,13 @@
       (unless (eq (elpaca--status order) 'finished)
         (error "Elpaca %s %s: %S" (elpaca<-id order) (elpaca--status order)
                (mapcar #'caddr (elpaca<-log order))))
+      (let ((pin (cdr (assq (elpaca<-id order) pins))))
+        (when pin
+          (let ((default-directory (elpaca<-source-dir order)))
+            (with-temp-buffer
+              (unless (and (zerop (call-process "git" nil t nil "rev-parse" "HEAD"))
+                           (equal (string-trim (buffer-string)) pin))
+                (error "Elpaca did not check out %s at %s" (elpaca<-id order) pin))))))
       (let* ((dir (elpaca<-build-dir order))
              (name (symbol-name (elpaca<-id order)))
              (autoloads (expand-file-name (concat name "-autoloads.el") dir)))
