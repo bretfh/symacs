@@ -294,6 +294,8 @@ static void pointer_button(void *p UNUSED, struct wl_pointer *ptr UNUSED,
 			   uint32_t button, uint32_t state)
 {
 	if (v.inside && state == WL_POINTER_BUTTON_STATE_PRESSED) clipboard_serial(serial);
+	if (v.inside && button == BTN_MIDDLE && state == WL_POINTER_BUTTON_STATE_PRESSED)
+		emit("middle", v.pointer_x, v.pointer_y);
 	if (v.inside && button == BTN_LEFT)
 		emit(state == WL_POINTER_BUTTON_STATE_PRESSED ? "press" : "release",
 		     v.pointer_x, v.pointer_y);
@@ -347,6 +349,7 @@ static void global(void *p UNUSED, struct wl_registry *r, uint32_t id,
 		   const char *interface, uint32_t version)
 {
 	if (!strcmp(interface, "wl_data_device_manager")) clipboard_bind(r, id);
+	if (!strcmp(interface, "zwp_primary_selection_device_manager_v1")) primary_bind(r, id);
 	if (!strcmp(interface, "wl_compositor") && !v.compositor)
 		v.compositor = wl_registry_bind(r, id, &wl_compositor_interface, 1);
 	if (!strcmp(interface, "wl_shm") && !v.shm)
@@ -458,9 +461,9 @@ int view_watch_fd(void)
 	return fd;
 }
 
-int view_paste(unsigned char **text, size_t *len)
+int view_paste(unsigned char **text, size_t *len, int primary)
 {
-	return clipboard_read(v.display, text, len);
+	return clipboard_read(v.display, text, len, primary);
 }
 
 /* An event already decoded by libwayland may no longer have a readable

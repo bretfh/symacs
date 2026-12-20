@@ -1,4 +1,4 @@
-/* One clipboard for the Harbor view's Wayland seat. GPL-3.0-or-later */
+/* Clipboard and primary selection for the Harbor view's Wayland seat. GPL-3.0-or-later */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -10,12 +10,17 @@
 #include <unistd.h>
 #include <wayland-client.h>
 #include "clipboard.h"
+#include "primary.h"
 
 #define UNUSED __attribute__((unused))
 static struct wl_data_device_manager *manager;
 static struct wl_data_device *device;
 static struct wl_data_offer *selection, *drag;
 static struct wl_data_source *source;
+static struct zwp_primary_selection_device_manager_v1 *primary_manager;
+static struct zwp_primary_selection_device_v1 *primary_device;
+static struct zwp_primary_selection_offer_v1 *primary_offer;
+static struct zwp_primary_selection_source_v1 *primary_source;
 static uint32_t serial;
 static int consumed;
 static const char *const types[] = {
@@ -23,14 +28,16 @@ static const char *const types[] = {
 	"text/plain; charset=utf-8", "UTF8_STRING", "text/plain", NULL
 };
 
+static void *preferred(void *best, const char *type)
+{
+	for (int i = 0; types[i] && types[i] != best; ++i)
+		if (!strcmp(type, types[i])) return (void *)types[i];
+	return best;
+}
+
 static void mime(void *p UNUSED, struct wl_data_offer *offer, const char *type)
 {
-	const char *best = wl_data_offer_get_user_data(offer);
-	for (int i = 0; types[i] && types[i] != best; ++i)
-		if (!strcmp(type, types[i])) {
-			wl_data_offer_set_user_data(offer, (void *)types[i]);
-			break;
-		}
+	wl_data_offer_set_user_data(offer, preferred(wl_data_offer_get_user_data(offer), type));
 }
 static const struct wl_data_offer_listener offer_events = { .offer = mime };
 
@@ -74,8 +81,48 @@ void clipboard_bind(struct wl_registry *registry, uint32_t id)
 		manager = wl_registry_bind(registry, id, &wl_data_device_manager_interface, 1);
 }
 
+/* The optional primary protocol has independent ownership and offers.
+   It shares UTF-8 conversion and bounded transfers with the clipboard. */
+void primary_bind(struct wl_registry *registry, uint32_t id)
+{
+	if (!primary_manager)
+		primary_manager = wl_registry_bind(registry, id,
+			&zwp_primary_selection_device_manager_v1_interface, 1);
+}
+
+static void primary_mime(void *p UNUSED, struct zwp_primary_selection_offer_v1 *offer,
+			 const char *type)
+{
+	void *best = zwp_primary_selection_offer_v1_get_user_data(offer);
+	zwp_primary_selection_offer_v1_set_user_data(offer, preferred(best, type));
+}
+static const struct zwp_primary_selection_offer_v1_listener primary_types = {
+	.offer = primary_mime
+};
+
+static void primary_offered(void *p UNUSED, struct zwp_primary_selection_device_v1 *d UNUSED,
+			    struct zwp_primary_selection_offer_v1 *offer)
+{
+	zwp_primary_selection_offer_v1_add_listener(offer, &primary_types, NULL);
+}
+
+static void primary_selected(void *p UNUSED, struct zwp_primary_selection_device_v1 *d UNUSED,
+			     struct zwp_primary_selection_offer_v1 *offer)
+{
+	if (primary_offer) zwp_primary_selection_offer_v1_destroy(primary_offer);
+	primary_offer = offer;
+}
+static const struct zwp_primary_selection_device_v1_listener primary_events = {
+	.data_offer = primary_offered, .selection = primary_selected
+};
+
 void clipboard_open(struct wl_seat *seat)
 {
+	if (primary_manager && seat && !primary_device) {
+		primary_device = zwp_primary_selection_device_manager_v1_get_device(primary_manager, seat);
+		if (primary_device)
+			zwp_primary_selection_device_v1_add_listener(primary_device, &primary_events, NULL);
+	}
 	if (manager && seat && !device) {
 		device = wl_data_device_manager_get_data_device(manager, seat);
 		wl_data_device_add_listener(device, &device_events, NULL);
@@ -89,18 +136,38 @@ int clipboard_available(void)
 	return !source && selection && wl_data_offer_get_user_data(selection);
 }
 
+struct payload {
+	size_t size;
+	unsigned refs;
+	unsigned char data[];
+};
+static struct payload *owned, *primary_owned;
+
 /* current-kill requests a string synchronously. Only fetch on demand,
    before returning to the command loop. A wedged owner can't stall a
    command indefinitely. Never insert a truncated selection. */
-int clipboard_read(struct wl_display *display, unsigned char **text, size_t *size)
+int clipboard_read(struct wl_display *display, unsigned char **text, size_t *size, int primary)
 {
-	if (!clipboard_available() || consumed) return 0;
+	const char *type = NULL;
+	if (primary) {
+		/* Waiting on our own Wayland source would block its send callback. */
+		if (primary_owned) {
+			*size = primary_owned->size;
+			*text = malloc(*size + 1);
+			if (!*text) return -1;
+			memcpy(*text, primary_owned->data, *size);
+			return 1;
+		}
+		if (primary_offer) type = zwp_primary_selection_offer_v1_get_user_data(primary_offer);
+		if (!type) return 0;
+	} else if (!clipboard_available() || consumed) return 0;
 	int fds[2];
 	if (pipe2(fds, O_CLOEXEC) < 0) return -1;
 	int fd = fds[0], result = -1;
 	size_t cap = 8192, used = 0;
 	unsigned char *buf = malloc(cap);
-	wl_data_offer_receive(selection, wl_data_offer_get_user_data(selection), fds[1]);
+	if (primary) zwp_primary_selection_offer_v1_receive(primary_offer, type, fds[1]);
+	else wl_data_offer_receive(selection, wl_data_offer_get_user_data(selection), fds[1]);
 	close(fds[1]);
 	if (!buf || wl_display_flush(display) < 0) goto done;
 	struct pollfd pollfd = {fd, POLLIN, 0};
@@ -125,7 +192,7 @@ int clipboard_read(struct wl_display *display, unsigned char **text, size_t *siz
 		if (n < 0 && errno == EINTR) continue;
 		if (n < 0) break;
 		if (!n) {
-			consumed = 1;
+			if (!primary) consumed = 1;
 			*text = buf;
 			*size = used;
 			buf = NULL;
@@ -142,12 +209,6 @@ done:
 
 /* Keep the bytes alive across owner changes. A slow reader must never
    block keyboard events, or receive part of a subsequent kill. */
-struct payload {
-	size_t size;
-	unsigned refs;
-	unsigned char data[];
-};
-static struct payload *owned;
 static struct transfer {
 	struct payload *text;
 	size_t offset;
@@ -184,8 +245,7 @@ void clipboard_pump(void)
 	}
 }
 
-static void send_text(void *p UNUSED, struct wl_data_source *s UNUSED,
-		      const char *type UNUSED, int fd)
+static void transfer(struct payload *owned, int fd)
 {
 	if (fcntl(fd, F_SETFL, O_NONBLOCK) == 0) {
 		for (struct transfer *t = transfers; t < transfers + 8; ++t)
@@ -197,6 +257,26 @@ static void send_text(void *p UNUSED, struct wl_data_source *s UNUSED,
 	}
 	close(fd);
 }
+static void send_text(void *p, struct wl_data_source *s UNUSED, const char *type UNUSED, int fd)
+{
+	transfer(p, fd);
+}
+static void primary_send(void *p, struct zwp_primary_selection_source_v1 *s UNUSED,
+			 const char *type UNUSED, int fd)
+{
+	transfer(p, fd);
+}
+static void primary_cancelled(void *p UNUSED, struct zwp_primary_selection_source_v1 *s)
+{
+	zwp_primary_selection_source_v1_destroy(s);
+	primary_source = NULL;
+	unref(primary_owned);
+	primary_owned = NULL;
+}
+static const struct zwp_primary_selection_source_v1_listener primary_source_events = {
+	.send = primary_send, .cancelled = primary_cancelled
+};
+
 static void target(void *p UNUSED, struct wl_data_source *s UNUSED, const char *type UNUSED) {}
 static void cancelled(void *p UNUSED, struct wl_data_source *s)
 {
@@ -209,20 +289,33 @@ static const struct wl_data_source_listener source_events = {
 	.target = target, .send = send_text, .cancelled = cancelled
 };
 
-int clipboard_copy(const unsigned char *data, size_t size)
+int clipboard_copy(const unsigned char *data, size_t size, int primary)
 {
-	if (!serial || !device || size > CLIPBOARD_LIMIT) return 0;
+	if (!serial || (primary ? !primary_device : !device) || size > CLIPBOARD_LIMIT) return 0;
 	struct payload *text = malloc(sizeof(*text) + size);
 	if (!text) return 0;
+	text->refs = 1;
+	text->size = size;
+	memcpy(text->data, data, size);
+	if (primary) {
+		struct zwp_primary_selection_source_v1 *next =
+			zwp_primary_selection_device_manager_v1_create_source(primary_manager);
+		if (!next) { free(text); return 0; }
+		if (primary_source) primary_cancelled(NULL, primary_source);
+		primary_source = next;
+		primary_owned = text;
+		zwp_primary_selection_source_v1_add_listener(next, &primary_source_events, text);
+		for (int i = 0; types[i]; ++i)
+			zwp_primary_selection_source_v1_offer(next, types[i]);
+		zwp_primary_selection_device_v1_set_selection(primary_device, next, serial);
+		return 1;
+	}
 	struct wl_data_source *next = wl_data_device_manager_create_data_source(manager);
 	if (!next) { free(text); return 0; }
 	if (source) cancelled(NULL, source);
 	source = next;
 	owned = text;
-	text->refs = 1;
-	text->size = size;
-	memcpy(text->data, data, size);
-	wl_data_source_add_listener(source, &source_events, NULL);
+	wl_data_source_add_listener(source, &source_events, text);
 	for (int i = 0; types[i]; ++i) wl_data_source_offer(source, types[i]);
 	wl_data_device_set_selection(device, source, serial);
 	return 1;
@@ -233,6 +326,12 @@ void clipboard_close(void)
 	for (struct transfer *t = transfers; t < transfers + 8; ++t)
 		if (t->text) finish(t);
 	if (source) cancelled(NULL, source);
+	if (primary_source) primary_cancelled(NULL, primary_source);
+	primary_selected(NULL, primary_device, NULL);
+	if (primary_device) zwp_primary_selection_device_v1_destroy(primary_device);
+	if (primary_manager) zwp_primary_selection_device_manager_v1_destroy(primary_manager);
+	primary_device = NULL;
+	primary_manager = NULL;
 	leave(NULL, device);
 	selected(NULL, device, NULL);
 	if (device) wl_data_device_destroy(device);

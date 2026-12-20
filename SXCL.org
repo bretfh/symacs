@@ -3921,8 +3921,15 @@ life of the view, preserving explicit overrides. The first yank of
 a new offer adds it to the kill ring. Reading a local kill does not
 import it again. Transfers are limited to 16 MiB of UTF-8. A paste
 waits up to two seconds for the sender. Incoming CRLF becomes LF.
-Outgoing transfers run on the view timer. There is no primary
-selection protocol or clipboard manager in SXCL.
+Outgoing transfers run on the view timer. SXCL has no clipboard manager.
+
+When the compositor offers the primary selection protocol, releasing
+a nonempty drag publishes the selected text. Middle-click in a text
+pane to insert the primary selection there. The editor keeps its own
+UTF-8 snapshot so a middle-click can read it after editing or deleting
+the source. A foreign selection can be pasted repeatedly. These actions
+leave the clipboard and kill ring alone. Without the protocol the same
+drag sets the region and explicit copy and yank continue to work.
 
 [[file:cl-port/unicode.el][The editor]] opts into a shared UCS mapping for the keyboard, clipboard
 and UTF-8 file decoder. Eight private 96 by 96 Mule character sets
@@ -4260,7 +4267,7 @@ compares the UTF-8 bytes after visiting the file through Dired.
 
 Harbor supports one graphical frame. Very tight splits may clip. The
 view still copies completed display rows on refresh. Direct glyph
-output and damage-driven painting are open. Primary selection, font
+output and damage-driven painting are open. Font
 fallback, input method protocols, HiDPI and full
 text shaping still need work or testing. File prompts use the editor
 minibuffer. There is no graphical file dialog or general adapter for

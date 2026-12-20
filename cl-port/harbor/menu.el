@@ -150,6 +150,10 @@
      ((eq type 'release)
       (when sxcl-view-selection
         (sxcl-view-select-to x y)
+        ;; Publish only a completed, nonempty drag. No kill-ring entry.
+        (when (and sxcl-view-selection (region-exists-p)
+                   (/= (point) (cdr sxcl-view-selection)))
+          (sxview-copy (buffer-substring-no-properties (region-beginning) (region-end)) t))
         (setq sxcl-view-selection nil))
       (setq sxcl-view-drag nil)
       (when sxcl-menu-open (setq zmacs-region-stays t))
@@ -159,6 +163,9 @@
               ((and (stringp hit) (equal hit down) (assoc hit sxcl-tool-bar))
                (sxcl-harbor-activate (nth 3 (assoc hit sxcl-tool-bar)))))))
      ((> (minibuffer-depth) 0) nil)
+     ((eq type 'middle)
+      (unless (or hit sxcl-menu-open sxcl-view-drag sxcl-view-selection)
+        (sxcl-view-paste-primary x y)))
      ((eq type 'press)
       (setq sxcl-control-down hit)
       (when hit (setq zmacs-region-stays t))

@@ -466,6 +466,8 @@ def clipboard_test():
     expect(lambda: point_device(f'm 9 78 + m {right} 78 -'), 'region 1 5')
     time.sleep(.25)
     shot('region')
+    assert run('wl-paste', '--primary', '--no-newline') == 'café'
+    assert run('wl-paste', '--no-newline') == 'outside'
     expect(lambda: click(144, 48), 'copy-region-as-kill')
     assert run('wl-paste', '--no-newline') == 'café'
     # Drain a selection larger than a pipe. Include 16,384 distinct
@@ -479,7 +481,20 @@ def clipboard_test():
     expect(lambda: type_keys('-M','ctrl','-k','x','-m','ctrl','h'),
            'mark-whole-buffer', f'region 1 {1+4*len(sample)+len(large)}')
     expect(lambda: type_keys('-M','ctrl','-k','w','-m','ctrl'), 'kill-region')
-    assert run('wl-paste','--no-newline') == 'café' + large + (sample * 4)[4:]
+    copied = 'café' + large + (sample * 4)[4:]
+    assert run('wl-paste','--no-newline') == copied
+    # A local selection survives a kill. A foreign selection is reusable
+    # and middle button insertion must not alter C-y or the kill ring.
+    expect(lambda: point_device('m 9 78 p'), 'clip 4 ring 6')
+    run('wl-copy', '--primary', '--type', 'text/plain', 'λ🙂')
+    wait_for(lambda: run('wl-paste', '--primary', '--no-newline') == 'λ🙂', 'foreign primary')
+    expect(lambda: point_device('m 9 78 p'), 'clip 6 ring 6')
+    expect(lambda: point_device('m 9 78 p'), 'clip 8 ring 6')
+    expect(lambda: type_keys('-M','ctrl','-k','x','-m','ctrl','h'), 'region 1 9')
+    expect(lambda: type_keys('-M','alt','-k','w','-m','alt'), 'kill-ring-save')
+    assert run('wl-paste', '--no-newline') == 'λ🙂λ🙂café'
+    assert run('wl-paste', '--primary', '--no-newline') == 'λ🙂'
+    run('wl-copy', '--primary', '--clear')
     run('wl-copy','--clear')
 
 pid = None

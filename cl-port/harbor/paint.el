@@ -461,6 +461,24 @@ small child when resizing its parent."
              (zmacs-activate-region))
             (t (setq zmacs-region-stays t))))))
 
+(defun sxcl-view-paste-primary (x y)
+  "Insert the Wayland primary selection at the text position under X,Y."
+  (let ((hit (sxcl-view-hit-at x y)))
+    (when (and hit
+               (>= x (+ (sxcl-hit-left hit) (or (sxcl-hit-fringe hit) 0)))
+               (< x (+ (sxcl-hit-left hit) (sxcl-hit-width hit)
+                       (if (sxcl-hit-vertical hit) (- sxcl-view-scroll-width) 0)))
+               (< y (+ (sxcl-hit-top hit) (sxcl-hit-height hit)
+                       (if (sxcl-hit-horizontal hit) (- sxcl-view-scroll-width) 0))))
+      (let ((text (sxview-paste t)))
+        (when (and text (> (length text) 0))
+          (select-window (sxcl-leaf-window (sxcl-hit-leaf hit)))
+          (barf-if-buffer-read-only)
+          (zmacs-deactivate-region)
+          (goto-char (sxcl-view-text-position hit x y))
+          (push-mark (point) t)
+          (insert text))))))
+
 (defun sxcl-view-click (x y)
   "Place point in editor text or operate the scrollbar under X,Y."
   (let ((hit (sxcl-view-hit-at x y)))

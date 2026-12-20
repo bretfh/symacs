@@ -76,14 +76,15 @@ Return t when another client offers clipboard text. Do not fetch it.
 	return clipboard_available() ? Qt : Qnil;
 }
 
-DEFUN("sxview-paste", Fsxview_paste, 0, 0, 0, /*
+DEFUN("sxview-paste", Fsxview_paste, 0, 1, 0, /*
 Fetch a new foreign clipboard as text, or nil for the local kill ring.
+With PRIMARY non-nil, fetch the current primary selection on every call.
 */
-      ())
+      (primary))
 {
 	unsigned char *raw = NULL;
 	size_t size = 0, used = 0;
-	int status = view_paste(&raw, &size);
+	int status = view_paste(&raw, &size, !NILP(primary));
 	if (!status) return Qnil;
 	if (status < 0) error("Cannot read Wayland clipboard (timeout or size limit)");
 	int depth = specpdl_depth();
@@ -107,10 +108,11 @@ Fetch a new foreign clipboard as text, or nil for the local kill ring.
 	return unbind_to(depth, make_string(text, used));
 }
 
-DEFUN("sxview-copy", Fsxview_copy, 1, 1, 0, /*
+DEFUN("sxview-copy", Fsxview_copy, 1, 2, 0, /*
 Offer STRING to other Wayland clients, keeping a private UTF-8 copy.
+With PRIMARY non-nil, offer it as the primary selection.
 */
-      (string))
+      (string, primary))
 {
 	CHECK_STRING(string);
 	size_t size = XSTRING_LENGTH(string);
@@ -134,7 +136,7 @@ Offer STRING to other Wayland clients, keeping a private UTF-8 copy.
 		if (n < 0) return unbind_to(depth, Qnil);
 		used += n;
 	}
-	return unbind_to(depth, clipboard_copy(text, used) ? Qt : Qnil);
+	return unbind_to(depth, clipboard_copy(text, used, !NILP(primary)) ? Qt : Qnil);
 }
 
 DEFUN("sxview-begin", Fsxview_begin, 0, 0, 0, /*

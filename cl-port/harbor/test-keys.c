@@ -100,6 +100,11 @@ int main(int argc, char **argv)
 			if (c == 'm') {
 				if (scanf("%u %u", &x, &y) != 2) return 1;
 				zwlr_virtual_pointer_v1_motion_absolute(pointer, ++time, x, y, 1120, 720);
+			} else if (c == 'p') {
+				zwlr_virtual_pointer_v1_button(pointer, ++time, BTN_MIDDLE,
+					WL_POINTER_BUTTON_STATE_PRESSED);
+				zwlr_virtual_pointer_v1_button(pointer, ++time, BTN_MIDDLE,
+					WL_POINTER_BUTTON_STATE_RELEASED);
 			} else if (c == '+' || c == '-') {
 				zwlr_virtual_pointer_v1_button(pointer, ++time, BTN_LEFT,
 					c == '+' ? WL_POINTER_BUTTON_STATE_PRESSED

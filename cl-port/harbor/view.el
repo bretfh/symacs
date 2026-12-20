@@ -205,7 +205,7 @@
                     ((and (eq (car event) 'motion) (not sxcl-view-drag)
                           (not sxcl-view-selection))
                      (apply 'sxcl-control-move (cdr event)))
-                    ((or (memq (car event) '(request-close press release motion wheel-down wheel-up
+                    ((or (memq (car event) '(request-close press release middle motion wheel-down wheel-up
                                               wheel-left wheel-right))
                          (and (eq (car event) 'key) (not sxcl-view-exit-query)
                               (zerop (minibuffer-depth))
