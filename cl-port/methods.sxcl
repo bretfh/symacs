@@ -7,7 +7,7 @@
 (defun sxcl--rank (spec arg)
   (if (consp spec)
       (when (eql (cadr spec) arg) -1)
-    (let* ((name (class-name (class-of arg))) (order (elisp:get name 'sxcl-cpl)) (index 0))
+    (let* ((name (sxcl--class-key (class-of arg))) (order (elisp:get name 'sxcl-cpl)) (index 0))
       (when elisp:sxcl--build-watch (sxcl--note-class-use name))
       (while order
         (when (eq (car order) spec) (return-from sxcl--rank index))
@@ -63,7 +63,7 @@
            (or (cdr cache) (setcdr cache (sxcl--applicable name args))))
           (t
            (let* ((arg (nth (car cache) args))
-                  (key (elisp:get (class-name (class-of arg)) 'sxcl-cpl)))
+                  (key (elisp:get (sxcl--class-key (class-of arg)) 'sxcl-cpl)))
              (or (elisp:gethash key (cdr cache))
                  (elisp:puthash key (sxcl--applicable name args) (cdr cache))))))))
 
@@ -134,7 +134,8 @@
          ;; the first method. Before then it has no applicable methods.
          (extra (and shape (- (length args) (car shape)))))
     (when (and shape (or (< extra 0) (and (not (caddr shape)) (> extra (cadr shape)))))
-      (error "Wrong argument count for %S" name))))
+      (error 'sxcl-argument-error :format-control "Wrong argument count for %S"
+             :format-arguments (list name)))))
 
 ;; Long form. The builder runs with actual method objects and returns a
 ;; form. Only its resulting function runs on the generic's argument list.
@@ -245,6 +246,18 @@
     (let ((split (+ required (if (eq (nth required params) '&optional) (1+ optional) 0))))
       (list whole (nreverse names) (subseq params 0 split) required optional (nthcdr split params)))))
 
+;; :ARGUMENTS observes an already validated generic call. A rest-only
+;; generic can receive arbitrary data, even if the combination requests
+;; keyword bindings. Preserve the original rest list for the method body.
+(defun sxcl--combination-keys (args)
+  (let ((pairs nil))
+    (while (cdr args)
+      (when (symbolp (car args))
+        (push (car args) pairs)
+        (push (cadr args) pairs))
+      (setq args (cddr args)))
+    (nreverse pairs)))
+
 (defun sxcl--bind-effective-arguments (plan ids args form)
   (if (null plan) form
     (destructuring-bind (whole names params required optional tail) plan
@@ -254,8 +267,15 @@
              (offset (+ (first shape) (second shape)))
              (input `(sxcl--positional-arguments ,args ',shape ,required ,optional))
              (bindings (append (sxcl--destructure params input)
-                               (when tail (sxcl--destructure tail
-                                            (unless (eq (car tail) '&aux) `(nthcdr ,offset ,args)))))))
+                               (when tail
+                                 (let ((rest `(nthcdr ,offset ,args)))
+                                   (if (memq '&key tail)
+                                       (append (when (eq (car tail) '&rest)
+                                                 (list (list (cadr tail) rest)))
+                                               (sxcl--destructure (memq '&key tail)
+                                                 `(sxcl--combination-keys ,rest)))
+                                     (sxcl--destructure tail
+                                       (unless (eq (car tail) '&aux) rest))))))))
         `(multiple-value-bind ,ids (let* ,bindings (values ,@names)) ,form)))))
 
 (defun sxcl--long-form (name options)
@@ -429,6 +449,10 @@
           (sxcl--observe-expander (car combination) info :combination))))
     (when (sxcl--long-combination-p combination)
       (return-from sxcl--dispatch (sxcl--run-effective name combination all args)))
+    ;; A short combination can reject a method only when it participates.
+    (when combination
+      (dolist (method all)
+        (sxcl--check-qualifier name combination (aref method 0))))
     (let ((primary (sxcl--qualified all (car combination)))
           (around (sxcl--qualified all :around))
           (before (unless combination (sxcl--qualified all :before)))
@@ -464,7 +488,8 @@
       ;; Previous inline methods will be removed by this DEFGENERIC.
       (dolist (method (elisp:get name 'sxcl-methods))
         (unless (and (eq explicit t) (memq method (elisp:get name 'sxcl-inline-methods)))
-          (sxcl--check-qualifier name combination (aref method 0))
+          (unless (equal combination (elisp:get name 'sxcl-combination))
+            (sxcl--check-qualifier name combination (aref method 0)))
           (sxcl--check-method-keys name policy (aref method 3)))))
     (when (and elisp:sxcl--generation-files (or explicit learn (not prior)))
       (sxcl--touch-clos :name name)
@@ -524,7 +549,8 @@
   (unless (or (null (elisp:get name 'sxcl-method-shape))
               (equal (aref method 4) (elisp:get name 'sxcl-method-shape)))
     (error "Incongruent method for %S" name))
-  (sxcl--check-qualifier name (elisp:get name 'sxcl-combination) (aref method 0))
+  (unless (elisp:get name 'sxcl-combination)
+    (sxcl--check-qualifier name nil (aref method 0)))
   (sxcl--check-method-keys name (elisp:get name 'sxcl-generic-keys) (aref method 3))
   (let ((prior (dolist (old (elisp:get name 'sxcl-methods))
                  (when (and (equal (aref old 0) (aref method 0))
@@ -548,7 +574,7 @@
 
 (defun sxcl--register-method (name qualifier specs policy fn)
   (setq specs (mapcar (lambda (spec)
-                        (if (consp spec) spec (class-name (find-class spec))))
+                        (if (consp spec) spec (sxcl--class-key (find-class spec))))
                       specs))
   ;; Older units pass one symbol, with :PRIMARY for an empty list.
   (let* ((keys (cond ((listp qualifier) qualifier)
@@ -769,13 +795,16 @@
 (defmethod allocate-instance ((class standard-class) &rest args)
   (sxcl--blank-instance class args))
 
+(defmethod allocate-instance ((class structure-class) &rest args)
+  (sxcl--blank-instance class args))
+
 (defgeneric make-instance (class &rest initargs &key &allow-other-keys))
 (defmethod make-instance ((name symbol) &rest initargs)
   (apply #'make-instance (find-class name) initargs))
 (defmethod make-instance ((class standard-class) &rest initargs)
-  (when (elisp:get (class-name class) 'sxcl-incomplete)
-    (error "Cannot instantiate incomplete class %S" (class-name class)))
-  (let* ((args (sxcl--default-initargs (class-name class) initargs))
+  (when (elisp:get (sxcl--class-key class) 'sxcl-incomplete)
+    (error "Cannot instantiate incomplete class %S" (sxcl--class-key class)))
+  (let* ((args (sxcl--default-initargs (sxcl--class-key class) initargs))
          (object (apply #'allocate-instance class args)))
     (sxcl--check-initargs object args t
       (list (list 'allocate-instance class) (list 'initialize-instance object)))
@@ -815,6 +844,14 @@
 (defmethod no-next-method ((generic standard-generic-function) (method standard-method) &rest args)
   (error "No next method for %S" (sxcl--generic-name generic)))
 
+;; Registry keys and layout identities stay stable across (SETF CLASS-NAME).
+(defgeneric class-name (class))
+(defmethod class-name ((class class))
+  (sxcl--public-class-name class))
+(defgeneric (setf class-name) (name class))
+(defmethod (setf class-name) ((name symbol) (class class))
+  (setf (gethash class sxcl--class-names) name))
+
 (defgeneric method-qualifiers (method))
 (defmethod method-qualifiers ((method standard-method))
   (copy-list (aref method 0)))
@@ -833,7 +870,7 @@
 (defun sxcl--specializer-name (spec)
   (if (and (consp spec) (eq (car spec) 'eql) (= (length spec) 2))
       spec
-    (class-name spec)))
+    (sxcl--class-key spec)))
 
 (defgeneric find-method (generic qualifiers specializers &optional errorp))
 (defmethod find-method ((generic standard-generic-function) qualifiers specializers

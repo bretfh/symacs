@@ -11,6 +11,27 @@
   (let ((data (sxcl--closure-properties object)))
     (and data (aref data 0))))
 
+(defun oclosure-p (object)
+  "Return non-nil for a typed Elisp closure."
+  (and (oclosure-type object) t))
+
+(defun oclosure--slot-info (object name)
+  (let* ((type (oclosure-type object))
+         (slots (cdr (get type 'oclosure-layout)))
+         (index 1))
+    (while (and slots (not (eq name (caar slots))))
+      (setq slots (cdr slots) index (1+ index)))
+    (unless slots (error "Unknown slot %S on %S" name type))
+    (list type index (cadar slots))))
+
+(defun oclosure--slot-value (object name)
+  (apply #'oclosure--get object (oclosure--slot-info object name)))
+
+(defun oclosure--set-slot-value (object name value)
+  (let ((info (oclosure--slot-info object name)))
+    (unless (nth 2 info) (signal 'setting-constant (list name)))
+    (oclosure--set object (car info) (cadr info) value)))
+
 (defun oclosure--is-a (object type)
   (let ((name (oclosure-type object)))
     (while (and name (not (eq name type)))
@@ -49,14 +70,19 @@ Support :predicate, :copier, one :parent and slots with :mutable and :type."
       (let* ((key (if (consp spec) (car spec) spec))
              (options (cdr-safe spec))
              (mutable (plist-get options :mutable)))
-        (when (assq key layout) (error "Duplicate slot: %S" key))
+        (when (assq key layout) (error "Duplicate slot name: %S" key))
         (setq layout (append layout (list (list key mutable (plist-get options :type)))))))
     (dolist (copier copiers)
       (let ((args (cadr copier)) (object (make-symbol "object")))
         (dolist (arg args)
           (unless (assq arg layout) (error "Unknown slot for copier: %S" arg)))
-        (push `(defun ,(car copier) (,object ,@args)
-                 (oclosure--copy ,object ',name ',args (list ,@args))) defs)))
+        ;; Omitting the argument list selects the keyword copier.
+        ;; An explicit empty argument list copies without any overrides.
+        (if (cdr copier)
+            (push `(defun ,(car copier) (,object ,@args)
+                     (oclosure--copy ,object ',name ',args (list ,@args))) defs)
+          (push `(defun ,(car copier) (,object &rest changes)
+                   (oclosure--copy-keywords ,object ',name changes)) defs))))
     (when predicate
       (push `(defun ,predicate (object) (oclosure--is-a object ',name)) defs))
     (let ((i 0))
@@ -64,6 +90,7 @@ Support :predicate, :copier, one :parent and slots with :mutable and :type."
         (setq i (1+ i))
         (let ((reader (intern (format "%s--%s" name (car slot)))))
           (push `(defun ,reader (object)
+                   ,(format "Return the %s slot of a %s closure." (car slot) name)
                    (oclosure--get object ',name ,i ,(and (cadr slot) t))) defs)
           (when (cadr slot)
             (push `(defsetf ,reader (object) (value)
@@ -80,6 +107,18 @@ Support :predicate, :copier, one :parent and slots with :mutable and :type."
   (unless (oclosure--is-a object type)
     (signal 'wrong-type-argument (list type object)))
   (setcar (aref (sxcl--closure-properties object) index) value))
+
+(defun oclosure--copy-keywords (object type changes)
+  (let ((slots (cdr (get type 'oclosure-layout))) keys values)
+    (while changes
+      (let* ((key (pop changes))
+             (slot (and (keywordp key) (intern-soft (substring (symbol-name key) 1)))))
+        (unless (and changes (assq slot slots)) (error "Invalid copier keyword: %S" key))
+        (unless (memq slot keys)
+          (push slot keys)
+          (push (car changes) values))
+        (setq changes (cdr changes))))
+    (oclosure--copy object type keys values)))
 
 (defun oclosure--copy (object type names values)
   "Rebind public slots and preserve the private captures of OBJECT."
@@ -132,7 +171,7 @@ Support :predicate, :copier, one :parent and slots with :mutable and :type."
                                (cons 'vector (cons (list 'quote type) (nreverse fields))))))
       (dolist (slot slots)
         (when (and (not (cadr slot)) (cdr (cadr (assq (car slot) scope))))
-          (error "Assignment to read-only slot: %S" (car slot))))
+          (error "Slot %S cannot be mutated" (car slot))))
       (list 'let (nreverse bindings) fn))))
 
 ;;;###autoload
@@ -151,7 +190,8 @@ Support :predicate, :copier, one :parent and slots with :mutable and :type."
         (dolist (field (cdr type-and-slots))
           (let ((temp (make-symbol "value")))
             (unless (assq (car field) slots) (error "Unknown slot: %S" field))
-            (when (or (assq (car field) temps) (cddr field))
+            (when (assq (car field) temps) (error "Duplicate slot: %S" (car field)))
+            (when (cddr field)
               (error "Invalid slot binding: %S" field))
             (push (cons (car field) temp) temps)
             (push (list temp (cadr field)) init)))

@@ -93,7 +93,7 @@
                multiple-value-bind multiple-value-list multiple-value-setq nth-value
                multiple-value-call multiple-value-prog1
                push pop incf decf dotimes dolist destructuring-bind
-               do do* prog prog* prog1 prog2 case ecase otherwise loop loop-finish fourth plusp minusp
+               do do* prog prog* prog1 prog2 case ecase otherwise loop loop-finish fourth
                adjoin mapc mapl maplist mapcan mapcon identity
                getf standard-object inspect
                number real integer ratio float sequence array
@@ -106,7 +106,7 @@
                rest nth append nconc
                make-symbol symbolp symbol-value boundp
                keywordp integerp characterp floatp vector
-               < > <= >= 1+ 1- min max evenp oddp))
+               < > <= >= min max evenp oddp))
   (sxcl--export-as sxcl--cl (symbol-name sym) sym))
 (dolist (sym '(sxcl-asd-units sxcl-build-asd sxcl-load-asd sxcl-build-system sxcl-load-system sxcl-build-project sxcl-open-project
                sxcl-rebuild-project sxcl-save-and-rebuild-project sxcl-reload-project sxcl-project-status
@@ -297,6 +297,10 @@
                    (abs . sxcl--cl-abs)
                    (sqrt . sxcl--cl-sqrt)
                    (float . sxcl--cl-float)
+                   (plusp . sxcl--cl-plusp)
+                   (minusp . sxcl--cl-minusp)
+                   (1+ . sxcl--cl-increment)
+                   (1- . sxcl--cl-decrement)
                    (+ . sxcl--cl-add)
                    (- . sxcl--cl-subtract)
                    (make-hash-table . sxcl--cl-make-hash-table)

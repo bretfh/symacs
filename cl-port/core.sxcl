@@ -155,17 +155,17 @@
     (terpri)))
 
 (defun sxcl--cl-compile-file (file &key output-file (verbose *compile-verbose*) (print *compile-print*))
-  (let ((input (namestring (translate-logical-pathname file)))
+  (let ((input (namestring (sxcl--physical-path file)))
         (sxcl--compile-report print))
     (declare (special sxcl--compile-report))
     (when verbose (format t "~&Compiling ~A~%" input))
     (sxcl--compilation-results
      (lambda ()
        (truename (sxcl--compile-file-1
-                  input (when output-file (namestring (translate-logical-pathname output-file)))))))))
+                  input (when output-file (namestring (sxcl--physical-path output-file)))))))))
 
 (defun sxcl--cl-load (file &key (if-does-not-exist t) (verbose *load-verbose*) (print *load-print*))
-  (let ((input (namestring (translate-logical-pathname file)))
+  (let ((input (namestring (sxcl--physical-path file)))
         (sxcl--load-report print))
     (declare (special sxcl--load-report))
     (when (or if-does-not-exist (file-exists-p input))

@@ -567,6 +567,16 @@ For example, something like this might appear at the top of a source file:
       (file-format emacs19))"
   nil)
 
+;; Clients may bind these before BYTE-COMPILE autoloads the compiler.
+(defvar byte-compile-error-on-warn nil)
+(defvar byte-compile-debug nil)
+
+(autoload 'edebug-defun "edebug" nil t)
+
+(defun native-comp-available-p ()
+  "SXCL compiles Elisp to bytecode."
+  nil)
+
 (provide 'bytecomp-runtime)
 
 ;; XEmacs 21.4 gets the `if-fboundp' and friends macros from a library

@@ -62,6 +62,7 @@ Lisp_Object Qcurrent_load_list;
 Lisp_Object Qload, Qload_file_name;
 static Lisp_Object Qeval_buffer_list;
 static Lisp_Object Qread_symbol_shorthands, Qlexical_shorthands;
+static Lisp_Object Qlexical_raw_characters;
 static Lisp_Object Qlexical_binding, Qlexical_header, Qlexical_buffer_p;
 static Lisp_Object Qmacroexp_dynvars, Qlexical_eval_top;
 Lisp_Object Qfset;
@@ -1853,6 +1854,23 @@ enum key_modifier {
 
 static Emchar read_lexical_hex(Lisp_Object stream, Emchar prefix);
 
+/* Keep non-Unicode GNU bytes distinct from characters with the same
+   low byte. Do not call Lisp while constructing the reader buffer. */
+static Emchar lexical_byte_escape(unsigned int code)
+{
+	Lisp_Object table = find_symbol_value(Qlexical_raw_characters);
+	if ((code >= 128 && code <= 255) || (code >= 0x3fff7f && code <= 0x3fffff)) {
+		unsigned int index = code <= 255 ? code - 127 : code - 0x3fff7f;
+		if (VECTORP(table) && XVECTOR_LENGTH(table) == 129) {
+			Lisp_Object ch = XVECTOR_DATA(table)[index];
+			if (CHARP(ch)) return XCHAR(ch);
+		}
+	}
+	if (code > 0x10ffff)
+		read_syntax_error("Character out of range");
+	return code;
+}
+
 static Emchar read_escape(Lisp_Object readcharfun, int character_literal)
 {
 	/* This function can GC */
@@ -1957,10 +1975,19 @@ static Emchar read_escape(Lisp_Object readcharfun, int character_literal)
 					break;
 				}
 			}
+			if (!character_literal && i >= 128 && i <= 255) {
+				Lisp_Object lexical = find_symbol_value(Qlexical_binding);
+				if (!UNBOUNDP(lexical) && !NILP(lexical)) return lexical_byte_escape(i);
+			}
 			return i;
 		}
 
 	case 'x':
+		if (!character_literal) {
+			Lisp_Object lexical = find_symbol_value(Qlexical_binding);
+			if (!UNBOUNDP(lexical) && !NILP(lexical))
+				return read_lexical_hex(readcharfun, 'b');
+		}
 		/* A hex escape, as in ANSI C, except that we only allow latin-1
 		   characters to be read this way.  What is "\x4e03" supposed to
 		   mean, anyways, if the internal representation is hidden?
@@ -2001,7 +2028,7 @@ static Emchar read_escape(Lisp_Object readcharfun, int character_literal)
 static Emchar read_lexical_hex(Lisp_Object stream, Emchar prefix)
 {
 	unsigned int code = 0;
-	int count = 0, width = prefix == 'x' ? 0 : prefix == 'u' ? 4 : 8;
+	int count = 0, width = (prefix == 'x' || prefix == 'b') ? 0 : prefix == 'u' ? 4 : 8;
 
 	while (!width || count < width) {
 		Emchar c = readchar(stream);
@@ -2014,12 +2041,15 @@ static Emchar read_lexical_hex(Lisp_Object stream, Emchar prefix)
 			break;
 		}
 		code = code * 16 + digit;
-		if (code > 0x10ffff)
+		if (code > (prefix == 'b' ? 0x3fffff : 0x10ffff))
 			signal_error(Qinvalid_read_syntax, build_string("Character out of range"));
 		count++;
 	}
 	if (!count || (width && count != width) || (code >= 0xd800 && code <= 0xdfff))
 		signal_error(Qinvalid_read_syntax, build_string("Invalid Unicode escape"));
+	if (prefix == 'b' && (code <= 255 || code >= 0x3fff7f))
+		return lexical_byte_escape(code);
+	if (code > 0x10ffff) read_syntax_error("Character out of range");
 	if (code < 128) return code;
 	Lisp_Object convert = intern("ucs-char");
 	if (!NILP(Ffboundp(convert))) {
@@ -2154,6 +2184,11 @@ read_atom_0(Lisp_Object readcharfun, Emchar firstchar, int *saw_a_backslash,
 		Lisp_Object entry = cl ? sxcl_reader_entry(readcharfun, c) : Qnil;
 		Emchar syntax = CHARP(entry) ? XCHAR(entry) : c;
 		if (!quoted) {
+			/* Changing syntax to constituent does not remove the
+			   invalid constituent trait of spaces and controls. */
+			if (cl && CHARP(entry) && (c <= 32 || c == 127)
+			    && syntax > 32 && !(syntax < 128 && strchr("()[]\"';,|\\`", syntax)))
+				signal_error(Qinvalid_read_syntax, list1(make_char(c)));
 			if (CONSP(entry)) {
 				if (NILP(XCAR(entry)))
 					break;
@@ -2809,11 +2844,12 @@ read_string(Lisp_Object readcharfun, Emchar delim, enum string_syntax syntax)
 	   and print_internal(). */
 #endif
 	Emchar c;
-	int cancel = 0;
+	int cancel = 0, escaped_high = 0;
 
 	Lstream_rewind(XLSTREAM(Vread_buffer_stream));
 	while ((c = readchar(readcharfun)) >= 0 && c != delim) {
-		if (c == '\\') {
+		Lisp_Object entry = syntax == CL_STRING ? sxcl_reader_entry(readcharfun, c) : Qnil;
+		if (CHARP(entry) ? XCHAR(entry) == '\\' : NILP(entry) && c == '\\') {
 			if (syntax == CL_STRING) {
 				/* A single escape quotes exactly one character, even
 				   when that character is a newline or a digit. */
@@ -2829,6 +2865,7 @@ read_string(Lisp_Object readcharfun, Emchar delim, enum string_syntax syntax)
 			} else {
 				/* otherwise, backslash escapes the next char */
 				c = read_escape(readcharfun, 0);
+				if (c >= 256) escaped_high = 1;
 			}
 		}
 		/* c is -1 if \ newline has just been seen */
@@ -2856,9 +2893,11 @@ read_string(Lisp_Object readcharfun, Emchar delim, enum string_syntax syntax)
 	}
 
 	Lstream_flush(XLSTREAM(Vread_buffer_stream));
-	return make_string(resizing_buffer_stream_ptr
-			   (XLSTREAM(Vread_buffer_stream)),
-			   Lstream_byte_count(XLSTREAM(Vread_buffer_stream)));
+	Lisp_Object text = make_string(resizing_buffer_stream_ptr(XLSTREAM(Vread_buffer_stream)),
+				       Lstream_byte_count(XLSTREAM(Vread_buffer_stream)));
+	if (escaped_high && VECTORP(find_symbol_value(Qlexical_raw_characters)))
+		return call1(intern("lexical--finish-octets"), text);
+	return text;
 }
 
 static Lisp_Object
@@ -2902,6 +2941,7 @@ read1(Lisp_Object readcharfun, int allow_skip)
 
 retry:
 	c = reader_nextchar(readcharfun);
+	Emchar original = c;
 
 	Lisp_Object entry = sxcl_reader_entry(readcharfun, c);
 	if (CHARP(entry)) {
@@ -3049,6 +3089,8 @@ retry:
 	case '#': {
 		c = readchar(readcharfun);
 		if (sxcl_source_p(readcharfun)) {
+			if (c == '<')
+				signal_error(Qinvalid_read_syntax, list1(build_string("#<")));
 			if (c == '(')
 				return read_vector(readcharfun, ')');
 			if (c == '\\')
@@ -3434,6 +3476,8 @@ bad_intervals:
 		/* GNU inline-quote reads commas as unquotes even though
 		   its template is not introduced by a backtick. */
 		Lisp_Object lexical = find_symbol_value(Qlexical_binding);
+		if (sxcl_source_p(readcharfun) && !new_backquote_flag)
+			signal_error(Qinvalid_read_syntax, list1(build_string("Comma outside backquote")));
 		if (new_backquote_flag || (!UNBOUNDP(lexical) && !NILP(lexical))) {
 			Lisp_Object comma_type = Qnil;
 			int ch = readchar(readcharfun);
@@ -3483,7 +3527,7 @@ bad_intervals:
 
 	case '\"':
 		/* String */
-		return read_string(readcharfun, '\"', sxcl_source_p(readcharfun)
+		return read_string(readcharfun, original, sxcl_source_p(readcharfun)
 				   ? CL_STRING : ELISP_STRING);
 
 	default: {
@@ -4127,6 +4171,7 @@ void syms_of_lread(void)
 	defsymbol(&Qread_symbol_shorthands, "read-symbol-shorthands");
 	defsymbol(&Qlexical_shorthands, "lexical--shorthands");
 	defsymbol(&Qlexical_binding, "lexical-binding");
+	defsymbol(&Qlexical_raw_characters, "lexical--raw-characters");
 	defsymbol(&Qlexical_header, "lexical--header");
 	defsymbol(&Qlexical_buffer_p, "lexical--buffer-p");
 	defsymbol(&Qmacroexp_dynvars, "macroexp--dynvars");

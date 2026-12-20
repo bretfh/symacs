@@ -37,8 +37,8 @@
 
 (defun compile-file-pathname (file &key output-file &allow-other-keys)
   (pathname (sxcl--compiled-path
-             (namestring (translate-logical-pathname file))
-             (when output-file (namestring (translate-logical-pathname output-file))))))
+             (namestring (sxcl--physical-path file))
+             (when output-file (namestring (sxcl--physical-path output-file))))))
 
 ;; Like Miser's compiler/compile-file.lisp, report unresolved calls at
 ;; normal unit exit. A later file may supply a definition without loading
@@ -176,7 +176,7 @@
     (variable (elisp:get name 'variable-documentation))
     (method-combination (third (elisp:get name 'sxcl-combiner)))
     (structure (and (elisp:get name 'sxcl-structure) (elisp:get name 'sxcl-type-doc)))
-    (type (elisp:get (if (symbolp name) name (class-name name)) 'sxcl-type-doc))
+    (type (elisp:get (if (symbolp name) name (sxcl--class-key name)) 'sxcl-type-doc))
     (otherwise
      (when (eq kind t)
        (cond ((functionp name) (documentation name 'function))
@@ -199,7 +199,7 @@
     (structure
      (unless (elisp:get name 'sxcl-structure) (error "Undefined structure ~S" name))
      (put name 'sxcl-type-doc text))
-    (type (put (if (symbolp name) name (class-name name)) 'sxcl-type-doc text))
+    (type (put (if (symbolp name) name (sxcl--class-key name)) 'sxcl-type-doc text))
     (otherwise (error "Unsupported documentation type %S" kind)))
   text)
 

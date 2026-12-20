@@ -207,6 +207,45 @@
     (should (equal items '((:c 3 :a 2 :b 1))))
     (should (= n 1))))
 
+(ert-deftest sxcl-ert-raw-byte-characters ()
+  (let ((text (concat (string #x3fff80) "Å" (string #x3fffff))))
+    (should (= (length text) 3))
+    (should (= (aref text 0) #x3fff80))
+    (should (= (aref text 1) #xc5))
+    (should (= (aref text 2) #x3fffff))))
+
+(ert-deftest sxcl-ert-labels-captured-iterations ()
+  (cl-labels ((walk (xs acc)
+                (if xs
+                    (walk (cdr xs) (cons (lambda () (car xs)) acc))
+                  acc)))
+    (should (equal '(3 2 1) (mapcar #'funcall (walk '(1 2 3) nil))))))
+
+(ert-deftest sxcl-ert-regexp-opt-explicit-group ()
+  (should (string-match (regexp-opt '("a" "b") t) "bb"))
+  (should (equal "b" (match-string 1 "bb"))))
+
+(ert-deftest sxcl-ert-collection-counters ()
+  (let ((count gcs-done) (elapsed gc-elapsed))
+    (garbage-collect)
+    (should (> gcs-done count))
+    (should (> gc-elapsed elapsed))))
+
+(ert-deftest sxcl-ert-finalizer-cycle ()
+  ;; The callback itself closes over its token. Keep it alive across
+  ;; the first collection and check that it is invoked exactly once.
+  (let ((calls 0) token)
+    (let ((cell (list nil)))
+      (setq token (make-finalizer (lambda ()
+                                    (when (car cell) (setq calls (1+ calls))))))
+      (setcar cell token))
+    (garbage-collect)
+    (should (and token (= calls 0)))
+    (setq token nil)
+    (garbage-collect)
+    (garbage-collect)
+    (should (= calls 1))))
+
 (ert-deftest sxcl-ert-expected-failure ()
   :expected-result :failed
   (should nil))

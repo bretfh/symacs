@@ -64,6 +64,8 @@ positive integer frequency.  Round down, including before the epoch."
   "Subtract time B from A at the editor's picosecond resolution."
   (time-convert (timer--combine-time a b -1)))
 
+(autoload 'time-since "time-date")
+
 (defun timer--combine-time (a b sign)
   ;; Two implicit current times refer to the same instant.
   (when (and (null a) (null b)) (setq a (current-time) b a))
@@ -291,6 +293,38 @@ A non-nil REPEAT requests one call per idle period, after new command input."
   "Cancel each scheduled timer whose function is FUNCTION."
   (dolist (timer (append timer-list (copy-sequence timer-idle-list)))
     (when (eq function (timer--function timer)) (cancel-timer timer))))
+
+(defvar with-timeout-timers nil
+  "Timers for the active dynamic timeout scopes.")
+
+;;;###autoload
+(defun with-timeout-suspend ()
+  "Pause pending timeouts and return their remaining durations."
+  (let ((now (current-time)) paused)
+    (dolist (timer with-timeout-timers)
+      (when (memq timer timer-list)
+        (push (cons timer (time-subtract (timer--time timer) now)) paused)
+        (cancel-timer timer)))
+    paused))
+
+;;;###autoload
+(defun with-timeout-unsuspend (paused)
+  "Resume timers paused by with-timeout-suspend."
+  (let ((now (current-time)))
+    (dolist (item paused)
+      (timer-set-time (car item) (time-add now (cdr item)))
+      (timer-activate (car item)))))
+
+;;;###autoload
+(defmacro with-timeout (spec &rest body)
+  "Run BODY for up to the seconds in SPEC, then evaluate its remaining forms."
+  (let ((tag (make-symbol "timeout")) (timer (make-symbol "timer")))
+    `(let* ((,timer (run-at-time ,(car spec) nil #'throw ',tag nil))
+            (with-timeout-timers (cons ,timer with-timeout-timers)))
+       (unwind-protect
+           (let ((result (catch ',tag (list (progn ,@body)))))
+             (if result (car result) ,@(cdr spec)))
+         (cancel-timer ,timer)))))
 
 (provide 'timer)
 ;;; timer.el ends here

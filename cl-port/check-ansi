@@ -5,7 +5,7 @@ set -euo pipefail
 port=$(cd "$(dirname "$0")" && pwd)
 editor=${SXCL_TEST_EXECUTABLE:-$port/../sxcl}
 out=${SXCL_ANSI_OUTPUT:-${SXCL_BUILD_ROOT:-$port/.build}/ansi}
-groups=(flow places definitions iteration lists bits characters strings sequences)
+groups=(flow places definitions iteration lists bits characters strings sequences objects conditions restarts streams pathnames floats reader dispatch custom combinations lifecycle streamops io fileio)
 if [[ $# == 0 || ! -r $1/rt.lsp ]]; then
     echo "usage: cl-port/check --ansi TRUSTED-CHECKOUT [--compile] [${groups[*]}]" >&2
     exit 2
@@ -35,7 +35,21 @@ passed=0
 failed=0
 for group in "$@"; do
     log=$out/$group.log
-    if (cd "$source_tree" && SXCL_ANSI_GROUP=$group timeout "${SXCL_ANSI_TIMEOUT:-1200}" \
+    # RT binds *default-pathname-defaults* to sandbox/. Give every
+    # invocation a fresh one, including simultaneous compiled runs.
+    work=$(mktemp -d "$out/$group.XXXXXXXX")
+    mkdir -p "$work/sandbox/scratch"
+    if [[ $group == io ]]; then
+        cp "$source_tree"/sandbox/{listen,foo}.txt "$work/sandbox/"
+    elif [[ $group == fileio ]]; then
+        cp "$source_tree"/sandbox/{file-length,file-position,foo}.txt "$work/sandbox/"
+    elif [[ $group == streamops ]]; then
+        cp "$source_tree"/sandbox/{input,output,open}-stream-p.txt "$work/sandbox/"
+    elif [[ $group == pathnames ]]; then
+        cp "$source_tree"/sandbox/{pathname,file-namestring,directory-namestring,host-namestring}.txt "$work/sandbox/"
+    fi
+    export SXCL_ANSI_SOURCE="$source_tree/"
+    if (cd "$work" && SXCL_ANSI_GROUP=$group timeout "${SXCL_ANSI_TIMEOUT:-1200}" \
         "$editor" -Q --batch --sxcl-eval '(load (elisp:getenv "SXCL_ANSI_DRIVER"))' </dev/null) >"$log" 2>&1 &&
         ! grep -aq "Cannot compile test function for entry" "$log" &&
         summary=$(grep -aEx "ANSI-TEST $group [0-9]+ passed [0-9]+ failed [0-9]+ total" "$log"); then

@@ -109,7 +109,7 @@
      (t (sxcl--class-typep object op)))))
 
 (defun sxcl-typep (object type &optional environment)
-  (let ((class (and (symbolp type) (find-class type nil))))
+  (let ((class (and (symbolp type) (find-class type nil environment))))
     (if class (sxcl--class-typep object class)
       (sxcl--test-type object type environment nil))))
 

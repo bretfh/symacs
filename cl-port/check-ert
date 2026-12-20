@@ -44,7 +44,8 @@ if [[ $# -gt 0 ]]; then
     if [[ $# -eq 0 ]]; then
         set -- seq map cl-extra cl-seq cl-lib subr-x pcase backquote float-sup \
             let-alist cl-preloaded ring text-property-search cl-print thunk \
-            regexp-opt byte-run hierarchy tabulated-list
+            regexp-opt byte-run hierarchy tabulated-list gv cl-generic cl-macs rx \
+            oclosure benchmark range generator
     fi
     if [[ -d $source ]]; then
         suite=$source/test/lisp/emacs-lisp
@@ -57,5 +58,26 @@ if [[ $# -gt 0 ]]; then
         done
         tar -xf "$source" --wildcards --strip-components=4 -C "$suite" "${files[@]}"
     fi
-    for name in "$@"; do run_ert "$suite/$name-tests.el"; done
+    status=0
+    for name in "$@"; do
+        log=$out/$name.log
+        result=0
+        run_ert "$suite/$name-tests.el" >"$log" 2>&1 || result=$?
+        cat "$log"
+        # GNU still marks this parallel assignment case as broken. ERT
+        # exits 1 on its unexpected success. Keep the original diagnostic
+        # and require that the test actually passed, with no other surprise.
+        if grep -aqE '^Ran .* [1-9][0-9]* skipped ' "$log"; then
+            echo "Incomplete ERT suite $name (skipped tests)" >&2
+            status=1
+        elif [[ $result == 1 && $name == cl-macs ]] &&
+           grep -aqE '^Ran [1-9][0-9]* tests, [0-9]+ results as expected, 1 unexpected ' "$log" &&
+           grep -aqE '^ +PASSED +cl-macs-loop-and-assignment$' "$log"; then
+            echo "XPASS cl-macs-loop-and-assignment (upstream expects failure)"
+        elif [[ $result != 0 ]] || ! grep -aqE '^Ran [1-9][0-9]* tests, .* 0 unexpected ' "$log"; then
+            echo "Failed or incomplete ERT suite $name" >&2
+            status=1
+        fi
+    done
+    exit "$status"
 fi

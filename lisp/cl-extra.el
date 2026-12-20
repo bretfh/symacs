@@ -258,7 +258,24 @@ If so, return the true (non-nil) value returned by PREDICATE."
 ;;; Support for `loop'.
 (defun cl-map-keymap (cl-func cl-map)
   (while (symbolp cl-map) (setq cl-map (symbol-function cl-map)))
-  (if (eq cl-emacs-type 'lucid) (funcall 'map-keymap cl-func cl-map)
+  (if (eq cl-emacs-type 'lucid)
+      (let ((pending (list cl-map)) (seen nil) (maps nil))
+        (while pending
+          (let ((current (pop pending)))
+            (unless (memq current maps)
+              (push current maps)
+              (map-keymap
+               (lambda (key binding)
+                 (unless (member key seen)
+                   (push key seen)
+                   (funcall cl-func
+                            (cond ((and lexical-binding (characterp key)) (char-int key))
+                                  ((and lexical-binding (symbolp key) (= 1 (length (symbol-name key))))
+                                   (char-int (aref (symbol-name key) 0)))
+                                  (t key))
+                            binding)))
+               current)
+              (setq pending (append (keymap-parents current) pending))))))
     (if (listp cl-map)
 	(let ((cl-p cl-map))
 	  (while (consp (setq cl-p (cdr cl-p)))

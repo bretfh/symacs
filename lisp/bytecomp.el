@@ -2433,7 +2433,8 @@ list that represents a doc string reference.
 ;;;###autoload
 (defun byte-compile (form)
   "If FORM is a symbol, byte-compile its function definition.
-If FORM is a lambda or a macro, byte-compile it as a function."
+If FORM is a lambda or a macro, byte-compile it as a function.
+Compile other expressions for evaluation without executing them."
   (displaying-byte-compile-warnings
    (byte-compile-close-variables
     (let* ((fun (if (symbolp form)
@@ -2453,7 +2454,11 @@ If FORM is a lambda or a macro, byte-compile it as a function."
 			 (byte-compile-lambda fun)))
 	     (if (symbolp form)
 		 (defalias form fun)
-	       fun)))))))
+	       fun))
+            ((consp form)
+             (let ((lexical--compiling-expression t))
+               (byte-compile-top-level
+                (if lexical-binding (lexical--prepare-eval form t) form)))))))))
 
 ;;;###autoload
 (defun byte-compile-sexp (sexp &optional msg)

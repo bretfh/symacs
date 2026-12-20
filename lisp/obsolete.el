@@ -288,9 +288,10 @@ Advice can query a command before it has a definition."
          (code (sxcl--function-code definition)))
     (cond ((and (fboundp 'oclosure-interactive-form)
                 (oclosure-type definition))
-           (condition-case nil
-               (oclosure-interactive-form definition)
-             (cl-no-applicable-method (function-interactive code))))
+           (or (function-interactive code)
+               (condition-case nil
+                   (oclosure-interactive-form definition)
+                 (cl-no-applicable-method nil))))
           ((or (subrp code) (compiled-function-p code)
                (eq (car-safe code) 'lambda))
            (function-interactive code)))))

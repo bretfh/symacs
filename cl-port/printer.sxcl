@@ -22,9 +22,10 @@
 (defvar sxcl--print-label 0)
 
 (defmacro with-standard-io-syntax (&body body)
-  ;; Keep the caller's read-time evaluation policy.
+  ;; CL standard syntax enables read-time evaluation inside this dynamic extent.
   `(let ((*package* (find-package :cl-user)) (*readtable* (copy-readtable nil))
-         (*read-base* 10) (*print-base* 10) (*print-radix* nil)
+         (*read-base* 10) (*read-eval* t) (*read-default-float-format* 'single-float)
+         (*print-base* 10) (*print-radix* nil)
          (*print-case* :upcase) (*print-array* t) (*print-gensym* t)
          (*read-suppress* nil) (*print-escape* t) (*print-readably* t)
          (*print-pretty* nil) (*print-right-margin* nil) (*print-miser-width* nil)

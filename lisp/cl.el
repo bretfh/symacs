@@ -272,6 +272,10 @@ Keywords supported: :test :test-not :key"
 
 ;;; Macros.
 
+(defconst lambda-list-keywords
+  '(&optional &rest &key &allow-other-keys &aux &whole &body &environment))
+
+(defvar cl--loop-args nil "Remaining clauses for a GNU cl-loop extension.")
 (defvar cl-macro-environment nil)
 ;; XEmacs: we renamed the internal function to macroexpand-internal
 ;; to avoid doc-file problems.

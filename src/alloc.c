@@ -40,6 +40,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
 
 #include <config.h>
 #include "lisp.h"
+#include <time.h>
 
 #include "backtrace.h"
 #include "buffer.h"
@@ -204,6 +205,13 @@ int gc_in_progress;
  * Level 0 is most volatile, contrary to usual convention.
  *  (Of course, there's only one level at present) */
 EMACS_INT gc_generation_number[1];
+
+/* Elisp bindings must not alter the allocator's generation counter. */
+static EMACS_INT gcs_done;
+static Lisp_Object Vgc_elapsed;
+/* Deliberately outside the ordinary root set. Only the registration
+   table knows the association between a finalizer and its callback. */
+static Lisp_Object sxcl_finalizers;
 
 /* This is just for use by the printer, to allow things to print uniquely */
 static int lrecord_uid_counter;
@@ -4673,8 +4681,8 @@ void garbage_collect_1(void)
 	struct frame *f;
 	int speccount;
 	int cursor_changed;
-	Lisp_Object pre_gc_cursor;
-	struct gcpro gcpro1;
+	Lisp_Object pre_gc_cursor, pending = Qnil;
+	struct gcpro gcpro1, gcpro2;
 
 	if (gc_in_progress
 	    || gc_currently_forbidden || in_display || preparing_for_armageddon)
@@ -4702,7 +4710,7 @@ void garbage_collect_1(void)
 	pre_gc_cursor = Qnil;
 	cursor_changed = 0;
 
-	GCPRO1(pre_gc_cursor);
+	GCPRO2(pre_gc_cursor, pending);
 
 	/* Very important to prevent GC during any of the following
 	   stuff that might run Lisp code; otherwise, we'll likely
@@ -4752,6 +4760,8 @@ void garbage_collect_1(void)
 	/***** Now we actually start the garbage collection. */
 
 	lock_allocator();
+	struct timespec started, finished;
+	int timed = clock_gettime(CLOCK_MONOTONIC, &started) == 0;
 	gc_in_progress = 1;
 	inhibit_non_essential_printing_operations = 1;
 
@@ -4863,6 +4873,26 @@ void garbage_collect_1(void)
 	while (finish_marking_weak_hash_tables() > 0 ||
 	       finish_marking_weak_lists() > 0) ;
 
+	/* Determine reachability before tracing any callbacks. A callback
+	   can close over its own finalizer, as GNU generators do. Reuse the
+	   list cells so nothing is allocated during marking. */
+	if (CONSP(sxcl_finalizers)) {
+		Lisp_Object live = Qnil;
+		while (CONSP(sxcl_finalizers)) {
+			Lisp_Object node = sxcl_finalizers;
+			Lisp_Object token = XCAR(XCAR(node));
+			Lisp_Object *list = marked_p(token) ? &live : &pending;
+			sxcl_finalizers = XCDR(node);
+			XCDR(node) = *list;
+			*list = node;
+		}
+		sxcl_finalizers = live;
+		mark_object(live);
+		mark_object(pending);
+		while (finish_marking_weak_hash_tables() > 0 ||
+		       finish_marking_weak_lists() > 0) ;
+	}
+
 	/* And prune (this needs to be called after everything else has been
 	   marked and before we do any sweeping). */
 	/* #### this is somewhat ad-hoc and should probably be an object
@@ -4886,7 +4916,20 @@ void garbage_collect_1(void)
 	inhibit_non_essential_printing_operations = 0;
 	gc_in_progress = 0;
 
+	/* Measure collection itself, excluding user hooks and redisplay. */
+	gcs_done++;
+	if (timed && clock_gettime(CLOCK_MONOTONIC, &finished) == 0) {
+		double elapsed = (finished.tv_sec - started.tv_sec)
+			+ (finished.tv_nsec - started.tv_nsec) * 1e-9;
+		if (FLOATP(Vgc_elapsed))
+			elapsed += XFLOAT_DATA(Vgc_elapsed);
+		Vgc_elapsed = make_float(elapsed);
+	}
 	run_post_gc_actions();
+	while (CONSP(pending)) {
+		call0_trapping_errors("Error in finalizer", XCDR(XCAR(pending)));
+		pending = XCDR(pending);
+	}
 
 	/******* End of garbage collection ********/
 
@@ -5146,6 +5189,17 @@ Garbage collection happens automatically if you cons more than
 #undef HACK_O_MATIC
 
 /* grrrr ... lisp/itimer-autosave.el is using this, WTF? */
+#if !defined HAVE_BDWGC || !defined EF_USE_BDWGC
+DEFUN("sxcl--register-finalizer", Fsxcl_register_finalizer, 2, 2, 0, /*
+Schedule FUNCTION once TOKEN becomes unreachable.
+*/
+      (token, function))
+{
+	sxcl_finalizers = Fcons(Fcons(token, function), sxcl_finalizers);
+	return token;
+}
+#endif
+
 DEFUN("sxcl--allocation-counts", Fsxcl_allocation_counts, 0, 0, 0, /*
 Return (ALLOCATED-BYTES . COLLECTIONS) without collecting.
 The byte counter wraps after most-positive-fixnum.  It counts allocations
@@ -5388,6 +5442,9 @@ __init_gmp_mem_funs(void)
 void reinit_alloc_once_early(void)
 {
 	gc_generation_number[0] = 0;
+	gcs_done = 0;
+	XSETINT(Vgc_elapsed, 0);
+	XSETINT(sxcl_finalizers, 0);
 	breathing_space = NULL;
 	XSETINT(all_bit_vectors, 0);	/* Qzero may not be set yet. */
 	XSETINT(Vgc_message, 0);
@@ -5521,6 +5578,7 @@ void init_alloc_once_early(void)
 
 void reinit_alloc(void)
 {
+	sxcl_finalizers = Qnil;
 #ifdef EF_USE_ASYNEQ
 	eq_worker_t main_th;
 	assert(dllist_size(workers) == 1);
@@ -5551,12 +5609,22 @@ void syms_of_alloc(void)
 	DEFSUBR(Fmake_marker);
 	DEFSUBR(Fpurecopy);
 	DEFSUBR(Fgarbage_collect);
+#if !defined HAVE_BDWGC || !defined EF_USE_BDWGC
+	DEFSUBR(Fsxcl_register_finalizer);
+#endif
 	DEFSUBR(Fsxcl_allocation_counts);
 	DEFSUBR(Fconsing_since_gc);
 }
 
 void vars_of_alloc(void)
 {
+	sxcl_finalizers = Qnil;
+	DEFVAR_INT("gcs-done", &gcs_done	/*
+Number of garbage collections completed since startup.
+				 */ );
+	DEFVAR_LISP("gc-elapsed", &Vgc_elapsed	/*
+Seconds spent in garbage collection since startup, excluding user hooks.
+				 */ );
 	DEFVAR_INT("gc-cons-threshold", &gc_cons_threshold	/*
 *Number of bytes of consing between garbage collections.
 \"Consing\" is a misnomer in that this actually counts allocation

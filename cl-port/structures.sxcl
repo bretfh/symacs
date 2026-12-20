@@ -293,11 +293,11 @@
 (defmethod make-load-form (object &optional environment)
   (declare (ignore environment))
   (error "Cannot save literal instance of ~S without a MAKE-LOAD-FORM method"
-         (class-name (class-of object))))
+         (sxcl--class-key (class-of object))))
 
 (defmethod make-load-form ((object class) &optional environment)
   (declare (ignore environment))
-  `(find-class ',(class-name object)))
+  `(find-class ',(sxcl--class-key object)))
 
 (defun sxcl--allocate-structure-literal (name slots)
   (let ((class (find-class name)))
@@ -312,7 +312,7 @@
   (unless (sxcl--instance-class object)
     (error 'type-error :datum object :expected-type '(or standard-object structure-object)))
   (let* ((specs (sxcl--instance-slots object))
-         (name (class-name (class-of object))) (stores nil))
+         (name (sxcl--class-key (class-of object))) (stores nil))
     (when supplied
       (dolist (key slot-names)
         (unless (assq key specs) (error "No slot ~S in ~S" key name))))

@@ -96,6 +96,14 @@ Return code that evaluates PLACE's arguments once, in order."
   (lexical-let ((form value))
     (gv-get place (lambda (_read setter) (funcall setter form)))))
 
+(defmacro gv-synthetic-place (getter _setter)
+  "Read GETTER or apply SETTER to the store form when used as a place."
+  getter)
+
+(define-setf-method gv-synthetic-place (getter setter)
+  (let ((value (make-symbol "value")))
+    (list nil nil (list value) (funcall (eval setter) value) getter)))
+
 (gv-define-expander if
   (lambda (do test then else)
     ;; Only the selected branch evaluates its place and value expressions.

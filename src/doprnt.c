@@ -947,6 +947,13 @@ emacs_doprnt_number(Lisp_Object stream,
 		else
 			a = (Emchar)XINT(obj);
 
+		if (INTP(obj) && a >= 0x3fff7f && a <= 0x3fffff) {
+			Lisp_Object raw = find_symbol_value(intern("lexical--raw-characters"));
+			if (VECTORP(raw) && XVECTOR_LENGTH(raw) == 129) {
+				Lisp_Object entry = XVECTOR_DATA(raw)[a - 0x3fff7f];
+				if (CHARP(entry)) a = XCHAR(entry);
+			}
+		}
 		if (!valid_char_p(a))
 			error("invalid character value %d to %%c spec", a);
 

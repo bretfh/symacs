@@ -56,6 +56,8 @@
 (defvar macroexp--dynvars nil
   "Variables declared dynamic in the lexical scope being expanded.")
 (defvar lexical--macros nil)
+(defvar lexical--compiling-expression nil)
+(defvar macroexpand-all-environment nil)
 (defvar lexical--operators nil)
 (defvar lexical--symbol-macros nil)
 (defvar lexical--expanding-symbols nil)
@@ -164,14 +166,24 @@ literals here. Loading Lisp must not run file-local variable hooks."
       (push (lexical--emit form scope) code))
     (nreverse code)))
 
-(defun lexical--let (form scope)
+;; Keyword and destructured arguments are still function parameters.
+;; Their generated LET* must shadow specials just like required arguments.
+(defmacro cl--parameter-let* (bindings &rest body)
+  (cons 'let* (cons bindings body)))
+
+(defun lexical--parameters (form scope)
+  (lexical--let (cons 'let* (cdr form)) scope t))
+
+(lexical-register-emitter 'cl--parameter-let* 'lexical--parameters)
+
+(defun lexical--let (form scope &optional parameters)
   (let ((outer scope) bindings)
     (dolist (binding (cadr form))
       (when (symbolp binding) (setq binding (list binding)))
       (unless (and (consp binding) (listp (cdr binding)) (null (cddr binding)))
         (error "Invalid binding %S" binding))
       (let* ((name (car binding))
-             (entry (lexical--entry name))
+             (entry (lexical--entry name parameters))
              (value (lexical--emit (cadr binding)
                                    (if (eq (car form) 'let*) scope outer))))
         (push entry scope)
@@ -223,6 +235,9 @@ literals here. Loading Lisp must not run file-local variable hooks."
          (doc (and (cdr body) (stringp (car body)) (pop body)))
          (spec (and (eq (car-safe (car body)) 'interactive) (pop body)))
          (minimum 0) (maximum 0) optional rest params entries cells)
+    (when (and lexical--compiling-expression (not kind)
+               (eq (car-safe (car body)) 'declare))
+      (byte-compile-warn "Stray declare in anonymous function: %S" (car body)))
     (when (cdr spec)
       (setq spec (list 'interactive (lexical--emit (cadr spec) scope))))
     (dolist (arg args)
@@ -276,8 +291,59 @@ literals here. Loading Lisp must not run file-local variable hooks."
 ;; GNU Elisp exposes string elements as character codes. Keep the native
 ;; character objects used by dynamic SXEmacs libraries and the CL compiler
 ;; at their own entry points. Only lower the GNU Elisp sequence operations.
+(defvar lexical--raw-characters nil)
+(defvar lexical--raw-codes (make-hash-table :test 'eq))
+
+(defun lexical--code (ch)
+  (let ((code (char-int ch)))
+    (if (< code 256) code (or (gethash ch lexical--raw-codes) code))))
+
+(defun lexical--native-char (code)
+  (if (and (integerp code) (>= code #x3fff7f) (<= code #x3fffff)
+           lexical--raw-characters)
+      (aref lexical--raw-characters (- code #x3fff7f)) code))
+
+(defun lexical--string (&rest characters)
+  (apply 'string (mapcar 'lexical--native-char characters)))
+
+(defun lexical--char-to-string (code)
+  (char-to-string (lexical--native-char code)))
+
+(defun lexical--finish-octets (text)
+  ;; A pure sequence of numeric byte escapes is a unibyte literal.
+  ;; Only mixed literals need to retain distinct raw character codes.
+  (let ((codes (mapcar 'lexical--code text)))
+    (if (some (lambda (c) (and (> c 127) (< c #x3fff80))) codes) text
+      (let ((bytes (concat (mapcar (lambda (c) (int-char (logand c 255))) codes))))
+        (put bytes 'encoded-octets t)
+        bytes))))
+
+(defun lexical--string-to-multibyte (text)
+  (if (not (get text 'encoded-octets)) (string-to-multibyte text)
+    (concat (mapcar (lambda (ch)
+                      (or (and (< (char-int ch) 128) ch)
+                          (lexical--native-char (+ #x3fff00 (char-int ch))))) text))))
+
+(defun lexical--concat (&rest sequences)
+  ;; Pure byte strings retain their octets. Joining one to multibyte
+  ;; text promotes its high bytes to GNU raw character codes.
+  (let ((pending sequences) bytes text)
+    (while pending
+      (let ((item (pop pending)))
+        (when (stringp item)
+          (cond ((get item 'encoded-octets) (setq bytes t))
+                ((multibyte-string-p item) (setq text t))))))
+    (cond ((not bytes) (apply 'concat sequences))
+          (text
+           (apply 'concat (mapcar (lambda (s)
+                                    (if (stringp s) (lexical--string-to-multibyte s) s))
+                                  sequences)))
+          (t (let ((result (apply 'concat sequences)))
+               (put result 'encoded-octets t)
+               result)))))
+
 (defun lexical--string-codes (sequence)
-  (if (stringp sequence) (mapcar 'char-int sequence) sequence))
+  (if (stringp sequence) (mapcar 'lexical--code sequence) sequence))
 
 (defun lexical--mapcar (function sequence)
   (mapcar function (lexical--string-codes sequence)))
@@ -288,7 +354,7 @@ literals here. Loading Lisp must not run file-local variable hooks."
 
 (defun lexical--elt (sequence index)
   (let ((item (elt sequence index)))
-    (if (stringp sequence) (char-int item) item)))
+    (if (stringp sequence) (lexical--code item) item)))
 
 (defun lexical--append (&rest sequences)
   ;; The final argument is the shared tail and can be any Lisp object.
@@ -307,7 +373,7 @@ literals here. Loading Lisp must not run file-local variable hooks."
       (and (integerp object) (<= 0 object) (<= object #x3fffff))))
 
 (defun lexical--string-to-char (string)
-  (if (zerop (length string)) 0 (char-int (aref string 0))))
+  (if (zerop (length string)) 0 (lexical--code (aref string 0))))
 
 (defun lexical--char-after (&optional position)
   (let ((ch (char-after position))) (and ch (char-int ch))))
@@ -326,7 +392,7 @@ literals here. Loading Lisp must not run file-local variable hooks."
   (let ((item (aref array index)))
     (while (and (null item) (char-table-p array) (setq array (char-table-parent array)))
       (setq item (aref array index)))
-    (if (stringp array) (char-int item) item)))
+    (if (stringp array) (lexical--code item) item)))
 
 (defun lexical--text-properties-at (position &optional object)
   ;; Extents report the oldest pair first. GNU puts newer pairs at the front.
@@ -351,8 +417,27 @@ literals here. Loading Lisp must not run file-local variable hooks."
 (defun lexical--char-syntax (character &optional table)
   (char-int (char-syntax character table)))
 
+(defun lexical--indirect-function (object &optional _noerror)
+  ;; A forward reference has no definition yet. Still diagnose cycles.
+  (condition-case nil (indirect-function object) (void-function nil)))
+
+(defun lexical--regexp-quote (text)
+  ;; A closing bracket is literal outside a bracket expression.
+  (mapconcat 'regexp-quote (split-string text "]" nil) "]"))
+
+(defun lexical--divide (number &rest divisors)
+  ;; The host number tower extends division to infinities. GNU integer
+  ;; division instead signals before a subsequent operation sees one.
+  (when (and (integerp number) (memq 0 divisors) (every #'integerp divisors))
+    (signal 'arith-error (cons '/ (cons number divisors))))
+  (apply #'/ number divisors))
+
 (defconst lexical--sequence-ops
   '((mapcar . lexical--mapcar) (mapc . lexical--mapc)
+    (/ . lexical--divide) (indirect-function . lexical--indirect-function)
+    (regexp-quote . lexical--regexp-quote)
+    (concat . lexical--concat) (string . lexical--string) (char-to-string . lexical--char-to-string)
+    (string-to-multibyte . lexical--string-to-multibyte)
     (characterp . lexical--characterp) (string-to-char . lexical--string-to-char)
     (char-after . lexical--char-after) (char-before . lexical--char-before)
     (following-char . lexical--following-char) (preceding-char . lexical--preceding-char)
@@ -363,7 +448,7 @@ literals here. Loading Lisp must not run file-local variable hooks."
     (elt . lexical--elt) (append . lexical--append) (vconcat . lexical--vconcat)))
 
 (defun lexical--emit (form scope)
-  (let ((op (car-safe form)))
+  (let ((op (car-safe form)) (cl-not-toplevel t))
     (cond
      ((symbolp form)
       (let ((expansion (lexical--symbol-macro form scope)))
@@ -387,7 +472,22 @@ literals here. Loading Lisp must not run file-local variable hooks."
      ((eq (car-safe op) 'lambda)
       (cons 'funcall (cons (lexical--emit op scope) (lexical--body (cdr form) scope))))
      ((memq op '(defun defmacro))
-      (lexical--lambda (nth 2 form) (nthcdr 3 form) scope op (cadr form)))
+      (let ((body (nthcdr 3 form)) metadata)
+        ;; The expansion pass consumes DECLARE before the native
+        ;; defmacro evaluator sees it. Retain its definition properties.
+        (when (eq op 'defmacro)
+          (when (stringp (car body)) (setq body (cdr body)))
+          (while (eq (car-safe (car body)) 'declare)
+            (dolist (spec (cdar body))
+              (let ((property (cdr (assq (car-safe spec)
+                                         '((debug . edebug-form-spec) (indent . lisp-indent-function)
+                                           (doc-string . doc-string-elt))))))
+                (when property
+                  (push (list 'put (list 'quote (cadr form)) (list 'quote property)
+                              (list 'quote (cadr spec))) metadata))))
+            (setq body (cdr body))))
+        (let ((fn (lexical--lambda (nth 2 form) (nthcdr 3 form) scope op (cadr form))))
+          (if metadata (cons 'prog1 (cons fn (nreverse metadata))) fn))))
      ((memq op '(let let*)) (lexical--let form scope))
      ((memq op '(setq setq-default)) (lexical--assign form scope))
      ((memq op '(defvar defconst defregexp))
@@ -468,8 +568,11 @@ literals here. Loading Lisp must not run file-local variable hooks."
    (t (funcall lexical--consumer (lexical--finish (lexical--emit lexical--form nil))))))
 
 (defun lexical--eval-top (lexical--form)
-  (let ((lexical--macros nil))
-    (lexical--top lexical--form 'eval)))
+  (let ((lexical--macros
+         '((eval-and-compile . (lambda (&rest forms)
+                                 (list 'quote (eval (cons 'progn forms))))))))
+    (let ((macroexpand-all-environment lexical--macros))
+      (lexical--top lexical--form 'eval))))
 
 (provide 'lexical)
 ;;; lexical.el ends here

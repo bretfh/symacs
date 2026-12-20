@@ -21,6 +21,22 @@
   (when (eq (default-value 'buffer-file-coding-system) 'iso-2022-8)
     (setq-default buffer-file-coding-system 'utf-8-unix)))
 
+;; GNU Elisp reserves 128 non-Unicode codes for raw bytes. Give
+;; them distinct Mule characters, even in a string containing Latin-1.
+;; Index zero is the final non-byte code, used for regexp range bounds.
+(unless lexical--raw-characters
+  (let ((table (make-vector 129 nil)))
+    (dotimes (page 2)
+      (let* ((name (intern (format "sxcl-octets-%d" page)))
+             (cs (or (find-charset name)
+                     (make-charset name "SXCL raw octets"
+                                   (list 'dimension 1 'columns 1 'chars 96 'final (+ 56 page))))))
+        (dotimes (column (if (zerop page) 96 33))
+          (let ((index (+ column (* page 96))) (ch (make-char cs (+ 32 column))))
+            (aset table index ch)
+            (puthash ch (+ #x3fff7f index) lexical--raw-codes)))))
+    (setq lexical--raw-characters table)))
+
 ;; Include Unicode space separators in POSIX blank and space classes.
 (setq regexp-horizontal-space
       (vconcat (mapcar #'ucs-char

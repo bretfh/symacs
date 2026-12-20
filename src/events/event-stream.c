@@ -920,7 +920,9 @@ detect_input_pending(void)
 	   character, because that might do some needed ^G detection (on
 	   systems without SIGIO, for example).
 	 */
-	if (event_stream_event_pending_p(1)) {
+	/* Batch stdin at EOF stays readable forever. There is no terminal
+	   command source in batch mode, but explicit queued events count. */
+	if (!noninteractive && event_stream_event_pending_p(1)) {
 		return 1;
 	}
 	if (!NILP(Vunread_command_events) || !NILP(Vunread_command_event)) {

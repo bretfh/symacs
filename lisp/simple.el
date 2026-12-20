@@ -823,6 +823,12 @@ Other major modes are defined by comparison with this one."
 
 ;; We define this, rather than making `eval' interactive,
 ;; for the sake of completion of names like eval-region, eval-current-buffer.
+(defun eval-sexp-add-defvars (form)
+  "Preserve the special declaration of a variable evaluated interactively."
+  (if (and (eq (car-safe form) 'defvar) (symbolp (cadr form)) (null (cddr form)))
+      (list 'prog1 form (list 'put (list 'quote (cadr form)) (list 'quote 'special-variable) t))
+    form))
+
 (defun eval-expression (expression &optional eval-expression-insert-value)
   "Evaluate EXPRESSION and print value in minibuffer.
 Value is also consed on to front of the variable `values'.
@@ -4419,6 +4425,12 @@ you should just use (message nil)."
 	  (if (eq 'stream (frame-type frame))
 	      (send-string-to-terminal message stdout-p (frame-device frame))
 	    (funcall redisplay-echo-area-function))))))
+
+(defvar track-mouse nil
+  "Non-nil while Lisp requests mouse motion events.")
+
+(defvar inhibit-redisplay nil
+  "Non-nil while Lisp requests that redisplay be deferred.")
 
 (defvar inhibit-message nil
   "When non-nil, log messages without displaying them in the echo area.")

@@ -156,8 +156,11 @@ wildcard characters if ESCAPE."
                 (:relative (if logical ";" (if (cdr directory) "" "./")))
                 ((nil) "")
                 (otherwise (error "Invalid pathname directory ~S" directory)))))
-    (dolist (part (cdr directory) text)
-      (setq text (concat text (sxcl--component-text part) (if logical ";" "/"))))))
+    (let ((previous (first directory)))
+      (dolist (part (cdr directory) text)
+        (when (and (memq previous '(:absolute :wild-inferiors)) (memq part '(:up :back)))
+          (error 'file-error :pathname (pathname text) :reason "Invalid parent component"))
+        (setq previous part text (concat text (sxcl--component-text part) (if logical ";" "/")))))))
 
 (defun sxcl--make-pathname-from-components (host device directory name type version)
   (when (and device (not (eq device :unspecific))) (error "Invalid device ~S" device))
@@ -178,7 +181,7 @@ wildcard characters if ESCAPE."
          (text (concat (if host (concat host ":") "") dir file)))
     (make-instance (if host 'logical-pathname 'pathname) :text text
                    :components (vector host directory name type
-                                       (if host version (and name :newest))))))
+                                       version))))
 
 (defun pathnamep (object) (typep object 'pathname))
 
@@ -281,6 +284,9 @@ wildcard characters if ESCAPE."
       (values p (or nul end)))))
 
 (defun sxcl--canonical-part (part logical style)
+  ;; Native filenames use the active string, including displacement and fill pointer.
+  (when (and (stringp part) (sxcl--array-header part))
+    (setq part (sxcl--sequence-value part)))
   (cond ((consp part) (mapcar (lambda (x) (sxcl--canonical-part x logical style)) part))
         ((not (stringp part)) part)
         ((or (find #\/ part) (find (code-char 0) part)) (error "Invalid pathname part ~S" part))
@@ -292,8 +298,9 @@ wildcard characters if ESCAPE."
                            (version nil versionp) defaults (case :local))
   (unless hostp (setq host (and defaults (pathname-host defaults))))
   (when (and host (not (sxcl--logical-host-entry host))) (error "Unknown logical host ~A" host))
-  (when (and (not host) (not (member version '(nil :newest :unspecific))))
-    (error "Unix files have no versions"))
+  (unless (or (member version '(nil :newest :unspecific :wild))
+              (and (integerp version) (plusp version)))
+    (error "Invalid pathname version ~S" version))
   (let* ((host (and host (string-upcase host)))
          (dir (cond ((not dirp) (and defaults (pathname-directory defaults)))
                     ((eq directory :wild) '(:absolute :wild-inferiors))
@@ -323,7 +330,10 @@ wildcard characters if ESCAPE."
              (base (if (zerop (length dir)) elisp:default-directory (elisp:expand-file-name dir)))
              (absolute (elisp:file-name-as-directory (elisp:expand-file-name (directory-namestring p) base))))
         (sxcl--make-pathname-from-components nil nil (sxcl--unix-directory (pathname absolute))
-                                              name type nil)))))
+                                              name type (or (pathname-version p)
+                                                            (and same (not (pathname-name p))
+                                                                 (pathname-version default))
+                                                            version))))))
 
 (defun enough-namestring (path &optional (defaults *default-pathname-defaults*))
   (if (or (pathname-host path) (pathname-host defaults))

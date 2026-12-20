@@ -109,7 +109,8 @@ by \\=\\< and \\>."
 	   (words (eq paren 'words))
 	   (open (cond ((stringp paren) paren) (paren "\\(")))
 	   (sorted-strings (sort (copy-sequence strings) 'string-lessp))
-	   (re (regexp-opt-group sorted-strings open)))
+	   (re (regexp-opt-group sorted-strings
+                                 (or open (and (cdr sorted-strings) "\\(?:")) (not open))))
       (if words (concat "\\<" re "\\>") re))))
 
 (defconst regexp-opt-not-groupie*-re

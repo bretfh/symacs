@@ -5,11 +5,15 @@
 ;;;; See MISER-LICENSE.
 
 (defvar sxcl--unbound-slot (gensym))
+(defvar sxcl--class-names (make-hash-table :test 'eq :weakness 'key))
 (defvar sxcl--method-tag (gensym))
 (defvar sxcl--generic-names (make-hash-table :test 'eq :weakness 'key))
 
-(defun find-class (name &optional (errorp t) environment)
+(defun find-class (name &optional (errorp t) (environment nil supplied))
   (declare (ignore environment))
+  (when (and supplied elisp:sxcl--compile-classes)
+    (let ((local (gethash name elisp:sxcl--compile-classes)))
+      (when local (return-from find-class local))))
   (when elisp:sxcl--build-watch (sxcl--note-class-use name))
   (let ((binding (elisp:get name 'sxcl-class-binding)))
     (or (unless (eq binding :unbound) (or binding (elisp:get name 'sxcl-class)))
@@ -30,7 +34,7 @@
        (unless (eq class (elisp:get name 'sxcl-class)) (or class :unbound)))
   class)
 
-(defun class-name (class)
+(defun sxcl--class-key (class)
   (or (sxcl--class-symbol class) (error "Expected a class")))
 
 ;; Establish the metaclass cycle before the ordinary superclass graph.
@@ -130,7 +134,7 @@
 (defun sxcl--class-object (name old meta options parents)
   (let ((metaclass (find-class meta)))
     (cond ((memq meta '(standard-class structure-class built-in-class))
-           (when options (error "Unsupported class options %S" options))
+           (when options (elisp:sxcl--program-error "Unsupported class options %S" options))
            (or old (sxcl--allocate-class name metaclass (list sxcl--empty-class-layout))))
           (t
            ;; Pass custom DEFCLASS options as unevaluated lists.  The
@@ -150,6 +154,9 @@
                    (unless done
                      (dolist (pair saved) (setcdr (car pair) (cdr pair))))))))))))
 
+(defun sxcl--public-class-name (class)
+  (values (gethash class sxcl--class-names (sxcl--class-key class))))
+
 (defun sxcl--install-class (name parents slots builtin &optional structure metaclass options)
   (when (and (not structure) (elisp:get name 'sxcl-structure))
     (error "Cannot redefine structure %S as a class" name))
@@ -157,7 +164,7 @@
   ;; not silently change the precedence order of an existing class.
   (setq parents (mapcar (lambda (parent)
                           (let ((class (find-class parent nil)))
-                            (if class (class-name class) (sxcl--variable parent))))
+                            (if class (sxcl--class-key class) (sxcl--variable parent))))
                         parents))
   (let* ((old (elisp:get name 'sxcl-class)) (plans nil) (class nil) (pending nil)
          (meta (cond (structure 'structure-class)
@@ -168,7 +175,7 @@
                                                      standard-generic-function))))
                       'built-in-class)
                      (metaclass metaclass)
-                     (old (class-name (sxcl--instance-class old)))
+                     (old (sxcl--class-key (sxcl--instance-class old)))
                      (t 'standard-class))))
     (when (and old (not (eq (sxcl--instance-class old) (find-class meta))))
       (error "Cannot change the metaclass of %S" name))
@@ -257,7 +264,7 @@
     class))
 
 (defun make-instances-obsolete (class)
-  (let ((name (if (symbolp class) (class-name (find-class class)) (class-name class))))
+  (let ((name (if (symbolp class) (sxcl--class-key (find-class class)) (sxcl--class-key class))))
     (when (elisp:get name 'sxcl-builtin) (error "Cannot invalidate built-in class %S" name))
     (dolist (child (sxcl--descendants name))
       (sxcl--publish-layout child (aref (elisp:get child 'sxcl-layout) 0) t)))
@@ -305,19 +312,19 @@
         ((characterp object) 'character)
         ((elisp:stringp object) 'string)
         ((sxcl--instance-class object)
-         (let* ((class (class-of object)) (name (class-name class)))
-           (if (eq class (find-class name nil)) name class)))
+         (let* ((class (class-of object)) (name (sxcl--public-class-name class)))
+           (if (and name (eq class (find-class name nil))) name class)))
         ((or (elisp:recordp object) (elisp:bit-vector-p object))
-         (class-name (class-of object)))
+         (sxcl--class-key (class-of object)))
         ((or (elisp:vectorp object) (functionp object))
-         (let ((name (class-name (class-of object))))
+         (let ((name (sxcl--class-key (class-of object))))
            (if (memq name '(standard-class structure-class built-in-class standard-method standard-generic-function restart random-state package))
                name (elisp:type-of object))))
         (t (elisp:type-of object))))
 
 (defun sxcl--class-typep (object type)
-  (let ((name (class-name (if (symbolp type) (find-class type) type))))
-    (if (memq name (elisp:get (class-name (class-of object)) 'sxcl-cpl)) t nil)))
+  (let ((name (sxcl--class-key (if (symbolp type) (find-class type) type))))
+    (if (memq name (elisp:get (sxcl--class-key (class-of object)) 'sxcl-cpl)) t nil)))
 
 (defvar sxcl--updating-instances nil)
 
@@ -411,7 +418,7 @@
       (let* ((cell (pop cells)) (slot (car spec)) (keys (cadr spec))
              (init (nth 2 spec)) (tail (and keys args)))
         (while (and tail (not (memq (car tail) keys))) (setq tail (cddr tail)))
-        (when (or tail (and init (not (nth 3 spec)) (or (eq names t) (memq slot names))
+        (when (or tail (and init (or (eq names t) (memq slot names))
                             (if cell (eq (cdr cell) sxcl--unbound-slot)
                               (not (slot-boundp object slot)))))
           (let ((value (if tail (cadr tail) (funcall init))))
@@ -440,7 +447,7 @@
     (if extra (append args (nreverse extra)) args)))
 
 (defun sxcl--blank-instance (class &optional args)
-  (let ((name (class-name class)))
+  (let ((name (sxcl--class-key class)))
     (when (elisp:get name 'sxcl-builtin) (error "Cannot instantiate built-in class %S" name))
     (if (memq 'standard-class (elisp:get name 'sxcl-cpl))
         (sxcl--allocate-class (sxcl--variable (getf args :name))

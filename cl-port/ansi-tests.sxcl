@@ -4,29 +4,125 @@
 ;; Run from a trusted suite checkout. Its fixtures use read-time evaluation.
 ;; Load the common sources in gclload1 order, without INIT's file cleanup.
 (setq *read-eval* t elisp:max-lisp-eval-depth 6000 elisp:max-specpdl-size 16000)
-(load "rt-package.lsp")
-(load "rt.lsp")
+(defun cl-user::ansi-load (name)
+  (load (concatenate 'string (elisp:getenv "SXCL_ANSI_SOURCE") name)))
+(cl-user::ansi-load "rt-package.lsp")
+(cl-user::ansi-load "rt.lsp")
 ;; Upstream auxiliaries request other helpers by basename. Keep all
 ;; loads source-only so a run never writes objects into the checkout.
+(defun compile-and-load (name &key force)
+  (declare (ignore force))
+  (cl-user::ansi-load (concatenate 'string "objects/" name)))
 (defun compile-and-load* (name &key force)
   (declare (ignore force))
-  (load (concatenate 'string "auxiliary/" name)))
-(load "cl-test-package.lsp")
+  (cl-user::ansi-load (concatenate 'string "auxiliary/" name)))
+(cl-user::ansi-load "cl-test-package.lsp")
 (in-package :cl-test)
-(load "auxiliary/ansi-aux-macros.lsp")
-(load "universe.lsp")
-(load "auxiliary/random-aux.lsp")
-(load "auxiliary/ansi-aux.lsp")
-(load "cl-symbol-names.lsp")
-(load "notes.lsp")
-(load "auxiliary/cons-aux.lsp")
-(load "auxiliary/types-aux.lsp")
+(cl-user::ansi-load "auxiliary/ansi-aux-macros.lsp")
+(cl-user::ansi-load "universe.lsp")
+(cl-user::ansi-load "auxiliary/random-aux.lsp")
+(cl-user::ansi-load "auxiliary/ansi-aux.lsp")
+(cl-user::ansi-load "cl-symbol-names.lsp")
+(cl-user::ansi-load "notes.lsp")
+(cl-user::ansi-load "auxiliary/cons-aux.lsp")
+(cl-user::ansi-load "auxiliary/types-aux.lsp")
 
 (let ((group (elisp:getenv "SXCL_ANSI_GROUP")))
   (flet ((files (dir &rest names)
            (dolist (name names)
-             (load (concatenate 'string dir "/" name ".lsp")))))
+             (cl-user::ansi-load (concatenate 'string dir "/" name ".lsp")))))
     (cond
+      ((string= group "objects")
+       (files "auxiliary" "defclass-aux")
+       (files "objects"
+              "class-of" "find-class" "class-name" "allocate-instance"
+              "slot-boundp" "slot-exists-p" "slot-value" "slot-makunbound"
+              "with-slots" "with-accessors" "method-qualifiers"
+              "next-method-p" "call-next-method"))
+      ((string= group "conditions")
+       (files "auxiliary" "define-condition-aux")
+       (files "conditions"
+              "condition" "cell-error-name" "error" "handler-bind"
+              "handler-case" "ignore-errors" "make-condition" "restart-bind"
+              "restart-case" "with-simple-restart" "compute-restarts"))
+      ((string= group "restarts")
+       (files "auxiliary" "define-condition-aux")
+       (files "conditions"
+              "abort" "assert" "cerror" "check-type" "continue"
+              "define-condition" "muffle-warning" "store-value" "use-value"
+              "warn" "with-condition-restarts"))
+      ((string= group "streams")
+       (files "streams"
+              "make-string-input-stream" "make-string-output-stream"
+              "get-output-stream-string" "with-input-from-string"
+              "with-output-to-string" "read-char" "read-char-no-hang"
+              "unread-char" "peek-char" "read-line" "write-char" "write-line"
+              "write-string" "terpri" "fresh-line" "with-open-stream"))
+      ((string= group "pathnames")
+       (files "auxiliary" "pathnames-aux")
+       (files "pathnames"
+              "pathnamep" "pathname" "make-pathname" "pathname-host"
+              "pathname-device" "pathname-directory" "pathname-name"
+              "pathname-type" "pathname-version" "namestring"
+              "file-namestring" "directory-namestring" "host-namestring"
+              "wild-pathname-p"))
+      ((string= group "floats")
+       (files "auxiliary" "numbers-aux")
+       (files "numbers"
+              "floatp" "float" "epsilons" "realp" "numberp" "integerp"
+              "rationalp" "complexp" "plusp" "minusp" "zerop" "abs" "signum"
+              "realpart" "imagpart" "conjugate" "complex" "expt"
+              "sqrt"))
+      ((string= group "reader")
+       (files "auxiliary" "reader-aux")
+       (files "reader"
+              "readtablep" "copy-readtable" "readtable-case"
+              "set-macro-character" "get-macro-character" "set-syntax-from-char"
+              "read-from-string" "read-delimited-list" "read-preserving-whitespace"
+              "with-standard-io-syntax"))
+      ((string= group "dispatch")
+       (files "auxiliary" "defclass-aux")
+       (files "objects"
+              "defmethod" "ensure-generic-function" "find-method"
+              "compute-applicable-methods" "add-method" "remove-method"
+              "no-applicable-method" "no-next-method"))
+      ((string= group "custom")
+       (files "auxiliary" "defclass-aux")
+       (files "objects"
+              "define-method-combination" "define-method-combination-long-form"))
+      ((string= group "combinations")
+       (files "auxiliary" "defclass-aux")
+       (files "objects"
+              "defgeneric-method-combination-and" "defgeneric-method-combination-append"
+              "defgeneric-method-combination-list" "defgeneric-method-combination-max"
+              "defgeneric-method-combination-min" "defgeneric-method-combination-nconc"
+              "defgeneric-method-combination-or" "defgeneric-method-combination-plus"
+              "defgeneric-method-combination-progn"))
+      ((string= group "lifecycle")
+       (files "auxiliary" "defclass-aux")
+       (files "objects"
+              "defclass" "defclass-01" "defclass-02" "defclass-03" "defclass-errors"
+              "defclass-forward-reference" "make-instance" "reinitialize-instance"
+              "shared-initialize" "slot-missing" "slot-unbound" "unbound-slot"
+              "change-class" "update-instance-for-different-class"))
+      ((string= group "streamops")
+       (files "streams"
+              "make-broadcast-stream" "broadcast-stream-streams"
+              "make-concatenated-stream" "concatenated-stream-streams"
+              "make-two-way-stream" "two-way-stream-input-stream"
+              "two-way-stream-output-stream" "make-echo-stream"
+              "echo-stream-input-stream" "echo-stream-output-stream"
+              "input-stream-p" "output-stream-p" "interactive-stream-p"
+              "open-stream-p" "streamp" "stream-error-stream"))
+      ((string= group "io")
+       (files "streams"
+              "listen" "clear-input" "finish-output" "force-output"
+              "clear-output" "make-synonym-stream" "synonym-stream-symbol"
+              "stream-external-format" "stream-element-type"))
+      ((string= group "fileio")
+       (files "streams"
+              "read-byte" "read-sequence" "write-sequence" "file-length"
+              "file-position" "file-string-length" "open" "with-open-file"))
       ((string= group "flow")
        (files "data-and-control-flow"
               "and" "or" "if" "cond" "when" "unless" "not-and-null" "prog1" "prog2"

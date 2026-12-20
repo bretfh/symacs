@@ -25,10 +25,16 @@
 
 (defun readtablep (x) (typep x 'readtable))
 
+(defun sxcl--reader-space-p (char)
+  (let ((entry (gethash char (sxcl--table-entries *readtable*))))
+    (and (not (consp entry)) (sxcl--white-char-p (or entry char)))))
+
 (defun readtable-case (table)
+  (check-type table readtable)
   (or (gethash :case (sxcl--table-entries table)) :upcase))
 
 (defun (setf readtable-case) (mode table)
+  (check-type table readtable)
   (check-type mode (member :upcase :downcase :preserve :invert))
   (let ((entries (sxcl--table-entries table)))
     (if (eq mode :upcase) (remhash :case entries)
@@ -138,6 +144,21 @@
       (unless fn (error 'reader-error :stream stream :message "Undefined dispatch character"))
       (funcall fn stream sub arg))))
 
+(defun sxcl--read-string-literal (stream delimiter)
+  (with-output-to-string (out)
+    (loop for ch = (read-char stream t nil t)
+          until (char= ch delimiter)
+          do (let ((entry (gethash ch (sxcl--table-entries *readtable*))))
+               (write-char (if (eql (or entry ch) #\\) (read-char stream t nil t) ch) out)))))
+
+(defun sxcl--read-backquote (stream char)
+  (declare (ignore char))
+  (list 'elisp:backquote (read stream t nil t)))
+
+(defun sxcl--read-comma (stream char)
+  (declare (ignore char))
+  (error 'reader-error :stream stream :message "Comma outside backquote"))
+
 (defun get-macro-character (char &optional (table *readtable*))
   (check-type char character)
   (let ((entry (when table (gethash char (sxcl--table-entries table)))))
@@ -149,6 +170,9 @@
           ((char= char #\() (values #'sxcl--read-open nil))
           ((char= char #\)) (values #'sxcl--read-close nil))
           ((char= char #\;) (values #'sxcl--read-comment nil))
+          ((char= char #\") (values #'sxcl--read-string-literal nil))
+          ((char= char #\`) (values #'sxcl--read-backquote nil))
+          ((char= char #\,) (values #'sxcl--read-comma nil))
           (t (values nil nil)))))
 
 (defun sxcl--reader-input ()

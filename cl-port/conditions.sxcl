@@ -84,22 +84,51 @@
 (define-condition floating-point-underflow (arithmetic-error) ())
 (define-condition storage-condition (serious-condition) ())
 
+(defvar sxcl--condition-intersections (make-hash-table :test 'equal))
+
+(defun sxcl--condition-intersection (parents)
+  ;; Give intersections of condition classes an ordinary CLOS layout.
+  ;; Drop redundant superclasses before computing class precedence.
+  (when (and parents (every (lambda (p) (and (symbolp p) (find-class p nil)
+                                               (subtypep p 'condition))) parents))
+    (let ((bases (remove-if (lambda (p)
+                              (some (lambda (q) (and (not (eq p q)) (subtypep q p))) parents))
+                            (remove-duplicates parents))))
+      (or (gethash bases sxcl--condition-intersections)
+          (let ((key (gensym "CONDITION-")))
+            (sxcl--install-class key bases nil nil)
+            (setf (gethash bases sxcl--condition-intersections) key))))))
+
 (defun make-condition (type &rest arguments)
+  ;; Compound designators can denote more than one condition class.
+  ;; Choose an instantiable member, preferring the order of the operands.
+  (when (and (consp type) (member (car type) '(or and)))
+    (let ((candidate
+            (find-if (lambda (name)
+                       (and (symbolp name) (find-class name nil)
+                            (subtypep name 'condition) (subtypep name type)))
+                     (append (cdr type) '(simple-type-error simple-error simple-warning)))))
+      (when (and (not candidate) (eq (car type) 'and))
+        (setq candidate (sxcl--condition-intersection (cdr type))))
+      (when candidate (setq type candidate))))
   (let ((class (if (symbolp type) (find-class type nil) type)))
     (unless (and (sxcl--class-symbol class)
-                 (memq 'condition (elisp:get (class-name class) 'sxcl-cpl)))
+                 (memq 'condition (elisp:get (sxcl--class-key class) 'sxcl-cpl)))
       (sxcl--raise 'type-error (list :datum type :expected-type 'condition)))
     (apply #'make-instance class arguments)))
 
 (defun sxcl--coerce-condition (datum arguments default)
   (let ((sxcl--condition-building t))
     (declare (special sxcl--condition-building))
-    (cond ((stringp datum)
+    (cond ((or (stringp datum) (functionp datum))
            (make-condition default :format-control datum :format-arguments arguments))
           ((symbolp datum) (apply #'make-condition datum arguments))
-          ((and (null arguments) (typep datum 'condition)) datum)
+          ((typep datum 'condition)
+           (when arguments
+             (sxcl--raise 'type-error (list :datum arguments :expected-type 'null)))
+           datum)
           (t (sxcl--raise 'type-error (list :datum datum :expected-type
-                                           '(or string symbol condition)))))))
+                                           '(or string function symbol condition)))))))
 
 (defun sxcl--native-condition (native)
   (let ((sxcl--condition-building t))
@@ -114,8 +143,8 @@
              (make-condition 'undefined-function :name (elisp:intern (elisp:subr-name fn)))
            (make-condition 'simple-error :format-control (error-message-string native)))))
       (relation-error
-       (let ((bad (find-if-not #'realp (cdr native))))
-         (if bad (make-condition 'type-error :datum bad :expected-type 'real)
+       (let ((bad (member-if-not #'realp (cdr native))))
+         (if bad (make-condition 'type-error :datum (car bad) :expected-type 'real)
            (make-condition 'simple-error :format-control (error-message-string native)))))
       (no-catch (make-condition 'control-error))
       (malformed-property-list
@@ -135,7 +164,7 @@
         (t (apply #'format nil text arguments))))
 
 (defun sxcl--default-report (object)
-  (let ((name (class-name (class-of object))))
+  (let ((name (sxcl--class-key (class-of object))))
     (cond ((typep object 'end-of-file) "End of file")
           ((typep object 'division-by-zero) "Division by zero")
           ((and (typep object 'simple-condition) (slot-boundp object 'control))

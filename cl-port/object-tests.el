@@ -483,10 +483,18 @@
   (defmethod sxcl-action append ((x buffer)) (list :save))
   (sxcl-action (current-buffer))"
  '((:inspect :save)))
+;; Invalid short-combination qualifiers matter only for applicable methods.
+(sxcl-object-check
+ "(defgeneric sxcl-short (x) (:method-combination append))
+  (defmethod sxcl-short append (x) (list x))
+  (defmethod sxcl-short list ((x integer)) :wrong)
+  (defmethod sxcl-short :before ((x string)) :wrong)
+  (defmethod sxcl-short ((x cons)) :wrong)
+  (sxcl-short :ok)"
+ '((:ok)))
+(dolist (bad '("(sxcl-short 1)" "(sxcl-short \"x\")" "(sxcl-short '(x))"))
+  (sxcl-source-error bad))
 (dolist (bad '("(defgeneric sxcl-action (x) (:method-combination standard))"
-               "(defmethod sxcl-action list (x) :wrong)"
-               "(defmethod sxcl-action :before (x) :wrong)"
-               "(defmethod sxcl-action (x) :wrong)"
                "(defgeneric sxcl-action (x) (:method-combination append :first))"
                "(defgeneric sxcl-action (x) (:method-combination standard :most-specific-first))"
                "(defgeneric sxcl-action (x) (:method-combination unknown-combination))"
@@ -501,8 +509,10 @@
     (unwind-protect
         (progn
           (remove-method gf method)
-          (handler-case (add-method #'sxcl-other-action method)
+          (add-method #'sxcl-other-action method)
+          (handler-case (sxcl-other-action (current-buffer))
             (error () (values :rejected (sxcl-action (current-buffer))))))
+      (remove-method #'sxcl-other-action method)
       (add-method gf method)))"
  '(:rejected (:inspect)))
 

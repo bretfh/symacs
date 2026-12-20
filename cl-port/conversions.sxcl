@@ -189,7 +189,7 @@
 
 (defun make-sequence (type size &rest keys)
   (sxcl--list-check-count size)
-  (when (sxcl--class-symbol type) (setq type (class-name type)))
+  (when (sxcl--class-symbol type) (setq type (sxcl--class-key type)))
   ;; A union can specify several lengths but must determine a single
   ;; upgraded array element type. Resolve it before allocating anything.
   (when (and (consp type) (eq (car type) 'or))

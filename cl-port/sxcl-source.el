@@ -69,6 +69,19 @@ A generated accessor points at the DEFCLASS form that created it."
 
 (defun sxcl--top-level (sxcl-form sxcl-scope sxcl-mode)
   "Process a resolved form in :eval, :bytecode, :file or :both mode."
+  ;; DEFCLASS must be visible to later macro expanders. Keep the
+  ;; compilation environment separate from the live class registry.
+  (when (and (eq sxcl-mode :file)
+             (eq (car-safe sxcl-form) (car (sxcl--exported sxcl--cl "defclass")))
+             (symbolp (cadr sxcl-form)) sxcl--compile-classes)
+    (let ((name (cadr sxcl-form)))
+      (unless (gethash name sxcl--compile-classes)
+        (puthash name
+                 (or (get name 'sxcl-class)
+                     (sxcl--allocate-class name
+                       (get (car (sxcl--exported sxcl--cl "standard-class")) 'sxcl-class)
+                       (list (vector nil nil nil))))
+                 sxcl--compile-classes))))
   (let* ((sxcl--class-source (cond
                               ((eq (car-safe sxcl-form) (car (sxcl--exported sxcl--cl "defclass")))
                                (cadr sxcl-form))

@@ -84,6 +84,7 @@ Lisp_Object Vprint_message_label;
 
 int print_escape_newlines;
 int print_readably;
+static int print_quoted;
 
 /* Non-nil means print #: before uninterned symbols.
    Neither t nor nil means so that and don't clear Vprint_gensym_alist
@@ -1133,7 +1134,7 @@ void print_cons(Lisp_Object obj, Lisp_Object printcharfun, int escapeflag)
 	   don't have the rest of a pretty printer, and this actually
 	   has non-negligible impact on size/speed of .elc files.)
 	 */
-	if (print_readably &&
+	if ((print_readably || (escapeflag && print_quoted)) &&
 	    EQ(XCAR(obj), Qquote) &&
 	    CONSP(XCDR(obj)) && NILP(XCDR(XCDR(obj)))) {
 		obj = XCAR(XCDR(obj));
@@ -2070,6 +2071,11 @@ A value of nil means no limit.
 Non-nil means print newlines in strings as backslash-n.
 									 */ );
 	print_escape_newlines = 0;
+
+	DEFVAR_BOOL("print-quoted", &print_quoted /*
+Use abbreviated quotation syntax when printing Lisp forms with escapes.
+*/);
+	print_quoted = 1;
 
 	DEFVAR_BOOL("print-readably", &print_readably	/*
 If non-nil, then all objects will be printed in a readable form.

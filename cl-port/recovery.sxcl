@@ -57,7 +57,7 @@
 ;; Return a thunk across the block boundary. Only execute its body after
 ;; cleanup and after removing the handler cluster from dynamic scope.
 (defmacro handler-case (form &rest clauses)
-  (let ((done (gensym)) (failed (gensym)) (ok nil) (handlers nil))
+  (let ((done (gensym)) (failed (gensym)) (caught (gensym)) (ok nil) (handlers nil))
     (dolist (clause clauses)
       (let ((type (car clause)) (args (cadr clause)) (body (cddr clause)))
         (if (eq type :no-error)
@@ -67,8 +67,11 @@
           (progn
             (when (cdr args) (error "Expected zero or one condition variable"))
             (push `(,type (sxcl--case-handler
-                           (lambda ,args
-                             (return-from ,failed (lambda () ,@body)))))
+                           (lambda ,(when args (list caught))
+                             (return-from ,failed
+                               (lambda ()
+                                 (let ,(when args (list (list (car args) caught)))
+                                   ,@body))))))
                   handlers)))))
     (let ((protected `(handler-bind ,(nreverse handlers) ,form)))
       `(block ,done

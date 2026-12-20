@@ -202,13 +202,12 @@
               (finish-output s)
               (file-position s 1)
               (write-string \"EW\" s))
-            (values (handler-case
-                        (with-open-file (s p :direction :output :if-exists :rename)
-                          (write-string \"discard\" s))
-                      (file-error () :protected))
-                    (with-open-file (s p) (read-line s))
+            (with-open-file (s p :direction :output :if-exists :rename)
+              (write-string \"latest\" s))
+            (values (with-open-file (s p) (read-line s))
+                    (with-open-file (s \"backup.txt.bak.1\") (read-line s))
                     (with-open-file (s \"backup.txt.bak\") (read-line s))))" compiled)
-        '(:protected "nEW" "old"))
+        '("latest" "nEW" "old"))
        'exclusive-backup)
       (sxcl-check
        (equal

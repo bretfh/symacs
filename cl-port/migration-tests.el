@@ -206,9 +206,12 @@
 (sxcl-source-error "(defclass bad-alloc () ((x :allocation :class :allocation :instance)))")
 (sxcl-object-check
  "(defclass sxcl-shared-unbound () ((item :allocation :class :initform 3)))
-  (slot-makunbound (make-instance 'sxcl-shared-unbound) 'item)
-  (slot-boundp (make-instance 'sxcl-shared-unbound) 'item)"
- '(nil))
+  (let ((old (make-instance 'sxcl-shared-unbound)))
+    (slot-makunbound old 'item)
+    (values (slot-boundp old 'item)
+            (slot-boundp (make-instance 'sxcl-shared-unbound) 'item)
+            (slot-value old 'item)))"
+ '(nil t 3))
 
 ;; A transition can follow pending redefinitions. The old and new objects
 ;; must both survive a collection in the hook. A nonlocal exit restores

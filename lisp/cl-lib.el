@@ -256,8 +256,37 @@ KEYS may include :test, :test-not and :key."
   "Expand BODY with local macros defined by BINDINGS."
   (cons 'macrolet (cons bindings body)))
 
+(defun cl--check-case-keys (clauses exhaustive)
+  (while clauses
+    (let ((key (car (pop clauses))))
+      (cond ((memq key '(t otherwise))
+             (when (or exhaustive clauses)
+               (error "Misplaced t or `otherwise' clause")))
+            ((null key) (message "Warning: Case nil will never match"))
+            ((and (memq (car-safe key) '(quote function)) (cdr key) (null (cddr key)))
+             (let ((prefix (if (eq (car key) 'quote) "'" "#'")))
+               (message "Warning: Case %s%S will match `%s'.  If that's intended, write (%S %S) instead.  Otherwise, don't quote `%S'."
+                        prefix (cadr key) (car key) (cadr key) (car key) (cadr key))))))))
+
+(defun cl-list* (first &rest rest)
+  "Build a list with the last argument as its tail."
+  (apply #'list* first rest))
+
+(defun cl-copy-seq (sequence)
+  "Return a shallow copy of SEQUENCE."
+  (copy-sequence sequence))
+
+(defvar cl-progv-save nil)
+
+(defmacro cl-progv (symbols values &rest body)
+  (list* 'progv symbols values body))
+
+(defmacro cl-define-compiler-macro (name args &rest body)
+  (list* 'define-compiler-macro name args body))
+
 (defmacro cl-ecase (expr &rest clauses)
   "Select a clause by the value of EXPR, signaling on a miss."
+  (cl--check-case-keys clauses t)
   (cons 'ecase (cons expr clauses)))
 
 (put 'cl-macrolet 'lisp-indent-function 1)
@@ -424,6 +453,7 @@ KEYS may include :test, :test-not and :key."
   (cadr list))
 
 (defmacro cl-case (expr &rest clauses)
+  (cl--check-case-keys clauses nil)
   (cons 'case (cons expr clauses)))
 
 (defmacro cl-flet (bindings &rest body)
@@ -447,6 +477,8 @@ place is evaluated once when entering the binding."
     (let* ((cl-macro-environment (append env outer))
            (code (cl-macroexpand-all (cons 'progn body) cl-macro-environment)))
       (if vars (list 'let (nreverse vars) code) code))))
+
+(put 'cl-defun 'edebug-form-spec '(&define name sexp def-body))
 
 (defmacro cl-defun (name args &rest body)
   "Define NAME with an extended argument list and an implicit named block."
@@ -552,11 +584,16 @@ place is evaluated once when entering the binding."
   "Define a type specifier NAME with parameters ARGS."
   (cons 'deftype (cons name (cons args body))))
 
+(defvar cl--builtin-parents)
+
 (defmacro cl-defstruct (name &rest slots)
   "Define NAME and its SLOTS using the editor's structure machinery.
 Use the generated constructor, predicate, copier and accessors to
 work with structures.  The underlying representation is SXEmacs's."
   (require 'cl-macs)
+  (let ((type (if (consp name) (car name) name)))
+    (when (and (boundp 'cl--builtin-parents) (assq type cl--builtin-parents))
+      (signal 'wrong-type-argument (list 'cl-structure-class-p type))))
   (cl--expand-struct name slots t))
 
 (cl-defstruct (cl--class (:constructor nil) (:copier nil))
@@ -753,9 +790,102 @@ work with structures.  The underlying representation is SXEmacs's."
              'byte-code-function 'interpreted-function))
         (t (type-of object))))
 
+;; Optimize fixed-arity local functions only if every reference in the
+;; definitions is an unambiguous tail call. Otherwise LABELS supplies
+;; full recursion, dynamic extent and mutual references as usual.
+(defun cl--tail-body (forms name args step)
+  (append (butlast forms) (list (cl--tail-form (car (last forms)) name args step))))
+
+(defun cl--tail-form (form name args step)
+  (let ((op (car-safe form)))
+    (cond
+     ((atom form) form)
+     ((and (eq op name) (= (length args) (length (cdr form))))
+      ;; Evaluate all arguments against the old bindings, left to right.
+      (setcar step t)
+      (list 'setq (cadr step) (cons 'list (cdr form)) (caddr step) t))
+     ((eq op 'if)
+      (list* 'if (cadr form) (cl--tail-form (nth 2 form) name args step)
+             (cl--tail-body (nthcdr 3 form) name args step)))
+     ((memq op '(and or progn))
+      (cons op (cl--tail-body (cdr form) name args step)))
+     ((memq op '(let let*))
+      (let ((safe t))
+        (dolist (binding (nth 1 form))
+          (let ((var (if (consp binding) (car binding) binding)))
+            ;; A local DEFVAR can still be waiting for the enclosing
+            ;; lexical pass. Don't cross a binding used outside this LET.
+            (when (or (special-variable-p var) (memq var macroexp--dynvars)
+                      (> (or (cl-expr-contains (nth 3 step) var) 0)
+                         (or (cl-expr-contains form var) 0)))
+              (setq safe nil))))
+        (if safe (list* op (cadr form) (cl--tail-body (cddr form) name args step)) form)))
+     ((eq op 'cond)
+      (let ((clauses (cdr form)) result)
+        (while clauses
+          (let ((clause (pop clauses)))
+            (push (cond ((cdr clause) (cons (car clause) (cl--tail-body (cdr clause) name args step)))
+                        (clauses clause)
+                        (t (list (cl--tail-form (car clause) name args step)))) result)))
+        (cons 'cond (nreverse result))))
+     ((and (eq op 'condition-case)
+           (not (and (cadr form) (special-variable-p (cadr form)))))
+      (let (handlers)
+        (dolist (handler (nthcdr 3 form))
+          (push (cons (car handler) (cl--tail-body (cdr handler) name args step)) handlers))
+        (list* op (cadr form) (nth 2 form) (nreverse handlers))))
+     (t form))))
+
+(defun cl--local-reference-p (form names)
+  ;; Function quotations and calls from nested lambdas need real labels.
+  (and (consp form) (not (eq (car form) 'quote))
+       (or (memq (car form) names)
+           (and (eq (car form) 'function) (memq (cadr form) names))
+           (cl--local-reference-p (car form) names)
+           (let ((tail (cdr form)) found)
+             (while (and (not found) (consp tail))
+               (setq found (cl--local-reference-p (car tail) names) tail (cdr tail)))
+             found))))
+
+(defun cl--local-function (binding names)
+  (let* ((name (car binding)) (args (cadr binding))
+         (next (make-symbol "arguments")) (again (make-symbol "again"))
+         (result (make-symbol "result")) (step (list nil next again (cddr binding))))
+    (unless (and (proper-list-p args) (cdr (cdr binding))
+                 (every (lambda (arg) (and (symbolp arg) (not (special-variable-p arg))
+                                           (not (memq arg lambda-list-keywords))))
+                        args))
+      (throw 'cl--recursive nil))
+    (let ((forms (cl--tail-body (cddr binding) name args step)))
+      (when (cl--local-reference-p (cons 'progn forms) names) (throw 'cl--recursive nil))
+      (if (not (car step)) binding
+        (let ((index 0) locals)
+          (dolist (arg args)
+            (push (list arg (list 'nth index next)) locals)
+            (setq index (1+ index)))
+          ;; Each iteration creates fresh cells for closures that escape.
+          `(,name ,args
+             (let ((,next (list ,@args)) (,again t) ,result)
+               (while ,again
+                 (setq ,again nil
+                       ,result (let ,(nreverse locals) ,@forms)))
+               ,result)))))))
+
 (defmacro cl-labels (bindings &rest body)
   "Bind local functions recursively within all definitions and BODY."
-  (cons 'labels (cons bindings body)))
+  (let ((simple
+         (when (and lexical-binding bindings)
+           (catch 'cl--recursive
+             (let ((names (mapcar #'car bindings)) defs)
+               (dolist (binding bindings)
+                 (push (cl--local-function binding names) defs))
+               (nreverse defs))))))
+    (cond ((null simple) (cons 'labels (cons bindings body)))
+          ((and (null (cdr simple)) (equal body (list (list 'function (caar simple)))))
+           (list 'function (cons 'lambda (cdar simple))))
+          (t (let ((expanded (macroexpand (list* 'cl-flet simple body))))
+               (if (and (null (cdr simple)) (eq (car expanded) 'let))
+                   (cons 'let* (cdr expanded)) expanded))))))
 (defun cl-coerce (object type)
   "Convert OBJECT to TYPE using the native sequence conversions."
   (coerce object type))
@@ -787,6 +917,7 @@ work with structures.  The underlying representation is SXEmacs's."
   "Return non-nil when OBJECT satisfies TYPE."
   (cond ((eq type 'record) (recordp object))
         ((eq type 'cl-structure-object) (cl-struct-p object))
+        ((eq type 'oclosure) (and (oclosure-type object) t))
         ((and (symbolp type) (get type 'oclosure-layout))
          (oclosure--is-a object type))
         (t (typep object type))))

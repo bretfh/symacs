@@ -142,9 +142,6 @@ ARGLIST allows full Common Lisp conventions."
 	    (list (list 'put (list 'quote func) (list 'quote prop)
 			(list 'function (cons 'lambda (cdr res))))))))
 
-(defconst lambda-list-keywords
-  '(&optional &rest &key &allow-other-keys &aux &whole &body &environment))
-
 (defvar cl-macro-environment nil)
 (defvar bind-block) (defvar bind-defs) (defvar bind-enquote)
 (defvar bind-inits) (defvar bind-lets) (defvar bind-forms)
@@ -241,7 +238,8 @@ Supports Common Lisp lambda lists."
 	     ;; XEmacs change: we add usage information using Nickolay's
 	     ;; approach above
 	     (nconc header
-		    (list (nconc (list 'let* bind-lets)
+		    (list (nconc (list (if (and (boundp 'lexical-binding) lexical-binding)
+                                           'cl--parameter-let* 'let*) bind-lets)
 				 (nreverse bind-forms) body)))))))
 
 (defun cl-do-arglist (args expr &optional num)   ; uses bind-*
@@ -353,6 +351,11 @@ Supports Common Lisp lambda lists."
 		  (progn (set karg karg)
 			 (cl-push (list 'setq karg (list 'quote karg))
 				  bind-inits)))))))
+      ;; GNU macros can retain arbitrary body forms after the keyword
+      ;; prefix with &rest BODY &key ... &allow-other-keys.
+      (when (and has-keys (> safety 0) (not (eq (car args) '&allow-other-keys)))
+        (cl-push (list 'when (list 'oddp (list 'length restarg))
+                       '(error "Odd number of keyword arguments")) bind-forms))
       (setq keys (nreverse keys))
       (or (and (eq (car args) '&allow-other-keys) (cl-pop args))
 	  (not has-keys) (= safety 0)
@@ -1059,7 +1062,10 @@ either `being each foo' or `being the foos'.)
 		(let* ((start (cl-pop args))
 		       (then (if (eq (car args) 'then) (cl-pop2 args) start)))
 		  (cl-push (list var nil) loop-for-bindings)
-		  (if (or ands (eq (car args) 'and))
+		  ;; A group of assignments alone steps on entry, after the
+                  ;; preceding groups' termination tests. A mixed group
+                  ;; steps in parallel with its iteration variables.
+                  (if (and loop-for-steps (or ands (eq (car args) 'and)))
 		      (progn
 			(cl-push (list var
 				       (list 'if
@@ -1228,7 +1234,11 @@ either `being each foo' or `being the foos'.)
 		(let ((handler (and (symbolp word)
 				    (get word 'cl-loop-for-handler))))
 		  (if handler
-		      (funcall handler var)
+		      (let ((cl--loop-args args) (original args))
+                        (funcall handler var)
+                        ;; Older callbacks edit the dynamically bound ARGS.
+                        (unless (eq original cl--loop-args)
+                          (setq args cl--loop-args)))
 		    (error "Expected a `for' preposition, found %s" word)))))
 	      (eq (car args) 'and))
 	  (setq ands t)
@@ -2286,8 +2296,9 @@ a macro like `setf' or `incf'."
 			(get-setf-method (compiler-macroexpand place)))
 		   ;; A generic setter takes the new value first. Evaluate
 		   ;; the place arguments before it, once and left to right.
-		   (let ((setter (intern-soft (format "(setf %s)" func))))
-		     (when (and setter (fboundp setter))
+		   (let ((setter (intern (format "(setf %s)" func))))
+		     (when (or (fboundp setter)
+                               (and (not (fboundp func)) (not (assq func env))))
 		       (let ((temps (mapcar (lambda (_) (make-symbol "arg"))
 					    (cdr place)))
 			     (store (make-symbol "store")))
@@ -2657,6 +2668,7 @@ copier, a `NAME-p' predicate, and setf-able `NAME-SLOT' accessors."
 	       (setq print-func (car args)))
 	      ((eq opt ':type)
 	       (setq type (car args)))
+	      ((and gnu (eq opt ':noinline)) nil) ; Accessors are regular functions here.
 	      ((eq opt ':named)
 	       (setq named t))
 	      ((eq opt ':initial-offset)

@@ -188,6 +188,9 @@ selected by EVAL-WHEN. Ordinary effects run at load time."
       (sxcl--compile-for-editor file output)
     (sxcl--compile-file-1 file output)))
 
+(defvar sxcl--compile-classes nil
+  "Class identities visible to macros in the current compilation unit.")
+
 (defun sxcl--compile-file-1 (file output &optional source)
   "Compile FILE or a selected SOURCE snapshot with FILE's original offsets."
   (let* ((file (expand-file-name file))
@@ -197,6 +200,7 @@ selected by EVAL-WHEN. Ordinary effects run at load time."
          (*compile-file-truename* (sxcl--file-context (file-truename file)))
          (sxcl--debug-build nil)
          (current-load-list (list file))
+         (sxcl--compile-classes (make-hash-table :test 'eq))
          (sxcl--file-objects (make-hash-table :test 'eq))
          (sxcl--unit-count 0)
          (sxcl--file-output (generate-new-buffer " *sxcl-compile*")))

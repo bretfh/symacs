@@ -30,10 +30,13 @@
                     (add-name-to-file temp name)
                   (let ((modes (file-modes name)))
                     (when modes (set-file-modes temp (logand modes 511))))
-                  ;; Keep the old inode as the backup. An existing backup
-                  ;; must stop publication without clobbering either file.
-                  (when (eq mode :rename)
-                    (add-name-to-file name (concat name ".bak")))
+                  ;; Keep every old inode. The link is exclusive, so even
+                  ;; a competing backup creator cannot be overwritten.
+                  (when (memq mode '(:rename :new-version))
+                    (let* ((base (concat name ".bak")) (backup base) (n 0))
+                      (while (or (file-exists-p backup) (file-symlink-p backup))
+                        (setq n (1+ n) backup (format "%s.%d" base n)))
+                      (add-name-to-file name backup)))
                   (rename-file temp name t)
                   (setq temp nil)))
             (when temp (delete-file temp))))))))

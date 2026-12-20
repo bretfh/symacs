@@ -1049,7 +1049,6 @@ Return non-nil if any character changed.  OBJECT defaults to this buffer."
     (nreverse chain)))
 
 (defvar print-circle nil "Enable shared object labels in the Elisp pretty printer.")
-(defvar print-quoted t "Use abbreviated quotation syntax in the Elisp pretty printer.")
 (defvar print-gensym nil "Print uninterned symbols with a prefix.")
 
 (defvar debugger-stack-frame-as-list nil
@@ -1841,6 +1840,10 @@ Run THEN on success or ELSE with the remaining bindings set to nil."
   "Like when-let*, also accepting a single (NAME FORM) pair."
   (list 'if-let bindings (cons 'progn body)))
 
+(defun make-finalizer (function)
+  "Return an object that runs FUNCTION once after becoming unreachable."
+  (sxcl--register-finalizer (record 'finalizer) function))
+
 (defun define-error (error-sym doc-string &optional inherits-from)
   "Define a new error, denoted by ERROR-SYM.
 DOC-STRING is an informative message explaining the error, and will be
@@ -1862,7 +1865,8 @@ yourself.]"
     ;; their error-conditions lists belong to the parent symbols.
     (while parents
       (let* ((parent (car parents))
-             (ancestry (get parent 'error-conditions)))
+             (ancestry (if (eq parent error-sym) (list parent)
+                         (get parent 'error-conditions))))
         (unless ancestry
           (signal-error 'error (list "Not an error symbol" parent)))
         (setq conditions (append conditions ancestry)
@@ -2112,8 +2116,12 @@ The function can still accept older calling conventions."
 (defun sxcl--declare-obsolete (name _args replacement since)
   (list 'make-obsolete (list 'quote name) (list 'quote replacement) since))
 
+(defun sxcl--declare-indent (name _args indent)
+  (list 'put (list 'quote name) ''lisp-indent-function (list 'quote indent)))
+
 (defvar defun-declarations-alist
-  '((advertised-calling-convention sxcl--declare-convention)
+  '((indent sxcl--declare-indent)
+    (advertised-calling-convention sxcl--declare-convention)
     (obsolete sxcl--declare-obsolete)
     (gv-expander gv--expander-defun-declaration)
     (gv-setter gv--setter-defun-declaration))

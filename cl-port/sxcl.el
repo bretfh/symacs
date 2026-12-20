@@ -107,6 +107,20 @@
 (defun sxcl--cl-abs (value)
   (if (sxcl--checked-complex-p value) (sxcl--magnitude value) (abs value)))
 
+(defun sxcl--checked-real (value)
+  (if (numberp value) value
+    (sxcl--cl-error (car (sxcl--exported sxcl--cl "type-error"))
+                    :datum value :expected-type (car (sxcl--exported sxcl--cl "real")))))
+
+(defun sxcl--cl-plusp (value) (> (sxcl--checked-real value) 0))
+(defun sxcl--cl-minusp (value) (< (sxcl--checked-real value) 0))
+
+(defun sxcl--cl-increment (value)
+  (if (numberp value) (1+ value) (sxcl--cl-add value 1)))
+
+(defun sxcl--cl-decrement (value)
+  (if (numberp value) (1- value) (sxcl--cl-subtract value 1)))
+
 (defun sxcl--cl-add (&rest numbers)
   (if (sxcl--complex-operands-p numbers)
       (sxcl--complex-sum '+ numbers)

@@ -59,7 +59,7 @@
 (defun simple-vector-p (object) (sxcl--simple-vector-p object))
 
 (defun sxcl--simple-vector-p (object)
-  (and (elisp:vectorp object) (eq (class-name (class-of object)) 'vector)))
+  (and (elisp:vectorp object) (eq (sxcl--class-key (class-of object)) 'vector)))
 
 (defun simple-string-p (object)
   (and (stringp object) (sxcl--simple-array-p object)))
