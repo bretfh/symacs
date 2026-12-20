@@ -14,11 +14,14 @@ run_tests() {
     local ext=$1
     shift
     "$@" -l "$out/test.$ext" -f sxcl-check-process \
-        -l "$out/timers.$ext" -f sxcl-test-timer -f sxcl-test-reusable-timer </dev/null
+        -l "$out/timers.$ext" -f sxcl-test-idle-api -f sxcl-test-timer -f sxcl-test-reusable-timer </dev/null
 }
 run_tests el "${gnu[@]}" -Q --batch > "$out/gnu.txt"
 test -s "$out/gnu.txt"
 editor=("$port/run" -batch -l "$port/native.el")
+"${editor[@]}" -eval '
+  (dolist (fn (quote (run-with-idle-timer current-idle-time time-add time-less-p)))
+    (unless (fboundp fn) (error "Missing timer autoload %S" fn)))' </dev/null
 for ext in el elc; do
     if [[ $ext == elc ]]; then
         "${editor[@]}" -f batch-byte-compile "$out/test.el" "$out/timers.el" </dev/null
@@ -27,6 +30,7 @@ for ext in el elc; do
     fi
     run_tests "$ext" "${editor[@]}" > "$out/$ext.txt"
     diff -u "$out/gnu.txt" "$out/$ext.txt"
+    "${editor[@]}" -l "$out/timers.$ext" -f sxcl-test-idle-loop </dev/null
 done
 "${editor[@]}" -eval '
   (progn

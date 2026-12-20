@@ -1512,8 +1512,14 @@ collects garbage, repeats dispatch in reverse order, writes through
   convention use =plist-get-default= or =getf=.
 - [[file:lisp/timer.el][Timers]] use the existing command loop and its millisecond timeouts.
   Both languages can schedule closures and cancel repetitions. Numeric
-  delays, nil and absolute =current-time= lists are supported. Idle
-  timers and calendar strings are still open.
+  delays, nil and absolute =current-time= lists are supported.
+  =run-with-idle-timer= schedules one callback per pause. The
+  =pre-idle-hook= records the first wait after new command input.
+  Redisplay and process traffic leave that timestamp alone. The
+  [[file:cl-port/check-process][timer tests]] compare registration, cancellation and exact time
+  arithmetic with GNU Emacs. The Wayland trace session waits through
+  multiple redisplays, types a key and checks that a repeating timer
+  fires once in each pause. Calendar strings remain open.
 
 The combined-method cache in GNU =cl-generic= uses weak values with
 mutable keys. The old collector moved keys during pruning. Changed

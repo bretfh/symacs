@@ -78,7 +78,7 @@ corelispels =								\
 	cus-dep.el cus-edit.el cus-face.el cus-file.el cus-load.el	\
 	cus-start.el custom.el derived.el device.el dialog-items.el	\
 	dialog.el disass.el disp-table.el dragdrop.el easy-mmode.el	\
-	easymenu.el emod-utils.el etags.el events.el extents.el		\
+	easymenu.el edmacro.el emod-utils.el etags.el events.el extents.el		\
 	faces.el ffi.el files-nomule.el files.el fill.el float-sup.el	\
 	font-lock.el font-menu.el font.el fontl-hooks.el format.el	\
 	frame.el glyphs.el gnuserv.el gpm.el gui.el gutter-items.el	\
@@ -95,7 +95,7 @@ corelispels =								\
 	process.el rect.el regexp-opt.el register.el replace.el         \
 	resize-minibuffer.el scrollbar.el select.el shadow.el simple.el \
 	sound.el specifier.el subr.el symbol-syntax.el symbols.el       \
-        syntax.el text-mode.el text-props.el toolbar-items.el           \
+        syntax.el text-mode.el text-props.el timer.el toolbar-items.el  \
         toolbar.el tty-init.el undo-stack.el userlock.el version.el     \
         view-less.el wid-browse.el wid-edit.el widget.el                \
         window-xemacs.el window.el x-color.el

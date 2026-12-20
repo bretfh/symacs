@@ -62,9 +62,28 @@ positive integer frequency.  Round down, including before the epoch."
 ;;;###autoload
 (defun time-subtract (a b)
   "Subtract time B from A at the editor's picosecond resolution."
-  (let ((hz 1000000000000))
-    (time-convert (cons (- (car (time-convert a hz))
-                           (car (time-convert b hz))) hz))))
+  (time-convert (timer--combine-time a b -1)))
+
+(defun timer--combine-time (a b sign)
+  ;; Keep both operands exact until converting to the return format.
+  (let ((x (time-convert a t)) (y (time-convert b t)))
+    (cons (+ (* (car x) (cdr y)) (* sign (car y) (cdr x)))
+          (* (cdr x) (cdr y)))))
+
+;;;###autoload
+(defun time-add (a b)
+  "Return the sum of time values A and B."
+  (time-convert (timer--combine-time a b 1)))
+
+;;;###autoload
+(defun time-less-p (a b)
+  "Return non-nil when time A precedes B."
+  (< (car (timer--combine-time a b -1)) 0))
+
+;;;###autoload
+(defun time-equal-p (a b)
+  "Return non-nil when A and B denote the same time."
+  (= (car (timer--combine-time a b -1)) 0))
 
 ;;;###autoload
 (defun timer-relative-time (time secs &optional usecs psecs)
@@ -101,6 +120,62 @@ Use `timer-activate' to schedule it on the event queue."
         (timer--repeat-delay timer) (and delta (> delta 0) delta))
   timer)
 
+(defvar timer-idle-list nil "Timers waiting for a period without command input.")
+(defvar timer--idle-command nil)
+(defvar timer--idle-since nil)
+
+(defun timer--call (timer)
+  (save-match-data
+    (condition-case problem
+        (apply (timer--function timer) (timer--args timer))
+      (error (message "Error in timer %S: %S" (timer--function timer) problem)))))
+
+(defun timer--disarm (timer)
+  (when (timer--event timer)
+    (disable-timeout (cdr (timer--event timer)))
+    (setf (timer--event timer) nil)))
+
+;;;###autoload
+(defun current-idle-time ()
+  "Return the time spent awaiting input, or nil during a command."
+  (when (and timer--idle-since (equal last-command-event-time timer--idle-command))
+    (time-subtract nil timer--idle-since)))
+
+(defun timer--idle-arm (timer)
+  ;; Each timeout is one-shot, including for a repeating idle timer.
+  ;; A fresh cons identifies this activation if a stale timeout is queued.
+  (let* ((event (cons timer nil))
+         (delay (- (float-time (timer--time timer)) (float-time (current-idle-time)))))
+    (setcdr event (add-timeout (max 0.001 delay) #'timer--idle-dispatch event))
+    (setf (timer--event timer) event)))
+
+(defun timer--idle-begin ()
+  ;; The command loop destructively updates LAST-COMMAND-EVENT-TIME.
+  ;; Redisplay, a process filter or a timeout does not end an idle period.
+  (unless (and timer--idle-since (equal timer--idle-command last-command-event-time))
+    (setq timer--idle-command (copy-sequence last-command-event-time)
+          timer--idle-since (current-time))
+    (dolist (timer timer-idle-list)
+      (timer--disarm timer)
+      (timer--idle-arm timer))))
+
+(add-hook 'pre-idle-hook #'timer--idle-begin)
+
+(defun timer--idle-dispatch (event)
+  (let ((timer (car event)))
+    (when (eq event (timer--event timer))
+      (setf (timer--event timer) nil)
+      (let ((elapsed (current-idle-time)))
+        (cond ((or (not elapsed) (input-pending-p))
+               ;; A command is queued. Rearm when the editor waits again.
+               (setq timer--idle-since nil))
+              ((time-less-p elapsed (timer--time timer))
+               (timer--idle-arm timer))
+              (t
+               (unless (timer--repeat-delay timer)
+                 (setq timer-idle-list (delq timer timer-idle-list)))
+               (timer--call timer)))))))
+
 (defun timer--dispatch (event)
   ;; A timeout queued before cancellation must not fire a new callback
   ;; when the same timer is reused to debounce another input event.
@@ -109,18 +184,14 @@ Use `timer-activate' to schedule it on the event queue."
       (unless (timer--repeat-delay timer)
         (setf (timer--event timer) nil)
         (setq timer-list (delq timer timer-list)))
-      (save-match-data
-        (condition-case problem
-            (apply (timer--function timer) (timer--args timer))
-          (error (message "Error in timer %S: %S" (timer--function timer) problem)))))))
+      (timer--call timer))))
 
 ;;;###autoload
 (defun cancel-timer (timer)
   "Cancel TIMER, including any pending repetitions."
-  (when (timer--event timer)
-    (disable-timeout (cdr (timer--event timer)))
-    (setf (timer--event timer) nil))
-  (setq timer-list (delq timer timer-list))
+  (timer--disarm timer)
+  (setq timer-list (delq timer timer-list)
+        timer-idle-list (delq timer timer-idle-list))
   nil)
 
 ;;;###autoload
@@ -161,6 +232,41 @@ The native queue has millisecond resolution."
     timer))
 
 ;;;###autoload
+(defun timer-set-idle-time (timer seconds &optional repeat)
+  "Set TIMER to run after SECONDS of idleness, once per idle period if REPEAT."
+  (when (or (null seconds) (time-less-p seconds 0))
+    (error "Invalid idle delay %S" seconds))
+  (setf (timer--time timer) (time-convert seconds 'list)
+        (timer--repeat-delay timer) repeat)
+  timer)
+
+;;;###autoload
+(defun timer-activate-when-idle (timer &optional triggered-p reuse-cell)
+  "Schedule TIMER for this idle period unless already TRIGGERED-P.
+If REUSE-CELL is supplied use it for the timer list entry."
+  (unless (and (timer--function timer) (timer--time timer))
+    (error "Timer needs a function and a time"))
+  (cancel-timer timer)
+  (when (and (not triggered-p) (current-idle-time)) (timer--idle-arm timer))
+  (if reuse-cell
+      (progn
+        (setcar reuse-cell timer)
+        (setcdr reuse-cell timer-idle-list)
+        (setq timer-idle-list reuse-cell))
+    (push timer timer-idle-list))
+  nil)
+
+;;;###autoload
+(defun run-with-idle-timer (seconds repeat function &rest args)
+  "Call FUNCTION with ARGS after SECONDS of idleness.
+A non-nil REPEAT requests one call per idle period, after new command input."
+  (let ((timer (timer-create)))
+    (timer-set-function timer function args)
+    (timer-set-idle-time timer seconds repeat)
+    (timer-activate-when-idle timer)
+    timer))
+
+;;;###autoload
 (defun run-with-timer (seconds repeat function &rest args)
   "Call FUNCTION with ARGS after SECONDS, optionally repeating every REPEAT seconds."
   (apply #'run-at-time seconds repeat function args))
@@ -168,7 +274,7 @@ The native queue has millisecond resolution."
 ;;;###autoload
 (defun cancel-function-timers (function)
   "Cancel each scheduled timer whose function is FUNCTION."
-  (dolist (timer (copy-sequence timer-list))
+  (dolist (timer (append timer-list (copy-sequence timer-idle-list)))
     (when (eq function (timer--function timer)) (cancel-timer timer))))
 
 (provide 'timer)

@@ -4,6 +4,17 @@
     (insert s "\n")
     (write-region (point-min) (point-max) (getenv "SXCL_VIEW_PROBE") t 'silent)))
 
+(when (getenv "SXCL_PROBE_IDLE")
+  (defvar sxcl-probe-idle-count 0)
+  (defvar sxcl-probe-idle-timer nil)
+  (defun sxcl-probe-idle ()
+    (when (current-idle-time)
+      (setq sxcl-probe-idle-count (1+ sxcl-probe-idle-count))
+      (sxcl-probe-log (format "idle %d" sxcl-probe-idle-count))
+      (when (= sxcl-probe-idle-count 2)
+        (cancel-timer sxcl-probe-idle-timer))))
+  (setq sxcl-probe-idle-timer (run-with-idle-timer 0.08 t #'sxcl-probe-idle)))
+
 (defvar sxcl-probe-saved nil)
 (defvar sxcl-probe-editing (getenv "SXCL_EDITING"))
 (when (getenv "SXCL_PROBE_EVIL")

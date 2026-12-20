@@ -538,6 +538,8 @@ try:
     probe = out / 'events'
     probe.write_text('')
     os.environ['SXCL_VIEW_PROBE'] = str(probe)
+    if trace_only:
+        os.environ['SXCL_PROBE_IDLE'] = '1'
     if latency:
         os.environ['SXCL_PROBE_LATENCY'] = '1'
     elif mini_only:
@@ -603,7 +605,12 @@ try:
     else:
         assert seen('device tty tty tty tty'), 'expected a terminal mirror'
     if trace_only:
-        type_keys('(defun countdown (n)', '-k', 'Return',
+        wait_for(lambda: seen('idle 1'), 'initial idle period')
+        time.sleep(.25)
+        assert not seen('idle 2'), 'repeated without new input'
+        type_keys('(')
+        wait_for(lambda: seen('idle 2'), 'idle after typing')
+        type_keys('defun countdown (n)', '-k', 'Return',
                   '  (if (zerop n)', '-k', 'Return',
                   '      (values 42 :ok)', '-k', 'Return',
                   '      (countdown (1- n))))', '-k', 'Return', '-k', 'Return',
@@ -616,6 +623,7 @@ try:
                'windows (*SXCL* *SXCL Values*)', 'selected *SXCL*',
                'values 42 :ok nil', 'trace visible *SXCL Values*')
         shot('trace-values')
+        assert not seen('idle 3'), 'cancelled idle timer fired'
         type_keys('-k', 'Return', "'(defun countdown (n) (if (zerop n) (values 42 :finished) (countdown (1- n))))")
         execute_extended('sxcl-pprint-last-sexp', 'windows (*SXCL* *SXCL Pretty Print*)')
         shot('pretty')
