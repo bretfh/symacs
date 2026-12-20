@@ -78,6 +78,11 @@
   ((operation :initarg :operation :reader arithmetic-error-operation)
    (operands :initarg :operands :reader arithmetic-error-operands)))
 (define-condition division-by-zero (arithmetic-error) ())
+(define-condition floating-point-inexact (arithmetic-error) ())
+(define-condition floating-point-invalid-operation (arithmetic-error) ())
+(define-condition floating-point-overflow (arithmetic-error) ())
+(define-condition floating-point-underflow (arithmetic-error) ())
+(define-condition storage-condition (serious-condition) ())
 
 (defun make-condition (type &rest arguments)
   (let ((class (if (symbolp type) (find-class type) type)))

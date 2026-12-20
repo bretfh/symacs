@@ -436,6 +436,20 @@
   ;; consumed prefix through the original streams so echo and subsequent
   ;; reads see the same cursor, even if a form spans several components.
   (let ((in (sxcl--character-input stream)))
+    ;; A snapshot of a live terminal can end midway through a form.
+    ;; Let the native reader refill it, then echo only the consumed span.
+    ;; Nested reader macros already contribute to the outer span.
+    (when (and (typep in 'echo-stream)
+               (eq (sxcl--input (sxcl--paired-input in)) sxcl--terminal-input))
+      (let ((source sxcl--terminal-input) (repeat (sxcl--echo-repeat in)))
+        (unwind-protect
+            (return-from sxcl--read-stream
+              (sxcl--read-stream source errorp value preserve recursive delimiter))
+          (let ((end (sxcl--input-position source)))
+            (when (plusp end)
+              (setf (sxcl--echo-repeat in) nil)
+              (write-string (sxcl--input-text source) (sxcl--paired-output in)
+                            :start (if repeat 1 0) :end end))))))
     ;; Discard the consumed prefix between top-level reads. During a
     ;; recursive read, positions still refer to the outer reader buffer.
     (when (and (eq in sxcl--terminal-input) (not (eq in elisp:sxcl--reader-stream))

@@ -1,15 +1,28 @@
 ;;; terminal-tests.el --- Real batch stdin and dynamic CL prompt streams
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
-(sxcl-check
- (equal (sxcl-eval-string
-         "(defvar *hits* 0)
-          (let ((*read-eval* t))
-            (let ((form (read)))
-              (values *hits* (first form) (char= (char (second form) 4077) #\\λ)
-                      (read t) (multiple-value-list (read-line))
-                      (listen) (read-char-no-hang nil nil :finished))))")
-        '(1 1 t 42 ("last" t) nil :finished)) 'pipe-input)
+(let* ((log (make-temp-file (expand-file-name "file-test/transcript-" (getenv "SXCL_BUILD_ROOT"))))
+       (process-environment (cons (concat "SXCL_TEST_TRANSCRIPT=" log) process-environment)))
+  (sxcl-check
+   (equal (sxcl-eval-string
+           "(defvar *hits* 0)
+            (let ((*read-eval* t) (log (elisp:getenv \"SXCL_TEST_TRANSCRIPT\")))
+              (unwind-protect
+                  (progn
+                    (dribble log)
+                    (let ((form (read)))
+                      (values *hits* (first form) (char= (char (second form) 4077) #\\λ)
+                              (read t) (multiple-value-list (read-line))
+                              (listen) (read-char-no-hang nil nil :finished))))
+                (dribble)))")
+          '(1 1 t 42 ("last" t) nil :finished)) 'pipe-input)
+  (sxcl-check
+   (equal (sxcl-eval-string
+           "(with-open-file (in (elisp:getenv \"SXCL_TEST_TRANSCRIPT\"))
+              (let ((line (read-line in)))
+                (values (length line) (position #\\λ line) (read-line in) (read-line in)
+                        (read-line in nil :end))))")
+          '(4098 4095 "42" "last" :end)) 'pipe-transcript))
 (sxcl-check
  (equal (sxcl-eval-string
          "(let* ((out (make-string-output-stream))

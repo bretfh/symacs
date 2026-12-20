@@ -5,6 +5,12 @@
 (defconstant most-negative-fixnum elisp:most-negative-fixnum)
 (defconstant array-dimension-limit most-positive-fixnum)
 (defconstant array-total-size-limit most-positive-fixnum)
+;; The SXEmacs bytecode frame has a 16-bit depth. A call needs a
+;; slot for its callee as well as its arguments. CL limits are exclusive.
+(defconstant call-arguments-limit 65535)
+(defconstant lambda-parameters-limit call-arguments-limit)
+(defconstant multiple-values-limit call-arguments-limit)
+
 (defconstant lambda-list-keywords
   (if (boundp 'lambda-list-keywords) (symbol-value 'lambda-list-keywords)
     '(&optional &rest &key &allow-other-keys &aux &body &whole &environment)))
@@ -162,6 +168,7 @@
     (compiler-macro (elisp:get (sxcl--function-name name) 'sxcl-compiler-macro-doc))
     (variable (elisp:get name 'variable-documentation))
     (method-combination (third (elisp:get name 'sxcl-combiner)))
+    (structure (and (elisp:get name 'sxcl-structure) (elisp:get name 'sxcl-type-doc)))
     (type (elisp:get (if (symbolp name) name (class-name name)) 'sxcl-type-doc))
     (otherwise
      (when (and (eq kind t) (typep name 'method-combination))
@@ -178,6 +185,9 @@
        ;; Keep the identity that records the defining unit and is
        ;; checked by the effective method cache.
        (setf (cdr (cdr info)) (list text))))
+    (structure
+     (unless (elisp:get name 'sxcl-structure) (error "Undefined structure ~S" name))
+     (put name 'sxcl-type-doc text))
     (type (put (if (symbolp name) name (class-name name)) 'sxcl-type-doc text))
     (otherwise (error "Unsupported documentation type %S" kind)))
   text)

@@ -109,6 +109,19 @@
                         (handler-case (translate-logical-pathname \"CYCLE:X.LISP\")
                           (file-error (c) (namestring (file-error-pathname c)))))" compiled)
               '(:invalid "CYCLE:X.LISP")) 'logical-translation-errors)
+      (sxcl-check
+       (equal (sxcl-eval-string
+               "(let* ((in (make-string-input-stream \"41 \")) (out (make-string-output-stream))
+                       (*standard-input* in) (*standard-output* out)
+                       (*terminal-io* (make-two-way-stream in out)))
+                  (unwind-protect
+                      (progn (dribble \"session.log\") (format t \"~D\" (1+ (read)))
+                             (dribble \"session.log\") (write-char #\\! t))
+                    (dribble))
+                  (values (eq in *standard-input*) (eq out *standard-output*)
+                          (get-output-stream-string out)
+                          (with-open-file (s \"session.log\") (read-line s))))" compiled)
+              '(t t "42!" "41 42!")) 'dribble-append)
       (let ((bytes (apply 'string (mapcar 'int-to-char '(99 97 102 195 169 32 206 187 10)))))
         (let ((coding-system-for-write 'binary))
           (with-temp-buffer

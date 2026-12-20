@@ -1572,9 +1572,10 @@ The default SXCL installation has no dependency on that checkout.
 
 At =bd780c8= the [[file:cl-port/miser-surface.el][inventory]] reads the 978 external names in
 =src/kernel/common-lisp.lisp= as data and asks the running CL package
-which it exports. SXCL exports 962 of those names. The remaining
-16 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
-options in an exported operation need independent behavioral tests.
+which it exports. SXCL exports all 978. The check fails if an export
+disappears and writes any missing names to =cl-port/.build/miser-ir/missing.txt=.
+This is a namespace check. The [[file:cl-port/check-conformance][comparison with SBCL]] exercises selected
+behavior. Neither test establishes ANSI conformance.
 
 The [[file:cl-port/miser-tests.el][client]] loads the original files from Miser's =src/compiler/= directory.
 A second process compiles them and a third loads only the bytecode.
@@ -2620,7 +2621,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 443 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 450 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.
@@ -2631,7 +2632,10 @@ or several bytecode records. Each retains the original form's location.
   symbol unbound. Extra values are ignored. Tests exercise closures,
   buffer-local restoration across GC, =go=, =return-from= and errors.
   =set= and =makunbound= use these dynamic bindings too.
-  =multiple-values-limit= remains open.
+  =call-arguments-limit=, =lambda-parameters-limit= and
+  =multiple-values-limit= use the bytecode frame's 16-bit ceiling.
+  A call also needs space for its function. Lexicals and intermediate
+  expressions consume stack space in the same frame.
 - [[file:cl-port/recovery.sxcl][Recovery]] uses the existing =call-with-condition-handler= primitive.
   =handler-bind= sees signalling frames. =handler-case= and =restart-case=
   transfer control before running their recovery clauses.
@@ -2673,8 +2677,10 @@ condition with the new restarts. [[file:cl-port/restarts.sxcl][Restart bindings]
 =restart-bind=, =with-simple-restart=, =assert=, =continue=, =abort= and
 =muffle-warning=. A handler may invoke a bound restart and get back
 multiple values in the same dynamic context. A =restart-case= clause
-runs after unwinding. The ANSI condition hierarchy is partial. Native
-editor errors only have specific translations for a few common cases.
+runs after unwinding. Floating-point condition objects retain the
+operation and operands. Automatic detection of hardware exceptions and
+translation of native editor errors remain incomplete. A storage
+condition is a serious condition, separate from arithmetic errors.
 
 *** Follow a suspended condition
 
@@ -2790,6 +2796,11 @@ a count relative to =:start= for this case.
                               :name :wild :type "sxcl")))
   (mapcar #'file-namestring (directory pattern)))
 #+end_src
+
+=(dribble "session.log")= appends standard and terminal input and output
+to a UTF-8 file. =(dribble)= closes the file and restores the original
+streams. The [[file:cl-port/terminal-tests.el][pipe test]] splits a form at a UTF-8 character and checks the
+transcript, the value and the number of read-time side effects.
 
 [[file:cl-port/pathnames.sxcl][Logical pathnames]] let a library name its tree before it knows where it
 will be installed. The first matching rule wins. Wildcards capture whole

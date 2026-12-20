@@ -38,6 +38,17 @@
 (defun complexp (object)
   (sxcl--complex-p object))
 
+(defun upgraded-complex-part-type (type &optional environment)
+  ;; COMPLEX preserves exact parts together and promotes a mixed pair
+  ;; to the editor's floating representation.
+  (cond ((null type) nil)
+        ((subtypep type 'rational environment) 'rational)
+        ((subtypep type 'float environment) 'float)
+        ((subtypep type 'real environment) 'real)
+        (t (error 'type-error :datum type :expected-type '(satisfies sxcl--real-type-p)))))
+
+(defun sxcl--real-type-p (type) (subtypep type 'real))
+
 (defun complex (real &optional (imaginary 0))
   (unless (realp real) (error 'type-error :datum real :expected-type 'real))
   (unless (realp imaginary) (error 'type-error :datum imaginary :expected-type 'real))

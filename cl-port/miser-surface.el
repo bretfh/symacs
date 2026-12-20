@@ -21,4 +21,5 @@
                  (- (length names) (length missing)) (length names) (length missing)))
   (with-temp-buffer
     (dolist (name (nreverse missing)) (insert name "\n"))
-    (write-region (point-min) (point-max) (getenv "SXCL_MISSING") nil 'silent)))
+    (write-region (point-min) (point-max) (getenv "SXCL_MISSING") nil 'silent))
+  (when missing (error "CL package lost exported names, see %s" (getenv "SXCL_MISSING"))))

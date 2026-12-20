@@ -173,6 +173,8 @@
 (defun sxcl--cl-character (object) (coerce object 'character))
 
 (deftype base-char () 'character)
+;; Every editor character is representable in a base string.
+(deftype extended-char () nil)
 (deftype base-string (&optional size) (list 'string size))
 (deftype simple-base-string (&optional size) (list 'simple-string size))
 

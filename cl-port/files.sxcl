@@ -231,6 +231,35 @@
 (defmacro with-open-file ((name path &rest options) &body body)
   (list* 'with-open-stream (list name (list* 'open path options)) body))
 
+(defvar *sxcl-transcript* nil)
+
+;; Adapted from Miser src/kernel/tools.lisp. Include *TERMINAL-IO* so
+;; stream designator T and the default prompt streams follow DRIBBLE.
+(defun dribble (&optional pathname)
+  "Append terminal and standard input and output to PATHNAME. Stop with no arguments."
+  (when *sxcl-transcript*
+    (destructuring-bind (file input output terminal) *sxcl-transcript*
+      ;; Restore the session even when flushing a failed file signals.
+      (setq *sxcl-transcript* nil *standard-input* input
+            *standard-output* output *terminal-io* terminal)
+      (close file)))
+  (when pathname
+    (let* ((input (sxcl--input *standard-input*))
+           (output (sxcl--output *standard-output*))
+           (terminal-in (sxcl--input *terminal-io*))
+           (terminal-out (sxcl--output *terminal-io*))
+           (file (open pathname :direction :output :if-exists :append
+                                :if-does-not-exist :create))
+           (echo (make-echo-stream input file))
+           (broadcast (make-broadcast-stream output file))
+           (terminal (make-two-way-stream
+                      (if (eq input terminal-in) echo (make-echo-stream terminal-in file))
+                      (if (eq output terminal-out) broadcast
+                        (make-broadcast-stream terminal-out file)))))
+      (setq *sxcl-transcript* (list file *standard-input* *standard-output* *terminal-io*)
+            *standard-input* echo *standard-output* broadcast *terminal-io* terminal)))
+  (values))
+
 (defun sxcl--pending-count (stream)
   (let ((n 0))
     (dolist (chunk (sxcl--output-chunks stream) n) (incf n (length chunk)))))
@@ -340,6 +369,16 @@
   (let ((config elisp:system-configuration))
     (subseq config 0 (position #\- config))))
 (defun software-type () (elisp:symbol-name elisp:system-type))
+
+;; No installation-specific site or processor model is configured.
+(defun short-site-name () nil)
+(defun long-site-name () nil)
+(defun machine-version () nil)
+(defun software-version ()
+  (handler-case
+      (with-open-file (s "/proc/sys/kernel/osrelease" :if-does-not-exist nil)
+        (and s (read-line s nil)))
+    (file-error () nil)))
 
 (defconstant internal-time-units-per-second 1000000)
 
