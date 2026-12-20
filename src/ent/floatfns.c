@@ -1502,12 +1502,14 @@ Return the absolute value of NUMBER.
 
 #if defined(HAVE_FPFLOAT)
 /* fuck fuck fuck, I want this in number.el */
-DEFUN("float", Ffloat, 1, 1, 0,	/*
+DEFUN("float", Ffloat, 1, 2, 0,	/*
 Return the floating point number numerically equal to NUMBER.
+An optional PROTOTYPE specifies the float format. SXCL uses binary64.
 */
-      (number))
+      (number, prototype))
 {
-	/* Just create the float in order of preference */
+	if (!NILP(prototype))
+		CHECK_FLOAT(prototype);
 	return Fcoerce_number(number, Qfloat, Qnil);
 }
 #endif  /* HAVE_FPFLOAT */

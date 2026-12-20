@@ -32,7 +32,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
 #include "ent/ent.h"
 
 Lisp_Object Qhash_tablep;
-static Lisp_Object Qhashtable, Qhash_table;
+static Lisp_Object Qhashtable, Qhash_table, Qsxcl_eql, Qsxcl_complex;
 static Lisp_Object Qweakness, Qvalue, Qkey_or_value, Qkey_and_value;
 static Lisp_Object Vall_weak_hash_tables;
 static Lisp_Object Qrehash_size, Qrehash_threshold;
@@ -137,6 +137,51 @@ static int lisp_object_eql_equal(Lisp_Object obj1, Lisp_Object obj2)
 static hcode_t lisp_object_eql_hash(Lisp_Object obj)
 {
 	return FLOATP(obj) ? internal_hash(obj, 0) : LISP_HASH(obj);
+}
+
+/* CL counts exact numbers and complex pairs as values. Ordinary records
+   and other editor objects keep identity semantics. Test the components
+   directly so a malformed, cyclic record cannot make us recurse. */
+static int sxcl_real_equal(Lisp_Object a, Lisp_Object b)
+{
+	if (EQ(a, b))
+		return 1;
+	if (FLOATP(a) && FLOATP(b))
+		return XFLOAT_DATA(a) == XFLOAT_DATA(b)
+			&& signbit(XFLOAT_DATA(a)) == signbit(XFLOAT_DATA(b));
+	return (BIGZP(a) || BIGQP(a)) && internal_equal(a, b, 0);
+}
+
+static int sxcl_complex_p(Lisp_Object obj)
+{
+	return ELISP_RECORDP(obj) && XVECTOR_LENGTH(XELISP_FIELDS(obj)) == 3
+		&& EQ(XVECTOR_DATA(XELISP_FIELDS(obj))[0], Qsxcl_complex);
+}
+
+static int sxcl_eql(Lisp_Object a, Lisp_Object b)
+{
+	if (sxcl_real_equal(a, b))
+		return 1;
+	if (sxcl_complex_p(a) && sxcl_complex_p(b)) {
+		Lisp_Object *x = XVECTOR_DATA(XELISP_FIELDS(a));
+		Lisp_Object *y = XVECTOR_DATA(XELISP_FIELDS(b));
+		return sxcl_real_equal(x[1], y[1]) && sxcl_real_equal(x[2], y[2]);
+	}
+	return 0;
+}
+
+static hcode_t sxcl_eql_hash(Lisp_Object obj)
+{
+	return (FLOATP(obj) || BIGZP(obj) || BIGQP(obj) || sxcl_complex_p(obj))
+		? internal_hash(obj, 0) : LISP_HASH(obj);
+}
+
+DEFUN("sxcl-eql", Fsxcl_eql, 2, 2, 0, /*
+Compare A and B by Common Lisp EQL, as in SXCL hash tables.
+*/
+      (a, b))
+{
+	return sxcl_eql(a, b) ? Qt : Qnil;
 }
 
 static int lisp_object_equal_equal(Lisp_Object obj1, Lisp_Object obj2)
@@ -277,6 +322,8 @@ print_hash_table(Lisp_Object obj, Lisp_Object printcharfun, int escapeflag)
 		write_c_string(" test eq", printcharfun);
 	else if (ht->test_function == lisp_object_equal_equal)
 		write_c_string(" test equal", printcharfun);
+	else if (ht->test_function == sxcl_eql)
+		write_c_string(" test sxcl-eql", printcharfun);
 	else if (ht->test_function == lisp_object_eql_equal)
 		DO_NOTHING;
 	else
@@ -380,6 +427,11 @@ make_standard_lisp_hash_table(
 	case HASH_TABLE_EQ:
 		test_function = 0;
 		hash_function = 0;
+		break;
+
+	case HASH_TABLE_SXCL_EQL:
+		test_function = sxcl_eql;
+		hash_function = sxcl_eql_hash;
 		break;
 
 	case HASH_TABLE_EQL:
@@ -573,7 +625,7 @@ hash_table_test_validate(Lisp_Object keyword, Lisp_Object value,
 		return 1;
 	if (EQ(value, Qequal))
 		return 1;
-	if (EQ(value, Qeql))
+	if (EQ(value, Qeql) || EQ(value, Qsxcl_eql))
 		return 1;
 
 	maybe_signal_simple_error("Invalid hash table test",
@@ -589,6 +641,8 @@ static enum hash_table_test decode_hash_table_test(Lisp_Object obj)
 		return HASH_TABLE_EQ;
 	if (EQ(obj, Qequal))
 		return HASH_TABLE_EQUAL;
+	if (EQ(obj, Qsxcl_eql))
+		return HASH_TABLE_SXCL_EQL;
 	if (EQ(obj, Qeql))
 		return HASH_TABLE_EQL;
 
@@ -1099,13 +1153,14 @@ Return the number of entries in HASH-TABLE.
 
 DEFUN("hash-table-test", Fhash_table_test, 1, 1, 0,	/*
 Return the test function of HASH-TABLE.
-This can be one of `eq', `eql' or `equal'.
+This can be one of `eq', `eql', `sxcl-eql' or `equal'.
 */
       (hash_table))
 {
 	hash_table_test_f fun = xhash_table(hash_table)->test_function;
 
-	return (fun == lisp_object_eql_equal ? Qeql :
+	return (fun == sxcl_eql ? Qsxcl_eql :
+		fun == lisp_object_eql_equal ? Qeql :
 		fun == lisp_object_equal_equal ? Qequal : Qeq);
 }
 
@@ -1695,6 +1750,9 @@ void syms_of_elhash(void)
 {
 	INIT_LRECORD_IMPLEMENTATION(hash_table);
 
+	DEFSUBR(Fsxcl_eql);
+	defsymbol(&Qsxcl_eql, "sxcl-eql");
+	defsymbol(&Qsxcl_complex, "sxcl-complex");
 	DEFSUBR(Fhash_table_p);
 	DEFSUBR(Fmake_hash_table);
 	DEFSUBR(Fcopy_hash_table);

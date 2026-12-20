@@ -31,6 +31,7 @@
      ("cl-port/projects.sxcl" "sxcl-build-project" "sxcl-open-project" "sxcl-rebuild-project" "sxcl-project-status" "sxcl-project-error" "sxcl-project-run-command")
      ("lisp/bytecomp.el" "byte-compile"))
     ("Execute and dispatch"
+     ("src/elhash.c" "Fsxcl_eql" "DEFUN(\"sxcl-eql\",")
      ("src/bytecode.c" "execute_optimized_program" "execute_optimized_program(")
      ("src/eval.c" "Fcall_with_dynamic_bindings" "DEFUN(\"call-with-dynamic-bindings\",")
      ("src/eval.c" "Fsxcl_capture" "DEFUN(\"sxcl--capture\",")

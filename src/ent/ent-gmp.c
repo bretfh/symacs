@@ -846,10 +846,48 @@ _ent_lift_FLOAT_T_BIGZ_T(Lisp_Object number, ent_lift_args_t SXE_UNUSED(la))
 }
 
 static Lisp_Object
+rounded_float(double value, mpz_srcptr numerator, mpz_srcptr denominator)
+{
+	/* GMP truncates toward zero. Round the significand from
+	   the exact quotient and remainder, including halfway cases and
+	   subnormals, before scaling it back to a double. */
+	int exponent, shift, cmp;
+	mpz_t n, d, q, r;
+
+	if (!isfinite(value) || !mpz_sgn(numerator))
+		return make_float(value);
+	frexp(value, &exponent);
+	if (!value || exponent < DBL_MIN_EXP)
+		exponent = DBL_MIN_EXP;
+	shift = DBL_MANT_DIG - exponent;
+	mpz_inits(n, d, q, r, NULL);
+	mpz_abs(n, numerator);
+	if (denominator)
+		mpz_set(d, denominator);
+	else
+		mpz_set_ui(d, 1);
+	if (shift > 0)
+		mpz_mul_2exp(n, n, shift);
+	else
+		mpz_mul_2exp(d, d, -shift);
+	mpz_tdiv_qr(q, r, n, d);
+	mpz_mul_2exp(r, r, 1);
+	cmp = mpz_cmp(r, d);
+	if (cmp > 0 || (!cmp && mpz_odd_p(q)))
+		mpz_add_ui(q, q, 1);
+	value = ldexp(mpz_get_d(q), -shift);
+	mpz_clears(n, d, q, r, NULL);
+	return make_float(mpz_sgn(numerator) < 0 ? -value : value);
+}
+
+static Lisp_Object
 _ent_lift_BIGZ_T_FLOAT_T(Lisp_Object number, ent_lift_args_t SXE_UNUSED(la))
 {
-	/* can result in an indef object */
-	return make_float(bigz_to_fpfloat(XBIGZ_DATA(number)));
+	mpz_srcptr z = XBIGZ_DATA(number);
+	double value = mpz_get_d(z);
+	if (mpz_sizeinbase(z, 2) <= DBL_MANT_DIG)
+		return make_float(value);
+	return rounded_float(value, z, NULL);
 }
 #endif
 
@@ -1426,35 +1464,8 @@ _ent_lift_FLOAT_T_BIGQ_T(Lisp_Object number, ent_lift_args_t SXE_UNUSED(la))
 static inline Lisp_Object
 _ent_lift_BIGQ_T_FLOAT_T(Lisp_Object number, ent_lift_args_t SXE_UNUSED(la))
 {
-	/* mpq_get_d truncates toward zero. Round the significand from
-	   the exact quotient and remainder, including halfway cases and
-	   subnormals, before scaling it back to a double. */
 	mpq_srcptr ratio = XBIGQ_DATA(number);
-	double value = mpq_get_d(ratio);
-	int exponent, shift, cmp;
-	mpz_t n, d, q, r;
-
-	if (!isfinite(value) || !mpq_sgn(ratio))
-		return make_float(value);
-	frexp(value, &exponent);
-	if (!value || exponent < DBL_MIN_EXP)
-		exponent = DBL_MIN_EXP;
-	shift = DBL_MANT_DIG - exponent;
-	mpz_inits(n, d, q, r, NULL);
-	mpz_abs(n, mpq_numref(ratio));
-	mpz_set(d, mpq_denref(ratio));
-	if (shift > 0)
-		mpz_mul_2exp(n, n, shift);
-	else
-		mpz_mul_2exp(d, d, -shift);
-	mpz_tdiv_qr(q, r, n, d);
-	mpz_mul_2exp(r, r, 1);
-	cmp = mpz_cmp(r, d);
-	if (cmp > 0 || (!cmp && mpz_odd_p(q)))
-		mpz_add_ui(q, q, 1);
-	value = ldexp(mpz_get_d(q), -shift);
-	mpz_clears(n, d, q, r, NULL);
-	return make_float(mpq_sgn(ratio) < 0 ? -value : value);
+	return rounded_float(mpq_get_d(ratio), mpq_numref(ratio), mpq_denref(ratio));
 }
 #endif
 

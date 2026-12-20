@@ -24,7 +24,7 @@
       (condition-case nil (sxcl--condition-message object)
         (error "Error in condition report")))))
 
-(defvar sxcl--complex-tag (make-symbol "sxcl-complex"))
+(defconst sxcl--complex-tag 'sxcl-complex)
 
 (defun sxcl--complex-p (value)
   (and (recordp value) (eq (aref value 0) sxcl--complex-tag)))
@@ -36,6 +36,7 @@
   ;; A displaced string or bit vector has a descriptor, but EQUAL
   ;; compares the active elements just as it does for a native vector.
   (cond ((eq a b) t)
+        ((sxcl--cl-numberp a) (sxcl-eql a b))
         ((and (consp a) (consp b))
          (while (and (consp a) (consp b) (sxcl--cl-equal (car a) (car b)))
            (setq a (cdr a) b (cdr b)))
@@ -148,7 +149,7 @@
 (defun sxcl--define-constant (name value doc)
   (when (or (get name 'sxcl-special) (get name 'sxcl-symbol-macro)
             (and (boundp name)
-                 (not (and (get name 'sxcl-constant) (eql (symbol-value name) value)))))
+                 (not (and (get name 'sxcl-constant) (sxcl-eql (symbol-value name) value)))))
     (error "Conflicting definition of constant %S" name))
   (sxcl--record-binding :constant name value)
   (set name value)
@@ -797,7 +798,10 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
   ;; Keep native tables so MAPHASH visits the original keys and values.
   (let ((test (plist-get options :test))
         (pred (car (sxcl--exported sxcl--cl "equalp"))))
-    (cond ((or (eq test pred) (and test (fboundp pred) (eq test (indirect-function pred))))
+    (cond ((or (null test) (eq test (car (sxcl--exported sxcl--cl "eql")))
+               (eq test 'sxcl-eql) (eq test (symbol-function 'sxcl-eql)))
+           (apply 'make-hash-table (plist-put (copy-sequence options) :test 'sxcl-eql)))
+          ((or (eq test pred) (and test (fboundp pred) (eq test (indirect-function pred))))
            (let ((table (apply 'make-hash-table (plist-put (copy-sequence options) :test 'eq))))
              (puthash table pred sxcl--structural-tables)
              table))
@@ -809,9 +813,10 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
 
 (defun sxcl--cl-hash-table-test (table)
   (or (gethash table sxcl--structural-tables)
-      (if (eq (hash-table-test table) 'equal)
-          (car (sxcl--exported sxcl--cl "equal"))
-        (hash-table-test table))))
+      (let ((test (hash-table-test table)))
+        (cond ((eq test 'equal) (car (sxcl--exported sxcl--cl "equal")))
+              ((eq test 'sxcl-eql) (car (sxcl--exported sxcl--cl "eql")))
+              (t test)))))
 
 (defun sxcl--indirect-key-p (key)
   (catch 'indirect

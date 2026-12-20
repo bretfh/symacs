@@ -53,7 +53,8 @@ enum hash_table_weakness {
 enum hash_table_test {
 	HASH_TABLE_EQ,
 	HASH_TABLE_EQL,
-	HASH_TABLE_EQUAL
+	HASH_TABLE_EQUAL,
+	HASH_TABLE_SXCL_EQL
 };
 
 

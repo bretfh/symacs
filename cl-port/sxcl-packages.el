@@ -86,7 +86,7 @@
                *load-pathname* *load-truename* *compile-file-pathname* *compile-file-truename*
                defpackage in-package defun defvar defparameter defmacro
                lambda function quote let let* flet labels macrolet symbol-macrolet locally declare special ignore ignorable
-               if progn eval-when load-time-value when unless cond and or not null eq eql atom
+               if progn eval-when load-time-value when unless cond and or not null eq atom
                the block return return-from catch throw unwind-protect progv setq psetq tagbody go
                handler-bind handler-case restart-case restart-name compute-restarts
                invoke-restart find-restart
@@ -288,6 +288,7 @@
 ;; A separate symbol preserves direct access to elisp:intern and friends.
 (dolist (binding '((/ . sxcl--divide)
                    (numberp . sxcl--cl-numberp)
+                   (eql . sxcl-eql)
                    (equal . sxcl--cl-equal)
                    (* . sxcl--cl-multiply)
                    (= . sxcl--cl-numeric-equal)
