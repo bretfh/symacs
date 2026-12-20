@@ -108,10 +108,13 @@
 
 (defun streamp (object) (typep object 'stream))
 (defun input-stream-p (stream)
+  (check-type stream stream)
   (and (memq (sxcl--stream-direction (sxcl--resolve-stream stream)) '(:input :io)) t))
 (defun output-stream-p (stream)
+  (check-type stream stream)
   (and (memq (sxcl--stream-direction (sxcl--resolve-stream stream)) '(:output :io)) t))
 (defun interactive-stream-p (stream)
+  (check-type stream stream)
   (let ((in (sxcl--resolve-stream stream)))
     (and (not elisp:noninteractive)
          (or (typep in 'sxcl-editor-output) (eq in sxcl--terminal-input)
@@ -229,8 +232,15 @@
 
 (defun terpri (&optional stream) (write-char #\Newline stream) nil)
 
+(defun stream-column (&optional stream)
+  (let ((out (sxcl--output stream)))
+    ;; A caller can adjust the target's fill pointer between writes.
+    (if (typep out 'sxcl-string-target)
+        (sxcl--advance-column 0 (sxcl--sequence-value (sxcl--output-string out)))
+      (sxcl--stream-column out))))
+
 (defun fresh-line (&optional stream)
-  (unless (zerop (sxcl--stream-column (sxcl--output stream))) (terpri stream) t))
+  (unless (zerop (stream-column stream)) (terpri stream) t))
 
 (defun write-line (string &optional stream &key (start 0) end)
   (write-string string stream :start start :end end)

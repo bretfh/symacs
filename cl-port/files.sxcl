@@ -328,6 +328,18 @@
    ((typep stream 'broadcast-stream)
     (let ((last (car (last (broadcast-stream-streams stream)))))
       (if last (if supplied (file-position last where) (file-position last)) 0)))
+   ((sxcl--live-input-p stream) nil)
+   ((typep stream 'sxcl-string-target)
+    (unless supplied (length (sxcl--output-string stream))))
+   ((typep stream 'sxcl-string-input)
+    ;; The stream origin can be inside the string. WITH-INPUT-FROM-STRING's
+    ;; :index still refers to the absolute position in that string.
+    (let* ((base (sxcl--input-start stream)) (limit (- (sxcl--input-end stream) base)))
+      (if (not supplied) (- (sxcl--input-position stream) base)
+        (let ((offset (case where (:start 0) (:end limit) (otherwise where))))
+          (sxcl--check-index offset (1+ limit))
+          (setf (sxcl--input-position stream) (+ base offset) (sxcl--input-previous stream) nil)
+          t))))
    ((typep stream 'sxcl-text-input)
     (let* ((unit (if (typep stream 'file-stream) (sxcl--file-unit stream) 1))
            (output (typep stream 'sxcl-file-output))

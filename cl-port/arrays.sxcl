@@ -96,11 +96,12 @@
          (dims (if h (elisp:aref h 0) (list (length array))))
          (result 0))
     (unless (= (length dims) (length indices))
-      (error "Expected %d subscripts, got %d" (length dims) (length indices)))
+      (error "Expected ~D subscripts, got ~D" (length dims) (length indices)))
     (dolist (dim dims result)
       (let ((i (pop indices)))
-        (if check (sxcl--check-index i dim)
-          (unless (and (integerp i) (<= 0 i) (< i dim)) (return nil)))
+        (cond (check (sxcl--check-index i dim))
+              ((not (integerp i)) (error 'type-error :datum i :expected-type 'integer))
+              ((not (and (<= 0 i) (< i dim))) (return nil)))
         (setq result (+ (* result dim) i))))))
 
 (defun array-in-bounds-p (array &rest indices)
@@ -320,7 +321,7 @@
              (not (or adjustable fill target))) storage
       (elisp:record sxcl--array-tag
                     (vector dims size type storage offset fill
-                            (if adjustable t nil) (if target t nil))))))
+                            (if (or adjustable fill) t nil) (if target t nil))))))
 
 (defun make-array (dimensions &key (element-type t) (initial-element nil initialp)
                    (initial-contents nil contentsp) adjustable fill-pointer
@@ -372,9 +373,11 @@
       index)))
 
 (defun vector-push-extend (element vector &optional (extension (max 1 (array-total-size vector))))
+  (unless (and (integerp extension) (plusp extension))
+    (error 'type-error :datum extension :expected-type '(integer 1)))
   (or (vector-push element vector)
       (progn
-        (unless (and (adjustable-array-p vector) (integerp extension) (> extension 0))
+        (unless (adjustable-array-p vector)
           (error "Cannot extend vector"))
         (adjust-array vector (+ (array-total-size vector) extension))
         (vector-push element vector))))

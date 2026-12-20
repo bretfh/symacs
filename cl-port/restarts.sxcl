@@ -7,6 +7,11 @@
           (report (with-output-to-string (out) (funcall report out)))
           (t (elisp:symbol-name (restart-name entry))))))
 
+(defmethod print-object ((object restart) stream)
+  (if *print-escape* (call-next-method)
+    (write-string (sxcl--restart-label object) stream))
+  object)
+
 (defmacro restart-bind (bindings &body forms)
   (let ((entries nil))
     (dolist (binding bindings)

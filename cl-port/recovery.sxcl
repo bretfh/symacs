@@ -152,7 +152,14 @@
            (with-condition-restarts ,object ,entries (,(car form) ,object)))))
     (t form)))
 
-(defmacro restart-case (form &rest clauses)
+(defmacro restart-case (form &environment env &rest clauses)
+  ;; A macro expanding directly into a signalling form has the same
+  ;; condition association as the signalling form itself.
+  (setq form (macroexpand form env))
+  (when (and (consp form)
+             (or (and (memq (car form) '(signal error warn)) (null (cdr form)))
+                 (and (eq (car form) 'cerror) (null (cddr form)))))
+    (error 'program-error))
   (let ((done (gensym)) (transfer (gensym)) (cluster (gensym)) (entries nil))
     (dolist (clause clauses)
       (let* ((name (car clause)) (params (cadr clause)) (body (cddr clause))

@@ -85,9 +85,10 @@
 (define-condition storage-condition (serious-condition) ())
 
 (defun make-condition (type &rest arguments)
-  (let ((class (if (symbolp type) (find-class type) type)))
-    (unless (memq 'condition (elisp:get (class-name class) 'sxcl-cpl))
-      (elisp:error "Expected a condition type: %S" type))
+  (let ((class (if (symbolp type) (find-class type nil) type)))
+    (unless (and (sxcl--class-symbol class)
+                 (memq 'condition (elisp:get (class-name class) 'sxcl-cpl)))
+      (sxcl--raise 'type-error (list :datum type :expected-type 'condition)))
     (apply #'make-instance class arguments)))
 
 (defun sxcl--coerce-condition (datum arguments default)
@@ -97,7 +98,8 @@
            (make-condition default :format-control datum :format-arguments arguments))
           ((symbolp datum) (apply #'make-condition datum arguments))
           ((and (null arguments) (typep datum 'condition)) datum)
-          (t (elisp:error "Invalid condition designator: %S" datum)))))
+          (t (sxcl--raise 'type-error (list :datum datum :expected-type
+                                           '(or string symbol condition)))))))
 
 (defun sxcl--native-condition (native)
   (let ((sxcl--condition-building t))
@@ -171,18 +173,21 @@
 
 (defmacro check-type (place type &optional description)
   (let ((value (gensym)) (new (gensym)) (again (gensym)))
-    `(tagbody
-       ,again
-       (let ((,value ,place))
+    ;; A replacement is itself the next value to test. Re-reading the
+    ;; place here would repeat side effects a third time.
+    `(let ((,value ,place))
+       (tagbody
+         ,again
          (unless (typep ,value ',type)
-           (restart-case
-               (error 'simple-type-error :datum ,value :expected-type ',type
-                      :format-control "Expected ~A, got ~S"
-                      :format-arguments (list ,(or description `',type) ,value))
-             (store-value (,new)
-               :report "Store a new value and check again"
-               :interactive sxcl--replacement-arguments
-               (setf ,place ,new)))
+           (setq ,value
+             (restart-case
+                 (error 'simple-type-error :datum ,value :expected-type ',type
+                        :format-control "Expected ~A, got ~S"
+                        :format-arguments (list ,(or description `',type) ,value))
+               (store-value (,new)
+                 :report "Store a new value and check again"
+                 :interactive sxcl--replacement-arguments
+                 (setf ,place ,new) ,new)))
            (go ,again))))))
 
 (defun sxcl--correctable-case (place clauses typep)

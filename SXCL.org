@@ -1716,7 +1716,7 @@ and binds =*print-case*= to =:upcase= for the literal comparisons.
 The same command runs the [[file:cl-port/miser-library-tests.el][upstream harness]] from =tests/lisp/harness.lisp=.
 The only VM primitive it needs is =%exit=. Here that throws a status back
 to the batch driver. Test registration, assertions and reporting all run
-in SXCL. All 38 groups below pass from source and in a new process that
+in SXCL. All 55 groups below pass from source and in a new process that
 loads the compiled tests.
 
 | Upstream input | Groups | What runs here |
@@ -1725,11 +1725,18 @@ loads the compiled tests.
 | =sequences.lisp= | 7 | The entire file, including Unicode, type errors, mapping, sorting and coercion |
 | =strings.lisp= | 4 | Unchanged characters, character names, strings and string streams. The remaining groups exercise printer and formatting conventions |
 | =numbers.lisp= | 3 | Public numeric bindings, integer logic and byte field evaluation |
-| =arrays.lisp= | 1 | All bit operations, displaced input and destination arrays, in-place complement and rank-two arrays |
-| =streams.lisp= | 1 | Composite streams, including byte I/O in a private fixture directory |
+| =arrays.lisp= | 6 | Array limits, mixed characters, displaced arrays, subscript errors, bit operations and fill pointers |
+| =hash-tables.lisp= | 3 | Growth, key comparison and iteration |
+| =conditions.lisp= | 4 | Condition classes, handlers, restarts and correctable errors |
+| =streams.lisp= | 6 | Composite streams, string positions and states, bounds, byte vectors and stream columns |
 | =pathnames.lisp= | 2 | Wildcard captures, substitution and logical host rules on Unix |
 | =loop.lisp= | 7 | Entire file, including parallel bindings, typed initialization, hash and package iteration, and expansion at runtime |
 | =format.lisp= | 6 | Control strings, layout, printer dispatch, shared and circular objects, macro expansion and readable printing |
+
+The stream and condition fixtures import =sxcl:stream-column= and
+=sxcl:*invoke-debugger-hook*= for the corresponding extensions. Both
+hooks operate on the live objects. The array groups leave out Miser's
+private type upgrader and its VM-specific allocation limit.
 
 The other two =format.lisp= groups assume distinct binary32 and binary64
 representations. SXCL uses binary64 for all four float names. The
@@ -2838,7 +2845,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 469 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 473 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.
@@ -2890,7 +2897,11 @@ supports temporary =use-value= and persistent =store-value=.
 [[file:cl-port/recovery.sxcl][The restart registry]] supports =:interactive= and =:test= functions,
 condition-specific lookup and =with-condition-restarts=. A direct
 =error=, =signal=, =warn= or =cerror= inside =restart-case= associates its
-condition with the new restarts. [[file:cl-port/restarts.sxcl][Restart bindings]] also support
+condition with the new restarts. A local macro expanding to one of these
+forms participates as well. =princ= displays the restart's report.
+=sxcl:*invoke-debugger-hook*= can invoke an active restart on entry to
+=break= or =invoke-debugger=, including in a batch process.
+[[file:cl-port/restarts.sxcl][Restart bindings]] also support
 =restart-bind=, =with-simple-restart=, =assert=, =continue=, =abort= and
 =muffle-warning=. A handler may invoke a bound restart and get back
 multiple values in the same dynamic context. A =restart-case= clause
@@ -3070,6 +3081,10 @@ zone, both use the editor's local time routines. =get-decoded-time=
 uses the same local rules. The reported standard offset assumes a
 one-hour shift where daylight saving time is active.
 
+- A string input stream counts positions from its starting offset.
+  The =:index= place of =with-input-from-string= receives the absolute
+  string index. For an output target with a fill pointer, the position
+  follows that pointer. Fill-pointer vectors are adjustable in SXCL.
 - For UTF-8 text, =file-position= and =file-length= count characters.
   For =(signed-byte n)= or =(unsigned-byte n)= with n a multiple of
   eight from 8 through 64, they count elements. The on-disk order is
@@ -4490,6 +4505,13 @@ rows took a median of 13.3 ms from the shortcut. Filename completion
 checks =completion-regexp-list= before calling =stat=, including when
 listing all candidates. =cl-port/check-completion= compares that behavior
 with GNU Emacs.
+
+Restoring a populated image reinstates the same 8 MiB allocation
+threshold. The C startup resets it to 500,000 bytes even when the Lisp
+library has already loaded. In one private Wayland session this caused
+collections every four keystrokes. Restoring the threshold brought the
+median Vertico filter time from 19.1 ms to 7.5 ms. The keyboard sent 41
+inserts during the repeat test and the saved editor received all 41.
 
 SXCL sets an 8 MiB =gc-cons-threshold= before loading the runtime
 when the inherited 500000 byte default is in effect. The graphical editor

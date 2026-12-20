@@ -533,6 +533,15 @@
    (wrong-type-argument t))
  'map-record-type-error)
 
+;; Fill-pointer vectors use a replaceable storage descriptor. They can
+;; grow even when the caller did not explicitly request adjustability.
+(dolist (compiled '(nil t))
+  (sxcl-check (equal (sxcl-eval-string
+                      "(let ((v (make-array 2 :fill-pointer t)))
+                         (values (adjustable-array-p v) (vector-push-extend 1 v) (length v)
+                                 (aref v 2)))" compiled)
+                     '(t 2 3 1)) 'extend-fill-vector))
+
 (dolist (bad '("(make-array -1)"
                "(make-array '(2 2) :initial-contents '((1 2) (3)))"
                "(make-array 2 :initial-element nil :initial-contents nil)"
@@ -544,7 +553,8 @@
                "(adjust-array (vector 1 2) 3 :fill-pointer 0)"
                "(setf (fill-pointer (make-array 3 :fill-pointer 0)) -1)"
                "(vector-pop (make-array 2 :fill-pointer 0))"
-               "(vector-push-extend 1 (make-array 2 :fill-pointer t))"
+               "(vector-push-extend 1 (make-array 2))"
+               "(vector-push-extend 1 (make-array 2 :fill-pointer t) 0)"
                "(elt (make-array 3 :fill-pointer 1) 1)"
                "(setf (elt (make-array 3 :fill-pointer 1) 1) 42)"
                "(length (make-array '(1 1)))"

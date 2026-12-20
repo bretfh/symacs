@@ -44,7 +44,10 @@ mkdir -p "$home"
     [[ $(installed --source --eval '(do ((n 4 (1- n))) ((zerop n) (1+ n)))') == 1 ]]
     installed --batch -eval '
       (progn
-        (unless (and sxcl-compiled-library sxcl-restored-p) (error "Missing installed CL heap"))
+        (unless (and sxcl-restored-p sxcl-compiled-library)
+          (error "Missing installed CL heap"))
+        (unless (= gc-cons-threshold (* 8 1024 1024))
+          (error "GC threshold was reset during restore"))
         (require (quote timer))
         (dolist (file (list "native.el" "harbor/import.el"))
           (load (expand-file-name file sxcl-directory) nil t))

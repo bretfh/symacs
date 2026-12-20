@@ -2,9 +2,12 @@
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defun sxcl--store-aref (array &rest tail)
-  (if (sxcl--array-header array)
-      (sxcl--array-access array (sxcl--row-index array (butlast tail) t) t (car (last tail)))
-    (apply #'elisp:aset array tail)))
+  (let ((index (first tail)))
+    (if (and (not (sxcl--array-header array)) (cdr tail) (null (cddr tail))
+             (integerp index) (>= index 0)
+             (or (elisp:recordp array) (and (elisp:arrayp array) (< index (length array)))))
+        (elisp:aset array index (second tail))
+      (sxcl--array-access array (sxcl--row-index array (butlast tail) t) t (car (last tail))))))
 
 (defun sxcl--cl-elt (sequence index)
   (unless (and (integerp index) (>= index 0))

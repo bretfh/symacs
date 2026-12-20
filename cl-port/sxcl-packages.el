@@ -118,7 +118,7 @@
                buffer-string buffer-live-p point point-min point-max point-marker
                marker-buffer marker-position goto-char insert delete-region
                message search-forward forward-line beginning-of-line end-of-line
-               switch-to-buffer set-buffer))
+               *invoke-debugger-hook* stream-column switch-to-buffer set-buffer))
   (sxcl--export-as sxcl--editor (symbol-name sym) sym))
 
 ;; EIEIO installs definitions and compatibility aliases in the global

@@ -174,7 +174,10 @@
     ;; Initialize new shared slots once, after validating the hierarchy
     ;; and before publishing any layout. Preserve even an unbound old cell.
     (dolist (spec slots)
-      (let ((cell (nth 3 spec)) (init (nth 2 spec)))
+      ;; Allocation is direct, but the initializer can come from the
+      ;; first superclass which supplies one in the new precedence list.
+      (let ((cell (nth 3 spec))
+            (init (nth 2 (assq (car spec) (third (assq name plans))))))
         (when (and cell init (not (nth 3 (assq (car spec) (elisp:get name 'sxcl-slots)))))
           (setcdr cell (funcall init)))))
     ;; A rejected metaclass option or failed initializer must not publish

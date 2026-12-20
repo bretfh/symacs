@@ -15,7 +15,7 @@ for pass in 1 2; do
 done
 ./sxcl -Q --compiled --batch -eval '
   (let ((stats (nth 5 (garbage-collect))))
-    (unless (and sxcl-restored-p sxcl-compiled-library
+    (unless (and sxcl-restored-p sxcl-compiled-library (= gc-cons-threshold (* 8 1024 1024))
                  (> (getf stats (quote image-closures)) 0)
                  (> (getf stats (quote image-instances)) 0)
                  (> (getf stats (quote image-compiled-functions)) 0)

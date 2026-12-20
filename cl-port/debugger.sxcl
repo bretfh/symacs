@@ -250,7 +250,15 @@
 (defun sxcl--debug-error (condition)
   (sxcl--debug-stop condition nil))
 
+(defvar *invoke-debugger-hook* nil
+  "Hook called on explicit debugger entry, including BREAK and *BREAK-ON-SIGNALS*.")
+
 (defun sxcl--enter-debugger (condition paused)
+  (when *invoke-debugger-hook*
+    (let ((hook *invoke-debugger-hook*) (*invoke-debugger-hook* nil))
+      (funcall hook condition hook)))
+  (when (and paused (or sxcl--debug-frames (and noninteractive (not sxcl--debug-driver))))
+    (error "BREAK needs an interactive SXCL session"))
   ;; Direct calls outside instrumented code still have the signalling
   ;; buffer, package, condition and restarts, but no captured locals.
   (if sxcl--debug-stack (sxcl--debug-stop condition paused)
@@ -266,8 +274,6 @@
 
 (defun sxcl--pause-condition (condition)
   (let ((*debugger-hook* nil) (*break-on-signals* nil))
-    (unless (and (not sxcl--debug-frames) (or sxcl--debug-driver (not noninteractive)))
-      (error "BREAK needs an interactive SXCL session"))
     (restart-case (sxcl--enter-debugger condition t)
       (continue () :report "Continue execution" nil)))
   nil)

@@ -3,8 +3,11 @@
 
 ;; Give the bootstrap the same allocation budget as an interactive
 ;; session. Respect a threshold chosen by an embedding editor.
-(when (= gc-cons-threshold 500000)
-  (setq gc-cons-threshold (* 8 1024 1024)))
+(defun sxcl--configure-gc ()
+  ;; The C runtime initializes this variable again after restoring a dump.
+  (when (= gc-cons-threshold 500000)
+    (setq gc-cons-threshold (* 8 1024 1024))))
+(sxcl--configure-gc)
 
 (require 'lexical)
 (defconst sxcl-directory (file-name-directory load-file-name))
@@ -103,9 +106,14 @@
   (and (recordp x) (eq (aref x 0) sxcl--array-tag) (aref x 1)))
 
 (defun sxcl--cl-aref (array &rest indices)
-  (if (and (recordp array) (sxcl--array-header array))
-      (sxcl--array-ref array indices)
-    (apply 'aref array indices)))
+  (let ((index (car indices)))
+    (cond ((sxcl--array-header array) (sxcl--array-ref array indices))
+          ;; Keep compiler vectors and editor records on the primitive
+          ;; path. Invalid CL subscripts need a recoverable TYPE-ERROR.
+          ((and (null (cdr indices)) (integerp index) (>= index 0)
+                (or (recordp array) (and (arrayp array) (< index (length array)))))
+           (aref array index))
+          (t (sxcl--array-ref array indices)))))
 
 (defun sxcl--cl-length (seq)
   (if (and (recordp seq) (sxcl--array-header seq))
@@ -945,6 +953,7 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
 (defun sxcl--resume ()
   ;; Process-specific setup must happen after the editor has recreated
   ;; its environment, command line, load paths and autoloads.
+  (sxcl--configure-gc)
   (setq sxcl-restored-p t)
   (sxcl--startup-extensions))
 
