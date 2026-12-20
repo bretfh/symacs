@@ -274,11 +274,12 @@ static Lisp_Object draw_text(Lisp_Object x, Lisp_Object y, Lisp_Object string,
 	int len = XSTRING_CHAR_LENGTH(string);
 	if (len > 8192) len = 8192;
 	unsigned int chars[8192];
+	const Bufbyte *src = XSTRING_DATA(string);
 	for (int i = 0; i < len; i++) {
-		Lisp_Object c = Faref(string, make_int(i));
-		unsigned int n = XCHAR(c);
+		unsigned int n = charptr_emchar(src);
+		INC_CHARPTR(src);
 		if (n >= 128) {
-			Lisp_Object ucs = Fchar_ucs(c);
+			Lisp_Object ucs = Fchar_ucs(make_char(n));
 			n = INTP(ucs) ? XINT(ucs) : (n <= 255 ? n : 0xfffd);
 		}
 		chars[i] = n;
@@ -315,12 +316,13 @@ Return the horizontal advance in pixels.
 }
 
 DEFUN("sxview-end", Fsxview_end, 0, 0, 0, /*
-Commit the frame to the compositor.
+Commit the frame and return the number of physical pixel rows repainted.
 */
       ())
 {
-	view_end();
-	return Qnil;
+	int rows = view_end();
+	if (rows < 0) error("Harbor partial repaint failed");
+	return make_int(rows);
 }
 
 /* The compositor and the Wayland fd belong to Harbor. The editor owns

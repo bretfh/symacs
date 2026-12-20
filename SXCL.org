@@ -4276,6 +4276,27 @@ Closing this development view leaves the terminal running. The
   and predicates on every open. A bounded cache shares Harbor layouts
   between menus with the same geometry, separators and enabled rows.
 
+*** Painting changes
+
+[[file:cl-port/harbor/draw.c][The renderer]] keeps the previous and current drawing commands and a
+private copy of each frame's strings. A typical keystroke changes a
+text run, the cursor and part of the mode line. Compare their exact
+values, including color and clipping. If the operation count changes,
+compare the ordered commands touching each 20-pixel horizontal band.
+
+[[file:cl-port/harbor/view.c][The Wayland surface]] records missed changes independently for each
+shared-memory buffer. Repaint the accumulated bands when a buffer is
+available. Advertise only the difference from the last visible frame
+to the compositor. A resize or scale change invalidates both images.
+At fractional scales use groups of four bands with fixed physical
+boundaries so filtered icons and glyphs round consistently.
+
+Set =SXCL_VERIFY_DAMAGE=1= for a test run. This also paints a new image
+from scratch, checks every pixel and reports any difference to the
+test driver. Leave it unset for timing. The latency fixture counts
+physical rows repainted during typing. On the private 1120 by 720 seat
+the median was 120 of 720 rows.
+
 *** Input latency
 
 Run =cl-port/harbor/test --latency= with a rebuilt graphical editor.
@@ -4417,7 +4438,7 @@ compares the UTF-8 bytes after visiting the file through Dired.
 
 Harbor supports one graphical frame. Very tight splits may clip. The
 view still copies completed display rows on refresh. Direct glyph
-output and damage-driven painting are open. Compositor input methods
+output is open. Compositor input methods
 and cluster-aware editing still need work. File prompts use the editor
 minibuffer. The menu bar accepts package keymaps and Easy Menu definitions.
 Graphical file dialogs are still open.

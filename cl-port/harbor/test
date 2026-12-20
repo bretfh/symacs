@@ -250,12 +250,17 @@ def latency_test():
                 raise RuntimeError(f'{label} missed {frame!r}, see {probe}')
             time.sleep(.001)
         samples.setdefault(label, []).append(round((time.monotonic() - start)*1000, 1))
+        if label == 'insert':
+            rows, height = [line.split()[1:] for line in probe.read_text()[offset:].splitlines()
+                            if line.startswith('repaint ')][-1]
+            painted.append(int(rows) / int(height))
         if stroke == b'm':
             while 'submitted M-x | rows 10' not in probe.read_text()[offset:]:
                 if time.monotonic() - start > 4:
                     raise RuntimeError(f'No initial Vertico candidates, see {probe}')
                 time.sleep(.001)
             samples.setdefault('first candidates', []).append(round((time.monotonic()-start)*1000, 1))
+    painted = []
     with input_device('minibuffer') as keys:
         time.sleep(.55)
         for n in range(1, 13):
@@ -271,6 +276,8 @@ def latency_test():
             measure('cancel', b'g', 'text 12\n')
         for label, values in samples.items():
             print(label, 'median', round(statistics.median(values), 1), 'ms', values, flush=True)
+        print('typing repaint median', round(100 * statistics.median(painted), 1), '%', flush=True)
+        assert statistics.median(painted) < 0.5, painted
         # Initial key, 250ms delay and one second of repeat at 40 keys/s.
         send(b'+')
         time.sleep(1.25)
@@ -1088,3 +1095,5 @@ finally:
         pointer.wait(timeout=5)
     wm.terminate()
     wm.wait(timeout=5)
+    if os.getenv('SXCL_VERIFY_DAMAGE') and 'probe' in globals() and probe.exists():
+        assert 'repaint error' not in probe.read_text(), f'Partial repaint differed in {probe}'

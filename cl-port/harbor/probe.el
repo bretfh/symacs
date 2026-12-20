@@ -332,6 +332,16 @@
                                     (mapconcat 'cdr (cdr row) ""))))))))
   (add-timeout 0.05 'sxcl-probe-completion nil 0.05))
 
+;; Surface errors would normally be caught by the presentation hook.
+(when (getenv "SXCL_VERIFY_DAMAGE")
+  (defalias 'sxcl-probe-verified-submit (symbol-function 'sxview-end))
+  (defun sxview-end ()
+    (condition-case err
+        (sxcl-probe-verified-submit)
+      (error
+       (sxcl-probe-log (format "repaint error %S" err))
+       (signal (car err) (cdr err))))))
+
 ;; Observe the submitted frame, not just the command or the buffer change.
 (when (getenv "SXCL_PROBE_LATENCY")
   (remove-hook 'post-command-hook 'sxcl-probe-command)
@@ -339,7 +349,8 @@
   (goto-char (point-min))
   (defalias 'sxcl-probe-submit (symbol-function 'sxview-end))
   (defun sxview-end ()
-    (sxcl-probe-submit)
+    (let ((rows (sxcl-probe-submit)))
+      (sxcl-probe-log (format "repaint %d %d" rows (cadr (sxview-pixel-size)))))
     (unless (process-live-p sxcl-view-watch) (sxcl-probe-log "input watch lost"))
     (let* ((leaf (car (nth 2 sxcl-view-stamp)))
            (row (car (and leaf (sxcl-leaf-rows leaf))))

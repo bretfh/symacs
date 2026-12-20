@@ -28,6 +28,7 @@ struct image {
 	void *data;
 	size_t size;
 	int w, h, busy;
+	unsigned char dirty[MAX_BANDS];
 };
 
 static struct {
@@ -578,6 +579,7 @@ static int prepare(struct image *i)
 	if (data == MAP_FAILED) { close(fd); return 0; }
 	struct wl_shm_pool *pool = wl_shm_create_pool(v.shm, fd, size);
 	close(fd);
+	memset(i->dirty, 1, sizeof i->dirty);
 	i->data = data;
 	i->w = w;
 	i->h = h;
@@ -601,14 +603,19 @@ int view_begin(void)
 	v.cr = cairo_create(s);
 	cairo_surface_destroy(s);
 	v.drawing = i;
+	draw_begin(v.width, v.height, i->w, i->h);
 	return 1;
 }
 
 cairo_t *view_context(void) { return v.cr; }
-void view_end(void)
+int view_end(void)
 {
-	if (!v.cr) return;
+	if (!v.cr) return 0;
 	struct image *i = v.drawing;
+	struct image *other = i == v.images ? &v.images[1] : &v.images[0];
+	unsigned char damage[MAX_BANDS];
+	int rows = draw_finish(v.cr, i->dirty, other->dirty, damage,
+			       getenv("SXCL_VERIFY_DAMAGE") != NULL);
 	cairo_destroy(v.cr);
 	v.cr = NULL;
 	v.drawing = NULL;
@@ -617,11 +624,27 @@ void view_end(void)
 	else if (wl_surface_get_version(v.surface) >= WL_SURFACE_SET_BUFFER_SCALE_SINCE_VERSION)
 		wl_surface_set_buffer_scale(v.surface, v.scale / 120);
 	wl_surface_attach(v.surface, i->buffer, 0, 0);
-	wl_surface_damage(v.surface, 0, 0, v.width, v.height);
+	/* Advertise only differences from the previous commit. The image
+	   we just brought up to date may have needed more work than that. */
+	int count = (v.height + BAND_HEIGHT - 1) / BAND_HEIGHT;
+	for (int b = 0; b < count; ) {
+		if (!damage[b]) { ++b; continue; }
+		int y = b * BAND_HEIGHT;
+		while (b < count && damage[b]) ++b;
+		int bottom = b == count ? v.height : b * BAND_HEIGHT;
+		if (wl_surface_get_version(v.surface) >= WL_SURFACE_DAMAGE_BUFFER_SINCE_VERSION) {
+			int top_px = y * i->h / v.height;
+			wl_surface_damage_buffer(v.surface, 0, top_px, i->w,
+						 bottom * i->h / v.height - top_px);
+		} else {
+			wl_surface_damage(v.surface, 0, y, v.width, bottom - y);
+		}
+	}
 	v.last_width = i->w;
 	v.last_height = i->h;
 	wl_surface_commit(v.surface);
 	wl_display_flush(v.display);
+	return rows;
 }
 
 void view_pixels(int *w, int *h)
@@ -634,6 +657,7 @@ void view_close(void)
 {
 	if (!v.display) return;
 	if (v.cr) cairo_destroy(v.cr);
+	draw_close();
 	discard(&v.images[0]);
 	discard(&v.images[1]);
 	if (v.pointer) wl_pointer_destroy(v.pointer);
