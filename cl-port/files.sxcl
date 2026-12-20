@@ -3,14 +3,29 @@
 
 (defclass file-stream (stream)
   ((path :initarg :path :reader sxcl--stream-path)
-   (binary :initarg :binary :initform nil :reader sxcl--binary-file-p)))
+   (binary :initarg :binary :initform nil :reader sxcl--binary-element)))
 
-(defclass sxcl-file-input (file-stream sxcl-text-input)
+(defun sxcl--binary-file-p (stream) (if (sxcl--binary-element stream) t nil))
+
+(defun sxcl--file-unit (stream)
+  (let ((type (sxcl--binary-element stream)))
+    (if type (ash (second type) -3) 1)))
+
+(defun sxcl--file-elements (path name binary)
+  (let ((text (sxcl--file-input name binary)))
+    (when (and binary (not (zerop (mod (length text) (ash (second binary) -3)))))
+      (sxcl--file-fail path "Partial binary element at end of file"))
+    text))
+
+;; File streams share a cursor and a working copy. DIRECTION controls
+;; access. A read on :IO can see a pending write before it is published.
+(defclass sxcl-file-buffer (file-stream sxcl-text-input)
   ((cursor :initform nil :accessor sxcl--file-cursor)))
-(defclass sxcl-file-output (file-stream sxcl-chunk-output)
+(defclass sxcl-file-input (sxcl-file-buffer) ())
+(defclass sxcl-file-output (sxcl-file-buffer sxcl-chunk-output)
   ((mode :initarg :mode :accessor sxcl--file-mode)
-   (offset :initarg :offset :accessor sxcl--file-offset)
-   (original :initarg :original :accessor sxcl--file-original)))
+   (checkpoint :initform nil :accessor sxcl--file-checkpoint)
+   (append-only :initform t :accessor sxcl--file-append-only)))
 
 (define-condition file-error (error)
   ((path :initarg :pathname :reader file-error-pathname)
@@ -188,17 +203,21 @@
                        (external-format :default))
   (let* ((path (sxcl--physical-path filespec))
          (name (namestring path))
-         (binary (equal element-type '(unsigned-byte 8)))
+         (binary (and (consp element-type) (memq (car element-type) '(signed-byte unsigned-byte))
+                      (consp (cdr element-type)) (not (cddr element-type))
+                      (integerp (cadr element-type)) (<= 8 (cadr element-type) 64)
+                      (zerop (mod (cadr element-type) 8))
+                      (copy-list element-type)))
          (exists (elisp:file-exists-p name)))
-    (unless (and (memq direction '(:input :output :probe))
+    (unless (and (memq direction '(:input :output :io :probe))
                  (or binary (memq element-type '(character :default)))
                  (memq external-format '(:default :utf-8))
                  (memq if-does-not-exist '(nil :error :create)))
-      (sxcl--file-fail path "Expected a UTF-8 character or unsigned byte stream"))
+      (sxcl--file-fail path "Expected characters or 1 to 8 whole octets per signed or unsigned element"))
     (when (and exists (not (elisp:file-regular-p name)))
       (sxcl--file-fail path "Expected a regular file"))
-    (when (eq direction :output)
-      (unless (memq if-exists '(nil :error :supersede :new-version :rename-and-delete :append :overwrite))
+    (when (memq direction '(:output :io))
+      (unless (memq if-exists '(nil :error :supersede :new-version :rename :rename-and-delete :append :overwrite))
         (sxcl--file-fail path "Unsupported existing file policy"))
       (when exists
         (unless if-exists (return-from open nil))
@@ -209,21 +228,22 @@
         (:error (sxcl--file-fail path "No such file"))))
     (handler-case
         (cond
-         ((eq direction :output)
+         ((memq direction '(:output :io))
           (unless (elisp:file-writable-p name)
             (sxcl--file-fail path "Cannot write file"))
           (let* ((mode (if exists if-exists :create))
-                 (original (when (memq mode '(:append :overwrite)) (sxcl--file-input name binary))))
-            (make-instance 'sxcl-file-output :path (if exists (truename path) path)
-                           :direction :output :mode mode :binary binary
-                           :offset (if (eq mode :append) (length original) 0)
-                           :original (when (eq mode :overwrite) original))))
+                 (text (if (memq mode '(:append :overwrite)) (sxcl--file-elements path name binary) ""))
+                 (out (make-instance 'sxcl-file-output :path (if exists (truename path) path)
+                                     :direction direction :mode mode :binary binary
+                                     :text text :start 0 :end (length text))))
+            (when (eq mode :append) (file-position out :end))
+            out))
          (t
           (unless exists (sxcl--file-output name "" :create))
           (if (eq direction :probe)
-              (let ((s (make-instance 'file-stream :path path :direction :probe)))
+              (let ((s (make-instance 'file-stream :path path :direction :probe :binary binary)))
                 (close s) s)
-            (let ((text (sxcl--file-input name binary)))
+            (let ((text (sxcl--file-elements path name binary)))
               (make-instance 'sxcl-file-input :path path :direction :input :binary binary
                              :text text :start 0 :end (length text))))))
       (elisp:file-error (e) (sxcl--file-fail path (princ-to-string e))))))
@@ -264,23 +284,63 @@
   (let ((n 0))
     (dolist (chunk (sxcl--output-chunks stream) n) (incf n (length chunk)))))
 
+(defun sxcl--file-snapshot (out)
+  ;; Sequential output need not keep every flushed byte in the heap.
+  ;; A later seek can turn it into random access.
+  (or (sxcl--input-text out)
+      (let ((path (pathname out)))
+        (handler-case
+            (let ((text (sxcl--file-input (namestring path) (sxcl--binary-file-p out))))
+              (unless (= (length text) (sxcl--input-end out))
+                (sxcl--file-fail path "File size changed since flush"))
+              (setf (slot-value out 'text) text))
+          (elisp:file-error (e) (sxcl--file-fail path (princ-to-string e)))))))
+
+(defun sxcl--stage-file (out)
+  ;; Make pending chunks visible to this stream only. CLEAR-OUTPUT can
+  ;; still restore the last committed version after any number of seeks.
+  (let ((chunks (sxcl--output-chunks out)))
+    (when chunks
+      (let* ((base (sxcl--file-snapshot out))
+             (at (sxcl--input-position out))
+             (text (mapconcat #'identity (reverse chunks) ""))
+             (stop (+ at (length text)))
+             (next (concat (substring base 0 at) text
+                           (if (< stop (length base)) (substring base stop) ""))))
+        (unless (sxcl--file-checkpoint out)
+          (setf (sxcl--file-checkpoint out) (cons base at)))
+        (when (< at (length base)) (setf (sxcl--file-append-only out) nil))
+        (setf (slot-value out 'text) next (slot-value out 'end) (length next)
+              (sxcl--input-position out) stop (sxcl--input-previous out) nil
+              (sxcl--file-cursor out) nil (sxcl--output-chunks out) nil)))))
+
+(defun sxcl--seek-column (out pos)
+  (unless (sxcl--binary-file-p out)
+    (setf (sxcl--stream-column out)
+          (if (zerop pos) 0
+            (sxcl--advance-column 0 (substring (sxcl--file-snapshot out) 0 pos))))))
+
 (defun file-position (stream &optional (where nil supplied))
+  (setq stream (sxcl--resolve-stream stream))
   (unless (and (streamp stream) (open-stream-p stream))
     (error 'stream-error :stream stream))
-  (setq stream (sxcl--resolve-stream stream))
   (cond
    ((typep stream 'broadcast-stream)
     (let ((last (car (last (broadcast-stream-streams stream)))))
       (if last (if supplied (file-position last where) (file-position last)) 0)))
    ((typep stream 'sxcl-text-input)
-    (if (not supplied) (sxcl--input-position stream)
-      (let* ((start (sxcl--input-start stream)) (end (sxcl--input-end stream))
-             (pos (case where (:start start) (:end end) (otherwise where))))
-        (when (and (integerp pos) (<= start pos) (<= pos end))
-          (setf (sxcl--input-position stream) pos (sxcl--input-previous stream) nil)
-          t))))
-   ((typep stream 'sxcl-file-output)
-    (unless supplied (+ (sxcl--file-offset stream) (sxcl--pending-count stream))))
+    (let* ((unit (if (typep stream 'file-stream) (sxcl--file-unit stream) 1))
+           (output (typep stream 'sxcl-file-output))
+           (at (+ (sxcl--input-position stream) (if output (sxcl--pending-count stream) 0))))
+      (if (not supplied) (if (= unit 1) at (values (truncate at unit)))
+        (let* ((start (sxcl--input-start stream)) (end (max at (sxcl--input-end stream)))
+               (pos (case where (:start start) (:end end) (otherwise (and (integerp where) (* unit where))))))
+          (when (and (integerp pos) (<= start pos) (<= pos end))
+            (when output
+              (sxcl--stage-file stream)
+              (sxcl--seek-column stream pos))
+            (setf (sxcl--input-position stream) pos (sxcl--input-previous stream) nil)
+            t)))))
    ((typep stream 'sxcl-string-output)
     (unless supplied (sxcl--pending-count stream)))))
 
@@ -300,33 +360,40 @@
       (return-from file-length (if last (file-length last) 0))))
   (check-type stream file-stream)
   (unless (open-stream-p stream) (error 'stream-error :stream stream))
-  (if (input-stream-p stream) (sxcl--input-end stream)
-    (max (file-position stream) (length (sxcl--file-original stream)))))
+  (let ((size (truncate (sxcl--input-end stream) (sxcl--file-unit stream))))
+    (if (typep stream 'sxcl-file-output) (max size (file-position stream)) size)))
+
+(defun sxcl--publish-file (out)
+  (let* ((path (pathname out)) (mode (sxcl--file-mode out))
+         (chunks (sxcl--output-chunks out))
+         (sequential (and (eq mode :append) (not (input-stream-p out))
+                          (not (sxcl--file-checkpoint out))
+                          (= (sxcl--input-position out) (sxcl--input-end out)))))
+    ;; An untouched replacement still needs to publish the empty file.
+    (when (or chunks (sxcl--file-checkpoint out) (not (memq mode '(:append :overwrite))))
+      (unless sequential (sxcl--stage-file out))
+      (let* ((checkpoint (sxcl--file-checkpoint out))
+             (appendp (and (eq mode :append) (sxcl--file-append-only out)))
+             (data (cond (sequential (mapconcat #'identity (reverse chunks) ""))
+                         (appendp (substring (sxcl--input-text out) (length (car checkpoint))))
+                         (t (sxcl--input-text out)))))
+        (handler-case
+            (sxcl--file-output (namestring path) data
+                               (if (and (eq mode :append) (not appendp)) :overwrite mode)
+                               (sxcl--binary-file-p out))
+          (elisp:file-error (e) (sxcl--file-fail path (princ-to-string e))))
+        (when sequential
+          (incf (sxcl--input-position out) (length data))
+          (setf (slot-value out 'end) (sxcl--input-position out)))
+        (unless (input-stream-p out) (setf (slot-value out 'text) nil))
+        (setf (sxcl--file-checkpoint out) nil (sxcl--output-chunks out) nil
+              (sxcl--file-append-only out) t (sxcl--file-mode out) :append)))))
 
 (defun finish-output (&optional stream)
   (let ((out (sxcl--output stream)))
     (when (typep out 'broadcast-stream)
       (dolist (target (broadcast-stream-streams out)) (finish-output target)))
-    (when (typep out 'sxcl-file-output)
-      (let* ((path (pathname out)) (mode (sxcl--file-mode out))
-             (original (sxcl--file-original out))
-             (offset (sxcl--file-offset out))
-             (chunks (sxcl--output-chunks out)))
-        ;; A fresh superseding stream must truncate even without a write.
-        ;; For :OVERWRITE retain any suffix beyond this batch of output.
-        (when (or chunks (not (memq mode '(:append :overwrite))))
-          (let* ((text (mapconcat #'identity (reverse chunks) ""))
-                 (stop (+ offset (length text)))
-                 (suffix (and original (< stop (length original))))
-                 (contents (if original
-                               (concat (subseq original 0 offset) text
-                                       (if suffix (subseq original stop) ""))
-                             text)))
-            (handler-case (sxcl--file-output (namestring path) contents mode (sxcl--binary-file-p out))
-              (elisp:file-error (e) (sxcl--file-fail path (princ-to-string e))))
-            (setf (sxcl--file-original out) (when suffix contents)
-                  (sxcl--file-offset out) stop (sxcl--output-chunks out) nil
-                  (sxcl--file-mode out) (if suffix :overwrite :append)))))))
+    (when (typep out 'sxcl-file-output) (sxcl--publish-file out)))
   nil)
 
 (defun force-output (&optional stream) (finish-output stream))
@@ -336,7 +403,16 @@
     (when (typep out 'broadcast-stream)
       (dolist (target (broadcast-stream-streams out)) (clear-output target)))
     (when (typep out 'sxcl-chunk-output)
-      (setf (sxcl--output-chunks out) nil (sxcl--stream-column out) 0)))
+      (setf (sxcl--output-chunks out) nil (sxcl--stream-column out) 0))
+    (when (typep out 'sxcl-file-output)
+      (let ((checkpoint (sxcl--file-checkpoint out)))
+        (when checkpoint
+          (setf (slot-value out 'text) (car checkpoint)
+                (slot-value out 'end) (length (car checkpoint))
+                (sxcl--input-position out) (cdr checkpoint)
+                (sxcl--input-previous out) nil (sxcl--file-cursor out) nil
+                (sxcl--file-checkpoint out) nil (sxcl--file-append-only out) t))
+        (sxcl--seek-column out (sxcl--input-position out)))))
   nil)
 
 ;; Keep the module registry independent of Elisp's feature symbols.

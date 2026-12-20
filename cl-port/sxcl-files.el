@@ -30,6 +30,10 @@
                     (add-name-to-file temp name)
                   (let ((modes (file-modes name)))
                     (when modes (set-file-modes temp (logand modes 511))))
+                  ;; Keep the old inode as the backup. An existing backup
+                  ;; must stop publication without clobbering either file.
+                  (when (eq mode :rename)
+                    (add-name-to-file name (concat name ".bak")))
                   (rename-file temp name t)
                   (setq temp nil)))
             (when temp (delete-file temp))))))))

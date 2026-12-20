@@ -2728,7 +2728,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 463 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 469 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.
@@ -2960,28 +2960,37 @@ zone, both use the editor's local time routines. =get-decoded-time=
 uses the same local rules. The reported standard offset assumes a
 one-hour shift where daylight saving time is active.
 
-- Input is a snapshot. For UTF-8 text, =file-position= and =file-length=
-  count characters. With =:element-type '(unsigned-byte 8)= they count
-  octets. Use =read-byte= and =write-byte= for individual octets, or
-  =read-sequence= and =write-sequence= for a range. Input can seek to a position, =:start= or =:end=.
+- For UTF-8 text, =file-position= and =file-length= count characters.
+  For =(signed-byte n)= or =(unsigned-byte n)= with n a multiple of
+  eight from 8 through 64, they count elements. The on-disk order is
+  little endian. Opening a partial final element signals =file-error=.
+  Use =read-byte= and =write-byte= for individual integers and
+  =read-sequence= and =write-sequence= for a range. Input, output and
+  =:io= can seek within the current contents, to =:start= or to =:end=.
   =read-sequence= returns the index of the first untouched element.
   [[file:src/fns.c][sxcl--file-line]] scans the immutable snapshot for the next newline.
   After a seek or a different read, =read-line= recalculates its byte
   offset from the current character position.
-- Output accumulates copied data until =finish-output=, =force-output=
-  or a normal close. =clear-output= drops pending writes. A nonlocal
+- Input reads from a snapshot. With =:direction :io= there is one
+  position. Switching from writing to reading or seeking merges pending
+  chunks into a private copy without touching disk. Output becomes
+  public at =finish-output=, =force-output= or normal close.
+  =clear-output= drops pending writes, including changes already read
+  through the same stream, and restores the first write position. A nonlocal
   exit from =with-open-file= discards unflushed data. Earlier flushes
   remain visible.
 - New files are published at flush time using an exclusive hard link.
   A competing creator wins. Replacement uses a temporary file in the
   same directory and a rename. This changes inode identity. Unix
   permission bits are preserved on replacement, other metadata and
-  links to the old inode are not. Append writes to the existing file.
+  links to the old inode are not. Sequential appends write to the
+  existing file. Seeking back and editing an earlier position replaces
+  it. There is no locking against concurrent edits.
 - The default output policy rejects an existing name. =:supersede=,
   =:new-version= and =:rename-and-delete= replace the file. =:overwrite=
-  retains the untouched suffix. The implementation supports =:probe=,
-  =:input= and =:output=. Bidirectional files, other element widths,
-  output seeking and backup renaming remain open.
+  retains the untouched suffix. =:rename= saves the old inode under
+  the original name with =.bak= appended, and refuses to overwrite an
+  existing backup. =:probe= returns a closed stream on success.
 - [[file:cl-port/file-tests.el][Editor tests]] cover aborted replacement, competing writers, UTF-8 bytes,
   reader macros, cycles and compiling a generated source file. The
   [[file:cl-port/conformance.sxcl][portable cases]] run in fresh directories with SBCL and SXCL.

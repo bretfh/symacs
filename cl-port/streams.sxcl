@@ -117,7 +117,7 @@
          (let ((next (car (sxcl--remaining-inputs stream))))
            (if next (stream-element-type next) t)))
         ((typep stream 'sxcl-paired-stream) (stream-element-type (sxcl--paired-input stream)))
-        ((and (typep stream 'file-stream) (sxcl--binary-file-p stream)) '(unsigned-byte 8))
+        ((typep stream 'file-stream) (or (sxcl--binary-element stream) 'character))
         (t 'character)))
 
 (defun stream-external-format (stream)
@@ -233,18 +233,42 @@
        ,@(when index (list `(setf ,index (sxcl--input-position ,name)))))))
 
 (defun sxcl--input (stream)
-  (sxcl--require-stream (if (eq stream t) *terminal-io* (or stream *standard-input*)) :input))
+  (let ((in (sxcl--require-stream (if (eq stream t) *terminal-io* (or stream *standard-input*))
+                                  :input)))
+    (when (and (eq (sxcl--stream-direction in) :io) (typep in 'file-stream))
+      (sxcl--stage-file in))
+    in))
 
 (defun sxcl--end-of-input (stream errorp value)
   (if errorp (error 'end-of-file :stream stream) value))
 
+;; File snapshots use one editor character per octet. Encode whole
+;; elements little endian, independently of the host integer layout.
+(defun sxcl--pack-element (chunk at value type width)
+  (unless (typep value type) (error 'type-error :datum value :expected-type type))
+  (if (= 1 width)
+      (setf (aref chunk at) (elisp:int-to-char (if (minusp value) (+ 256 value) value)))
+    (dotimes (i width)
+      (setf (aref chunk (+ at i)) (elisp:int-to-char (mod value 256)))
+      (setq value (ash value -8)))))
+
+(defun sxcl--unpack-element (text at type width)
+  (let* ((index (+ at width -1))
+         (high (elisp:char-to-int (aref text index)))
+         (value (if (and (eq (car type) 'signed-byte) (>= high 128)) (- high 256) high)))
+    (while (> index at)
+      (decf index)
+      (setq value (+ (* value 256) (elisp:char-to-int (aref text index)))))
+    value))
+
 (defun write-byte (byte stream)
-  (check-type byte (unsigned-byte 8))
   (let ((out (sxcl--output stream)))
     (cond ((typep out 'broadcast-stream)
            (dolist (target (broadcast-stream-streams out)) (write-byte byte target)))
           ((and (typep out 'file-stream) (sxcl--binary-file-p out))
-           (push (elisp:char-to-string (elisp:int-to-char byte)) (sxcl--output-chunks out)))
+           (let* ((width (sxcl--file-unit out)) (chunk (elisp:make-string width #\Space)))
+             (sxcl--pack-element chunk 0 byte (sxcl--binary-element out) width)
+             (push chunk (sxcl--output-chunks out))))
           (t (error 'stream-error :stream out))))
   byte)
 
@@ -305,14 +329,17 @@
       (return-from sxcl--take-unit t))
     (let ((at (sxcl--input-position in)))
       (when (< at (sxcl--input-end in))
-        (let ((ch (aref (sxcl--input-text in) at)))
+        (let* ((width (if binary (sxcl--file-unit in) 1))
+               (text (sxcl--input-text in))
+               (unit (if binary (sxcl--unpack-element text at (sxcl--binary-element in) width)
+                       (aref text at))))
           (unless peek
-            (setf (sxcl--input-position in) (1+ at) (sxcl--input-previous in) ch))
-          (if binary (elisp:char-to-int ch) ch)))))))
+            (setf (sxcl--input-position in) (+ at width) (sxcl--input-previous in) unit))
+          unit))))))
 
 (defun listen (&optional stream)
   (let ((in (sxcl--input stream)))
-    (let ((item (sxcl--take-unit in t (equal (stream-element-type in) '(unsigned-byte 8)) t)))
+    (let ((item (sxcl--take-unit in t (consp (stream-element-type in)) t)))
       (and item (not (eq item t))))))
 
 (defun read-byte (stream &optional (errorp t) value)
@@ -364,7 +391,7 @@
 
 (defun sxcl--character-input (stream)
   (let ((in (sxcl--input stream)))
-    (when (equal (stream-element-type in) '(unsigned-byte 8))
+    (when (consp (stream-element-type in))
       (error 'stream-error :stream in))
     in))
 
@@ -411,7 +438,7 @@
          (end (sxcl--input-end in)) (text (sxcl--input-text in)))
     (cond
      ((= start end) (values (sxcl--end-of-input in errorp value) t))
-     ((typep in 'sxcl-file-input)
+     ((typep in 'sxcl-file-buffer)
       ;; Keep the byte cursor only for immutable snapshots. READ, READ-CHAR
       ;; or FILE-POSITION can move the logical cursor between line reads.
       (let* ((cursor (sxcl--file-cursor in))
@@ -500,7 +527,7 @@
          (stop (sxcl--sequence-end sequence start end)))
     (unless (and (typep in 'sxcl-text-input) (not (eq in sxcl--terminal-input))
                  (eq (stream-element-type in) 'character))
-      (let ((binary (equal (stream-element-type in) '(unsigned-byte 8))))
+      (let ((binary (consp (stream-element-type in))))
         (while (< start stop)
           (let ((unit (sxcl--take-unit in nil binary)))
             (unless unit (return-from read-sequence start))
@@ -522,12 +549,13 @@
         (write-sequence sequence target :start start :end stop))
       (return-from write-sequence sequence))
     (when (and (typep out 'file-stream) (sxcl--binary-file-p out))
-      (let ((chunk (elisp:make-string (- stop start) #\Space)))
-        (dotimes (i (length chunk))
-          (let ((byte (elt sequence (+ start i))))
-            (check-type byte (unsigned-byte 8))
-            (setf (aref chunk i) (elisp:int-to-char byte))))
-        (push chunk (sxcl--output-chunks out)))
+      (let* ((width (sxcl--file-unit out)) (type (sxcl--binary-element out))
+             (chunk (elisp:make-string (* width (- stop start)) #\Space))
+             (tail (when (listp sequence) (nthcdr start sequence))))
+        (dotimes (i (- stop start))
+          (sxcl--pack-element chunk (* i width) (if tail (pop tail) (elt sequence (+ start i)))
+                              type width))
+        (when (< start stop) (push chunk (sxcl--output-chunks out))))
       (return-from write-sequence sequence))
     (if (stringp sequence)
         (write-string sequence out :start start :end stop)
