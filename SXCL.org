@@ -1479,8 +1479,8 @@ The default SXCL installation has no dependency on that checkout.
 
 At =bd780c8= the [[file:cl-port/miser-surface.el][inventory]] reads the 978 external names in
 =src/kernel/common-lisp.lisp= as data and asks the running CL package
-which it exports. SXCL exports 874 of those names. The remaining
-104 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
+which it exports. SXCL exports 880 of those names. The remaining
+98 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
 options in an exported operation need independent behavioral tests.
 
 The [[file:cl-port/miser-tests.el][client]] loads the original files from Miser's =src/compiler/= directory.
@@ -2390,7 +2390,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 385 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 395 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.
@@ -2920,11 +2920,58 @@ the most specific =:around= method outermost.
 [[file:cl-port/methods.sxcl][Dispatch]] implements standard combination and the [[https://www.lispworks.com/documentation/HyperSpec/Body/07_ffd.htm][nine simple built-ins]].
 =and= and =or= short-circuit. =progn= preserves the last method's values.
 =list=, =append=, =nconc=, =+=, =max= and =min= combine results in order.
-The [[https://www.lispworks.com/documentation/HyperSpec/Body/m_defi_4.htm][short form of define-method-combination]] accepts a function operator,
-the built-in control operators above, documentation and
-=:identity-with-one-argument=. Arbitrary macro operators, long-form
-combinations, user-defined metaclasses and a general metaobject protocol
-remain open.
+The [[https://www.lispworks.com/documentation/HyperSpec/Body/m_defi_4.htm][short form of define-method-combination]] also accepts macros and special
+operators. An operator can ignore one of its operands without calling
+the corresponding method.
+
+** Building an effective method
+
+The long form lets the author choose which methods run, their order,
+and what to do with their values. Try this in an SXCL buffer.
+
+#+begin_src lisp
+(define-method-combination editor-actions ()
+  ((actions (:action *) :order :most-specific-last :required t))
+  (:arguments object)
+  `(list ,object ,@(mapcar (lambda (m) `(call-method ,m)) actions)))
+
+(defgeneric actions-for (object)
+  (:method-combination editor-actions))
+(defmethod actions-for :action :any (object) :inspect)
+(defmethod actions-for :action :buffer ((object buffer)) :save)
+(let* ((buffer (current-buffer))
+       (result (actions-for buffer)))
+  (values (eq buffer (first result)) (rest result)))
+#+end_src
+
+The result is =t= and =(:inspect :save)=. The first value checks that
+the object in the result is the original editor buffer. The two methods
+both have two qualifiers. The pattern =(:action *)= selects them, and
+=:most-specific-last= puts the general action first. Inspect
+=#'actions-for= with =M-x sxcl-inspect-expression= to follow each method.
+
+The combination body runs when SXCL needs an effective method. The
+variable =object= in =:arguments= denotes a form that reads the current
+argument. The same compiled function can therefore serve a second
+buffer. =:generic-function= names the generic itself. Groups accept
+predicates, exact and wildcard patterns, dotted tails and a required
+flag. Each method enters the first matching group.
+
+Follow the definitions in =M-x sxcl-tower=. [[file:cl-port/methods.sxcl][sxcl--compile-effective]]
+compiles the result with a local [[https://www.lispworks.com/documentation/HyperSpec/Body/m_call_m.htm][call-method]] macro. Calls refer to the
+applicable methods by index. The ordinary method chain handles next
+methods, including a body supplied with =make-method=. The generic
+retains one compiled result. Replacing the combination or changing the
+ordered method identities forces recompilation. Alternating between
+different sets of applicable methods can therefore recompile often.
+
+[[https://www.lispworks.com/documentation/HyperSpec/Body/f_ensure.htm][ensure-generic-function]] creates a generic or updates it in place. A
+generic created without a lambda list learns its argument shape from
+its first method. Updating options keeps inline methods. Pass the
+object returned by =(sxcl-method-combination #'actions-for)= as
+=:method-combination= to reuse the same options on a new generic.
+SXCL supports the standard generic function and method classes here.
+Custom metaclasses and a general metaobject protocol remain open.
 
 ** How existing instances catch up
 

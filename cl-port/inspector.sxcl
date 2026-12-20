@@ -44,8 +44,12 @@
   ((generic :initarg :generic :reader sxcl-query-generic)
    (arguments :initarg :arguments :reader sxcl-query-arguments)))
 
+(defun sxcl--method-label (method)
+  (let ((keys (aref method 0)))
+    (if keys (mapconcat #'elisp:prin1-to-string keys " ") ":primary")))
+
 (defun sxcl--method-rows (methods)
-  (mapcar (lambda (m) (list (elisp:symbol-name (aref m 0)) m)) methods))
+  (mapcar (lambda (m) (list (sxcl--method-label m) m)) methods))
 
 (defmethod sxcl-inspection-fields ((query sxcl-dispatch-query))
   (let* ((gf (sxcl-query-generic query)) (args (sxcl-query-arguments query))
@@ -59,13 +63,16 @@
     (let ((combination (elisp:get name 'sxcl-combination)))
       (append (list (list "Name" name)
                     (list "Combination" (or (car combination) 'standard)))
-              (when combination (list (list "Primary order" (cadr combination))))
+              (when combination
+                (if (sxcl--long-combination-p combination)
+                    (list (list "Options" (cdr combination)))
+                  (list (list "Primary order" (cadr combination)))))
               (sxcl--method-rows (elisp:get name 'sxcl-methods))))))
 
 (defmethod sxcl-inspection-fields ((object method))
   (let ((name (aref object 5)) (policy (aref object 3)))
     (append (list (list "Generic" (and name (elisp:get name 'sxcl-generic)))
-                  (list "Qualifier" (aref object 0)))
+                  (list "Qualifiers" (method-qualifiers object)))
             (mapcar (lambda (spec)
                       (if (consp spec) (list "EQL" (cadr spec))
                         (list "Specializer" (find-class spec))))
@@ -83,7 +90,7 @@
          (dolist (method (elisp:get op 'sxcl-methods))
            (when (memq name (aref method 1))
              (push (list (if (eq method (cdr (assq op (elisp:get name 'sxcl-accessors))))
-                             "Accessor" (symbol-name (aref method 0)))
+                             "Accessor" (sxcl--method-label method))
                          method)
                    rows)))))
      sxcl--generic-names)

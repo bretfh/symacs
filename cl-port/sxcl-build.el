@@ -119,7 +119,7 @@
                         sxcl-condition-report sxcl-structure sxcl-read-only
                         sxcl-structure-accessors sxcl-keyword-constructor sxcl-type-doc
                         sxcl-generic sxcl-method-shape sxcl-methods sxcl-inline-methods
-                        sxcl-precedence sxcl-combination sxcl-combiner sxcl-generic-keys)))
+                        sxcl-precedence sxcl-combination sxcl-combiner sxcl-effective sxcl-generic-keys sxcl-function-doc)))
              (:layout (copy-sequence object))
              (:method (aref object 5))
              (:slot (cdr object))
@@ -176,7 +176,8 @@
       (push (list owner name method displaced) sxcl--generation-methods)
       (sxcl--index-definition
        :method
-       (format "%s %s (%s)" (sxcl--build-label name) (aref method 0)
+       (format "%s %s (%s)" (sxcl--build-label name)
+               (if (aref method 0) (mapconcat 'prin1-to-string (aref method 0) " ") ":primary")
                (mapconcat (lambda (spec)
                             (if (consp spec)
                                 (let ((print-length 3) (print-level 2))

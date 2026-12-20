@@ -14,7 +14,8 @@
      ("cl-port/sxcl.el" "sxcl--apply-expander" "sxcl--expand-code" "sxcl--compiler-macro")
      ("cl-port/declarations.sxcl" "proclaim" "declaim" "define-compiler-macro" "compiler-macro-function")
      ("cl-port/core.sxcl" "defconstant" "constantp")
-     ("cl-port/methods.sxcl" "defmethod" "sxcl--generic-form" "sxcl--register-method"))
+     ("cl-port/methods.sxcl" "defmethod" "sxcl--generic-form" "sxcl--register-method"
+      "ensure-generic-function" "define-method-combination" "sxcl--long-form"))
     ("Lower and compile"
      ("cl-port/sxcl.el" "sxcl--collect" "sxcl--emit" "sxcl--lambda")
      ("cl-port/emit.sxcl" "sxcl--emit-form" "sxcl--emit-tagbody" "sxcl--emit-go")
@@ -34,7 +35,8 @@
      ("src/eval.c" "Fsxcl_capture" "DEFUN(\"sxcl--capture\",")
      ("src/eval.c" "Fsxcl_invoke" "DEFUN(\"sxcl--invoke\",")
      ("src/eval.c" "funcall_sxcl_closure" "funcall_sxcl_closure(")
-     ("cl-port/methods.sxcl" "sxcl--dispatch" "sxcl--applicable" "sxcl--run-chain" "sxcl--combine-primary")
+     ("cl-port/methods.sxcl" "sxcl--dispatch" "sxcl--applicable" "sxcl--run-chain" "sxcl--combine-primary"
+      "sxcl--run-effective" "sxcl--compile-effective" "sxcl--partition-methods" "sxcl--method-call-form")
      ("src/buffer.c" "Fbuffer_name" "DEFUN(\"buffer-name\", Fbuffer_name,")
      ("src/eval.c" "Fsxcl_values" "DEFUN(\"sxcl--values\",")
      ("cl-port/native.el" "sxcl-values-render"))

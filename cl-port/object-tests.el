@@ -435,6 +435,94 @@
  '(:rejected (:inspect)))
 
 
+(sxcl-object-check
+ "(defparameter *sxcl-plans* 0)
+  (define-method-combination sxcl-edit ()
+      ((actions (:edit *) :required t))
+    \"Run editor actions.\"
+    (incf *sxcl-plans*)
+    (cons 'list (mapcar (lambda (m) (list 'call-method m)) actions)))
+  (defgeneric sxcl-edit-item (x) (:method-combination sxcl-edit))
+  (defmethod sxcl-edit-item :edit :base (x) :base)
+  (defmethod sxcl-edit-item :edit :buffer ((x buffer)) (eq x (current-buffer)))
+  (let* ((gf #'sxcl-edit-item) (b (current-buffer))
+         (m (find-method gf '(:edit :buffer) (list (find-class 'buffer)))))
+    (values (documentation 'sxcl-edit 'method-combination)
+            (funcall gf b) (funcall gf b) *sxcl-plans*
+            (second (assoc \"Qualifiers\" (sxcl-inspection-fields m) :test #'equal))
+            (progn (remove-method gf m) (funcall gf b))
+            (progn (add-method gf m) (funcall gf b)) *sxcl-plans*))"
+ '("Run editor actions." (t :base) (t :base) 1 (:edit :buffer) (:base) (t :base) 3))
+(sxcl-object-check
+ "(defmethod sxcl-edit-item :edit :buffer ((x buffer)) :new)
+  (sxcl-edit-item (current-buffer))"
+ '((:new :base)))
+(sxcl-eval-string
+ "(define-method-combination sxcl-edit () ((actions (:edit *) :order :most-specific-last))
+    (cons 'list (mapcar (lambda (m) (list 'call-method m)) actions)))")
+(sxcl-object-check "(sxcl-edit-item (current-buffer))" '((:base :new)))
+
+(sxcl-object-check
+ "(define-method-combination sxcl-sections ()
+     ((main () :required t))
+    (:arguments &whole whole a &optional (n 10) (more 20) &rest keys &key (x 30))
+    `(list ,whole ,a ,n ,more ,keys ,x (call-method ,(car main))))
+  (defgeneric sxcl-section-args (a b &optional n &rest keys) (:method-combination sxcl-sections))
+  (defmethod sxcl-section-args (a b &optional n &rest keys) b)
+  (values (sxcl-section-args 1 2) (sxcl-section-args 3 4 5 :other 6 :x 7))"
+ '(((1 2) 1 10 20 nil 30 2) ((3 4 5 :other 6 :x 7) 3 5 20 (:other 6 :x 7) 7 4)))
+(sxcl-eval-string
+ "(define-method-combination sxcl-checked (&optional (order :most-specific-first))
+      ((needed () :required t :order order) (extra (:extra)))
+    (list 'call-method (first needed)))
+  (defgeneric sxcl-checked-fn (x) (:method-combination sxcl-checked))
+  (defmethod sxcl-checked-fn :extra (x) :extra)
+  (defmethod sxcl-checked-fn ((x integer)) x)
+  (defmethod sxcl-checked-fn :unmatched ((x symbol)) :bad)")
+(dolist (form '("(sxcl-checked-fn 0.5)" "(sxcl-checked-fn :x)"
+                "(defmethod sxcl-order :one :two (x) x)"
+                "(define-method-combination broken () ((a (:test) :unknown t)) nil)"
+                "(defgeneric sxcl-invalid-order (x) (:method-combination sxcl-checked :wrong))
+                 (defmethod sxcl-invalid-order (x) x) (sxcl-invalid-order 1)"))
+  (sxcl-source-error form))
+(sxcl-object-check "(sxcl-checked-fn 42)" '(42))
+
+;; Updating the generic through the functional interface preserves
+;; inline methods. Copy its combination to another function on demand.
+(sxcl-object-check
+ "(defgeneric sxcl-dynamic-left (x)
+    (:method-combination list :most-specific-last)
+    (:method list (x) :base)
+    (:method list ((x integer)) :integer))
+  (let* ((gf #'sxcl-dynamic-left)
+         (target (gensym))
+         (comb (sxcl-method-combination gf))
+         (other (ensure-generic-function target :lambda-list '(x) :method-combination comb))
+         (m (find-method gf '(list) (list (find-class 'integer)))))
+    (ensure-generic-function 'sxcl-dynamic-left :documentation \"Changed\")
+    (unwind-protect
+        (progn
+          (remove-method gf m)
+          (add-method other m)
+          (values (funcall gf 2) (funcall other 2)
+                  (documentation 'sxcl-dynamic-left 'function)
+                  (typep comb 'method-combination)))
+      (remove-method other m) (add-method gf m) (fmakunbound target)))"
+ '((:base) (:integer) "Changed" t))
+(sxcl-object-check
+ "(defgeneric sxcl-empty-generic (a))
+  (let ((saved #'sxcl-empty-generic))
+    (ensure-generic-function 'sxcl-empty-generic :lambda-list '(a b))
+    (defmethod sxcl-empty-generic (a b) (+ a b))
+    (prog1 (funcall saved 20 22)
+      (remove-method saved (first (compute-applicable-methods saved '(20 22))))))"
+ '(42))
+(sxcl-source-error "(ensure-generic-function 'car)")
+(sxcl-source-error "(ensure-generic-function 'sxcl-action :method-class 'standard-class)")
+(sxcl-source-error "(ensure-generic-function 'sxcl-action :lambda-list '(x y))")
+(sxcl-source-error "(ensure-generic-function 'sxcl-action :method-combination 'standard)")
+(sxcl-object-check "(sxcl-action (current-buffer))" '((:inspect :save)))
+
 ;; The native mapper must reject ordinary records without aborting. A CL
 ;; vector view follows the active elements instead of its record fields.
 (sxcl-check

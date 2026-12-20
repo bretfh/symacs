@@ -112,6 +112,7 @@
   (case kind
     (function (elisp:get (sxcl--function-name name) 'sxcl-function-doc))
     (variable (elisp:get name 'variable-documentation))
+    (method-combination (third (elisp:get name 'sxcl-combiner)))
     (type (elisp:get (if (symbolp name) name (class-name name)) 'sxcl-type-doc))
     (otherwise nil)))
 
@@ -119,6 +120,10 @@
   (case kind
     (function (put (sxcl--function-name name) 'sxcl-function-doc text))
     (variable (put name 'variable-documentation text))
+    (method-combination
+     (let ((info (elisp:get name 'sxcl-combiner)))
+       (unless info (error "Undefined method combination %S" name))
+       (put name 'sxcl-combiner (list (car info) (cadr info) text))))
     (type (put (if (symbolp name) name (class-name name)) 'sxcl-type-doc text))
     (otherwise (error "Unsupported documentation type %S" kind)))
   text)

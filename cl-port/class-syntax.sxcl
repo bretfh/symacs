@@ -92,6 +92,16 @@
        (sxcl--replace-accessors ',name (list ,@accessors))
        (find-class ',name))))
 
+;; A snapshot of the combination options can be passed to
+;; ENSURE-GENERIC-FUNCTION without retaining the source generic.
+(defclass method-combination ()
+  ((sxcl--options :initarg :options)))
+
+(defun sxcl-method-combination (generic)
+  (let ((name (sxcl--generic-name generic)))
+    (make-instance 'method-combination
+                   :options (copy-list (or (elisp:get name 'sxcl-combination) '(standard))))))
+
 ;; Capture the instance once. Each reference still goes through current
 ;; slot storage or generic dispatch, even in an escaping closure.
 (defmacro with-slots (specs instance &body forms)
