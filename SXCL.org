@@ -1847,11 +1847,31 @@ the paths to the two local sources. Alexandria uses =#.= in its sources.
 (parse-float:parse-float " -12.5e1x" :type 'number :junk-allowed t)
 #+end_src
 
-The result is =-125= and =8=. Register every definition in one file
+The result is =-125= and =8=. For an example using an existing CLOS
+object in an editor buffer, load a trusted copy of =local-time.asd=
+with =C-u M-x sxcl-load-asd=. Evaluate this in an editable buffer.
+
+#+begin_src lisp
+(let ((stamp (local-time:parse-timestring "2024-03-01T00:29:59.123456+01:00")))
+  (elisp:insert (local-time:format-timestring nil stamp
+                                               :timezone local-time:+utc-zone+)))
+#+end_src
+
+The inserted text is =2024-02-29T23:29:59.123456Z=. Run
+=cl-port/check-local-time /path/to/local-time= to build upstream
+=c28f38e= and reload the bytecode in a new editor. Elisp retains
+the CL timestamp across collection. The test also checks minute
+arithmetic, Unix seconds and recovery from an invalid timestamp.
+It does not exercise the full timezone database.
+
+Register every definition in one file
 with =(asdf:load-asd "path/to/name.asd")=. Explicit registrations take
 precedence over directory lookup. =asdf:system-source-file=,
 =asdf:system-source-directory= and =asdf:system-relative-pathname=
-return CL pathnames.
+return CL pathnames. =asdf:component-pathname= on a system includes
+its relative =:pathname= if present. =uiop:collect-sub*directories=
+visits a selected directory before its descendants and skips duplicate
+physical directories during the same traversal.
 
 The editor checks the dependency graph before executing the first source
 file. Unchanged systems retain their live functions and data when another
@@ -2917,7 +2937,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 489 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 490 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.

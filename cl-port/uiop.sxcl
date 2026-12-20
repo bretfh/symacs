@@ -7,7 +7,7 @@
            :absolute-pathname-p :relative-pathname-p :file-pathname-p
            :directory-pathname-p :ensure-directory-pathname :pathname-directory-pathname
            :merge-pathnames* :subpathname :file-exists-p :directory-exists-p
-           :directory-files :subdirectories :read-file-string :read-file-lines
+           :directory-files :subdirectories :collect-sub*directories :read-file-string :read-file-lines
            :run-program :launch-program :wait-process :process-alive-p :terminate-process
            :process-info :process-info-pid :process-info-input :process-info-output
            :process-info-error-output :close-streams :slurp-input-stream
@@ -84,6 +84,19 @@
 
 (defun subdirectories (directory)
   (directory (subpathname (ensure-directory-pathname directory) "*/")))
+
+(defun collect-sub*directories (directory collectp recursep collector)
+  "Visit selected directories in preorder, avoiding cycles through links."
+  (let ((seen (make-hash-table :test 'equal)))
+    (labels ((visit (dir)
+               (let ((key (elisp:file-truename (namestring dir))))
+                 (when (and (not (gethash key seen)) (funcall collectp dir))
+                   (setf (gethash key seen) t)
+                   (funcall collector dir)
+                   (dolist (child (subdirectories dir))
+                     (when (funcall recursep child) (visit child)))))))
+      (visit directory)))
+  nil)
 
 (defun read-file-string (file &key (external-format :default))
   (with-open-file (in file :external-format external-format)

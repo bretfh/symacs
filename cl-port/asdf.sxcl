@@ -4,7 +4,7 @@
 (defpackage :asdf
   (:use :cl)
   (:export :*central-registry* :load-asd :load-system :system :find-system
-           :component-name :component-version :system-description :system-depends-on
+           :component-name :component-pathname :component-version :system-description :system-depends-on
            :operation :load-op :test-op :program-op :operate :perform :test-system
            :primary-system-name
            :system-source-file :system-source-directory :system-relative-pathname))
@@ -65,6 +65,14 @@
 
 (defun asdf:system-source-directory (system)
   (pathname (directory-namestring (asdf:system-source-file system))))
+
+(defmethod asdf:component-pathname ((system asdf:system))
+  (let ((options (cddr (sxcl--asd-form system)))
+        (base (asdf:system-source-directory system)))
+    (if (getf options :pathname)
+        (uiop:ensure-directory-pathname
+         (sxcl--asd-path (namestring base) nil options nil))
+      base)))
 
 (defun asdf:system-relative-pathname (system path)
   (uiop:subpathname (asdf:system-source-directory system) path))
