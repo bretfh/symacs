@@ -256,6 +256,73 @@ EXTENT, until no more children can be found."
     (or limit (if (stringp object) 0
                 (with-current-buffer (or object (current-buffer)) (point-min))))))
 
+(defvar inhibit-field-text-motion nil
+  "When non-nil, ignore field boundaries during constrained motion.")
+
+(defun field-at-pos (&optional pos)
+  "Return the field at POS, accounting for property stickiness at edges."
+  (setq pos (or pos (point)))
+  (cond ((= pos (point-min)) (get-char-property pos 'field))
+        ((= pos (point-max)) (get-char-property (1- pos) 'field))
+        (t (let ((left (get-char-property (1- pos) 'field))
+                 (right (get-char-property pos 'field)))
+             (if (or (eq left right) (eq right 'boundary)) left
+               (get-pos-property pos 'field))))))
+
+(defun field-beginning (&optional pos escape-from-edge limit)
+  "Return the left edge of the field at POS, stopping at LIMIT.
+With ESCAPE-FROM-EDGE include the neighboring field at a boundary."
+  (setq pos (or pos (point)) limit (or limit (point-min)))
+  (let ((left (and (> pos limit) (get-char-property (1- pos) 'field))))
+    (when (and escape-from-edge (eq left 'boundary))
+      (setq pos (previous-single-char-property-change pos 'field nil limit)))
+    (if (and (> pos limit) (or escape-from-edge (eq left (field-at-pos pos))))
+        (previous-single-char-property-change pos 'field nil limit)
+      pos)))
+
+(defun field-end (&optional pos escape-from-edge limit)
+  "Return the right edge of the field at POS, stopping at LIMIT.
+With ESCAPE-FROM-EDGE include the neighboring field at a boundary."
+  (setq pos (or pos (point)) limit (or limit (point-max)))
+  (let ((right (and (< pos limit) (get-char-property pos 'field))))
+    (when (and escape-from-edge (eq right 'boundary))
+      (setq pos (next-single-char-property-change pos 'field nil limit)))
+    (if (and (< pos limit) (or escape-from-edge (eq right 'boundary)
+                               (eq right (field-at-pos pos))))
+        (next-single-char-property-change pos 'field nil limit)
+      pos)))
+
+(defun field-string (&optional pos)
+  "Return the field containing POS, including text properties."
+  (buffer-substring (field-beginning pos) (field-end pos)))
+
+(defun field-string-no-properties (&optional pos)
+  "Return the field containing POS without text properties."
+  (buffer-substring-no-properties (field-beginning pos) (field-end pos)))
+
+(defun delete-field (&optional pos)
+  "Delete the field at POS."
+  (delete-region (field-beginning pos) (field-end pos)))
+
+(defun constrain-to-field (new old &optional escape-from-edge only-in-line inhibit-capture-property)
+  "Constrain NEW to the field at OLD.  If NEW is nil, adjust point.
+ESCAPE-FROM-EDGE allows moving into either neighboring field.
+ONLY-IN-LINE prevents a constraint from changing the destination line.
+Ignore fields if OLD inherits INHIBIT-CAPTURE-PROPERTY."
+  (let* ((target (or new (point)))
+         (edge (cond ((or inhibit-field-text-motion (= target old)
+                          (and inhibit-capture-property
+                               (get-pos-property old inhibit-capture-property))) target)
+                     ((< target old) (field-beginning old escape-from-edge target))
+                     (t (field-end old escape-from-edge target)))))
+    (when (and only-in-line (/= target edge)
+               (save-excursion
+                 (goto-char (min target edge))
+                 (search-forward "\n" (max target edge) t)))
+      (setq edge target))
+    (unless new (goto-char edge))
+    edge))
+
 (defun overlays-at (pos &optional sorted)
   "Return overlays covering POS. Sort numeric priorities highest first if SORTED."
   (let (found)

@@ -4409,6 +4409,12 @@ you should just use (message nil)."
 	      (send-string-to-terminal message stdout-p (frame-device frame))
 	    (funcall redisplay-echo-area-function))))))
 
+(defvar inhibit-message nil
+  "When non-nil, log messages without displaying them in the echo area.")
+
+(defvar non-essential nil
+  "When non-nil, avoid expensive work and prompting during background operations.")
+
 (defun display-message (label message &optional frame stdout-p)
   "Print a one-line message at the bottom of the frame.  First argument
 LABEL is an identifier for this message.  MESSAGE is the string to display.
@@ -4422,8 +4428,10 @@ by default--see the `log-message-ignore-labels' variable):
   * prompt        prompt-like messages like \"I-search: foo\"
   * command       helper command messages like \"Mark set\"
   * no-log        messages that should never be logged"
-  (clear-message label frame stdout-p t)
-  (append-message label message frame stdout-p))
+  (if inhibit-message
+      (log-message label message)
+    (clear-message label frame stdout-p t)
+    (append-message label message frame stdout-p)))
 
 (defun current-message (&optional frame)
   "Return the current message in the echo area, or nil.

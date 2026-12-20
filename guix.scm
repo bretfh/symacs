@@ -97,7 +97,9 @@
                     ;; Support With-Editor and GNU VC with an empty profile.
                     (string-append (dirname (search-input-file inputs "/bin/realpath"))
                                    ":" (dirname (search-input-file inputs "/bin/sh"))
-                                   ":" #$(specification->package "git") "/bin"))
+                                   ":" #$(specification->package "git") "/bin"
+                                   ":" #$(specification->package "findutils") "/bin"
+                                   ":" #$(specification->package "ripgrep") "/bin"))
             (unsetenv "SXCL_BUILD_ROOT")
             (invoke (string-append #$output "/bin/sxcl") "--batch"
                     "-f" "sxcl-compile-library")))

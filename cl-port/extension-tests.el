@@ -6,7 +6,9 @@
 (load (expand-file-name "native.el" sxcl-directory) nil t)
 (dolist (package '(consult evil vertico orderless dirvish org transient magit magit-section sxcl-tower))
   (when (featurep package) (error "Loaded %S before M-x" package)))
-(dolist (name '("consult-line" "evil-mode" "evil-local-mode" "vertico-mode" "sxcl-enable-orderless"
+(dolist (name '("consult-line" "consult-line-multi" "consult-buffer"
+                "consult-find" "consult-git-grep" "consult-ripgrep"
+                "evil-mode" "evil-local-mode" "vertico-mode" "sxcl-enable-orderless"
                 "sxcl-enable-completion" "sxcl-enable-evil" "dirvish" "dirvish-dwim"
                 "sxcl-disassemble" "sxcl-show-trace" "sxcl-pprint-last-sexp" "sxcl-trace-function" "sxcl-untrace-function"
                 "dirvish-override-dired-mode" "sxcl-tower" "sxcl-compiler-index" "sxcl-load-asd" "sxcl-load-system" "sxcl-inspect-dispatch" "sxcl-dispatch" "magit-status" "org-mode" "dired" "dired-jump"))

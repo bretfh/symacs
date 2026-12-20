@@ -3477,6 +3477,31 @@ START and POINT are markers.  WINDOW defaults to the selected window.
 	return Fnreverse(result);
 }
 
+DEFUN("set-window-prev-buffers", Fset_window_prev_buffers, 2, 2, 0, /*
+Replace WINDOW's previous buffer history with TRIPLES of (BUFFER START POINT).
+Copy the list structure, retaining the supplied markers.
+*/
+      (window, triples))
+{
+	struct window *w = decode_window(window);
+	Lisp_Object result = Qnil, rest = triples;
+	struct gcpro gcpro1;
+	Flength(triples);
+	GCPRO1(result);
+	for (; CONSP(rest); rest = XCDR(rest)) {
+		Lisp_Object row = XCAR(rest);
+		if (!CONSP(row) || !BUFFERP(XCAR(row)) || !CONSP(XCDR(row)) ||
+		    !MARKERP(XCAR(XCDR(row))) || !CONSP(XCDR(XCDR(row))) ||
+		    !MARKERP(XCAR(XCDR(XCDR(row)))) || !NILP(XCDR(XCDR(XCDR(row)))))
+			error("Expected a buffer and two markers");
+		result = Fcons(Fcopy_sequence(row), result);
+	}
+	if (!NILP(rest)) error("Expected a list of previous buffers");
+	w->prev_buffers = Fnreverse(result);
+	UNGCPRO;
+	return triples;
+}
+
 static void remember_window_buffer(struct window *w, Lisp_Object window)
 {
 	Lisp_Object start = Qnil, point = Qnil;
@@ -6314,6 +6339,7 @@ void syms_of_window(void)
 	DEFSUBR(Fdelete_window);
 	DEFSUBR(Fset_window_buffer);
 	DEFSUBR(Fwindow_prev_buffers);
+	DEFSUBR(Fset_window_prev_buffers);
 	DEFSUBR(Fselect_window);
 	DEFSUBR(Fsplit_window);
 	DEFSUBR(Fenlarge_window);

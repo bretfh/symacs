@@ -5,6 +5,10 @@
 (require 'nadvice)
 (require 'crm)
 (sxcl-enable-orderless)
+(defface completions-annotations
+  '((t (:inherit font-lock-comment-face)))
+  "Secondary information alongside completion candidates."
+  :group 'minibuffer)
 (require 'vertico)
 (require 'vertico-directory)
 (setq vertico-count 10 vertico-scroll-margin 0 vertico-resize nil)
@@ -15,7 +19,15 @@
 (define-key vertico-map "\C-p" 'vertico-previous)
 (define-key vertico-map [backspace] 'vertico-directory-delete-char)
 (define-key vertico-map "?" 'minibuffer-completion-help)
-(define-key vertico-map "\r" 'vertico-directory-enter)
+(defun sxcl--vertico-enter (&optional arg)
+  "Finish filtering queued input before accepting a candidate."
+  (interactive "P")
+  ;; The interruptible post-command refresh skips work with RET pending.
+  ;; Vertico's pre-command hook also skips directory commands once there
+  ;; is metadata, even in a command prompt with stale candidates.
+  (vertico--update)
+  (vertico-directory-enter arg))
+(define-key vertico-map "\r" 'sxcl--vertico-enter)
 (define-key vertico-map "\177" 'vertico-directory-delete-char)
 (define-key vertico-map [(meta backspace)] 'vertico-directory-delete-word)
 

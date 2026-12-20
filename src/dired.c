@@ -1363,6 +1363,7 @@ If file does not exist, returns nil.
 	Lisp_Object handler;
 	struct gcpro gcpro1, gcpro2;
 
+	if (NILP(filename)) return Qnil;
 	GCPRO2(filename, directory);
 	filename = Fexpand_file_name(filename, Qnil);
 

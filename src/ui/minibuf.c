@@ -170,9 +170,12 @@ Lowest-level interface to minibuffers.  Don't call this.
 
 	minibuf_window = FRAME_MINIBUF_WINDOW(selected_frame());
 
+	/* Setup hooks can start asynchronous completion immediately. Let
+	   them see the same active window and nesting depth as commands.
+	   The unwind handler restores the old depth even if setup aborts. */
+	minibuf_level++;
 	run_hook(Qminibuffer_setup_hook);
 
-	minibuf_level++;
 	clear_echo_area(selected_frame(), Qnil, 0);
 
 	val = call_command_loop(Qt);

@@ -1597,11 +1597,30 @@ This is the same as the exponent of a float.
 }
 #endif				/* HAVE_FPFLOAT */
 
-DEFUN("ceiling", Fceiling, 1, 1, 0,	/*
-Return the smallest integer no less than NUMBER.  (Round toward +inf.)
-*/
-      (number))
+/* Integer / truncates before rounding.  Use the exact quotient when
+   available so ties (including those above 2^53) survive until round. */
+static Lisp_Object
+rounding_quotient(Lisp_Object number, Lisp_Object divisor)
 {
+	CHECK_COMPARABLE(number);
+	CHECK_COMPARABLE(divisor);
+	if (!NILP(Fzerop(divisor)))
+		return Fsignal(Qarith_error, list2(number, divisor));
+#if !defined HAVE_MPQ || !defined WITH_GMP
+	if (INTEGERP(number) && INTEGERP(divisor))
+		number = ent_lift(number, FLOAT_T, NULL);
+#endif
+	return ent_binop(ASE_BINARY_OP_QUO, number, divisor);
+}
+
+DEFUN("ceiling", Fceiling, 1, 2, 0,	/*
+Return the smallest integer no less than NUMBER.  (Round toward +inf.)
+With DIVISOR, round the quotient NUMBER / DIVISOR instead.
+*/
+      (number, divisor))
+{
+	if (!NILP(divisor))
+		number = rounding_quotient(number, divisor);
 #ifdef HAVE_FPFLOAT
 	if (FLOATP(number)) {
 		fpfloat d;
@@ -1658,9 +1677,9 @@ Return the smallest integer no less than NUMBER.  (Round toward +inf.)
 #if defined HAVE_MPC && defined WITH_MPC ||	\
 	defined HAVE_PSEUC && defined WITH_PSEUC ||	\
 	defined HAVE_PSEUG && defined WITH_PSEUG
-	return Fceiling(wrong_type_argument(Qcomparablep, number));
+	return Fceiling(wrong_type_argument(Qcomparablep, number), Qnil);
 #else  /* !HAVE_MPC */
-	return Fceiling(wrong_type_argument(Qnumberp, number));
+	return Fceiling(wrong_type_argument(Qnumberp, number), Qnil);
 #endif  /* HAVE_MPC */
 }
 
@@ -1683,6 +1702,8 @@ greater than NUMBER/DIVISOR.
 	/* !NILP(divisor) */
 
 	CHECK_COMPARABLE(divisor);
+	if (!NILP(Fzerop(divisor)))
+		return Fsignal(Qarith_error, list2(number, divisor));
 
 	if (INTEGERP(number) && INTEGERP(divisor)) {
 #if defined HAVE_MPZ && (defined WITH_GMP || defined WITH_MP)
@@ -1758,14 +1779,17 @@ greater than NUMBER/DIVISOR.
 	return Fsignal(Qdomain_error, Qnil);
 }
 
-DEFUN("round", Fround, 1, 1, 0, /*
+DEFUN("round", Fround, 1, 2, 0, /*
 Return the nearest integer to NUMBER.
 
 NUMBER has to have an archimedian valuation, #'round returns the
 integer z for which | number - z | is minimal.
+With DIVISOR, round the quotient NUMBER / DIVISOR instead.
 */
-      (number))
+      (number, divisor))
 {
+	if (!NILP(divisor))
+		number = rounding_quotient(number, divisor);
 #ifdef HAVE_FPFLOAT
 	if (FLOATP(number)) {
 		fpfloat d;
@@ -1795,10 +1819,10 @@ integer z for which | number - z | is minimal.
 		mpz_mul_2exp(bigq_numerator(ent_scratch_bigq),
 			     bigq_numerator(ent_scratch_bigq), 1);
 
-		/* check if we had to add one */
-		if (mpz_cmpabs(bigq_numerator(ent_scratch_bigq),
-			       XBIGQ_DENOMINATOR(number)) >= 0) {
-			/* >= ceil(denom(number) / 2) */
+		/* At a half choose the even integer, also for negative ties. */
+		int cmp = mpz_cmpabs(bigq_numerator(ent_scratch_bigq),
+				     XBIGQ_DENOMINATOR(number));
+		if (cmp > 0 || (cmp == 0 && mpz_odd_p(ent_scratch_bigz))) {
 			if (mpz_sgn(bigq_numerator(ent_scratch_bigq)) > 0) {
 				mpz_add_ui(ent_scratch_bigz,
 					   ent_scratch_bigz, 1UL);
@@ -1839,18 +1863,21 @@ integer z for which | number - z | is minimal.
 #if defined HAVE_MPC && defined WITH_MPC ||	\
 	defined HAVE_PSEUC && defined WITH_PSEUC ||	\
 	defined HAVE_PSEUG && defined WITH_PSEUG
-	return Fround(wrong_type_argument(Qcomparablep, number));
+	return Fround(wrong_type_argument(Qcomparablep, number), Qnil);
 #else  /* !HAVE_MPC */
-	return Fround(wrong_type_argument(Qnumberp, number));
+	return Fround(wrong_type_argument(Qnumberp, number), Qnil);
 #endif	/* HAVE_MPC */
 }
 
-DEFUN("truncate", Ftruncate, 1, 1, 0,	/*
+DEFUN("truncate", Ftruncate, 1, 2, 0,	/*
 Truncate a floating point number to an integer.
 Rounds the value toward zero.
+With DIVISOR, round the quotient NUMBER / DIVISOR instead.
 */
-      (number))
+      (number, divisor))
 {
+	if (!NILP(divisor))
+		number = rounding_quotient(number, divisor);
 #ifdef HAVE_FPFLOAT
 	if (FLOATP(number))
 		return float_to_int(XFLOAT_DATA(number), "truncate", number,
@@ -1905,9 +1932,9 @@ Rounds the value toward zero.
 #if defined HAVE_MPC && defined WITH_MPC ||	\
 	defined HAVE_PSEUC && defined WITH_PSEUC ||	\
 	defined HAVE_PSEUG && defined WITH_PSEUG
-	return Ftruncate(wrong_type_argument(Qcomparablep, number));
+	return Ftruncate(wrong_type_argument(Qcomparablep, number), Qnil);
 #else  /* !HAVE_MPC */
-	return Ftruncate(wrong_type_argument(Qnumberp, number));
+	return Ftruncate(wrong_type_argument(Qnumberp, number), Qnil);
 #endif	/* HAVE_MPC */
 }
 

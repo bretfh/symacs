@@ -3558,6 +3558,39 @@ Return (DIRECTORY . PATTERN), or nil for an existing literal name."
   (list (propertize format 'help-echo "Buffer name"
                     'keymap modeline-buffer-id-right-map)))
 
+(defcustom confirm-nonexistent-file-or-buffer 'after-completion
+  "When to ask for confirmation before creating a new file or buffer."
+  :group 'files :type '(choice (const nil) (const after-completion) (const t)))
+
+(defun confirm-nonexistent-file-or-buffer ()
+  "Return a completion requirement for new files and buffers."
+  (cond ((eq confirm-nonexistent-file-or-buffer 'after-completion) 'confirm-after-completion)
+        (confirm-nonexistent-file-or-buffer 'confirm)))
+
+(defvar enable-dir-local-variables nil
+  "Allow explicit queries for data from a local .dir-locals.el.")
+
+(defvar file-local-variables-alist nil
+  "Local variable values collected for the current buffer.")
+(make-variable-buffer-local 'file-local-variables-alist)
+
+(defun hack-dir-local-variables ()
+  "Collect directory defaults and major mode data without applying them.
+Only examine local files when enabled.  Ignore mode changes, eval forms
+and subdirectory classes.  Mode-specific values precede defaults."
+  (when (and enable-dir-local-variables (not (file-remote-p default-directory)))
+    (let ((dir (locate-dominating-file default-directory ".dir-locals.el")))
+      (when dir
+        (let ((data (with-temp-buffer
+                      (insert-file-contents (expand-file-name ".dir-locals.el" dir))
+                      (goto-char (point-min))
+                      (read (current-buffer)))))
+          (dolist (class (list nil major-mode))
+            (dolist (binding (cdr (assq class data)))
+              (when (and (consp binding) (symbolp (car binding))
+                         (not (memq (car binding) '(mode eval))))
+                (push binding file-local-variables-alist)))))))))
+
 (defun hack-dir-local-variables-non-file-buffer ()
   "Run the local variables hook for non-file buffers.
 This editor does not evaluate .dir-locals.el files automatically."

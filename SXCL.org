@@ -1071,7 +1071,9 @@ The checkout and Guix package include the same [[file:cl-port/vendor/README.org]
 
 | M-x command | First use |
 |-------------+-----------|
-| =consult-line= | Search the current buffer and preview a match before jumping. |
+| =consult-line=, =consult-line-multi= | Search the current buffer or several live buffers with preview. |
+| =consult-buffer= | Preview a buffer before switching to it. |
+| =consult-find=, =consult-ripgrep=, =consult-git-grep= | Search filenames, file contents or tracked files under the project root. |
 | =vertico-mode= | Toggle vertical completion. The first load sets Orderless matching. |
 | =sxcl-enable-orderless= | Match terms in any order with the current completion UI. |
 | =evil-mode= | Toggle modal editing globally. |
@@ -1393,11 +1395,29 @@ Escape, =0llh=, =iX= and Escape
 in an empty buffer. The editor must finish in normal state at point 2
 with =aXlpha beta= and no warnings window.
 
-*** Searching the current buffer
+*** Searching buffers and projects
 
 Run =M-x vertico-mode= and =M-x consult-line=. Type part of a line,
 use the arrow keys to preview a match and press =RET= to visit it.
-=C-g= restores the location before the search.
+=C-g= restores the location before the search. Try =consult-buffer= to
+preview another buffer. With =consult-line-multi= the default scope is
+open buffers in the project. A prefix argument searches all buffers.
+
+From a file in a Git checkout, invoke =M-x consult-ripgrep= and type
+a word after the initial =#=. The first part runs the external search.
+A second =#= introduces a completion filter over the results. Press
+=RET= to visit the match in a writable file buffer. Use =consult-git-grep=
+for tracked files and =consult-find= to search names. [[file:cl-port/sxcl-project.el][Project discovery]]
+uses GNU project.el with the same VC libraries as Magit. Without a
+project the directory searches start from =default-directory=.
+
+The editable region of the minibuffer starts after the prompt.
+[[file:lisp/minibuf.el][The prompt prefix]] gives overlay clients real positions. Harbor reads
+display strings there for the search activity indicator. Subprocess
+filters receive chunks bounded by =read-process-output-max=. The Guix
+image includes Git, find and ripgrep. Directory-local data queries
+are opt-in. They collect defaults and major-mode entries from the
+nearest local =.dir-locals.el= without applying them or running eval forms.
 
 [[file:cl-port/stage-editor][The build]] copies Consult 3.6 from Guix and stages GNU Bookmark, Fringe and
 Text Property Search with the other GNU sources. The [[file:cl-port/sxcl-consult.el][first search]]
@@ -1419,8 +1439,12 @@ cl-port/check --wayland --completion
 #+end_src
 
 The Wayland test opens the file with =C-x C-f=, calls =consult-line=
-from =M-x=, visits line three and cancels the next preview. The client
-does not cover the full suite of project, file and buffer commands.
+from =M-x=, visits line three and cancels the next preview. It then
+searches a second file with ripgrep, accepts the line and switches back
+with =consult-buffer=. The batch client starts in a subdirectory and
+checks the destination after each search from source and bytecode.
+Other Consult integrations, including the GNU grep.el backend, need
+separate coverage.
 =max-char= supplies the GNU interval bounds for =rx=. It does not
 promise a glyph for every code point.
 

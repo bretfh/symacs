@@ -151,7 +151,19 @@ Use (:append FUNCTION) to run after other setup hooks."
 
 (put 'minibuffer-with-setup-hook 'lisp-indent-function 1)
 
-;; SXCL draws the prompt separately.  All accessible text belongs to the user.
+;; Redisplay draws the prompt separately. Keep a matching prefix outside
+;; the restriction so GNU clients can attach overlays to the prompt while
+;; the editor's history and completion machinery see only the input.
+(defun minibuffer-prompt ()
+  "Return the current minibuffer prompt or nil outside a minibuffer session."
+  (let ((win (active-minibuffer-window)))
+    (when win
+      (with-current-buffer (window-buffer win)
+        (let ((end (point-min)))
+          (save-restriction
+            (widen)
+            (buffer-substring (point-min) end)))))))
+
 (defun minibuffer-prompt-end ()
   "Return the position where minibuffer input starts."
   (point-min))
@@ -584,6 +596,15 @@ See also the variable `completion-highlight-first-word-only' for
 	       (push prompt minibuffer-prompt-stack)
 	       (setq prompt (fmt-prompt-stack prompt (cdr minibuffer-prompt-stack))))
 
+	     (let ((buffer-undo-list t)
+                   (inhibit-modification-hooks t)
+                   (offset (- (point) (point-min))))
+               (goto-char (point-min))
+               (insert (gettext prompt))
+               (narrow-to-region (point) (point-max))
+               (goto-char (+ (point-min) offset))
+               (setq current-minibuffer-point (point)))
+
 	     (if (eq 't
 		     (catch 'exit
 		       (unwind-protect
@@ -641,6 +662,7 @@ See also the variable `completion-highlight-first-word-only' for
       (setq buffer-read-only nil)
       ;; Reuse the buffer, but leave no display strings or references
       ;; behind. Erasing text alone preserves zero-length overlays.
+      (widen)
       (remove-overlays)
       (erase-buffer)
 
@@ -985,7 +1007,7 @@ Keep the original candidates when every entry would be hidden."
 	   (if completedp
 	       (progn
 		 ;; Some completion happened
-		 (erase-buffer)
+		 (delete-minibuffer-contents)
 		 (insert completion)
 		 (setq buffer-string completion)))
 	   (if (exact-minibuffer-completion-p buffer-string)
@@ -1031,7 +1053,7 @@ Keep the original candidates when every entry would be hidden."
 	   (if (not (string-equal completion buffer-string))
 	       (progn
 		 ;; Some completion happened
-		 (erase-buffer)
+		 (delete-minibuffer-contents)
 		 (insert completion)
 		 (setq buffer-string completion)))
 	   (cond ((eq status 'exact)
@@ -1290,7 +1312,7 @@ Return nil if there is no valid completion, else t."
 			      (temp-minibuffer-message " [Ambiguous]")))
 			  nil))))
 		 (t
-		  (erase-buffer)
+		  (delete-minibuffer-contents)
 		  (insert completion)
 		  ;; First word-break in stuff found by completion
 		  (goto-char (point-min))
@@ -1496,7 +1518,7 @@ the special minibuffer behavior."
 	    ;; *Completions*
 	    (detach-extent extent)
 	    (set-buffer mouse-grabbed-buffer)
-	    (erase-buffer)
+	    (delete-minibuffer-contents)
 	    (insert completion))))
       ;; we need to execute the command or do the throw outside of the
       ;; save-excursion.
@@ -1549,6 +1571,7 @@ list is specified.")
 (defvar function-history '())
 (defvar variable-history '())
 (defvar buffer-history '())
+(defvaralias 'buffer-name-history 'buffer-history)
 (defvar shell-command-history '())
 (defvar file-name-history '())
 
@@ -1598,7 +1621,7 @@ If N is negative, find the next or Nth next match."
     (setq minibuffer-history-position pos)
     (setq current-minibuffer-contents (buffer-string)
 	  current-minibuffer-point (point))
-    (erase-buffer)
+    (delete-minibuffer-contents)
     (let ((elt (nth (1- pos) history)))
       (insert (if minibuffer-history-sexp-flag
 		  (let ((print-level nil))
@@ -1657,7 +1680,7 @@ If N is negative, find the previous or Nth previous match."
 		    minibuffer-history-variable))
 	    ((> narg (length (symbol-value minibuffer-history-variable)))
 	     (error "No preceding item in %s" minibuffer-history-variable)))
-      (erase-buffer)
+      (delete-minibuffer-contents)
       (setq minibuffer-history-position narg)
       (if (eq narg initial-minibuffer-history-position)
 	  (progn
@@ -1927,7 +1950,7 @@ If DEFAULT-VALUE is non-nil, return that if user enters an empty
 	 (full (expand-file-name file in-dir)))
     (if (not (file-directory-p full))
 	(default-choose-completion event extent minibuf)
-      (erase-buffer minibuf)
+      (with-current-buffer minibuf (delete-minibuffer-contents))
       (insert-string (file-name-as-directory
 		      (abbreviate-file-name full t)) minibuf)
       (reset-buffer completion-buf)
@@ -2311,7 +2334,7 @@ whether it is a file(/result) or a directory (/result/)."
 	 (dirwin (nth 3 user-data)))
     (if (file-regular-p full)
 	(default-choose-completion event extent minibuf)
-      (erase-buffer minibuf)
+      (with-current-buffer minibuf (delete-minibuffer-contents))
       (insert-string (file-name-as-directory
 		      (abbreviate-file-name full t)) minibuf)
       (reset-buffer filebuf)

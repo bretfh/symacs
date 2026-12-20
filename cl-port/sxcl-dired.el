@@ -16,13 +16,7 @@
   "Format a message using SXEmacs's literal quotation marks."
   (apply 'format format-string arguments))
 
-(defun time-equal-p (a b)
-  "Compare times A and B, including subsecond parts of list timestamps."
-  (if (and (consp a) (consp (cdr a)) (consp b) (consp (cdr b)))
-      (and (= (car a) (car b)) (= (cadr a) (cadr b))
-           (= (or (nth 2 a) 0) (or (nth 2 b) 0))
-           (= (or (nth 3 a) 0) (or (nth 3 b) 0)))
-    (= (float-time a) (float-time b))))
+(autoload 'time-equal-p "timer")
 
 (defun make-progress-reporter (message &optional min max current min-change min-time)
   "Report a range of progress from MIN to MAX in the echo area."

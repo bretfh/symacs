@@ -65,6 +65,8 @@ positive integer frequency.  Round down, including before the epoch."
   (time-convert (timer--combine-time a b -1)))
 
 (defun timer--combine-time (a b sign)
+  ;; Two implicit current times refer to the same instant.
+  (when (and (null a) (null b)) (setq a (current-time) b a))
   ;; Keep both operands exact until converting to the return format.
   (let ((x (time-convert a t)) (y (time-convert b t)))
     (cons (+ (* (car x) (cdr y)) (* sign (car y) (cdr x)))

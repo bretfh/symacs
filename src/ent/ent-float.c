@@ -398,12 +398,12 @@ _ent_lift_INT_T_FLOAT_T(Lisp_Object number, ent_lift_args_t SXE_UNUSED(unused))
 static inline Lisp_Object
 ent_lift_FLOAT_T_INT_T(Lisp_Object number, unsigned long precision)
 {
-	return Ftruncate(number);
+	return Ftruncate(number, Qnil);
 }
 static inline Lisp_Object
 _ent_lift_FLOAT_T_INT_T(Lisp_Object number, ent_lift_args_t SXE_UNUSED(unused))
 {
-	return Ftruncate(number);
+	return Ftruncate(number, Qnil);
 }
 
 static inline int

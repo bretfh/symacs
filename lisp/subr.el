@@ -1153,22 +1153,22 @@ Otherwise the limit is the number of value bits in an Lisp integer. "
   (aset bit-vector 1 ?b)
   (read bit-vector))
 
-(defun string-width (string)
-  "Return number of columns STRING occupies when displayed.
-With international (Mule) support, uses the charset-columns attribute of
-the characters in STRING, which may not accurately represent the actual
-display width when using a window system.  With no international support,
-simply returns the length of the string."
-  (if (featurep 'mule)
-      (let ((col 0)
-	    (len (length string))
-	    (i 0))
-	(with-fboundp '(charset-width char-charset)
-	  (while (< i len)
-	    (setq col (+ col (charset-width (char-charset (aref string i)))))
-	    (setq i (1+ i))))
-	col)
-    (length string)))
+(defun string-width (string &optional from to)
+  "Return the number of display columns in STRING from FROM up to TO.
+Indices default to the entire string.  Measure a slice without copying it."
+  (let* ((size (length string))
+         (i (or from 0))
+         (end (or to size))
+         (columns 0))
+    (unless (and (<= 0 i) (<= i end) (<= end size))
+      (signal 'args-out-of-range (list string i end)))
+    (if (featurep 'mule)
+        (with-fboundp '(charset-width char-charset)
+          (while (< i end)
+            (setq columns (+ columns (charset-width (char-charset (aref string i))))
+                  i (1+ i)))
+          columns)
+      (- end i))))
 
 (defun char-width (character)
   "Return number of columns a CHARACTER occupies when displayed."
@@ -1224,6 +1224,30 @@ TYPE should be `list' or `vector'."
       (aset string idx (aref str i))
       (setq idx (1+ idx) i (1+ i)))
     string))
+
+(defun split-string-and-unquote (string &optional separator)
+  "Split STRING at SEPARATOR, reading double-quoted parts as Lisp strings."
+  (let ((sep (or separator "\\s-+")) (start 0) quote pieces)
+    (save-match-data
+      (while (setq quote (string-match "\"" string start))
+        (dolist (item (split-string (substring string start quote) sep t))
+          (push item pieces))
+        (let ((quoted (read-from-string string quote)))
+          (push (car quoted) pieces)
+          (setq start (cdr quoted))))
+      (nconc (nreverse pieces) (split-string (substring string start) sep t)))))
+
+(defun combine-and-quote-strings (strings &optional separator)
+  "Join STRINGS, double-quoting separators, backslashes and quotes.
+This format is for Lisp readers. Use shell-quote-argument for shell input."
+  (let ((sep (or separator " ")))
+    (save-match-data
+      (mapconcat (lambda (text)
+                   (if (or (string-match "[\"\\\\]" text)
+                           (string-match (regexp-quote sep) text))
+                       (let ((print-escape-newlines nil)) (prin1-to-string text))
+                     text))
+                 strings sep))))
 
 ;; From FSF 21.1; ELLIPSES is XEmacs addition.
 

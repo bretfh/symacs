@@ -210,7 +210,7 @@ def completion_test():
     shot('restored')
     expect(lambda: chord('C-x C-f', '-M','ctrl','-k','x','-k','f','-m','ctrl'),
            'find-file prompt')
-    expect(lambda: type_keys('~/rot'), 'current rotate.txt')
+    expect(lambda: type_keys('~/search/rot'), 'current rotate.txt')
     shot('filename')
     expect(lambda: type_keys('-k', 'Return'), 'selected rotate.txt', 'rows closed')
     execute_extended('consult-line', 'consult prompt')
@@ -223,6 +223,15 @@ def completion_test():
     expect(lambda: type_keys('-k', 'Return'), 'consult prompt')
     expect(lambda: type_keys('unique'), 'rows 1', 'preview line 2 zmacs-region')
     expect(lambda: chord('C-g', '-M','ctrl','-k','g','-m','ctrl'), 'prompt closed', 'restored line 3')
+    execute_extended('consult-ripgrep', 'ripgrep prompt')
+    expect(lambda: type_keys('uniquezig'), 'current 2:uniquezig')
+    shot('ripgrep')
+    expect(lambda: type_keys('-k', 'Return'), 'selected target.txt',
+           'writable match line 2', 'prompt closed')
+    execute_extended('consult-buffer', 'buffer prompt')
+    expect(lambda: type_keys('rotate'), 'buffer candidate rotate.txt')
+    shot('buffers')
+    expect(lambda: type_keys('-k', 'Return'), 'selected rotate.txt', 'prompt closed')
     assert not seen('*Warnings*'), 'error or warning during completion'
 
 def latency_test():
@@ -570,7 +579,11 @@ try:
         org_file.write_text(original)
         os.environ['SXCL_ORG_FIXTURE'] = str(org_file)
     if completion_only:
-        (home / 'rotate.txt').write_text('same\nunique\nsame\n')
+        search = home / 'search'
+        search.mkdir(exist_ok=True)
+        subprocess.run(['git', 'init', '-q', search], check=True)
+        (search / 'rotate.txt').write_text('same\nunique\nsame\n')
+        (search / 'target.txt').write_text('one\nuniquezig\nthree\n')
     if editing_only:
         os.environ['SXCL_EDITING'] = str(home / 'harbor.txt')
     probe = out / 'events'

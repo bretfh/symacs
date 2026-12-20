@@ -88,6 +88,18 @@ HORIZONTAL selects columns.  IGNORE relaxes the configured window minima."
 
 (defvar window--parameter-table (make-hash-table :test 'eq :weakness 'key)
   "Parameters held for the lifetime of each native window.")
+(defun window-next-buffers (&optional window)
+  "Return the live buffers in WINDOW's forward history."
+  (let ((buffers (window-parameter window 'next-buffers)))
+    (delq nil (mapcar (lambda (b) (and (buffer-live-p b) b)) buffers))))
+
+(defun set-window-next-buffers (window buffers)
+  "Replace WINDOW's forward history with a copy of BUFFERS."
+  (dolist (b buffers)
+    (unless (bufferp b) (signal 'wrong-type-argument (list 'bufferp b))))
+  (set-window-parameter window 'next-buffers (copy-sequence buffers))
+  buffers)
+
 (defun window-parameters (&optional window)
   "Return a copy of the parameters associated with WINDOW."
   (copy-alist (gethash (or window (selected-window)) window--parameter-table)))

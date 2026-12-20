@@ -235,6 +235,10 @@ If you quit, the process is killed with SIGINT, or SIGKILL if you
             (coding-system-for-write (or coding-system-for-write (cdr default-process-coding-system))))
         (apply #'start-process name buffer program arguments)))))
 
+(defun process-file-shell-command (command &optional infile buffer display)
+  "Run COMMAND via the shell, using process-file's file handlers and destination."
+  (process-file shell-file-name infile buffer display shell-command-switch command))
+
 (defun process-file (program &optional infile destination display &rest args)
   "Run PROGRAM synchronously in default-directory, respecting file handlers."
   (let ((handler (find-file-name-handler default-directory 'process-file)))

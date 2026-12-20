@@ -36,6 +36,9 @@
                               "heading migrated" "heading original")))))))
 
 (defun sxcl-probe-command ()
+  (when (and (getenv "SXCL_PROBE_COMPLETION") (equal (buffer-name) "target.txt")
+             buffer-file-name (not buffer-read-only))
+    (sxcl-probe-log (format "writable match line %d" (line-number-at-pos))))
   (when (and (getenv "SXCL_PROBE_COMPLETION") (equal (buffer-name) "rotate.txt"))
     (sxcl-probe-log (format "rotate line %d" (line-number-at-pos))))
   (when (and (getenv "SXCL_REVIEW_EXTENSION") (equal (buffer-name) "review.txt"))
@@ -251,6 +254,8 @@
       (sxcl-probe-log (cond ((not prompt) "prompt closed")
                             ((string-match "^Load trusted system definition:" prompt) "system prompt")
                             ((string-match "^Go to line" prompt) "consult prompt")
+                            ((string-match "^Switch to:" prompt) "buffer prompt")
+                            ((string-match "^Ripgrep" prompt) "ripgrep prompt")
                             ((string-match "^Review note:" prompt) "review note")
                             ((string-match "^Replacement line:" prompt) "review replacement")
                             ((string-match "^Inspect dispatch" prompt) "dispatch input")
@@ -313,6 +318,9 @@
                    (format "preview line %d %s"
                            (line-number-at-pos (overlay-start ov))
                            (sxcl-view-face (overlay-get ov 'face))))))))
+          (when (and (eq vertico--total 1)
+                     (string-match "rotate\\.txt" (vertico--candidate)))
+            (sxcl-probe-log "buffer candidate rotate.txt"))
           (dolist (row rows)
             (sxcl-probe-log (concat (if (car row) "current " "candidate ")
                                     (mapconcat 'cdr (cdr row) ""))))))))

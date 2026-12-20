@@ -107,6 +107,7 @@ static int update_tick;
 
 /* Nonzero means delete a process right away if it exits.  */
 int delete_exited_processes;
+static Fixnum read_process_output_max;
 
 /* Hash table which maps USIDs as returned by create_stream_pair_cb to
    process objects. Processes are not GC-protected through this! */
@@ -1128,15 +1129,32 @@ Tell PROCESS that it has logical window size HEIGHT and WIDTH.
    starting with our buffered-ahead character if we have one.
    Yield number of characters read.
 
-   This function reads at most 1024 bytes.
+   An ordinary read is limited by read-process-output-max.
    If you want to read all available subprocess output,
    you must call it repeatedly until it returns zero.  */
 
+static Charcount read_process_chunk(Lisp_Object process, Bufbyte *chars, Bytecount capacity);
+
 Charcount read_process_output(Lisp_Object process)
+{
+	/* A filter can recursively accept input from another process.
+	   Keep storage local to the read and release it on a Lisp exit. */
+	Bufbyte local[4096], *chars;
+	int limit = max(MAX_EMCHAR_LEN, min(read_process_output_max, 1024 * 1024));
+	if (limit <= (int)sizeof(local) || XPROCESS(process)->filter_does_read)
+		return read_process_chunk(process, local, min(limit, (int)sizeof(local)));
+	int depth = specpdl_depth();
+	chars = xnew_atomic_array(Bufbyte, limit);
+	record_unwind_protect(free_malloced_ptr, make_opaque_ptr(chars));
+	Charcount count = read_process_chunk(process, chars, limit);
+	unbind_to(depth, Qnil);
+	return count;
+}
+
+static Charcount read_process_chunk(Lisp_Object process, Bufbyte *chars, Bytecount capacity)
 {
 	/* This function can GC */
 	Bytecount nbytes, nchars;
-	Bufbyte chars[1024];
 	Lisp_Object outstream;
 	Lisp_Process *p = XPROCESS(process);
 
@@ -1178,7 +1196,7 @@ Charcount read_process_output(Lisp_Object process)
 	case PROCESS_TYPE_SSL:
 	default:
 		nbytes = Lstream_read(XLSTREAM(DATA_INSTREAM(p)),
-				      chars, sizeof(chars));
+				      chars, capacity);
 		break;
 	}
 
@@ -2471,6 +2489,13 @@ nil means don't delete them until `list-processes' is run.
 									 */ );
 
 	delete_exited_processes = 1;
+
+	DEFVAR_INT("read-process-output-max", &read_process_output_max /*
+Maximum bytes requested per asynchronous process read.
+The limit is bounded by one internal character and one MiB. Filters
+which perform their own reads manage their own buffer sizes.
+								 */ );
+	read_process_output_max = 65536;
 
 	DEFVAR_CONST_LISP("null-device", &Vnull_device	/*
 Name of the null device, which differs from system to system.

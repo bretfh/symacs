@@ -3657,7 +3657,7 @@ EXFUN(Fsymbol_value, 1);
 EXFUN(Fsystem_name, 0);
 EXFUN(Fthrow, 2);
 EXFUN(Ftimes, MANY);
-EXFUN(Ftruncate, 1);
+EXFUN(Ftruncate, 2);
 EXFUN(Fundo_boundary, 0);
 EXFUN(Funhandled_file_name_directory, 1);
 EXFUN(Funlock_buffer, 0);

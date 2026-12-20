@@ -14,6 +14,8 @@
     (prin1 (list (and (memq one timer-idle-list) t)
                  (and (memq two timer-idle-list) t)
                  (memq two timer-list)
+                 (time-equal-p nil nil)
+                 (time-less-p nil nil)
                  (time-equal-p '(1 . 2) 0.5)
                  (time-less-p '(1 . 3) '(1 . 2))
                  (time-convert (time-add '(1 . 3) '(2 . 3)) 'list)

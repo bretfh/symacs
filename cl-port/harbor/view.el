@@ -99,6 +99,25 @@
         ;; The active view must still dispatch keys and paint prompts.
         (save-buffers-kill-emacs)))))
 
+(defun sxcl-view-prompt-text ()
+  "Honor display strings on the prompt, separate from editable input."
+  (let ((text (sxview-prompt)) (end (point-min)))
+    (when (> end 1)
+      (save-restriction
+        (widen)
+        (let ((pos 1) prefix)
+          (dolist (ov (sort (overlays-in 1 end)
+                            (lambda (a b) (< (overlay-start a) (overlay-start b)))))
+            (let ((replacement (overlay-get ov 'display))
+                  (start (overlay-start ov)) (stop (overlay-end ov)))
+              (when (and (stringp replacement) (<= pos start) (< start stop)
+                         (<= stop end) (<= (1- stop) (length text)))
+                (setq prefix (concat prefix (substring text (1- pos) (1- start))
+                                     replacement)
+                      pos stop))))
+          (when prefix (setq text (concat prefix (substring text (1- pos))))))))
+    text))
+
 (defun sxcl-view-draw ()
   (let* ((active (selected-window))
          (mini (eq active (minibuffer-window)))
@@ -107,7 +126,7 @@
           ;; area. A new minibuffer, e.g. exit confirmation, takes priority.
           (when (and mini (not (eq sxcl-view-exit-query (minibuffer-depth))))
             (with-current-buffer (window-buffer active)
-              (concat (sxview-prompt)
+              (concat (sxcl-view-prompt-text)
                       (buffer-substring (point-min) (point)) "|"
                       (buffer-substring (point) (point-max))))))
          (sxcl-view-echo (or (and sxcl-view-exit-query (current-message))

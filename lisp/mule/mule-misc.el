@@ -55,19 +55,6 @@ two arguments START and END corresponding to character position.")
 (defun string-to-char-list (str)
   (mapcar 'identity str))
 
-(defun string-width (string)
-  "Return number of columns STRING occupies when displayed.
-Uses the charset-columns attribute of the characters in STRING,
-which may not accurately represent the actual display width when
-using a window system."
-  (let ((col 0)
-	(len (length string))
-	(i 0))
-    (while (< i len)
-      (setq col (+ col (charset-width (char-charset (aref string i)))))
-      (setq i (1+ i)))
-    col))
-
 (defalias 'string-columns 'string-width)
 (make-obsolete 'string-columns 'string-width)
 

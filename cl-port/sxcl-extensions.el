@@ -64,8 +64,14 @@
 (dolist (fn '(define-fringe-bitmap fringe-bitmap-p destroy-fringe-bitmap))
   (autoload fn (expand-file-name "sxcl-fringe" sxcl-directory)))
 
-(autoload 'consult-line (expand-file-name "sxcl-consult" sxcl-directory)
-  "Search lines in the current buffer, previewing the selected match." t)
+(let ((consult (expand-file-name "sxcl-consult" sxcl-directory)))
+  (autoload 'consult-line consult "Preview and select a line in the current buffer." t)
+  (autoload 'consult-line-multi consult "Search across the project's live buffers." t)
+  (autoload 'consult-buffer consult "Preview and switch buffers." t)
+  (autoload 'consult-find consult "Find files by name in the project or directory." t)
+  (autoload 'consult-git-grep consult "Search tracked files with Git." t)
+  (autoload 'consult-ripgrep consult "Search file contents with ripgrep." t))
+(autoload 'project-current (expand-file-name "sxcl-project" sxcl-directory))
 
 (autoload 'magit-status (expand-file-name "sxcl-magit" sxcl-directory)
   "Show Git status for the current repository." t)

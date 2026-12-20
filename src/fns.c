@@ -369,6 +369,54 @@ Symbols are also allowed; their print names are used instead.
 		!memcmp(string_data(p1), string_data(p2), len)) ? Qt : Qnil;
 }
 
+static Charcount
+comparison_range(Lisp_Object string, Lisp_Object start, Lisp_Object end,
+		 Charcount *offset)
+{
+	CHECK_STRING(string);
+	Charcount size = string_char_length(XSTRING(string));
+	if (!NILP(start)) CHECK_INT(start);
+	if (!NILP(end)) CHECK_INT(end);
+	Charcount a = NILP(start) ? 0 : XINT(start);
+	Charcount b = NILP(end) ? size : XINT(end);
+	if (a < 0) a += size;
+	if (b < 0) b += size;
+	if (b > size) b = size;
+	if (a < 0 || a > b)
+		args_out_of_range_3(string, start, end);
+	*offset = a;
+	return b - a;
+}
+
+DEFUN("compare-strings", Fcompare_strings, 6, 7, 0, /*
+Compare STRING1 from START1 to END1 with STRING2 from START2 to END2.
+Nil bounds select the respective ends. Negative indices count backwards.
+Return t for equal ranges. Otherwise return one plus the common prefix
+length, negated when the first range sorts before the second.
+With IGNORE-CASE, compare upper-case characters.
+*/
+      (string1, start1, end1, string2, start2, end2, ignore_case))
+{
+	Charcount a, b;
+	Charcount n = comparison_range(string1, start1, end1, &a);
+	Charcount m = comparison_range(string2, start2, end2, &b);
+	Bufbyte *p = XSTRING_DATA(string1), *q = XSTRING_DATA(string2);
+	p += charcount_to_bytecount(p, a);
+	q += charcount_to_bytecount(q, b);
+	for (Charcount i = 0; i < n && i < m; ++i) {
+		Emchar x = charptr_emchar(p), y = charptr_emchar(q);
+		if (x != y && !NILP(ignore_case)) {
+			x = UPCASE(current_buffer, x);
+			y = UPCASE(current_buffer, y);
+		}
+		if (x != y) return make_int(x < y ? -(i + 1) : i + 1);
+		INC_CHARPTR(p);
+		INC_CHARPTR(q);
+	}
+	if (n == m) return Qt;
+	return make_int(n < m ? -(n + 1) : m + 1);
+}
+
 DEFUN("string-lessp", Fstring_lessp, 2, 2, 0,	/*
 Return t if first arg string is less than second in lexicographic order.
 If I18N2 support (but not Mule support) was compiled in, ordering is
@@ -3880,6 +3928,7 @@ void syms_of_fns(void)
 	DEFSUBR(Flength);
 	DEFSUBR(Fsafe_length);
 	DEFSUBR(Fstring_equal);
+	DEFSUBR(Fcompare_strings);
 	DEFSUBR(Fstring_lessp);
 	DEFSUBR(Fstring_greaterp);
 	DEFSUBR(Fstring_modified_tick);
