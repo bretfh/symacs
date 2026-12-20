@@ -627,6 +627,21 @@
               (make-instance 'sxcl-stream-check))))"
  '("same same"))
 
+(sxcl-object-check
+ "(values (format nil \"~,2F|~,2E|~$\" 0.125d0 9.999d0 -12.5d0)
+          (format nil \"abc~(~A~10Tz~)\" \"dEF\")
+          (multiple-value-list (sxcl--shortest-digits least-positive-double-float))
+          (multiple-value-list (sxcl--shortest-digits -0.0d0))
+          (multiple-value-list (sxcl--fixed-digits 9.999d0 2))
+          (handler-case (format nil \"~{x~}\" '(1)) (error () :stopped))
+          (format nil \"~3{x~}\" '(1))
+          (with-output-to-string (stream)
+            (sxcl--format-parts stream
+              '((\"{\" nil #\\Space ((\"d\" 3 #\\0) (\"^\" nil #\\Space) \",\"))
+                (\"[\" nil #\\Space (1 (\"a\") (\"b\")))) '((3 4) 8))))"
+ '("0.12|1.00e+1|-12.50" "abcdef    z" ("5" -323 nil) ("0" 1 t)
+   ("1000" 2 nil) :stopped "xxx" "003,004b"))
+
 ;; Every path must retain the CL operator and the original argument list.
 (sxcl-object-check
  "(let ((seen nil))

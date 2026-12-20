@@ -58,6 +58,13 @@ awk '
     take { print }
     END { if (!take) exit 1 }
 ' "$MISER_SOURCE/tests/lisp/pathnames.lisp" > "$out/path-tests.lisp"
+# SXCL shares one binary64 type across CL float names. The two groups
+# requiring distinct single/double representations are excluded here.
+# Keep the other groups and helpers verbatim.
+sed -e '/(:local-nicknames /d' \
+    -e '/^(deftest format-numbers$/,/^$/d' \
+    -e '/^(deftest decimal-digits$/,/^$/d' \
+    "$MISER_SOURCE/tests/lisp/format.lisp" > "$out/format-tests.lisp"
 # Skip the host cross-compiler setup and call SXCL's public CL entry points.
 {
     echo '(defpackage :sxcl-pprint-tests (:use :cl))'

@@ -1637,7 +1637,7 @@ and binds =*print-case*= to =:upcase= for the literal comparisons.
 The same command runs the [[file:cl-port/miser-library-tests.el][upstream harness]] from =tests/lisp/harness.lisp=.
 The only VM primitive it needs is =%exit=. Here that throws a status back
 to the batch driver. Test registration, assertions and reporting all run
-in SXCL. All 32 groups below pass from source and in a new process that
+in SXCL. All 38 groups below pass from source and in a new process that
 loads the compiled tests.
 
 | Upstream input | Groups | What runs here |
@@ -1650,6 +1650,14 @@ loads the compiled tests.
 | =streams.lisp= | 1 | Composite streams, including byte I/O in a private fixture directory |
 | =pathnames.lisp= | 2 | Wildcard captures, substitution and logical host rules on Unix |
 | =loop.lisp= | 7 | Entire file, including parallel bindings, typed initialization, hash and package iteration, and expansion at runtime |
+| =format.lisp= | 6 | Control strings, layout, printer dispatch, shared and circular objects, macro expansion and readable printing |
+
+The other two =format.lisp= groups assume distinct binary32 and binary64
+representations. SXCL uses binary64 for all four float names. The
+[[file:cl-port/conformance.sxcl][SBCL comparisons]] cover numeric directives shared by the implementations.
+[[file:cl-port/object-tests.el][SXCL tests]] check the smallest subnormal, signed zero, rounding ties to
+even and a carry across a decimal exponent. For example, =~,2F= prints
+=0.125d0= as =0.12= here and =0.13= on the SBCL used for comparison.
 
 [[file:cl-port/strings.sxcl][String comparisons]] return character indices in the original string.
 Case conversion works in place on adjustable strings and on selected
@@ -2760,8 +2768,26 @@ the collected text. Both kinds of stream can be dynamically bound.
 
 The last form yields ="Total 42"=. =cl:format= accepts a destination,
 including nil to collect text, t for =*standard-output*= and explicit
-output streams. It handles simple object, character and integer
-directives, padding, line breaks, indirection and list iteration.
+output streams. A string with a fill pointer can also receive output.
+Tabs and fresh lines start at the column after the existing text.
+
+[[file:cl-port/format.sxcl][The formatter]] and [[file:cl-port/digits.sxcl][decimal conversion]] adapt Miser's Lisp to the streams and
+logical blocks on the shared editor heap. The compiler macro for
+=format= parses literal control strings once. A variable control string
+is parsed each time, so edits to it take effect immediately. Both use
+the same argument positions, iteration and escape rules. A =formatter=
+function returns the unused argument list. An older compiled formatter
+can still pass its saved directives to =sxcl--format-parts=.
+
+#+begin_src lisp
+(format nil "~:{~A~^ ~A~:^; ~}." '((1 2) (3 4) (5 6)))
+;; "1 2; 3 4; 5 6."
+(format nil "~:D | ~:R | ~16,8,'0R" 1020304 42 255)
+;; "1,020,304 | forty-second | 000000FF"
+(funcall (formatter "~A~^/~A") (make-string-output-stream) 1 2 3)
+;; (3)
+#+end_src
+
 =elisp:format= keeps the editor's percent syntax. The default output
 streams write to the editor. The default input stream asks for a line
 in the minibuffer. In batch mode it reads UTF-8 from standard input.
@@ -2985,7 +3011,8 @@ designator =t= uses =*terminal-io*=, initially a two-way stream.
 The same designator works for input functions such as =read=.
 
 Inside a logical block =format= accepts =~W=, =~_=, =~I= and section tabs
-with =~:T=. Full =~<...~:>= format syntax remains open. Margins count
+with =~:T=. A closing =~:>= selects a logical block, while =~>= selects
+justification. =~:@>= inserts fill breaks at literal spaces. Margins count
 characters with eight-column tab stops. Wide glyphs and combining
 characters can occupy different widths on screen.
 

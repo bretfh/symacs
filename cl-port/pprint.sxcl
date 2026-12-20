@@ -436,11 +436,11 @@ The standard dispatch table cannot be changed."
   (sxcl--pp-list stream object colon-p :fill (or tabsize 16)))
 
 (defun sxcl--pp-quote (stream object)
-  (let ((tail (cdr object)))
+  (let ((tail (cdr object))
+        (visible (or *print-readably* (null *print-length*) (> *print-length* 1))))
     (if (and (consp tail) (null (cdr tail))
-             (or *print-readably* (null *print-length*) (> *print-length* 1))
-             (or (not sxcl--print-visits) (not (sxcl--visit tail))))
-        (let ((sxcl--pp-checked-tail tail))
+             (or (not visible) (not sxcl--print-visits) (not (sxcl--visit tail))))
+        (let ((sxcl--pp-checked-tail (and visible tail)))
           (sxcl--pp-call-with-logical-block
            stream object
            (lambda (out state)

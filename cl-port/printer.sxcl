@@ -28,7 +28,7 @@
          (*print-case* :upcase) (*print-array* t) (*print-gensym* t)
          (*read-suppress* nil) (*print-escape* t) (*print-readably* t)
          (*print-pretty* nil) (*print-right-margin* nil) (*print-miser-width* nil)
-         (*print-lines* nil) (*print-pprint-dispatch* (copy-pprint-dispatch nil))
+         (*print-lines* nil) (*print-pprint-dispatch* sxcl--pp-standard-dispatch)
          (*print-circle* nil) (*print-level* nil) (*print-length* nil))
      ,@body))
 

@@ -2202,6 +2202,56 @@ ignored" :end 3) (read-line in)))
   (values (= (coerce 1/10 'double-float) 0.1d0)
           (= (coerce -1/1600 'double-float) -0.000625d0)
           (= (expt 2 -3) 1/8)))
+(sxcl-expect-values :format-radices ("forty-two forty-second MCMXCIV IIII" "1,234,567|000000FF" "-18446744073709551616|FFFFFFFFFFFFFFFF")
+  (values (format nil "~R ~:R ~@R ~:@R" 42 42 1994 4)
+          (format nil "~:D|~16,8,'0R" 1234567 255)
+          (format nil "~D|~X" -18446744073709551616 18446744073709551615)))
+
+(sxcl-expect-values :format-money ("-12.50" "0003.75" "0.12" "10.00")
+  (values (format nil "~$" -25/2) (format nil "~2,4$" 15/4)
+          (format nil "~,2F" 0.124d0) (format nil "~,2F" 9.999d0)))
+
+(sxcl-expect-values :format-precision ("1.23e+1" "123.0    " "100000000000000000000000.0")
+  (values (format nil "~,2,,,,,'eE" 12.3d0)
+          (format nil "~,4G" 123.0d0)
+          (format nil "~F" 1.0d23)))
+
+(sxcl-expect-values :format-repetition ("1 2; 3 4; 5 6." "1/2 3" "1,2,3" "(empty)")
+  (values (format nil "~:{~A~^ ~A~:^; ~}." '((1 2) (3 4) (5 6)))
+          (format nil "~@? ~A" "~A/~A" 1 2 3)
+          (format nil "~@{~A~^,~}" 1 2 3)
+          (format nil "~{(empty)~:}" nil)))
+
+(sxcl-expect-values :format-arguments ("1331" "--7" "many" "a, b and c")
+  (values (format nil "~A~*~A~:*~A~0@*~A" 1 2 3)
+          (format nil "~v,vD" 3 #\- 7)
+          (format nil "~#[none~;one~:;many~]" 1 2)
+          (format nil "~{~A~^~#[~; and ~:;, ~]~}" '("a" "b" "c"))))
+
+(sxcl-expect-values :format-justify ("AA  *BBBB**CCCC" "abcdef    z" "x    y" "a    b")
+  (values (format nil "~15,,,'*<AA~4T~;BBBB~;CCCC~>")
+          (format nil "abc~(def~10Tz~)")
+          (format nil "x~5Ty")
+          (format nil "~6<~a~;~a~>" "a" "b")))
+
+(sxcl-expect-values :format-target ("abc Z" nil)
+  (let ((s (make-array 3 :element-type 'character :adjustable t
+                       :fill-pointer 3 :initial-contents "abc")))
+    (let ((r (format s "~4TZ"))) (values (subseq s 0) r))))
+
+(sxcl-expect-values :format-rest ("one/two" ("extra"))
+  (let* ((stream (make-string-output-stream))
+         (tail (funcall (formatter "~A~^/~A") stream "one" "two" "extra")))
+    (values (get-output-stream-string stream) tail)))
+
+(sxcl-expect-values :format-logical-block (t "(1 ...)")
+  (let ((*print-pretty* t) (*print-miser-width* nil))
+    (values (let ((*print-right-margin* 3))
+              (string= (format nil "~:@<~@{~A~^ ~}~:@>" 1 2 3)
+                       (format nil "(1~% 2~% 3)")))
+            (let ((*print-length* 1))
+              (format nil "~:<~@{~W~^ ~_~}~:>" '(1 2 3))))))
+
 (sxcl-expect-values :decimal-output ("0.12500000" "1.25e+1")
   (values (format nil "~,8F" 1/8) (format nil "~,2,,,,,'eE" 12.5)))
 
