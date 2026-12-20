@@ -1479,8 +1479,8 @@ The default SXCL installation has no dependency on that checkout.
 
 At =bd780c8= the [[file:cl-port/miser-surface.el][inventory]] reads the 978 external names in
 =src/kernel/common-lisp.lisp= as data and asks the running CL package
-which it exports. SXCL exports 865 of those names. The remaining
-113 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
+which it exports. SXCL exports 869 of those names. The remaining
+109 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
 options in an exported operation need independent behavioral tests.
 
 The [[file:cl-port/miser-tests.el][client]] loads the original files from Miser's =src/compiler/= directory.
@@ -1624,7 +1624,16 @@ The [[file:cl-port/ppcre-tests.el][driver]] builds upstream =a2ea581=, then open
 the compiled system. Each pass creates a scanner, runs the collector,
 matches the current buffer and uses the second capture to edit it from
 Elisp. It also checks splitting, replacement, lookahead, case folding
-and a failed search. These are focused checks, not the upstream suite.
+and a failed search.
+
+Add =--simple= to evaluate each of the 80 forms in upstream =test/simple=
+using the original test package and Latin-1 input. Test 72 makes several
+scanners enumerate the full character range. This exhausts the 8192
+supplementary slots in the inherited character representation. Run it
+in a disposable editor. The other 79 forms pass. With =--simple-bmp= the
+test process sets =ppcre:*regex-char-code-limit*= to 65536 before those
+forms run. All 80 pass within that range. The editor default is unchanged.
+Neither option runs the separate Perl or Unicode corpus.
 
 After building, evaluate in a buffer containing =edit foo42=.
 
@@ -2336,7 +2345,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 370 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 376 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.
@@ -2499,6 +2508,12 @@ directory levels. =ensure-directories-exist= returns the path designator
 and whether it created directories. =rename-file= returns the merged
 destination and the old and new truenames. =file-write-date= and
 =get-universal-time= report seconds since the CL epoch.
+
+=encode-universal-time= and =decode-universal-time= use Gregorian dates
+and rational hours west of Greenwich for an explicit zone. Without a
+zone, both use the editor's local time routines. =get-decoded-time=
+uses the same local rules. The reported standard offset assumes a
+one-hour shift where daylight saving time is active.
 
 - Input is a snapshot. For UTF-8 text, =file-position= and =file-length=
   count characters. With =:element-type '(unsigned-byte 8)= they count

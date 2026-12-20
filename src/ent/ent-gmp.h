@@ -149,15 +149,14 @@ extern_inline Lisp_Object ent_mpz_downgrade_maybe(bigz);
 extern_inline Lisp_Object
 ent_mpz_downgrade_maybe(bigz n)
 {
-	if (!bigz_fits_int_p(n))
-		return make_bigz_bz(n);
-	else {
-		EMACS_INT i = bigz_to_int(n);
+	/* A tagged integer can be wider than C int. Test the full GMP
+	   result before narrowing it to the editor's signed payload. */
+	if (bigz_fits_long_p(n)) {
+		long i = bigz_to_long(n);
 		if (NUMBER_FITS_IN_AN_EMACS_INT(i))
 			return make_int(i);
-		else
-			return make_bigz_bz(n);
 	}
+	return make_bigz_bz(n);
 }
 
 

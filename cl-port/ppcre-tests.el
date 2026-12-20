@@ -1,6 +1,32 @@
 ;;; ppcre-tests.el --- Run upstream CL-PPCRE on live editor text
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+(defun sxcl-ppcre-simple (system bmp)
+  ;; The upstream simple-tests harness evaluates each form in Latin-1.
+  ;; Use the editor reader in place of the harness's Flexi-streams input.
+  (let ((dir (expand-file-name "test/" (file-name-directory system)))
+        (count 0) (failed 0))
+    (sxcl-load-file (expand-file-name "packages.lisp" dir))
+    (when bmp
+      (sxcl-eval-string "(setf ppcre:*regex-char-code-limit* 65536)"))
+    (let ((*package* (sxcl-find-package "CL-PPCRE-TEST"))
+          (coding-system-for-read 'iso-8859-1))
+      (with-temp-buffer
+        (insert-file-contents (expand-file-name "simple" dir))
+        (dolist (form (sxcl--read-forms (buffer-string)))
+          (setq count (1+ count))
+          (condition-case exc
+              (unless (car (sxcl-eval-values form))
+                (error "Returned nil for %S" form))
+            (error
+             (setq failed (1+ failed))
+             (princ (format "Test %d failed %S
+" count exc)))))))
+    (princ (format "CL-PPCRE simple (%s) %d/%d passed
+"
+                   (if bmp "BMP" "default") (- count failed) count))
+    (unless (and (> count 0) (zerop failed)) (error "CL-PPCRE simple suite failed"))))
+
 (let ((stage (getenv "SXCL_PPCRE_STAGE")) (out (getenv "SXCL_PPCRE_OUTPUT")))
   (if (equal stage "build")
       (let ((*read-eval* t))
@@ -32,4 +58,7 @@
         (insert "43"))
       (unless (equal (buffer-string) "edit foo43")
         (error "Edited the wrong capture"))))
-  (princ (format "CL-PPCRE %s passed matching and buffer edits\n" stage)))
+  (princ (format "CL-PPCRE %s passed matching and buffer edits\n" stage))
+  (let ((suite (getenv "SXCL_PPCRE_SUITE")))
+    (when (and (equal stage "reload") (member suite '("--simple" "--simple-bmp")))
+      (sxcl-ppcre-simple (getenv "SXCL_PPCRE_SYSTEM") (equal suite "--simple-bmp")))))

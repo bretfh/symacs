@@ -3,12 +3,14 @@
 # Compile trusted upstream sources. The second editor only loads bytecode.
 set -euo pipefail
 port=$(cd "$(dirname "$0")" && pwd)
-if [[ $# != 1 || ! -f "$1/cl-ppcre.asd" ]]; then
-    echo 'usage: check-ppcre CL-PPCRE-DIRECTORY' >&2
+if [[ $# -lt 1 || $# -gt 2 || ! -f "$1/cl-ppcre.asd" ||
+      (${2:-} && $2 != --simple && $2 != --simple-bmp) ]]; then
+    echo 'usage: check-ppcre CL-PPCRE-DIRECTORY [--simple|--simple-bmp]' >&2
     exit 2
 fi
 export SXCL_PPCRE_SYSTEM=$(realpath "$1/cl-ppcre.asd")
 export SXCL_PPCRE_OUTPUT=${SXCL_BUILD_ROOT:-$port/.build}/ppcre
+export SXCL_PPCRE_SUITE=${2:-}
 mkdir -p "$SXCL_PPCRE_OUTPUT"
 for stage in build reload; do
     SXCL_PPCRE_STAGE=$stage "${SXCL_TEST_EXECUTABLE:-$port/../sxcl}" -Q --batch \

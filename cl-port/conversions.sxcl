@@ -188,6 +188,25 @@
        (dotimes (i (length a) t)
          (unless (eql (aref a i) (aref b i)) (return nil)))))
 
+(defun sxhash (object)
+  ;; EQUAL compares pathnames and displaced strings by content. Sample
+  ;; bounded prefixes so circular lists and very long views are safe.
+  (labels ((hash (x depth)
+             (cond ((zerop depth) 0)
+                   ((consp x)
+                    (+ (* 33 (hash (car x) (1- depth))) (hash (cdr x) (1- depth))))
+                   ((sxcl--pathname-class-p (sxcl--instance-class x))
+                    (elisp:sxhash-equal (sxcl--path-text x)))
+                   ((or (stringp x) (bit-vector-p x))
+                    (let ((h (length x)))
+                      (dotimes (i (min 16 (length x)) h)
+                        (setq h (logand most-positive-fixnum
+                                        (+ (* 33 h) (elisp:sxhash-eql (aref x i))))))))
+                   ((symbolp x) (elisp:sxhash-equal (symbol-name x)))
+                   ((arrayp x) (elisp:sxhash-eq x))
+                   (t (elisp:sxhash-equal x)))))
+    (logand most-positive-fixnum (hash object 6))))
+
 (defun equalp (a b)
   (cond ((eq a b) t)
         ((sxcl--pathname-class-p (sxcl--instance-class a)) (equal a b))

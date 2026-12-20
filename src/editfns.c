@@ -1222,7 +1222,7 @@ int lisp_to_time(Lisp_Object specified_time, time_t * result)
 			low = XCAR(low);
 		CHECK_INT(high);
 		CHECK_INT(low);
-		*result = (XINT(high) << 16) + (XINT(low) & 0xffff);
+		*result = (time_t)(((uint64_t)XINT(high) << 16) | (XINT(low) & 0xffff));
 		return *result >> 16 == XINT(high);
 #if defined HAVE_MPZ && defined WITH_GMP
 	} else if (BIGZP(specified_time)) {
@@ -1423,11 +1423,11 @@ ZONE is an integer indicating the number of seconds east of Greenwich.
 
 static void set_time_zone_rule(char *tzstring);
 
-/* from GNU Emacs 21, per Simon Josefsson, modified by stephen
-   The slight inefficiency is justified since negative times are weird. */
+/* The low word is unsigned, so the high word must round down even for
+   dates before 1970. Use the same arithmetic shift as lisp_to_time. */
 Lisp_Object make_time(time_t tval)
 {
-	return list2(make_int(tval < 0 ? tval / 0x10000 : tval >> 16),
+	return list2(make_int(tval >> 16),
 		     make_int(tval & 0xFFFF));
 }
 

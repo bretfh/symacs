@@ -231,6 +231,64 @@
 (defun get-universal-time ()
   (sxcl--universal-time (elisp:current-time)))
 
+(defun sxcl--year-start (year)
+  ;; Days since Monday, 1 January 1900. Count completed leap years.
+  (let ((n (1- year)))
+    (+ (* 365 (- year 1900)) (floor n 4) (- (floor n 100)) (floor n 400) -460)))
+
+(defun sxcl--month-days (month year)
+  (if (and (= month 2) (zerop (mod year 4))
+           (or (not (zerop (mod year 100))) (zerop (mod year 400))))
+      29
+    (aref #(0 31 28 31 30 31 30 31 31 30 31 30 31) month)))
+
+(defun sxcl--zone-seconds (zone)
+  (unless (and (rationalp zone) (<= -24 zone 24) (integerp (* zone 60)))
+    (error "Expected a time zone in whole minutes, got %S" zone))
+  (* zone 3600))
+
+(defun encode-universal-time (second minute hour date month year &optional zone)
+  (check-type second (integer 0 59))
+  (check-type minute (integer 0 59))
+  (check-type hour (integer 0 23))
+  (check-type month (integer 1 12))
+  (check-type year (or (integer 0 99) (integer 1900)))
+  (when (< year 100)
+    (let ((start (- (nth 5 (elisp:decode-time)) 50)))
+      (setq year (+ start (mod (- year start) 100)))))
+  (unless (and (integerp date) (<= 1 date (sxcl--month-days month year)))
+    (error "Invalid day %S for month %S of %S" date month year))
+  (if (null zone)
+      (sxcl--universal-time (elisp:encode-time second minute hour date month year))
+    (let ((days (+ (sxcl--year-start year) (1- date))))
+      (do ((m 1 (1+ m))) ((= m month))
+        (incf days (sxcl--month-days m year)))
+      (+ (* days 86400) (* hour 3600) (* minute 60) second (sxcl--zone-seconds zone)))))
+
+(defun decode-universal-time (time &optional zone)
+  (check-type time (integer 0))
+  (if (null zone)
+      (multiple-value-bind (high low) (floor (- time 2208988800) 65536)
+        (destructuring-bind (s m h d month year weekday dst east)
+            (elisp:decode-time (list high low))
+          (values s m h d month year (mod (1- weekday) 7) dst
+                  (- (if dst 1 0) (/ east 3600)))))
+    ;; A Gregorian 400-year cycle contains 146097 days. Correct the
+    ;; average-year estimate at either end before walking the months.
+    (multiple-value-bind (days seconds) (floor (- time (sxcl--zone-seconds zone)) 86400)
+      (let ((year (+ 1900 (floor (* days 400) 146097))) (month 1) (day nil))
+        (while (< days (sxcl--year-start year)) (decf year))
+        (while (>= days (sxcl--year-start (1+ year))) (incf year))
+        (setq day (- days (sxcl--year-start year)))
+        (while (>= day (sxcl--month-days month year))
+          (decf day (sxcl--month-days month year))
+          (incf month))
+        (values (mod seconds 60) (mod (floor seconds 60) 60) (floor seconds 3600)
+                (1+ day) month year (mod days 7) nil zone)))))
+
+(defun get-decoded-time ()
+  (decode-universal-time (get-universal-time)))
+
 (defun file-write-date (path)
   (let ((info (elisp:file-attributes (namestring (merge-pathnames path)))))
     (when info (sxcl--universal-time (nth 5 info)))))
