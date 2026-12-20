@@ -30,7 +30,7 @@
   (inputs
    (map specification->package
         '("bash" "coreutils" "ncurses" "gmp" "zlib" "libunistring"
-          "wayland" "libxkbcommon" "cairo")))
+          "wayland" "libxkbcommon" "cairo" "pango" "fontconfig")))
   (arguments
    (list
     #:phases
@@ -79,6 +79,9 @@
                     #$(specification->package "emacs-magit")
                     #$(specification->package "emacs-with-editor")
                     #$(specification->package "emacs-dash"))
+            (setenv "SXCL_UNIFONT"
+                    (string-append #$(specification->package "font-gnu-unifont")
+                                   "/share/fonts/opentype"))
             (invoke "bash" "cl-port/harbor/build" "--inside")))
         (replace 'check
           (lambda* (#:key tests? #:allow-other-keys)

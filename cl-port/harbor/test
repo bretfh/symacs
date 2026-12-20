@@ -452,6 +452,7 @@ def clipboard_test():
     expect(lambda: click(56, 14), 'menu Edit')
     expect(lambda: type_keys('p'), 'yank', f'clip {len(sample)} ring 1')
     assert (out/'events.txt').read_bytes() == sample.encode('utf-8')
+    shot('unicode')
     # Reopen the saved UTF-8 in an independent editor.
     batch = [installed, '--batch'] if installed else ['cl-port/run', '-batch']
     reopened = run(*batch, '-eval',

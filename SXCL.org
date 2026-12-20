@@ -2662,7 +2662,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 450 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 459 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.
@@ -4260,6 +4260,19 @@ committed buffers of 1400 by 900, 2240 by 1440 and 1120 by 720. It
 clicks the same two characters after each scale change. Inspect the
 current buffer size with =(sxview-pixel-size)= from Elisp.
 
+*** Shaping and font coverage
+
+[[file:cl-port/harbor/draw.c][The painter]] positions ASCII glyphs directly on the grid. Pango shapes
+runs containing non-ASCII text, using the selected font and fallback
+faces. Harbor registers GNU Unifont and its supplementary face with
+Fontconfig in this process. The =--clipboard= test captures =unicode.png=
+after pasting a line containing Latin, Greek, Chinese and emoji.
+
+Combining marks stay with their base within a shaped run. The editor
+still allocates cells and maps positions before shaping. A face change
+or the block cursor can divide a cluster. Mixed-direction text needs a
+visual-to-logical position map for correct cursor and mouse movement.
+
 *** Keyboard layouts and composed text
 
 Harbor takes the keymap from the compositor. XKB resolves the shift
@@ -4280,9 +4293,8 @@ compares the UTF-8 bytes after visiting the file through Dired.
 
 Harbor supports one graphical frame. Very tight splits may clip. The
 view still copies completed display rows on refresh. Direct glyph
-output and damage-driven painting are open. Font
-fallback, input method protocols and full
-text shaping still need work or testing. File prompts use the editor
+output and damage-driven painting are open. Compositor input methods
+and cluster-aware editing still need work. File prompts use the editor
 minibuffer. There is no graphical file dialog or general adapter for
 arbitrary package menus yet.
 
