@@ -86,14 +86,19 @@ static int stream_initially_selected_for_input(struct console *con)
 	return noninteractive && initialized;
 }
 
-extern int stdout_needs_newline;
+extern int stdout_needs_newline, stderr_needs_newline;
 
 static void stream_delete_console(struct console *con)
 {
 	struct stream_console *stream_con = CONSOLE_STREAM_DATA(con);
 	if (stream_con) {
-		if (		/* stream_con->needs_newline */
-			   stdout_needs_newline) {	/* #### clean this up */
+		/* Preserve batch stdout exactly, including a final partial
+		   record. Only diagnostics get a terminating newline. */
+		if (noninteractive && stderr_needs_newline) {
+			fputc('\n', stream_con->err);
+			fflush(stream_con->err);
+			stderr_needs_newline = 0;
+		} else if (!noninteractive && stdout_needs_newline) {
 			fputc('\n', stream_con->out);
 			fflush(stream_con->out);
 		}

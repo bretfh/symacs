@@ -16,6 +16,19 @@ run_tests() {
     "$@" -l "$out/test.$ext" -f sxcl-check-process \
         -l "$out/timers.$ext" -f sxcl-test-idle-api -f sxcl-test-timer -f sxcl-test-reusable-timer </dev/null
 }
+# A diagnostic arriving between partial writes must stay on stderr.
+# Leave the final record unterminated to exercise stream shutdown too.
+check_streams() {
+    local tag=$1
+    shift
+    "$@" -eval '(progn (message "begin") (princ "a") (message "status")
+                       (write-char ?b) (terpri) (prin1 (list 1 2)))' \
+        </dev/null >"$out/$tag.stdout" 2>"$out/$tag.stderr"
+}
+check_streams gnu "${gnu[@]}" -Q --batch
+check_streams sxcl "$port/../sxcl" -Q --batch
+diff -u "$out"/{gnu,sxcl}.stdout
+diff -u "$out"/{gnu,sxcl}.stderr
 run_tests el "${gnu[@]}" -Q --batch > "$out/gnu.txt"
 test -s "$out/gnu.txt"
 editor=("$port/run" -batch -l "$port/native.el")

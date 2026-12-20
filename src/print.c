@@ -102,6 +102,9 @@ int print_unbuffered;
 FILE *termscript;		/* Stdio stream being used for copy of all output.  */
 
 int stdout_needs_newline;
+int stderr_needs_newline;
+/* GNU batch messages start on a new line after a print to stdout. */
+static int batch_print_pending;
 
 void debug_backtrace(void);
 
@@ -114,10 +117,8 @@ std_handle_out_external(FILE * stream, Lisp_Object lstream,
 {
 	assert(extptr != NULL);
 
-	if ( extlen == 0 ) {
-		stdout_needs_newline = 1;
+	if (extlen == 0)
 		return;
-	}
 	if (stream) {
 		fwrite(extptr, 1, extlen, stream);
 		if (must_flush)	fflush(stream);
@@ -129,7 +130,10 @@ std_handle_out_external(FILE * stream, Lisp_Object lstream,
 			fwrite(extptr, 1, extlen, termscript);
 			fflush(termscript);
 		}
-		stdout_needs_newline = extptr[extlen - 1] != '\n';
+		if (stream == stderr)
+			stderr_needs_newline = extptr[extlen - 1] != '\n';
+		else
+			stdout_needs_newline = extptr[extlen - 1] != '\n';
 	}
 }
 
@@ -443,8 +447,10 @@ output_string(Lisp_Object function, const Bufbyte * nonreloc,
 		echo_area_append(f, nonreloc, reloc, offset, len,
 				 Vprint_message_label);
 	} else if (EQ(function, Qt) || EQ(function, Qnil)) {
+		if (noninteractive && len)
+			batch_print_pending = 1;
 		write_string_to_stdio_stream(stdout, 0, newnonreloc, offset,
-					     len, Qterminal, print_unbuffered);
+					     len, Qterminal, noninteractive || print_unbuffered);
 	} else {
 		Charcount ccoff = bytecount_to_charcount(newnonreloc, offset);
 		Charcount iii;
@@ -470,8 +476,15 @@ static Lisp_Object canonicalize_printcharfun(Lisp_Object printcharfun)
 	if (NILP(printcharfun))
 		printcharfun = Vstandard_output;
 
-	if (EQ(printcharfun, Qt) || NILP(printcharfun))
-		printcharfun = Fselected_frame(Qnil);	/* print to minibuffer */
+	if (EQ(printcharfun, Qt) || NILP(printcharfun)) {
+		/* Batch stdout is a data stream. Routing it through the echo
+		   area lets a message from a process sentinel insert a newline
+		   in the middle of a record. It also retains all output in the
+		   echo buffer and repeatedly concatenates it on message-stack. */
+		if (noninteractive)
+			return Qt;
+		printcharfun = Fselected_frame(Qnil);
+	}
 
 	return printcharfun;
 }
@@ -511,8 +524,11 @@ print_prepare(Lisp_Object printcharfun, Lisp_Object * frame_kludge)
 	   the printer write into it.  print_finish() will notice this
 	   stream, and invoke echo_area_append() with the stream's buffer,
 	   only once.  */
-	if (FRAMEP(printcharfun)) {
-		CHECK_LIVE_FRAME(printcharfun);
+	/* Batch output also benefits from one encoding pass and flush
+	   for the whole object, especially when printing lists. */
+	if (FRAMEP(printcharfun) || EQ(printcharfun, Qt)) {
+		if (FRAMEP(printcharfun))
+			CHECK_LIVE_FRAME(printcharfun);
 		*frame_kludge = printcharfun;
 		printcharfun = make_resizing_buffer_output_stream();
 	}
@@ -529,7 +545,13 @@ static void print_finish(Lisp_Object stream, Lisp_Object frame_kludge)
 	RESET_PRINT_GENSYM;
 
 	/* See the comment in print_prepare().  */
-	if (FRAMEP(frame_kludge)) {
+	if (EQ(frame_kludge, Qt)) {
+		Lstream *str = XLSTREAM(stream);
+		Lstream_flush(str);
+		output_string(Qt, resizing_buffer_stream_ptr(str), Qnil,
+			      0, Lstream_byte_count(str));
+		Lstream_delete(str);
+	} else if (FRAMEP(frame_kludge)) {
 		struct frame *f = XFRAME(frame_kludge);
 		Lstream *str = XLSTREAM(stream);
 		CHECK_LIVE_FRAME(frame_kludge);
@@ -1778,6 +1800,14 @@ the output also will be logged to this file.
 		}
 	}
 
+	/* Device-directed writes here are echo-area messages. Never
+	   insert separators in explicit output to a Lisp stream. */
+	if (noninteractive && con && file == stderr && batch_print_pending) {
+		write_string_to_stdio_stream(stderr, con, (const Bufbyte *)"\n",
+					     0, 1, Qterminal, 1);
+		batch_print_pending = 0;
+	}
+
 	if (STRINGP(char_or_string))
 		write_string_to_stdio_stream(file, con,
 					     XSTRING_DATA(char_or_string),
@@ -1988,7 +2018,7 @@ Output stream `print' uses by default for outputting a character.
 This may be any function of one argument.
 It may also be a buffer (output is inserted before point)
 or a marker (output is inserted and the marker is advanced)
-or the symbol t (output appears in the minibuffer line).
+or the symbol t (stdout in batch mode, otherwise the minibuffer line).
 								 */ );
 	Vstandard_output = Qt;
 
