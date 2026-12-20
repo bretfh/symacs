@@ -907,7 +907,7 @@ try:
         window_key('1', 'delete-other-windows', 'layout single', 'windows (*SXCL*)')
     start = len(probe.read_text())
     chord('M-:','-M','alt','-k','colon','-m','alt')
-    meta = wait_for(lambda: {'minibuffer', 'literal-colon'}.intersection(
+    meta = wait_for(lambda: {'expression input', 'literal-colon'}.intersection(
         probe.read_text()[start:].splitlines()), 'M-:')
     if 'literal-colon' in meta:
         shot('meta-failure')
