@@ -1071,6 +1071,7 @@ The checkout and Guix package include the same [[file:cl-port/vendor/README.org]
 
 | M-x command | First use |
 |-------------+-----------|
+| =consult-line= | Search the current buffer and preview a match before jumping. |
 | =vertico-mode= | Toggle vertical completion. The first load sets Orderless matching. |
 | =sxcl-enable-orderless= | Match terms in any order with the current completion UI. |
 | =evil-mode= | Toggle modal editing globally. |
@@ -1392,11 +1393,36 @@ Escape, =0llh=, =iX= and Escape
 in an empty buffer. The editor must finish in normal state at point 2
 with =aXlpha beta= and no warnings window.
 
-Consult 3.6 separately reaches missing fringe support through Bookmark.
-It also uses supplementary character codes to distinguish duplicate
-candidates. Test conversion between integer codes and Mule characters
-before relying on that behavior. =max-char= supplies the GNU interval
-bounds for =rx=. It does not promise a glyph for every code point.
+*** Searching the current buffer
+
+Run =M-x vertico-mode= and =M-x consult-line=. Type part of a line,
+use the arrow keys to preview a match and press =RET= to visit it.
+=C-g= restores the location before the search.
+
+[[file:cl-port/stage-editor][The build]] copies Consult 3.6 from Guix and stages GNU Bookmark, Fringe and
+Text Property Search with the other GNU sources. The [[file:cl-port/sxcl-consult.el][first search]]
+loads the original source in the running editor. The package keeps
+identical lines distinct by appending invisible supplementary characters.
+Their numeric values round-trip through Mule and the original buffer
+positions become live markers when selected.
+
+[[file:cl-port/check-consult][The comparison]] runs the same client in GNU Emacs and SXCL. It checks
+the duplicate candidates, moving markers, a buffer query and an asynchronous
+search whose output ends without a newline. The SXCL session then uses
+the real minibuffer to select the second duplicate. In batch mode,
+window centering works in buffer lines because stream frames have no
+font cache. Interactive frames continue to use display rows.
+
+#+begin_src sh
+cl-port/check-consult
+cl-port/check --wayland --completion
+#+end_src
+
+The Wayland test opens the file with =C-x C-f=, calls =consult-line=
+from =M-x=, visits line three and cancels the next preview. The client
+does not cover the full suite of project, file and buffer commands.
+=max-char= supplies the GNU interval bounds for =rx=. It does not
+promise a glyph for every code point.
 
 [[file:cl-port/elisp-version.el][The version parser]] agrees with GNU Emacs 30.2 on 207 comparisons
 and examples. For the running SXEmacs banner it reads the release

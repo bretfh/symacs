@@ -65,7 +65,8 @@
             (invoke "bash" "cl-port/stage-dired"
                     (string-append (getenv "SXCL_BUILD_ROOT") "/gnu-dired"))
             (invoke "bash" "cl-port/stage-editor"
-                    (string-append (getenv "SXCL_BUILD_ROOT") "/gnu-editor"))
+                    (string-append (getenv "SXCL_BUILD_ROOT") "/gnu-editor")
+                    #$(specification->package "emacs-consult"))
             (setenv "SXCL_ORG_SOURCE"
                     (string-append #$(specification->package "emacs-org")
                                    "/share/emacs/site-lisp/org-9.8.3"))

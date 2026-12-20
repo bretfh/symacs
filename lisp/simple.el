@@ -4743,6 +4743,29 @@ The string is formatted using (apply #'format FORMAT ARGS)."
   "Return non-nil if text at point matches REGEXP, preserving match data."
   (save-match-data (looking-at regexp)))
 
+(defvar cursor-in-non-selected-windows t
+  "Draw inactive cursors. Use nil to hide them or box for a solid cell.")
+
+(defun beginning-of-visual-line (&optional n)
+  "Move to the start of this display row, or N - 1 rows farther down."
+  (interactive "_p")
+  (let ((rows (1- (or n 1))))
+    (if (or (eq (device-type) 'stream) (not (eq (window-buffer) (current-buffer))))
+        (forward-line rows)
+      (vertical-motion rows)))
+  nil)
+
+(defun end-of-visual-line (&optional n)
+  "Move to the end of this display row, or N - 1 rows farther down."
+  (interactive "_p")
+  (beginning-of-visual-line n)
+  (let ((end (line-end-position)))
+    (when (and (not (eq (device-type) 'stream)) (eq (window-buffer) (current-buffer)))
+      (save-excursion
+        (when (= 1 (vertical-motion 1)) (setq end (min end (point))))))
+    (goto-char end))
+  nil)
+
 (defun pos-bol (&optional n)
   "Return the beginning of the line N - 1 lines from this one."
   (line-beginning-position n))

@@ -24,6 +24,8 @@
   (autoload 'tool-bar-local-item "tool-bar")
   (autoload 'tool-bar-local-item-from-menu "tool-bar")
   (autoload 'define-button-type "button")
+  (autoload 'thing-at-point "thingatpt")
+  (autoload 'bounds-of-thing-at-point "thingatpt")
   (require 'cl-generic))
 
 (defun sxcl-enable-orderless ()
@@ -61,6 +63,9 @@
 
 (dolist (fn '(define-fringe-bitmap fringe-bitmap-p destroy-fringe-bitmap))
   (autoload fn (expand-file-name "sxcl-fringe" sxcl-directory)))
+
+(autoload 'consult-line (expand-file-name "sxcl-consult" sxcl-directory)
+  "Search lines in the current buffer, previewing the selected match." t)
 
 (autoload 'magit-status (expand-file-name "sxcl-magit" sxcl-directory)
   "Show Git status for the current repository." t)

@@ -2511,6 +2511,7 @@ Any other non-nil value means search all devices.
 enum window_loop {
 	WINDOW_LOOP_UNUSED,
 	GET_BUFFER_WINDOW,	/* Arg is buffer */
+	UPDATE_BUFFER_WINDOWS,	/* Arg is buffer or t for all windows */
 	GET_LRU_WINDOW,		/* Arg is t for full-width windows only */
 	DELETE_OTHER_WINDOWS,	/* Arg is window not to delete */
 	DELETE_BUFFER_WINDOWS,	/* Arg is buffer */
@@ -2627,6 +2628,10 @@ window_loop(enum window_loop type,
 			if (!MINI_WINDOW_P(p)
 			    || (mini && minibuf_level > 0))
 				switch (type) {
+				case UPDATE_BUFFER_WINDOWS:
+					if (EQ(obj, Qt) || EQ(obj, p->buffer))
+						MARK_WINDOWS_CHANGED(p);
+					break;
 				case GET_BUFFER_WINDOW: {
 					if (XBUFFER(p->buffer) ==
 					    XBUFFER(obj))
@@ -2959,6 +2964,26 @@ Any other non-nil value means search all devices.
 	   sense to it. */
 	return window_loop(GET_LARGEST_WINDOW, Qnil, 0,
 			   which_frames, 0, which_devices);
+}
+
+DEFUN("force-window-update", Fforce_window_update, 0, 1, 0,	/*
+Mark windows displaying OBJECT for update at the next redisplay.
+OBJECT can be a window, a buffer, nil for the current buffer, or t
+for every window.  This does not synchronously redraw a frame.
+*/
+      (object))
+{
+	if (WINDOWP(object)) {
+		CHECK_LIVE_WINDOW(object);
+		MARK_WINDOWS_CHANGED(XWINDOW(object));
+	} else {
+		if (NILP(object))
+			object = Fcurrent_buffer();
+		if (!EQ(object, Qt))
+			CHECK_BUFFER(object);
+		window_loop(UPDATE_BUFFER_WINDOWS, object, 1, Qt, 1, Qt);
+	}
+	return Qnil;
 }
 
 DEFUN("get-buffer-window", Fget_buffer_window, 1, 3, 0,	/*
@@ -4737,6 +4762,23 @@ the documentation for this variable for more details.
 	return Fset_window_hscroll(window, make_int(w->hscroll - n));
 }
 
+/* Stream frames have logical rows but no font or display-line caches. */
+static EMACS_INT
+stream_window_row(struct window *w, Lisp_Object arg)
+{
+	EMACS_INT height = max(1, window_char_height(w, 0));
+	EMACS_INT row;
+
+	if (NILP(arg))
+		return height / 2;
+	arg = Fprefix_numeric_value(arg);
+	CHECK_INT(arg);
+	row = XINT(arg);
+	if (row < 0)
+		row += height;
+	return max(0, min(row, height - 1));
+}
+
 DEFUN("center-to-window-line", Fcenter_to_window_line, 0, 2, "_P",	/*
 Center point in WINDOW.  With N, put point on line N.
 The desired position of point is always relative to the window.
@@ -4749,7 +4791,10 @@ If WINDOW is nil, the selected window is used.
 	Bufpos opoint = BUF_PT(b);
 	Bufpos startp;
 
-	if (NILP(n))
+	if (FRAME_STREAM_P(WINDOW_XFRAME(w)))
+		startp = scan_buffer(b, '\n', opoint, 0,
+				     -1 - stream_window_row(w, n), NULL, 1);
+	else if (NILP(n))
 		startp =
 		    start_with_line_at_pixpos(w, opoint, window_half_pixpos(w));
 	else {
@@ -4790,9 +4835,25 @@ If WINDOW is nil, the selected window is used.
 	w = XWINDOW(window);
 	b = XBUFFER(w->buffer);
 
-	height = window_displayed_height(w);
 	selected = EQ(window, Fselected_window(w->frame));
+	if (FRAME_STREAM_P(WINDOW_XFRAME(w))) {
+		EMACS_INT row = stream_window_row(w, arg);
+		EMACS_INT shortage = 0;
 
+		start = marker_position(w->start[CURRENT_DISP]);
+		start = max(BUF_BEGV(b), min(start, BUF_ZV(b)));
+		new_point = row ? scan_buffer(b, '\n', start, 0,
+					      row, &shortage, 1) : start;
+		if (shortage && !beginning_of_line_p(b, new_point))
+			new_point = scan_buffer(b, '\n', new_point, 0, -1, NULL, 1);
+		if (selected)
+			BUF_SET_PT(b, new_point);
+		else
+			Fset_window_point(window, make_int(new_point));
+		return make_int(row - shortage);
+	}
+
+	height = window_displayed_height(w);
 	if (NILP(arg)) {
 		int retval;
 
@@ -6243,6 +6304,7 @@ void syms_of_window(void)
 	DEFSUBR(Fother_window);
 	DEFSUBR(Fget_lru_window);
 	DEFSUBR(Fget_largest_window);
+	DEFSUBR(Fforce_window_update);
 	DEFSUBR(Fget_buffer_window);
 	DEFSUBR(Fwindow_left_margin_pixel_width);
 	DEFSUBR(Fwindow_right_margin_pixel_width);

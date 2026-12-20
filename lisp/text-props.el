@@ -242,6 +242,42 @@ This returns only those properties added with `put-text-property'.
 See also `extent-properties-at'."
   (extent-properties-at-1 position object t))
 
+(defun text-properties--equal-runs (a b)
+  ;; Compare both sets of extent boundaries. Equivalent strings can have
+  ;; different extent partitions and different plist order.
+  (let ((pos 0) (end (length a)))
+    (catch 'different
+      (while (< pos end)
+        (let ((left (text-properties-at pos a))
+              (right (text-properties-at pos b)))
+          (unless (= (length left) (length right)) (throw 'different nil))
+          (while left
+            (unless (equal (cadr left) (plist-get right (car left)))
+              (throw 'different nil))
+            (setq left (cddr left))))
+        (setq pos (min (next-property-change pos a end)
+                       (next-property-change pos b end))))
+      t)))
+
+(defun equal-including-properties (a b)
+  "Like EQUAL, also compare text properties on strings in lists and vectors."
+  (and (equal a b)
+       (catch 'different
+         (let ((work (list (cons a b))))
+           (while work
+             (let* ((pair (pop work)) (left (car pair)) (right (cdr pair)))
+               (unless (eq left right)
+                 (cond ((stringp left)
+                        (unless (text-properties--equal-runs left right)
+                          (throw 'different nil)))
+                       ((consp left)
+                        (push (cons (cdr left) (cdr right)) work)
+                        (push (cons (car left) (car right)) work))
+                       ((vectorp left)
+                        (dotimes (i (length left))
+                          (push (cons (aref left i) (aref right i)) work))))))))
+         t)))
+
 (defun text-property-any (start end prop value &optional buffer-or-string)
   "Check text from START to END to see if PROP is ever `eq' to VALUE.
 If so, return the position of the first character whose PROP is `eq'

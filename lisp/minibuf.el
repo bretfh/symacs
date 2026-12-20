@@ -377,6 +377,30 @@ then this key deactivates the region without beeping."
     (set-buffer-dedicated-frame buffer nil)
     buffer))
 
+(defvar history-length 100
+  "Maximum number of entries per history, or t for unlimited history.")
+(defvar history-delete-duplicates nil
+  "When non-nil, remove older occurrences of each new history entry.")
+(defvar history-add-new-input t
+  "Whether minibuffer input is automatically recorded in history.")
+
+(defun add-to-history (history-var newelt &optional maxelt keep-all)
+  "Record NEWELT in HISTORY-VAR subject to its length limit.
+MAXELT overrides the symbol's history-length property and global default.
+KEEP-ALL permits empty strings and immediate repetitions."
+  (let ((old (symbol-value history-var)))
+    (when (and (listp old)
+               (or keep-all (and (not (equal newelt ""))
+                                 (not (equal newelt (car old))))))
+      (let* ((limit (or maxelt (get history-var 'history-length) history-length))
+             (items (cons newelt (if history-delete-duplicates (remove newelt old) old))))
+        (when (integerp limit)
+          (if (<= limit 0)
+              (setq items nil)
+            (let ((end (nthcdr (1- limit) items)))
+              (when (consp end) (setcdr end nil)))))
+        (set history-var items)))))
+
 (defvar minibuffer-history-variable 'minibuffer-history
   "History list symbol to add minibuffer values to.
 Each minibuffer output is added with
@@ -600,23 +624,15 @@ See also the variable `completion-highlight-first-word-only' for
 			(setq err
 			      '(input-error "End of input before end of expression")))
 		       (error (setq err e))))
-		 ;; Add the value to the appropriate history list unless
-		 ;; it's already the most recent element, or it's only
-		 ;; two characters long.
-		 (if (and (symbolp minibuffer-history-variable)
-			  (boundp minibuffer-history-variable))
-		     (let ((list (symbol-value minibuffer-history-variable)))
-		       (or (eq list t)
-			   (null val)
-			   (and list (equal histval (car list)))
-			   (and (stringp val)
-				minibuffer-history-minimum-string-length
-				(< (length val)
-				   minibuffer-history-minimum-string-length))
-			   (set minibuffer-history-variable
-				(if minibuffer-history-uniquify
-				    (cons histval (remove histval list))
-				  (cons histval list))))))
+                 (when (and history-add-new-input val
+                            (symbolp minibuffer-history-variable)
+                            (boundp minibuffer-history-variable)
+                            (not (and (stringp val)
+                                      minibuffer-history-minimum-string-length
+                                      (< (length val) minibuffer-history-minimum-string-length))))
+                   (let ((history-delete-duplicates
+                          (or history-delete-duplicates minibuffer-history-uniquify)))
+                     (add-to-history minibuffer-history-variable histval)))
 		 (if err (signal (car err) (cdr err)))
 		 val))))
       ;; stupid display code requires this for some reason
@@ -879,6 +895,16 @@ Keep the original candidates when every entry would be hidden."
 ;; Used by minibuffer-do-completion
 (defvar last-exact-completion nil)
 
+(defvar minibuffer-message-timeout 2
+  "Seconds to show a temporary minibuffer notice before restoring input.")
+
+(defun minibuffer-message (format-string &rest args)
+  "Show a formatted message without replacing the current minibuffer input."
+  (let ((text (apply #'format format-string args)))
+    (if (active-minibuffer-window)
+        (temp-minibuffer-message (concat " " text))
+      (message "%s" text))))
+
 (defun temp-minibuffer-message (m)
   (let ((savemax (point-max)))
     (save-excursion
@@ -886,7 +912,7 @@ Keep the original candidates when every entry would be hidden."
       (message nil)
       (insert m))
     (let ((inhibit-quit t))
-      (sit-for 2)
+      (sit-for minibuffer-message-timeout)
       (delete-region savemax (point-max))
       ;;  If the user types a ^G while we're in sit-for, then quit-flag
       ;;  gets set. In this case, we want that ^G to be interpreted

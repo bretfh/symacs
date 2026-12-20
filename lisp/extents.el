@@ -178,7 +178,16 @@ EXTENT, until no more children can be found."
 (defun overlay-put (overlay name value)
   "Set NAME on OVERLAY and forward display properties to redisplay."
   (let ((props (extent-property (overlay--check overlay) 'sxcl-overlay-plist)))
-    (cond ((eq name 'evaporate)
+    (cond ((eq name 'category)
+           ;; The native display engine reads extent properties directly.
+           ;; Keep inherited values out of the explicit overlay plist.
+           (let ((old (plist-get props 'category)))
+             (dolist (key '(face invisible mouse-face priority keymap help-echo read-only))
+               (unless (plist-member props key)
+                 (let ((before (and old (get old key))) (after (and value (get value key))))
+                   (unless (equal before after)
+                     (set-extent-property overlay key (or after (and (eq key 'priority) 0)))))))))
+          ((eq name 'evaporate)
            (set-extent-property overlay 'detachable (and value t))
            (when (and value (overlay-buffer overlay)
                       (= (overlay-start overlay) (overlay-end overlay)))

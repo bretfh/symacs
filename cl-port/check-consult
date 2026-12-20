@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+port=$(cd "$(dirname "$0")" && pwd)
+root=${SXCL_BUILD_ROOT:-$port/.build}
+out=$root/consult
+mkdir -p "$out"
+gnu=(guix shell emacs-minimal -- emacs)
+if [[ -n ${GNU_EMACS:-} ]]; then gnu=("$GNU_EMACS"); fi
+cp "$port/consult-tests.el" "$out/client.el"
+compat=${SXCL_GNU_COMPAT:-$(guix build emacs-compat)/share/emacs/site-lisp}
+"${gnu[@]}" -Q --batch -L "$compat"/compat-*/ -l "$root/gnu-editor/consult.el" \
+    -l "$out/client.el" -f sxcl-test-consult </dev/null >"$out/gnu.txt"
+test -s "$out/gnu.txt"
+sx=("${SXCL_TEST_EXECUTABLE:-$port/../sxcl}" -Q --batch)
+"${sx[@]}" -f batch-byte-compile "$out/client.el" </dev/null
+for ext in el elc; do
+    "${sx[@]}" -l "$out/client.$ext" -eval '
+        (progn (load (expand-file-name "native.el" sxcl-directory) nil t)
+               (console-disable-input (selected-console))
+               (unless (and (not (featurep (quote consult))) (commandp (quote consult-line)))
+                 (error "Missing consult-line autoload"))
+               (sxcl-test-consult-session))' </dev/null
+    "${sx[@]}" -l "$out/client.$ext" -eval '
+        (progn (load (expand-file-name "native.el" sxcl-directory) nil t)
+               (load (expand-file-name "sxcl-consult.el" sxcl-directory) nil t)
+               (sxcl-test-consult))' </dev/null >"$out/$ext.txt"
+    diff -u "$out/gnu.txt" "$out/$ext.txt"
+done
+echo 'Consult candidate identity, marker motion, buffer queries and process output agree.'

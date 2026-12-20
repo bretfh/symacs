@@ -15,6 +15,7 @@ case ${1:-} in
         "$port/check-org"
         "$port/check-magit"
         "$port/check-completion"
+        "$port/check-consult"
         "$port/check-dirvish"
         "$port/check-evil"
         exit ;;

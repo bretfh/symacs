@@ -17,7 +17,18 @@
         (t (complete-with-action action '("main.lisp" "tests.lisp")
                                  (substring input 4) pred))))
 
+(defvar sxcl-test-history nil)
+
 (defun sxcl-test-completion ()
+  (let ((sxcl-test-history nil) (history-delete-duplicates t) (history-length 4))
+    (put 'sxcl-test-history 'history-length 2)
+    (dolist (item '("one" "two" "one" "one" "" "three"))
+      (add-to-history 'sxcl-test-history item))
+    (sxcl-test-print sxcl-test-history)
+    (add-to-history 'sxcl-test-history "" 3 t)
+    (sxcl-test-print sxcl-test-history)
+    (add-to-history 'sxcl-test-history "stop" 0)
+    (sxcl-test-print sxcl-test-history))
   (let* ((dir (file-name-as-directory (getenv "SXCL_COMPLETION_DIR")))
          (completion-regexp-list '("vertico" "^vertico\\.el$")))
     (sxcl-test-print (file-name-all-completions "" dir))

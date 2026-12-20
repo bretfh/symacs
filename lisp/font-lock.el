@@ -1361,6 +1361,12 @@ This can take a while for large buffers."
   (when font-lock-mode
     (font-lock-fontify-region (or beg (point-min)) (or end (point-max)))))
 
+;; Packages use this flag to distinguish deferred fontification from
+;; the editor's eager font-lock. No deferred fontifier is active here.
+(defvar jit-lock-mode nil
+  "Non-nil when this buffer uses just-in-time fontification.")
+(make-variable-buffer-local 'jit-lock-mode)
+
 (defun font-lock-ensure (&optional beg end)
   "Ensure that the accessible region or BEG through END is fontified."
   (when font-lock-mode

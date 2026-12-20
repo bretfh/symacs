@@ -207,7 +207,11 @@ keyword in your own programs.  "
 		((eq keyword :require)
 		 (push value requests))
 		((eq keyword :type)
-		 (put symbol 'custom-type (purecopy value)))
+		 (put symbol 'custom-type (purecopy value))
+                 (when (eq (car-safe value) 'choice)
+                   (mapc (lambda (choice) (custom-add-choice symbol choice))
+                         (get symbol 'custom-pending-choices))
+                   (put symbol 'custom-pending-choices nil)))
 		((eq keyword :options)
 		 (if (get symbol 'custom-options)
 		     ;; Slow safe code to avoid duplicates.
@@ -516,6 +520,21 @@ both appear in constructs like `custom-set-variables'."
 	(setq value (cdr value))))
     (unless (eq deps new-deps)
       (put symbol 'custom-dependencies new-deps))))
+
+(defun custom-add-choice (variable choice)
+  "Append CHOICE to VARIABLE's choice type, ignoring a repeated value.
+If the option is defined by a library yet to load, defer the addition."
+  (let* ((type (get variable 'custom-type))
+         (key (if type 'custom-type 'custom-pending-choices))
+         (entries (get variable key))
+         (rest (if type (cdr-safe entries) entries))
+         (value (car (last choice))))
+    (when (and type (not (eq (car-safe type) 'choice)))
+      (error "Not a choice type: %S" type))
+    (while (and rest (not (and (consp (car rest))
+                              (equal (car (last (car rest))) value))))
+      (setq rest (cdr rest)))
+    (unless rest (put variable key (append entries (list choice))))))
 
 (defun custom-add-option (symbol option)
   "To the variable SYMBOL add OPTION.

@@ -6226,6 +6226,10 @@ int redisplay_frame(struct frame *f, int preemption_check)
 {
 	struct device *d = XDEVICE(f->device);
 
+	/* Batch clients can request a redraw, but a stream has no font cache. */
+	if (FRAME_STREAM_P(f))
+		return 0;
+
 	if (preemption_check
 	    && !DEVICE_IMPL_FLAG(d, XDEVIMPF_DONT_PREEMPT_REDISPLAY)) {
 		/* The preemption check itself takes a lot of time,
