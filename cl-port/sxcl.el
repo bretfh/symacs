@@ -803,7 +803,9 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
   ;; Keep native tables so MAPHASH visits the original keys and values.
   (let ((test (plist-get options :test))
         (pred (car (sxcl--exported sxcl--cl "equalp"))))
-    (cond ((or (null test) (eq test (car (sxcl--exported sxcl--cl "eql")))
+    (cond ((eq test (symbol-function 'eq))
+           (apply 'make-hash-table (plist-put (copy-sequence options) :test 'eq)))
+          ((or (null test) (eq test (car (sxcl--exported sxcl--cl "eql")))
                (eq test 'sxcl-eql) (eq test (symbol-function 'sxcl-eql)))
            (apply 'make-hash-table (plist-put (copy-sequence options) :test 'sxcl-eql)))
           ((or (eq test pred) (and test (fboundp pred) (eq test (indirect-function pred))))
@@ -930,10 +932,21 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
 ;; LOAD binds *READTABLE* dynamically. Install the initial table in the
 ;; caller once the library has defined its class and constructor.
 (unless *readtable* (setq *readtable* (sxcl (copy-readtable nil))))
-(load (expand-file-name "elisp-version.el" sxcl-directory) nil t)
-(load (expand-file-name "sxcl-dired.el" sxcl-directory) nil t)
-(when (getenv "SXCL_COMPLETION_DIR")
-  (load (expand-file-name "sxcl-extensions.el" sxcl-directory) nil t)
-  (when (sxcl--extension-override "SXCL_COMPLETION_DIR")
-    (sxcl-enable-completion)))
+(defvar sxcl-restored-p nil
+  "Non-nil when startup restored an already populated Common Lisp heap.")
+(defun sxcl--startup-extensions ()
+  (load (expand-file-name "elisp-version.el" sxcl-directory) nil t)
+  (load (expand-file-name "sxcl-dired.el" sxcl-directory) nil t)
+  (when (getenv "SXCL_COMPLETION_DIR")
+    (load (expand-file-name "sxcl-extensions.el" sxcl-directory) nil t)
+    (when (sxcl--extension-override "SXCL_COMPLETION_DIR")
+      (sxcl-enable-completion))))
+
+(defun sxcl--resume ()
+  ;; Process-specific setup must happen after the editor has recreated
+  ;; its environment, command line, load paths and autoloads.
+  (setq sxcl-restored-p t)
+  (sxcl--startup-extensions))
+
+(unless (bound-and-true-p sxcl--saving-image) (sxcl--startup-extensions))
 (provide 'sxcl)

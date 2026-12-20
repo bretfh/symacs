@@ -14,6 +14,20 @@ For development
     ./sxcl --batch -f sxcl-compile-library
     ./sxcl SXCL.org
 
+The Guix executable starts from a saved Common Lisp heap. Pass --source
+to rebuild the library in memory. The development launcher checks the
+checkout for changes and uses the compiled library when current.
+
+To save a custom executable from a trusted preload after building
+
+    cl-port/save-image ./my-sxcl cl-port/image-tests.sxcl
+    ./my-sxcl -Q --eval '(image-test:resume)'
+
+The example returns :restored. Each invocation starts from the same saved
+state. Keep the build tree available. The executable still needs its
+matching libraries and runtime files. See “Saving a populated editor”
+in SXCL.org before saving private data.
+
 Run ./sxcl with no arguments for an empty CL scratch buffer. Use -nw
 for a terminal, -Q to skip init and history, or --tower to explore
 the compiler. Harbor's required sources are included. SXCL_HARBOR
@@ -52,6 +66,7 @@ Checks
     cl-port/check --reference
     cl-port/check --wayland --ime
     cl-port/check-chain
+    cl-port/check-image
     cl-port/check-package --wayland
 
 The last check builds the Guix package and runs it under a private Sway.

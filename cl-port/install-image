@@ -35,3 +35,8 @@ mkdir -p "$root/src"
 install -m644 src/{lread,eval,bytecode,buffer,data,elhash}.c "$root/src/"
 install -m644 cl-port/MISER-LICENSE "$port/"
 install -m644 SXCL.org COPYING "$root/"
+
+# Compile with the final installation paths, then embed that exact
+# generation alongside the bootstrap heap used by --source.
+"$prefix/bin/sxcl" --batch -f sxcl-compile-library
+bash cl-port/save-image --install "$prefix" "$2" "$3"

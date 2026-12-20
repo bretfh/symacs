@@ -426,6 +426,9 @@ enum lrecord_description_type {
 	XD_INT,
 	XD_LONG,
 	XD_BYTECOUNT,
+	/* GMP values are inline headers with separately allocated limbs. */
+	XD_MPZ,
+	XD_MPF,
 	XD_END,
 	XD_SPECIFIER_END
 };

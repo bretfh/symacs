@@ -26,5 +26,7 @@ void pdump_objects_unmark(void);
 extern void pdump(const char *);
 extern int pdump_load(const char *);
 extern unsigned int dump_id;
+extern size_t pdump_image_bytes(void);
+extern int pdump_image_count(unsigned int type);
 
 #endif				/* INCLUDED_dumper_h */

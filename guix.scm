@@ -100,14 +100,12 @@
                                    ":" #$(specification->package "git") "/bin"
                                    ":" #$(specification->package "findutils") "/bin"
                                    ":" #$(specification->package "ripgrep") "/bin"))
-            (unsetenv "SXCL_BUILD_ROOT")
-            (invoke (string-append #$output "/bin/sxcl") "--batch"
-                    "-f" "sxcl-compile-library")))
+            (unsetenv "SXCL_BUILD_ROOT")))
         (add-after 'install 'test-installed-editor
           (lambda _
             (with-directory-excursion "/tmp"
               (invoke (string-append #$output "/bin/sxcl") "--compiled" "--batch"
-                      "-eval" "(progn (require 'timer) (load (expand-file-name \"harbor/import.el\" sxcl-directory) nil t) (unless (equal (sxcl-eval-string \"(+ 40 2)\") '(42)) (error \"SXCL startup failed\")))")))))))
+                      "-eval" "(progn (unless sxcl-restored-p (error \"Missing saved CL heap\")) (require 'timer) (load (expand-file-name \"harbor/import.el\" sxcl-directory) nil t) (unless (equal (sxcl-eval-string \"(+ 40 2)\") '(42)) (error \"SXCL startup failed\")))")))))))
   (synopsis "SXCL programmable editor with a shared Lisp runtime")
   (description "SXCL runs Common Lisp and Emacs Lisp code against the same
 editor objects, with a terminal frontend and a Wayland view using Harbor.")

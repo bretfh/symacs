@@ -62,8 +62,9 @@ cl-port/check-package --wayland
 #+end_src
 
 The installed =bin/sxcl= links directly to the native ELF editor.
-[[file:cl-port/make-image][make-image]] adds the matching portable dump as a 16-byte-aligned
-=.sxcl.heap= section and the runtime paths as =.sxcl.paths=. This
+[[file:cl-port/make-image][make-image]] adds the matching bootstrap dump as a 16-byte-aligned
+=.sxcl.heap= section, the populated CL heap as =.sxcl.world= and
+the runtime paths as =.sxcl.paths=. Only one heap is active. This
 follows the idea behind Miser's =write-program=. The formats differ.
 [[file:src/sxcl-start.c][The entry point]] maps the executable privately and passes the heap to
 [[file:src/dumper.c][the same relocation code]] used by the development runtime. The fixed
@@ -577,6 +578,47 @@ Each target records its own configure flags and Guix profile. Use
 For a clean tree after removing or renaming files use a new build root.
 The snapshot deliberately retains old files. Stage logs live under the
 build root and a failed stage prints the tail of its log.
+
+* Saving a populated editor
+
+The Guix build first compiles the library with its installation paths.
+[[file:cl-port/save-image][save-image]] starts a fresh editor without a dump. [[file:cl-port/preload.el][preload.el]] loads
+the editor bootstrap and the 43 compiled CL modules. A custom build
+can then load a trusted CL file before the native dumper walks the graph.
+The launcher selects the saved heap for ordinary startup and =--compiled=,
+or the bootstrap heap for =--source=. Each process modifies a private
+mapping. Changes in one session never overwrite the executable.
+
+#+begin_src sh
+cl-port/build --wayland
+cl-port/save-image ./my-sxcl cl-port/image-tests.sxcl
+./my-sxcl -Q --eval '(image-test:resume)'
+./my-sxcl -Q --eval '(room)'
+./my-sxcl -Q --source --eval '(find-package :image-test)'
+#+end_src
+
+[[file:cl-port/image-tests.sxcl][The example]] stores sibling closures over a mutable counter. One increments
+it to 41 before saving. A fresh process collects garbage, sees 41, invokes
+the incrementer and reads 42 through its sibling. A circular list and
+an identity-keyed hash table refer to the same CLOS instance. Its generic
+function still dispatches after the class gains a slot. The final command
+returns nil because the source boot bypasses the preload. =-Q= skips
+session initialization and leaves the executable's saved state intact.
+
+[[file:src/dumper.c][The dumper]] grows the object index while traversing the compiler.
+GMP integers, rational components and big floats carry separately
+allocated limbs. The image contains the used digits and reconstructs
+them with GMP-owned storage. =room= lists the mapped image separately
+from the GC's allocation pools. These are different from resident memory.
+
+Use a fresh output path. Save definitions and data in a trusted preload.
+This builds a new process from that file. It cannot suspend a running
+command, restore open files or transfer a live Wayland connection. The
+development executable still refers to the matching checkout and build
+tree. Treat the executable and build intermediates as sensitive if your
+preload embeds private state. Rebuild from source after changing the
+runtime or library. =cl-port/check-image= exercises two fresh launches,
+Elisp calling saved CL and a clean source boot.
 
 * Why one heap works
 
@@ -3876,6 +3918,22 @@ and forcing a return with two values.
   was known. [[file:tests/automated/lisp-tests.el::A single compiled function][The regression]] switches modes around a compiled function.
 
 * Performance notebook
+
+** Restoring the compiler, 2026-12-20
+
+Nine warm-cache launches per build after one discarded run, from process
+creation to exit with =-Q --compiled --eval '(+ 40 2)'=. Linux =wait4=
+reports each child's peak resident memory. The saved build included
+the [[file:cl-port/image-tests.sxcl][small image test preload]].
+
+| Development executable | Median elapsed | Median peak RSS |
+|------------------------+----------------+-----------------|
+| Load 43 compiled modules | 284.8 ms | 31,496 KiB |
+| Restore populated heap | 25.0 ms | 23,088 KiB |
+
+The extra ELF section costs about 14 MB on disk. Neither timing includes
+opening a surface, building the graphical view or reading a user init.
+
 
 Run =cl-port/bench= from the checkout after =cl-port/build=. The script
 uses =guix shell emacs-minimal sbcl= and the same Miser package lookup

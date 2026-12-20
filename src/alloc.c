@@ -5119,6 +5119,13 @@ Garbage collection happens automatically if you cons more than
 	pl = gc_plist_hack("symbols-used", gc_count_num_symbol_in_use, pl);
 
 	HACK_O_MATIC(cons, "cons-storage", pl);
+#ifdef PDUMP
+	/* The saved arena is outside the collector's allocation pools. */
+	pl = gc_plist_hack("image-bytes", pdump_image_bytes(), pl);
+	pl = gc_plist_hack("image-closures", pdump_image_count(lrecord_type_sxcl_closure), pl);
+	pl = gc_plist_hack("image-instances", pdump_image_count(lrecord_type_sxcl_instance), pl);
+	pl = gc_plist_hack("image-compiled-functions", pdump_image_count(lrecord_type_compiled_function), pl);
+#endif
 	pl = gc_plist_hack("conses-free", gc_count_num_cons_freelist, pl);
 	pl = gc_plist_hack("conses-used", gc_count_num_cons_in_use, pl);
 

@@ -509,6 +509,12 @@
       (format t "~D conses, ~D symbols, ~D markers, ~D buffers~%"
               (getf stats 'elisp:conses-used 0) (getf stats 'elisp:symbols-used 0)
               (getf stats 'elisp:markers-used 0) (getf stats 'elisp:buffers-used 0)))
+    (when (getf stats 'elisp:image-bytes)
+      (format t "~D bytes in the saved image~%" (getf stats 'elisp:image-bytes))
+      (when detail
+        (format t "~D closures, ~D instances, ~D compiled functions in the image~%"
+                (getf stats 'elisp:image-closures) (getf stats 'elisp:image-instances)
+                (getf stats 'elisp:image-compiled-functions))))
     (when pools
       (format t "~%       Bytes  Pool~%")
       (dolist (pool (sort pools #'> :key #'cdr))

@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+port=$(cd "$(dirname "$0")" && pwd)
+out=$(mktemp -d "$port/.build/image.XXXXXXXX")
+echo "Building $out/sxcl"
+"$port/save-image" "$out/sxcl" "$port/image-tests.sxcl" >"$out/build.log" 2>&1 || {
+    tail -n 12 "$out/build.log" >&2
+    exit 1
+}
+cd "$out"
+for pass in 1 2; do
+    result=$(./sxcl -Q --eval '(image-test:resume)' </dev/null)
+    [[ $result == :restored ]] || { echo "Unexpected image result $result" >&2; exit 1; }
+done
+./sxcl -Q --compiled --batch -eval '
+  (let ((stats (nth 5 (garbage-collect))))
+    (unless (and sxcl-restored-p sxcl-compiled-library
+                 (> (getf stats (quote image-closures)) 0)
+                 (> (getf stats (quote image-instances)) 0)
+                 (> (getf stats (quote image-compiled-functions)) 0)
+                 (equal (sxcl-eval-string "(image-test:resume)") (quote (:restored))))
+      (error "Incomplete restored heap")))' </dev/null
+[[ $(./sxcl -Q --source --eval '(values elisp:sxcl-restored-p (find-package :image-test))' </dev/null) == 'nil  nil' ]]
+echo 'Saved closures, cycles, methods, class migration, numbers and source fallback passed.'

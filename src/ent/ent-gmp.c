@@ -73,7 +73,7 @@ bigz_hash (Lisp_Object obj, int SXE_UNUSED(depth))
 }
 
 static const struct lrecord_description bigz_description[] = {
-	{ XD_OPAQUE_DATA_PTR, offsetof(Lisp_Bigz, data) },
+	{ XD_MPZ, offsetof(Lisp_Bigz, data) },
 	{ XD_END }
 };
 
@@ -109,7 +109,8 @@ bigq_hash (Lisp_Object obj, int SXE_UNUSED(depth))
 }
 
 static const struct lrecord_description bigq_description[] = {
-	{ XD_OPAQUE_DATA_PTR, offsetof (Lisp_Bigq, data) },
+	{ XD_MPZ, offsetof(Lisp_Bigq, data[0]._mp_num) },
+	{ XD_MPZ, offsetof(Lisp_Bigq, data[0]._mp_den) },
 	{ XD_END }
 };
 
@@ -143,7 +144,7 @@ bigf_hash(Lisp_Object obj, int SXE_UNUSED(depth))
 }
 
 static const struct lrecord_description bigf_description[] = {
-	{ XD_OPAQUE_DATA_PTR, offsetof(Lisp_Bigf, data) },
+	{ XD_MPF, offsetof(Lisp_Bigf, data) },
 	{ XD_END }
 };
 

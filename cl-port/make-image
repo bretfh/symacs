@@ -13,10 +13,22 @@ tools=${7:-}
 printf '%s\0' "$port" "$build" "$harbor" "$tools" "$version" > "$src/sxcl.paths"
 # Keep the new sections outside PT_LOAD. objcopy sets alignment on
 # existing sections, so apply it after adding the dump.
-objcopy --add-section .sxcl.heap="$src/sxemacs.dmp" \
+extra=() alignment=()
+if [[ -n ${8:-} ]]; then
+    extra=(--add-section .sxcl.world="$8")
+    alignment=(--set-section-alignment .sxcl.world=16)
+fi
+objcopy "${extra[@]}" --add-section .sxcl.heap="$src/sxemacs.dmp" \
         --add-section .sxcl.paths="$src/sxcl.paths" \
         "$src/sxemacs" "$src/sxcl.unaligned"
-objcopy --set-section-alignment .sxcl.heap=16 \
+objcopy "${alignment[@]}" --set-section-alignment .sxcl.heap=16 \
         "$src/sxcl.unaligned" "$src/sxcl.image"
-chmod 755 "$src/sxcl.image"
-mv -f "$src/sxcl.image" "$out"
+if [[ -n ${8:-} && -z $tools ]]; then
+    # A custom preload can contain private data. Never replace an existing file.
+    chmod 700 "$src/sxcl.image"
+    mv -nT "$src/sxcl.image" "$out"
+    [[ ! -e $src/sxcl.image ]] || { echo "Could not publish $out" >&2; exit 1; }
+else
+    chmod 755 "$src/sxcl.image"
+    mv -f "$src/sxcl.image" "$out"
+fi

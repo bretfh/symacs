@@ -16,10 +16,11 @@ size_t sxcl_image_size;
 #include <sys/mman.h>
 #include <sys/stat.h>
 
-/* cl-port/make-image adds two non-loadable sections after dumping.
+/* cl-port/make-image adds non-loadable sections after dumping.
    Keep the same addresses in the editor's loadable segments. Only the
    private mapping below is modified when pdump relocates Lisp objects. */
-static char *port, *build, *harbor, *tools, *version;
+static char *port, *build, *harbor, *tools, *version, *world;
+static size_t world_size;
 
 static void fail(const char *message)
 {
@@ -73,14 +74,18 @@ static int image(void)
 			continue;
 		name = base + strings->sh_offset + s->sh_name;
 		if (!memchr(name, 0, strings->sh_size - s->sh_name) ||
-		    (strcmp(name, ".sxcl.heap") && strcmp(name, ".sxcl.paths")))
+		    (strcmp(name, ".sxcl.heap") && strcmp(name, ".sxcl.world")
+		     && strcmp(name, ".sxcl.paths")))
 			continue;
 		if (s->sh_type != SHT_PROGBITS || s->sh_offset > length ||
 		    !s->sh_size || s->sh_size > length - s->sh_offset)
 			fail("invalid image section");
-		if (!strcmp(name, ".sxcl.heap")) {
-			if (s->sh_offset % 16)
-				fail("misaligned heap");
+		if (strcmp(name, ".sxcl.paths") && s->sh_offset % 16)
+			fail("misaligned heap");
+		if (!strcmp(name, ".sxcl.world")) {
+			world = base + s->sh_offset;
+			world_size = s->sh_size;
+		} else if (!strcmp(name, ".sxcl.heap")) {
 			sxcl_image = base + s->sh_offset;
 			sxcl_image_size = s->sh_size;
 		} else {
@@ -244,7 +249,14 @@ int sxcl_start(int *argc, char ***argv)
 	}
 #define LOAD(file) do { out[n++] = "-l"; out[n++] = join(port, file); } while (0)
 #define CALL(fn) do { out[n++] = "-f"; out[n++] = fn; } while (0)
-	LOAD("/sxcl.el");
+	/* --source always starts at the editor bootstrap. A populated
+	   image already has its compiler, classes and lexical closures. */
+	if (world && library) {
+		sxcl_image = world;
+		sxcl_image_size = world_size;
+		CALL("sxcl--resume");
+	} else
+		LOAD("/sxcl.el");
 	if (!batch) {
 		LOAD("/native.el");
 		if (wayland && *wayland)

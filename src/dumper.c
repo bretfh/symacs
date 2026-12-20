@@ -21,6 +21,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
 /* Synched up with: Not in FSF. */
 
 #include <config.h>
+#include <stdint.h>
+#ifdef WITH_GMP
+#include <gmp.h>
+#endif
 #include "lisp.h"
 #include "sxcl-start.h"
 
@@ -199,6 +203,17 @@ typedef struct {
 char *pdump_start;
 char *pdump_end;
 static off_t pdump_length;
+static int pdump_counts[lrecord_type_last_built_in_type];
+
+size_t pdump_image_bytes(void)
+{
+	return pdump_rt_list ? (size_t)pdump_length : 0;
+}
+
+int pdump_image_count(unsigned int type)
+{
+	return type < countof(pdump_counts) ? pdump_counts[type] : 0;
+}
 
 
 static void (*pdump_free) (void);
@@ -252,50 +267,50 @@ static int pdump_fd;
 static void *pdump_buf;
 static FILE *pdump_out;
 
-#define PDUMP_HASHSIZE 200001
-
+/* The object graph grows well beyond the original fixed table when
+   dumping the CL compiler. Always leave an empty slot to end a probe. */
 static pdump_entry_list_elt **pdump_hash;
+static size_t pdump_capacity, pdump_used;
 
-/* Since most pointers are eight bytes aligned, the >>3 allows for a better hash */
-static int pdump_make_hash(const void *obj)
+static size_t pdump_slot(const void *obj)
 {
-	return ((unsigned long)(obj) >> 3) % PDUMP_HASHSIZE;
+	size_t pos = ((uintptr_t)obj >> 3) % pdump_capacity;
+	while (pdump_hash[pos] && pdump_hash[pos]->obj != obj)
+		if (++pos == pdump_capacity)
+			pos = 0;
+	return pos;
+}
+
+static void pdump_grow(void)
+{
+	size_t old_size = pdump_capacity;
+	pdump_entry_list_elt **old = pdump_hash;
+	if (old_size > (SIZE_MAX / sizeof(*old) - 1) / 2)
+		memory_full();
+	pdump_capacity = 2 * old_size + 1;
+	pdump_hash = xnew_array_and_zero(pdump_entry_list_elt *, pdump_capacity);
+	for (size_t i = 0; i < old_size; ++i)
+		if (old[i])
+			pdump_hash[pdump_slot(old[i]->obj)] = old[i];
+	xfree(old);
 }
 
 static pdump_entry_list_elt *pdump_get_entry(const void *obj)
 {
-	int pos = pdump_make_hash(obj);
-	pdump_entry_list_elt *e;
-
 	assert(obj != 0);
-
-	while ((e = pdump_hash[pos]) != 0) {
-		if (e->obj == obj)
-			return e;
-
-		pos++;
-		if (pos == PDUMP_HASHSIZE)
-			pos = 0;
-	}
-	return 0;
+	return pdump_hash[pdump_slot(obj)];
 }
 
 static void
 pdump_add_entry(pdump_entry_list *l, const void *obj, size_t size, int count)
 {
 	pdump_entry_list_elt *e;
-	int pos = pdump_make_hash(obj);
-
-	while ((e = pdump_hash[pos]) != 0) {
-		if (e->obj == obj) {
-			return;
-		}
-		pos++;
-		if (pos == PDUMP_HASHSIZE) {
-			pos = 0;
-		}
-	}
-
+	if (pdump_used >= pdump_capacity - pdump_capacity / 3)
+		pdump_grow();
+	size_t pos = pdump_slot(obj);
+	if (pdump_hash[pos])
+		return;
+	pdump_used++;
 	e = xnew(pdump_entry_list_elt);
 
 	e->next = l->first;
@@ -451,6 +466,22 @@ restart:
 		case XD_INT_RESET:
 		case XD_LO_LINK:
 			break;
+#ifdef WITH_GMP
+		case XD_MPZ:
+		case XD_MPF: {
+			/* Only save the used magnitude. Spare capacity may contain
+			   unrelated bytes, and belongs to this process's allocator. */
+			int floating = desc[pos].type == XD_MPF;
+			const mp_limb_t *digits = floating ? ((mpf_srcptr)rdata)->_mp_d
+				: ((mpz_srcptr)rdata)->_mp_d;
+			mp_size_t n = floating ? ((mpf_srcptr)rdata)->_mp_size
+				: ((mpz_srcptr)rdata)->_mp_size;
+			if (n)
+				pdump_add_entry(&pdump_opaque_data_list, digits,
+						(size_t)(n < 0 ? -n : n) * sizeof(*digits), 1);
+			break;
+		}
+#endif
 		case XD_OPAQUE_DATA_PTR: {
 			EMACS_INT count = desc[pos].data1;
 			if (XD_IS_INDIRECT(count)) {
@@ -642,6 +673,19 @@ pdump_dump_data(pdump_entry_list_elt * elt,
 					*(int *)rdata = val;
 					break;
 				}
+#ifdef WITH_GMP
+				case XD_MPZ:
+				case XD_MPF: {
+					int floating = desc[pos].type == XD_MPF;
+					mp_limb_t **digits = floating ? &((mpf_ptr)rdata)->_mp_d
+						: &((mpz_ptr)rdata)->_mp_d;
+					int used = floating ? ((mpf_ptr)rdata)->_mp_size
+						: ((mpz_ptr)rdata)->_mp_size;
+					*digits = used ? (mp_limb_t *)(uintptr_t)
+						pdump_get_entry(*digits)->save_offset : NULL;
+					break;
+				}
+#endif
 				case XD_OPAQUE_DATA_PTR:
 				case XD_C_STRING:
 				case XD_STRUCT_PTR: {
@@ -758,6 +802,30 @@ restart:
 		case XD_BYTECOUNT:
 		case XD_INT_RESET:
 			break;
+#ifdef WITH_GMP
+		/* Rebuild with GMP-owned storage. In particular, changing a
+		   float's precision may reallocate its limbs after startup. */
+		case XD_MPZ: {
+			mpz_t saved;
+			saved[0] = *(mpz_ptr)rdata;
+			if (saved->_mp_size) {
+				saved->_mp_d = (mp_limb_t *)((uintptr_t)saved->_mp_d + delta);
+				mpz_init_set((mpz_ptr)rdata, saved);
+			} else
+				mpz_init((mpz_ptr)rdata);
+			break;
+		}
+		case XD_MPF: {
+			mpf_t saved;
+			saved[0] = *(mpf_ptr)rdata;
+			mpf_init2((mpf_ptr)rdata, mpf_get_prec(saved));
+			if (saved->_mp_size) {
+				saved->_mp_d = (mp_limb_t *)((uintptr_t)saved->_mp_d + delta);
+				mpf_set((mpf_ptr)rdata, saved);
+			}
+			break;
+		}
+#endif
 		case XD_OPAQUE_DATA_PTR:
 		case XD_C_STRING:
 		case XD_STRUCT_PTR:
@@ -1017,7 +1085,9 @@ pdump(const char *dumpfile)
 	dump_add_opaque(&lrecord_markers,
 			lrecord_type_count * sizeof(lrecord_markers[0]));
 
-	pdump_hash = xnew_array_and_zero(pdump_entry_list_elt*, PDUMP_HASHSIZE);
+	pdump_used = 0;
+	pdump_capacity = 200001;
+	pdump_hash = xnew_array_and_zero(pdump_entry_list_elt *, pdump_capacity);
 
 	for (i = 0; i < lrecord_type_count; i++) {
 		pdump_object_table[i].first = 0;
@@ -1080,7 +1150,7 @@ pdump(const char *dumpfile)
 		abort();
 	} else {
 		pdump_out = fdopen(pdump_fd, "w");
-		if ( pdump_out < 0 ) {
+		if (!pdump_out) {
 			stderr_out("Could not fdopen dump file: %s %d",
 				   dumpfile, pdump_fd);
 			abort();
@@ -1091,15 +1161,21 @@ pdump(const char *dumpfile)
 
 			pdump_scan_by_alignment(pdump_dump_data);
 
-			fseek(pdump_out, header.stab_offset, SEEK_SET);
+			if (fseek(pdump_out, header.stab_offset, SEEK_SET)) {
+				stderr_out("Could not seek in dump file: %s\n", dumpfile);
+				exit(1);
+			}
 
 			pdump_dump_root_struct_ptrs();
 			pdump_dump_opaques();
 			pdump_dump_rtables();
 			pdump_dump_root_objects();
 
-			fclose(pdump_out);
-			close(pdump_fd);
+			int failed = ferror(pdump_out);
+			if (fclose(pdump_out) || failed) {
+				stderr_out("Could not finish dump file: %s\n", dumpfile);
+				exit(1);
+			}
 
 			xfree(pdump_buf);
 
@@ -1164,6 +1240,13 @@ pdump_load_finish(void)
 			for (int i = 0; i < rt.count; i++) {
 				reloc[i] += delta;
 				pdump_reloc_one(reloc[i], delta, rt.desc);
+			}
+			/* Only the first group contains Lisp records. The second
+			   describes auxiliary C structures with no Lisp header. */
+			if (count == 2 && rt.count) {
+				struct lrecord_header *first = (void *)reloc[0];
+				if (first->type < countof(pdump_counts))
+					pdump_counts[first->type] += rt.count;
 			}
 			p += rt.count * sizeof(char *);
 		} else if (!(--count)) {
