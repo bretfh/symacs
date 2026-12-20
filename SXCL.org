@@ -1479,8 +1479,8 @@ The default SXCL installation has no dependency on that checkout.
 
 At =bd780c8= the [[file:cl-port/miser-surface.el][inventory]] reads the 978 external names in
 =src/kernel/common-lisp.lisp= as data and asks the running CL package
-which it exports. This pass went from 836 to 839 names. The remaining
-139 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
+which it exports. SXCL exports 865 of those names. The remaining
+113 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
 options in an exported operation need independent behavioral tests.
 
 The [[file:cl-port/miser-tests.el][client]] loads the original files from Miser's =src/compiler/= directory.
@@ -1603,6 +1603,19 @@ Run =cl-port/check-binding-arrows /path/to/binding-arrows= with revision
 =46bcba8=. The [[file:cl-port/binding-arrows-tests.el][driver]] implements the three test forms used by this
 checkout. All 45 upstream tests pass in source and compiled modes,
 including macro expansion and mutation of generalized places.
+
+The [[file:cl-port/uiop.sxcl][UIOP subset]] is included in the runtime. Systems may declare
+=:depends-on (:uiop)=. It covers local namestrings, directory and file
+queries, relative paths, text input, environment variables and the
+current editor directory. Process execution and temporary-file macros
+are outside this subset.
+
+The [[file:cl-port/check-trivial-mimes][trivial-mimes check]] builds upstream revision =98641f2= with
+trusted read-time evaluation enabled. Its library locates =mime.types=
+relative to the source. A fresh process reads the bytecode, checks that
+directory, detects a PNG by extension and selects a text clause for HTML.
+The external =file= probe is conditional on ASDF 3, which SXCL does not
+advertise. Run =cl-port/check-trivial-mimes /path/to/trivial-mimes=.
 
 ** An editor command built with Alexandria
 
@@ -1946,7 +1959,8 @@ makes exported interactive definitions visible to =M-x=.
 
 The command is =M-x notes:where=. A single colon requires an export.
 Double colon allows private access. The package layer supports =:use=,
-=:export=, =:nicknames=, =:shadow= and =:import-from=. Repeating the
+=:export=, =:nicknames=, =:shadow=, =:shadowing-import-from= and
+=:import-from=. Repeating the
 same package declaration preserves symbol identity. Changing a live
 package declaration is currently rejected. File loads restore the
 caller's package. Source buffers have a local =*package*=.
@@ -1958,8 +1972,22 @@ subsequent reads. A conflicting export signals =package-error= before
 publishing any part of the list. Exporting an interactive function in
 its home package publishes the qualified command. Unexporting withdraws
 that command while keeping the function. Built-in packages including
-CL-USER keep their fixed imports. Rename, deletion and uninterning
-remain open.
+CL-USER keep their fixed imports.
+
+=rename-package= checks new names and command collisions before moving
+the qualified =M-x= commands. Function objects survive the rename.
+=delete-package= refuses a package still in use. Deletion withdraws its
+commands and leaves previously held functions callable. =unintern= checks
+whether removing a shadow would expose conflicting inherited symbols.
+=shadowing-import= replaces the current symbol in one operation. Iteration
+with =do-symbols=, =do-external-symbols=, =do-all-symbols= and
+=with-package-iterator= snapshots the entries of each package in turn.
+
+CL =get=, =remprop= and =symbol-plist= share a list on the symbol.
+Elisp keeps its own plist with compiler metadata and package ownership.
+CL can replace every user property on a command without losing the
+binding. =copy-symbol= with a true second argument copies the value and
+function bindings and gives the new symbol its own shallow plist copy.
 
 [[file:cl-port/core.sxcl][DEFCONSTANT]] establishes the value during compilation and again at load.
 =constantp= recognizes literal atoms, keywords, quoted forms and declared
@@ -2124,7 +2152,12 @@ circular.
 
 ** Compiling an SXCL library
 
-Recompile existing =.sxclc= files from source for format 10. CL =string=
+Recompile older =.sxclc= files from source for format 13. It separates
+CL property and function access from Elisp, and stores pathname constants
+by namestring. Both =#P= and pathnames computed using =#.= can be loaded
+in a fresh editor without evaluating the source again.
+
+Format 10 separated string bindings. CL =string=
 accepts string designators and has its own function cell. Earlier
 compiled files can still refer to the Elisp character constructor. The
 loader rejects older bindings before running any top-level form.
@@ -2281,7 +2314,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 350 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 366 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.
@@ -2425,8 +2458,25 @@ This returns the filename and =(:answer 42)=. Both =load= and
 =compile-file= accept these pathname objects. An empty
 =*default-pathname-defaults*= resolves relative names against the
 editor buffer's directory. =merge-pathnames= handles Unix directories
-and inherited file names and types. Logical hosts, wildcards and
-versioned filesystems are outside this subset.
+and inherited file names and types. The supported model is local Unix
+paths. Logical hosts, device specifications and versioned filesystems
+are outside this subset. With a nonzero =:start=, =parse-namestring=
+returns the stopping index in the original string. The tested SBCL gives
+a count relative to =:start= for this case.
+
+#+begin_src lisp
+(let ((pattern (make-pathname :directory '(:relative "cl-port" :wild-inferiors)
+                              :name :wild :type "sxcl")))
+  (mapcar #'file-namestring (directory pattern)))
+#+end_src
+
+=directory= follows directory links and records each resolved directory
+and remaining pattern to avoid cycles. =pathname-match-p= compares
+components, with =*= and =?= inside names and =**= for zero or more
+directory levels. =ensure-directories-exist= returns the path designator
+and whether it created directories. =rename-file= returns the merged
+destination and the old and new truenames. =file-write-date= and
+=get-universal-time= report seconds since the CL epoch.
 
 - Input is a snapshot. For UTF-8 text, =file-position= and =file-length=
   count characters. With =:element-type '(unsigned-byte 8)= they count

@@ -38,38 +38,156 @@
   (let ((i (position #\. name :from-end t)))
     (and i (plusp i) (not (string= name "..")) i)))
 
-(defun pathname-name (path)
+;; The CL object keeps the original namestring. Interpret Unix components
+;; on demand, including explicit :wild and recursive directory components.
+(defun sxcl--path-case (text style)
+  (ecase style
+    (:local text)
+    (:common (cond ((not (stringp text)) text)
+                   ((string= text (string-upcase text)) (string-downcase text))
+                   ((string= text (string-downcase text)) (string-upcase text))
+                   (t text)))))
+
+(defun sxcl--path-part (part style)
+  (if (string= part "*") :wild (sxcl--path-case part style)))
+
+(defun pathname-name (path &key (case :local))
   (let ((file (file-namestring path)))
-    (unless (zerop (length file)) (subseq file 0 (sxcl--type-dot file)))))
+    (unless (zerop (length file))
+      (sxcl--path-part (subseq file 0 (sxcl--type-dot file)) case))))
 
-(defun pathname-type (path)
+(defun pathname-type (path &key (case :local))
   (let* ((file (file-namestring path)) (dot (sxcl--type-dot file)))
-    (when dot (subseq file (1+ dot)))))
+    (when dot (sxcl--path-part (subseq file (1+ dot)) case))))
 
-(defun pathname-directory (path)
+(defun pathname-directory (path &key (case :local))
   (let ((dir (directory-namestring path)))
     (unless (zerop (length dir))
       (let ((parts (list (if (char= (aref dir 0) #\/) :absolute :relative))))
         (dolist (part (elisp:split-string dir "/"))
           (unless (or (string= part "") (string= part "."))
-            (push (if (string= part "..") :up part) parts)))
+            (push (cond ((string= part "..") :up)
+                        ((string= part "**") :wild-inferiors)
+                        (t (sxcl--path-part part case))) parts)))
         (nreverse parts)))))
+
+(defun pathname-version (path)
+  (when (pathname-name path) :newest))
+
+(defun pathname-device (path &key case)
+  (declare (ignore case))
+  (pathname path)
+  nil)
+
+(defun pathname-host (path &key case)
+  (declare (ignore case))
+  (pathname path)
+  nil)
+
+(defun host-namestring (path)
+  (pathname path)
+  "")
 
 ;; Resolve an empty default against the caller's buffer directory at use time.
 (defparameter *default-pathname-defaults* (pathname ""))
 
+(defun parse-namestring (thing &optional host (defaults *default-pathname-defaults*)
+                              &key (start 0) end junk-allowed)
+  (declare (ignore defaults))
+  (when host (error "Only local Unix pathnames are supported"))
+  (if (stringp thing)
+      (let* ((end (or end (length thing)))
+             (nul (position (code-char 0) thing :start start :end end)))
+        (when (and nul (not junk-allowed)) (error 'parse-error))
+        (values (pathname (subseq thing start (or nul end))) (or nul end)))
+    (values (pathname thing) start)))
+
+(defun sxcl--path-component (part style)
+  (cond ((eq part :wild) "*")
+        ((and (stringp part) (not (find #\/ part)) (not (find (code-char 0) part)))
+         (sxcl--path-case part style))
+        (t (error "Invalid pathname component %S" part))))
+
+(defun sxcl--directory-text (directory style)
+  (cond ((null directory) "")
+        ((eq directory :wild) "/**/")
+        ((stringp directory) (concat "/" (sxcl--path-component directory style) "/"))
+        (t
+         (let ((text (ecase (car directory)
+                       (:absolute "/") (:relative (if (cdr directory) "" "./")))))
+           (dolist (part (cdr directory) text)
+             (setq text (concat text
+                                (case part
+                                  ((:up :back) "..") (:wild-inferiors "**")
+                                  (otherwise (sxcl--path-component part style)))
+                                "/")))))))
+
+(defun make-pathname (&key host device (directory nil dirp) (name nil namep)
+                           (type nil typep) version defaults (case :local))
+  (when (or host device (not (memq version '(nil :newest))))
+    (error "Only local, unversioned Unix pathnames are supported"))
+  (let* ((dir (cond (dirp (sxcl--directory-text directory case))
+                    (defaults (directory-namestring defaults)) (t "")))
+         (base (if namep name (and defaults (pathname-name defaults))))
+         (suffix (if typep type (and defaults (pathname-type defaults)))))
+    (pathname (concat dir
+                      (if base (sxcl--path-component base (if namep case :local)) "")
+                      (if suffix (concat "." (sxcl--path-component suffix (if typep case :local))) "")))))
+
 (defun merge-pathnames (path &optional (defaults *default-pathname-defaults*) version)
   (declare (ignore version))
   (let* ((dir (directory-namestring defaults))
-         (base (if (zerop (length dir)) elisp:default-directory
-                 (elisp:expand-file-name dir)))
-         (name (or (pathname-name path) (pathname-name defaults)))
-         (type (or (pathname-type path) (pathname-type defaults))))
-    (pathname (elisp:expand-file-name
-               (concat (directory-namestring path)
-                       (if name
-                           (concat name (if type (concat "." type) "")) ""))
-               base))))
+         (base (if (zerop (length dir)) elisp:default-directory (elisp:expand-file-name dir)))
+         (file (make-pathname :name (or (pathname-name path) (pathname-name defaults))
+                              :type (or (pathname-type path) (pathname-type defaults)))))
+    (let ((expanded (elisp:expand-file-name
+                     (concat (directory-namestring path) (namestring file)) base)))
+      ;; EXPAND-FILE-NAME drops the trailing slash for an empty relative name.
+      (pathname (if (zerop (length (namestring file)))
+                    (elisp:file-name-as-directory expanded)
+                  expanded)))))
+
+(defun enough-namestring (path &optional (defaults *default-pathname-defaults*))
+  (let ((base (directory-namestring (merge-pathnames defaults))))
+    (elisp:file-relative-name (namestring (merge-pathnames path defaults)) base)))
+
+(defun user-homedir-pathname (&optional host)
+  (when host (error "Only local Unix pathnames are supported"))
+  (pathname (elisp:file-name-as-directory (elisp:expand-file-name "~"))))
+
+(defun sxcl--wild-part-p (part)
+  (or (eq part :wild) (eq part :wild-inferiors)
+      (and (stringp part) (or (find #\* part) (find #\? part)) t)))
+
+(defun wild-pathname-p (path &optional field)
+  (ecase field
+    ((:host :device :version) nil)
+    (:directory (some #'sxcl--wild-part-p (pathname-directory path)))
+    (:name (sxcl--wild-part-p (pathname-name path)))
+    (:type (sxcl--wild-part-p (pathname-type path)))
+    ((nil) (or (wild-pathname-p path :directory) (wild-pathname-p path :name)
+               (wild-pathname-p path :type)))))
+
+(defun sxcl--part-matches (part pattern)
+  (or (null pattern) (eq pattern :wild) (equal part pattern)
+      (and (stringp pattern) (stringp part) (sxcl--wild-part-p pattern)
+           (let ((elisp:case-fold-search nil))
+             (declare (special elisp:case-fold-search))
+             (not (null (elisp:string-match (elisp:wildcard-to-regexp pattern) part)))))))
+
+(defun sxcl--directory-matches (parts pattern)
+  (cond ((null pattern) (null parts))
+        ((eq (car pattern) :wild-inferiors)
+         (or (sxcl--directory-matches parts (cdr pattern))
+             (and parts (sxcl--directory-matches (cdr parts) pattern))))
+        (t (and parts (sxcl--part-matches (car parts) (car pattern))
+                (sxcl--directory-matches (cdr parts) (cdr pattern))))))
+
+(defun pathname-match-p (path wildcard)
+  (let ((dirs (pathname-directory wildcard)))
+    (and (or (null dirs) (sxcl--directory-matches (pathname-directory path) dirs))
+         (sxcl--part-matches (pathname-name path) (pathname-name wildcard))
+         (sxcl--part-matches (pathname-type path) (pathname-type wildcard)))))
 
 (defun sxcl--file-fail (path reason)
   (error 'file-error :pathname path :reason reason))
@@ -81,6 +199,88 @@
 
 (defun truename (path)
   (or (probe-file path) (sxcl--file-fail (pathname path) "No such file")))
+
+;; Follow Miser's src/pathnames/files.lisp for return values and errors.
+;; Use the editor's filesystem operations so both languages see the same files.
+(defun ensure-directories-exist (pathspec &key verbose)
+  (let* ((path (merge-pathnames pathspec)) (dir (directory-namestring path)))
+    (when (wild-pathname-p path :directory)
+      (sxcl--file-fail path "Cannot create a wildcard directory"))
+    (if (elisp:file-directory-p dir) (values pathspec nil)
+      (handler-case
+          (progn
+            (elisp:make-directory dir t)
+            (when verbose (format t "~&Created directory ~A~%" dir))
+            (values pathspec t))
+        (elisp:file-error (e) (sxcl--file-fail path (princ-to-string e)))))))
+
+(defun rename-file (filespec new-name)
+  (let* ((source (merge-pathnames filespec))
+         (old (truename source)) (new (merge-pathnames new-name source)))
+    (when (wild-pathname-p new) (sxcl--file-fail new "Wildcard rename destination"))
+    (handler-case
+        (progn
+          (elisp:rename-file (namestring source) (namestring new))
+          (values new old (truename new)))
+      (elisp:file-error (e) (sxcl--file-fail new (princ-to-string e))))))
+
+(defun sxcl--universal-time (time)
+  ;; Editor timestamps are a high word, a low 16-bit word and microseconds.
+  (+ 2208988800 (ash (first time) 16) (second time)))
+
+(defun get-universal-time ()
+  (sxcl--universal-time (elisp:current-time)))
+
+(defun file-write-date (path)
+  (let ((info (elisp:file-attributes (namestring (merge-pathnames path)))))
+    (when info (sxcl--universal-time (nth 5 info)))))
+
+(defun directory (pathspec &key)
+  "Match local Unix paths. A ** component visits zero or more directories."
+  (let* ((pattern (merge-pathnames pathspec)) (dir (directory-namestring pattern))
+         (name (pathname-name pattern)) (type (pathname-type pattern))
+         (seen (make-hash-table :test 'equal)) (matched (make-hash-table :test 'equal))
+         (result nil))
+    (labels ((emit (file)
+               (when (elisp:file-exists-p file)
+                 (let* ((real (elisp:file-truename file))
+                        (path (if (elisp:file-directory-p real)
+                                  (elisp:file-name-as-directory real) real)))
+                   (unless (gethash path matched)
+                     (puthash path t matched)
+                     (push (pathname path) result)))))
+             (children (base)
+               (remove-if (lambda (part) (member part '("." "..") :test #'string=))
+                          (elisp:directory-files base)))
+             (leaves (base)
+               (cond ((null name) (emit base))
+                     ((not (or (sxcl--wild-part-p name) (sxcl--wild-part-p type)))
+                      (emit (concat base (file-namestring pattern))))
+                     (t (dolist (item (children base))
+                          (when (and (sxcl--part-matches (pathname-name item) name)
+                                     (sxcl--part-matches (pathname-type item) type))
+                            (emit (concat base item)))))))
+             (walk (base parts)
+               ;; Visit the same directory at most once per pattern suffix,
+               ;; even when a symbolic link leads back to an ancestor.
+               (when (elisp:file-directory-p base)
+                 (let ((key (cons (elisp:file-truename base) parts)) (part (car parts)))
+                   (unless (gethash key seen)
+                     (puthash key t seen)
+                     (cond ((null parts) (leaves base))
+                           ((sxcl--wild-part-p part)
+                            (when (eq part :wild-inferiors) (walk base (cdr parts)))
+                            (dolist (item (children base))
+                              (when (or (eq part :wild-inferiors) (sxcl--part-matches item part))
+                                (walk (concat base item "/")
+                                      (if (eq part :wild-inferiors) parts (cdr parts))))))
+                           (t (walk (concat base part "/") (cdr parts)))))))))
+      (handler-case
+          (if (wild-pathname-p pattern :directory)
+              (walk "/" (cdr (pathname-directory pattern)))
+            (when (elisp:file-directory-p dir) (leaves dir)))
+        (elisp:file-error (e) (sxcl--file-fail pattern (princ-to-string e))))
+      (nreverse result))))
 
 (defun delete-file (filespec)
   (let ((path (merge-pathnames filespec)))

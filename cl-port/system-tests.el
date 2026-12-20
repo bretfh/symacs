@@ -26,7 +26,7 @@
        (sxcl-asd-starts 0))
   (make-directory (file-name-directory lib) t)
   (sxcl--file-output (expand-file-name "shared.asd" root)
-    "(defsystem :shared :pathname \"src\"
+    "(defsystem :shared :depends-on (:uiop) :pathname \"src\"
        :components ((:file \"absent\" :if-feature (:not :sxcl))
                     (:file \"shared\" :if-feature (:and :sxcl (:or :unknown :unix)))))"
     :supersede)
@@ -47,6 +47,18 @@
                 (list 'reject-graph spec)))
   (sxcl-check (zerop sxcl-asd-starts) 'asd-validation-first)
   (sxcl-load-asd a)
+  (let ((default-directory (file-name-as-directory root)))
+    (sxcl-check
+     (equal (sxcl-eval-string
+             "(let* ((dir (uiop:subpathname (uiop:getcwd) \"src/\"))
+                     (file (uiop:subpathname dir \"shared.lisp\")))
+                (values (not (null (uiop:directory-exists-p dir)))
+                        (not (null (uiop:file-exists-p file)))
+                        (equal file (asdf:system-relative-pathname :first \"src/shared.lisp\"))
+                        (equal (uiop:read-file-string file) (first (uiop:read-file-lines file)))
+                        (not (null (member dir (uiop:subdirectories (uiop:getcwd)) :test #'equal)))
+                        (mapcar #'file-namestring (uiop:directory-files dir \"*.lisp\"))))")
+            '(t t t t t ("shared.lisp"))) 'local-uiop))
   (let ((fn (symbol-function 'asd-first)))
     (sxcl-load-asd b)
     (sxcl-load-asd a)

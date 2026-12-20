@@ -10,7 +10,7 @@
 
 (defun find-class (name &optional (errorp t))
   (when elisp:sxcl--build-watch (sxcl--note-class-use name))
-  (or (get name 'sxcl-class)
+  (or (elisp:get name 'sxcl-class)
       (when errorp (error "Unknown class %S" name))))
 
 (defun class-name (class)
@@ -27,7 +27,7 @@
     (while todo
       (let ((base (pop todo)))
         (unless (memq base pending)
-          (let ((supers (if (eq base changed) parents (get base 'sxcl-parents))))
+          (let ((supers (if (eq base changed) parents (elisp:get base 'sxcl-parents))))
             (push base pending)
             (push (cons base supers) orders)
             (setq todo (append supers todo))))))
@@ -38,7 +38,7 @@
         (unless choices (error "Inconsistent superclass order for %S" name))
         (let ((next (block choose
                       (dolist (child recent)
-                        (dolist (p (if (eq child changed) parents (get child 'sxcl-parents)))
+                        (dolist (p (if (eq child changed) parents (elisp:get child 'sxcl-parents)))
                           (when (memq p choices) (return-from choose p))))
                       (car choices))))
           (push next recent)
@@ -53,7 +53,7 @@
       (let ((item (pop pending)))
         (unless (memq item seen)
           (push item seen)
-          (setq pending (append (get item 'sxcl-children) pending)))))
+          (setq pending (append (elisp:get item 'sxcl-children) pending)))))
     (nreverse seen)))
 
 (defun sxcl--compute-slots (order changed slots)
@@ -61,7 +61,7 @@
   ;; initializer can be inherited. An explicit nil initializer is a thunk.
   (let ((result nil))
     (dolist (base order)
-      (dolist (spec (if (eq base changed) slots (get base 'sxcl-slots)))
+      (dolist (spec (if (eq base changed) slots (elisp:get base 'sxcl-slots)))
         (let ((prior (assq (car spec) result)))
           (if prior
               (progn
@@ -80,7 +80,7 @@
          (pop old))))
 
 (defun sxcl--publish-layout (name specs force)
-  (let ((old (get name 'sxcl-layout)))
+  (let ((old (elisp:get name 'sxcl-layout)))
     (when elisp:sxcl--generation-files
       (sxcl--touch-clos :name name)
       (when old (sxcl--touch-clos :layout old)))
@@ -92,11 +92,11 @@
         (put name 'sxcl-layout new)))))
 
 (defun sxcl--install-class (name parents slots builtin &optional structure)
-  (when (and (not structure) (get name 'sxcl-structure))
+  (when (and (not structure) (elisp:get name 'sxcl-structure))
     (error "Cannot redefine structure %S as a class" name))
   (let ((old (find-class name nil)) (plans nil))
-    (when (get name 'sxcl-type-expander) (error "Already a defined type: %S" name))
-    (when (and (not builtin) (get name 'sxcl-builtin))
+    (when (elisp:get name 'sxcl-type-expander) (error "Already a defined type: %S" name))
+    (when (and (not builtin) (elisp:get name 'sxcl-builtin))
       (error "Cannot redefine built-in class %S" name))
     (dolist (parent parents)
       (when (memq parent (cdr (memq parent parents)))
@@ -104,14 +104,14 @@
       (find-class parent)
       ;; Structures share native storage but have their own class hierarchy.
       (unless (or builtin (eq parent 'standard-object)
-                  (and structure (or (eq parent 'structure-object) (get parent 'sxcl-structure)))
-                  (not (or (get parent 'sxcl-builtin) (get parent 'sxcl-structure))))
+                  (and structure (or (eq parent 'structure-object) (elisp:get parent 'sxcl-structure)))
+                  (not (or (elisp:get parent 'sxcl-builtin) (elisp:get parent 'sxcl-structure))))
         (error "Expected a standard superclass, got %S" parent)))
     ;; Effective specs copy the outer list, retaining the defining class's
     ;; binding cell. A new declaration on a subclass shadows that cell.
     (dolist (spec slots)
       (when (eq (nth 3 spec) :class)
-        (let ((old-cell (nth 3 (assq (car spec) (get name 'sxcl-slots)))))
+        (let ((old-cell (nth 3 (assq (car spec) (elisp:get name 'sxcl-slots)))))
           (setf (nth 3 spec) (or old-cell (cons (car spec) sxcl--unbound-slot))))))
     (dolist (child (sxcl--descendants name))
       (let ((order (sxcl--precedence child name parents)))
@@ -120,23 +120,23 @@
     ;; and before publishing any layout. Preserve even an unbound old cell.
     (dolist (spec slots)
       (let ((cell (nth 3 spec)) (init (nth 2 spec)))
-        (when (and cell init (not (nth 3 (assq (car spec) (get name 'sxcl-slots)))))
+        (when (and cell init (not (nth 3 (assq (car spec) (elisp:get name 'sxcl-slots)))))
           (setcdr cell (funcall init)))))
     (when elisp:sxcl--generation-files
       (sxcl--touch-clos :name name)
-      (dolist (parent (append parents (get name 'sxcl-parents)))
+      (dolist (parent (append parents (elisp:get name 'sxcl-parents)))
         (sxcl--touch-clos :name parent))
       (sxcl--index-definition (if structure :structure :class) (sxcl--build-label name)))
-    (dolist (parent (get name 'sxcl-parents))
-      (put parent 'sxcl-children (delq name (get parent 'sxcl-children))))
+    (dolist (parent (elisp:get name 'sxcl-parents))
+      (put parent 'sxcl-children (delq name (elisp:get parent 'sxcl-children))))
     (dolist (parent parents)
-      (put parent 'sxcl-children (cons name (get parent 'sxcl-children))))
+      (put parent 'sxcl-children (cons name (elisp:get parent 'sxcl-children))))
     (put name 'sxcl-parents parents)
     (put name 'sxcl-builtin builtin)
     (put name 'sxcl-slots slots)
     (dolist (plan plans)
       (let ((child (car plan)) (order (cadr plan)))
-        (sxcl--publish-layout child (nth 2 plan) (not (equal order (get child 'sxcl-cpl))))
+        (sxcl--publish-layout child (nth 2 plan) (not (equal order (elisp:get child 'sxcl-cpl))))
         (put child 'sxcl-cpl order)))
     (let ((class (or old (put name 'sxcl-class (vector 'sxcl-class name)))))
       (when elisp:sxcl--generation-files (sxcl--watch-clos :class name class))
@@ -144,9 +144,9 @@
 
 (defun make-instances-obsolete (class)
   (let ((name (if (symbolp class) (class-name (find-class class)) (class-name class))))
-    (when (get name 'sxcl-builtin) (error "Cannot invalidate built-in class %S" name))
+    (when (elisp:get name 'sxcl-builtin) (error "Cannot invalidate built-in class %S" name))
     (dolist (child (sxcl--descendants name))
-      (sxcl--publish-layout child (aref (get child 'sxcl-layout) 0) t)))
+      (sxcl--publish-layout child (aref (elisp:get child 'sxcl-layout) 0) t)))
   class)
 
 (dolist (entry '((t) (standard-object t) (class standard-object)
@@ -172,8 +172,8 @@
                    (eq (aref object 0) 'sxcl-class)
                    (symbolp (aref object 1))
                    (eq object (find-class (aref object 1) nil)))
-              (cond ((get (aref object 1) 'sxcl-builtin) 'built-in-class)
-                    ((get (aref object 1) 'sxcl-structure) 'structure-class)
+              (cond ((elisp:get (aref object 1) 'sxcl-builtin) 'built-in-class)
+                    ((elisp:get (aref object 1) 'sxcl-structure) 'structure-class)
                     (t 'standard-class)))
              ((sxcl--array-header object) (sxcl--array-class object))
              ((elisp:bit-vector-p object) 'bit-vector)
@@ -204,7 +204,7 @@
 
 (defun sxcl--class-typep (object type)
   (let ((name (if (symbolp type) type (class-name type))))
-    (if (memq name (get (class-name (class-of object)) 'sxcl-cpl)) t nil)))
+    (if (memq name (elisp:get (class-name (class-of object)) 'sxcl-cpl)) t nil)))
 
 (defvar sxcl--updating-instances nil)
 
@@ -303,8 +303,8 @@
   ;; Each initform closes over the DEFCLASS environment. A supplied NIL
   ;; shadows a default, as does an earlier class in the precedence list.
   (let ((seen (sxcl--keywords args nil t)) (extra nil))
-    (dolist (base (get name 'sxcl-cpl))
-      (dolist (entry (get base 'sxcl-default-initargs))
+    (dolist (base (elisp:get name 'sxcl-cpl))
+      (dolist (entry (elisp:get base 'sxcl-default-initargs))
         (unless (assq (car entry) seen)
           (push entry seen)
           (push (car entry) extra)
@@ -312,8 +312,8 @@
     (append args (nreverse extra))))
 
 (defun sxcl--blank-instance (class)
-  (let* ((name (class-name class)) (layout (get name 'sxcl-layout)))
-    (when (get name 'sxcl-builtin) (error "Cannot instantiate built-in class %S" name))
+  (let* ((name (class-name class)) (layout (elisp:get name 'sxcl-layout)))
+    (when (elisp:get name 'sxcl-builtin) (error "Cannot instantiate built-in class %S" name))
     (sxcl--allocate-instance
      class (cons layout
                  (mapcar (lambda (spec)

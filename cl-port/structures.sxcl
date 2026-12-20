@@ -6,10 +6,10 @@
 (defun sxcl--install-structure (name parent specs read-only accessors keyword doc)
   ;; Keep existing objects valid across an evaluation of the same source.
   (when (and (find-class name nil)
-             (not (and (get name 'sxcl-structure)
-                       (eq parent (car (get name 'sxcl-parents)))
-                       (equal (mapcar #'car specs) (mapcar #'car (get name 'sxcl-slots)))
-                       (equal read-only (get name 'sxcl-read-only)))))
+             (not (and (elisp:get name 'sxcl-structure)
+                       (eq parent (car (elisp:get name 'sxcl-parents)))
+                       (equal (mapcar #'car specs) (mapcar #'car (elisp:get name 'sxcl-slots)))
+                       (equal read-only (elisp:get name 'sxcl-read-only)))))
     (error "Incompatible structure definition %S" name))
   (sxcl--install-class name (list parent) specs nil t)
   (put name 'sxcl-structure t)
@@ -21,7 +21,7 @@
   name)
 
 (defun sxcl--construct-structure (name args)
-  (sxcl--keywords args (mapcar (lambda (spec) (car (cadr spec))) (get name 'sxcl-slots)) nil)
+  (sxcl--keywords args (mapcar (lambda (spec) (car (cadr spec))) (elisp:get name 'sxcl-slots)) nil)
   (sxcl--fill-slots (sxcl--blank-instance (find-class name)) t args))
 
 (defun sxcl--check-structure (object name)
@@ -45,13 +45,13 @@
   (find-if (lambda (spec) (string= (symbol-name key) (symbol-name (car spec)))) specs))
 
 (defun sxcl--structure-default (name key)
-  (funcall (nth 2 (assq key (get name 'sxcl-slots)))))
+  (funcall (nth 2 (assq key (elisp:get name 'sxcl-slots)))))
 
 (defun sxcl--structure-slots (parent overrides slots)
   ;; Keep inherited slot identity and the parent's lexical initializer.
   ;; Return (key form read-only) rows in construction order.
-  (let ((fixed (get parent 'sxcl-read-only)) (result nil) (replaced nil))
-    (dolist (spec (get parent 'sxcl-slots))
+  (let ((fixed (elisp:get parent 'sxcl-read-only)) (result nil) (replaced nil))
+    (dolist (spec (elisp:get parent 'sxcl-slots))
       (let ((key (car spec)))
         (push (list key `(sxcl--structure-default ',parent ',key)
                     (not (null (memq key fixed)))) result)))
@@ -100,8 +100,8 @@
        (sxcl--construct-structure ',name (list ,@keys)))))
 
 (defun sxcl--inherited-accessor (parent key accessor)
-  (dolist (base (get parent 'sxcl-cpl))
-    (when (eq accessor (cdr (assq key (get base 'sxcl-structure-accessors))))
+  (dolist (base (elisp:get parent 'sxcl-cpl))
+    (when (eq accessor (cdr (assq key (elisp:get base 'sxcl-structure-accessors))))
       (return t))))
 
 (defmacro defstruct (description &rest slots)
@@ -125,7 +125,7 @@
       (let ((arg (cadr option)))
         (case (car option)
           (:include
-           (unless (and (get arg 'sxcl-structure) (not (eq name arg)))
+           (unless (and (elisp:get arg 'sxcl-structure) (not (eq name arg)))
              (error "Cannot include %S in %S" arg name))
            (setq parent arg overrides (cddr option)))
           (:conc-name (setq prefix (if arg (sxcl--designator arg) "")))

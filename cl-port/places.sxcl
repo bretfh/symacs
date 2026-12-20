@@ -82,22 +82,22 @@
      ((or (not (consp place)) (not (symbolp (car place))))
       (error "Invalid place %S" place))
      ((eq (car place) 'values) (sxcl--values-place (cdr place) env))
-     ((get (car place) 'sxcl-expander)
-      (sxcl--apply-expander (get (car place) 'sxcl-expander) place env))
+     ((elisp:get (car place) 'sxcl-expander)
+      (sxcl--apply-expander (elisp:get (car place) 'sxcl-expander) place env))
      ((sxcl--macro-function (car place) env)
       (get-setf-expansion (sxcl--expand place env) env))
      ;; Structure accessors already know the layout, tag checks and
      ;; read-only slots. Their Elisp method returns the five parts in
      ;; one list. Keep the original address forms in the caller's scope.
-     ((and (get (car place) 'cl-struct-accessor)
-           (not (get (car place) 'sxcl-updater))
-           (not (get (car place) 'sxcl-setter)))
+     ((and (elisp:get (car place) 'cl-struct-accessor)
+           (not (elisp:get (car place) 'sxcl-updater))
+           (not (elisp:get (car place) 'sxcl-setter)))
       (values-list (elisp:get-setf-method place)))
      (t
       (let* ((op (car place))
              (args (cdr place))
              (vars (mapcar (lambda (item) (gensym)) args))
-             (updater (get op 'sxcl-updater)))
+             (updater (elisp:get op 'sxcl-updater)))
         (values vars args (list store)
                 (if updater
                     `(,updater ,@vars ,store)
@@ -205,7 +205,10 @@
 
 (defun sxcl--write-property (symbol key &rest args)
   (unless (memq (length args) '(1 2)) (error "Invalid GET place"))
-  (put symbol key (car (last args))))
+  (let ((value (car (last args))))
+    (elisp:put symbol 'sxcl-user-plist
+               (sxcl--update-plist (symbol-plist symbol) key value nil))
+    value))
 
 (defsetf car setcar)
 (defsetf first setcar)

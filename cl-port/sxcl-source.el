@@ -319,6 +319,13 @@ With SXCL-COMPILE, run the byte compiler before executing the form."
 (defvar *read-eval* nil)
 (put '*read-eval* 'sxcl-special t)
 
+(defun sxcl--reader-pathname (name)
+  (unless *read-suppress*
+    (unless (stringp name)
+      (signal 'invalid-read-syntax '("Expected a namestring after #P")))
+    (setq sxcl--graph-unit t)
+    (funcall (car (sxcl--exported sxcl--cl "pathname")) name)))
+
 (defun sxcl--read-evaluated ()
   ;; Only trusted callers opt in. A discarded feature branch must
   ;; consume exactly one object without running it.
@@ -326,6 +333,8 @@ With SXCL-COMPILE, run the byte compiler before executing the form."
     (signal 'invalid-read-syntax '("Read-time evaluation is disabled")))
   (let ((form (sxcl--required-item)))
     (unless *read-suppress*
+      ;; #. can also produce a non-printable constant such as a pathname.
+      (setq sxcl--graph-unit t)
       (car (sxcl-eval-values form nil nil sxcl--read-resolved)))))
 
 (defun sxcl--read-feature (sign)

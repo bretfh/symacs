@@ -33,8 +33,7 @@
   (pathname (directory-namestring (asdf:system-source-file system))))
 
 (defun asdf:system-relative-pathname (system path)
-  (pathname (elisp:expand-file-name (namestring path)
-                                    (namestring (asdf:system-source-directory system)))))
+  (uiop:subpathname (asdf:system-source-directory system) path))
 
 (defun sxcl--asd-plan (name)
   ;; Resolve every dependency and check the names before running any source.
@@ -49,7 +48,7 @@
                          (form (sxcl--asd-definition path)))
                     (unless (equal id (sxcl--asd-name (second form)))
                       (error "Expected system %s in %s" id path))
-                    (dolist (dep (getf (cddr form) :depends-on)) (visit (sxcl--asd-name dep)))
+                    (dolist (dep (sxcl--asd-dependencies (cddr form))) (visit dep))
                     (push (cons path form) definitions)
                     (puthash id :done seen))))))
       (visit name))
@@ -74,11 +73,11 @@
                (dir (elisp:expand-file-name id cache))
                (files (remove-if-not (lambda (unit) (member (car unit) (gethash id members)
                                                              :test #'equal)) order))
-               (deps (getf (cddr form) :depends-on))
+               (deps (sxcl--asd-dependencies (cddr form)))
                (signature (sxcl--input-key
                            (list compiler (car entry) files
                                  (mapcar (lambda (unit) (sxcl--file-key (second unit))) files)
-                                 (mapcar (lambda (dep) (gethash (sxcl--asd-name dep) keys)) deps))))
+                                 (mapcar (lambda (dep) (gethash dep keys)) deps))))
                (old (gethash dir sxcl--asd-live)))
           (puthash id signature keys)
           (if (and (not force) old (equal signature (car old)))
@@ -99,7 +98,8 @@
 (defun asdf:load-system (system &key force)
   "Load a local declarative system and its dependencies. FORCE rebuilds the graph."
   (let ((*package* (find-package :cl-user)))
-    (sxcl--asd-load (sxcl--asd-name system) force)
+    (let ((name (sxcl--asd-name system)))
+      (unless (equal name "uiop") (sxcl--asd-load name force)))
     t))
 
 (defun sxcl--call-with-asd (file fn)

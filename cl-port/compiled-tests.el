@@ -70,7 +70,7 @@
                      'output-file)
     ;; Use the same fixture file to check rejection before linking. The
     ;; actual payload is valid, but an old header must block execution.
-    (dolist (version '(3 4 5 6 7 8 9))
+    (dolist (version '(3 4 5 6 7 8 9 10 11 12))
       (with-temp-buffer
         (let ((coding-system-for-read (sxcl--file-coding))
               (coding-system-for-write (sxcl--file-coding)))

@@ -25,7 +25,7 @@
 (defun compile (name &optional (definition nil supplied))
   "Compile a lambda, live closure or existing global definition."
   (let* ((op (and name (sxcl--function-name name)))
-         (macro (and op (not supplied) (get op 'sxcl-macro)))
+         (macro (and op (not supplied) (elisp:get op 'sxcl-macro)))
          (source (if supplied definition (or macro (fdefinition name))))
          (info (sxcl-definition source))
          (fn (cond ((compiled-function-p source) source)
@@ -37,7 +37,7 @@
     ;; Publish only after compilation succeeds. Preserve source navigation,
     ;; including the live marker in an unsaved definition.
     (when (and op (or supplied (not (eq source fn))))
-      (let ((doc (if supplied (elisp:documentation fn t) (get op 'sxcl-function-doc))))
+      (let ((doc (if supplied (elisp:documentation fn t) (elisp:get op 'sxcl-function-doc))))
         (if macro (sxcl--define-macro op fn (car info) doc)
           (sxcl--define-function op fn (car info) doc))))
     (when info (elisp:puthash fn info sxcl--definitions))
@@ -70,7 +70,7 @@
              (error "Invalid optimization quality %S" quality))
            (put (car entry) 'sxcl-optimization (cadr entry)))))
       (otherwise
-       (unless (get kind 'sxcl-declaration)
+       (unless (elisp:get kind 'sxcl-declaration)
          (error "Unsupported proclamation %S" spec)))))
   nil)
 
@@ -99,8 +99,8 @@
 
 (defun documentation (name kind)
   (case kind
-    (function (get (sxcl--function-name name) 'sxcl-function-doc))
-    (variable (get name 'variable-documentation))
+    (function (elisp:get (sxcl--function-name name) 'sxcl-function-doc))
+    (variable (elisp:get name 'variable-documentation))
     (otherwise nil)))
 
 (defun (setf documentation) (text name kind)

@@ -1,6 +1,15 @@
 ;;; file-tests.el --- File publication, cleanup and reader integration
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+(sxcl-check
+ (equal (sxcl-eval-string
+         "(multiple-value-bind (path end)
+              (parse-namestring \"!!src/file.lisp##\" nil *default-pathname-defaults*
+                                :start 2 :end 15)
+            (values (namestring path) end))")
+        '("src/file.lisp" 15))
+ 'parse-absolute-end)
+
 (let ((out (expand-file-name "file-test" (getenv "SXCL_BUILD_ROOT"))))
   (unless (file-directory-p out) (make-directory out))
   (dolist (compiled '(nil t))

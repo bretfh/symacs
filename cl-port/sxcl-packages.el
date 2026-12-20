@@ -6,7 +6,9 @@
 (defstruct sxcl--namespace
   names table imports exports uses definition shadows local-names)
 (defvar sxcl--packages (make-hash-table :test 'equal))
-(defvar sxcl--namespaces (make-hash-table :test 'eq))
+;; Registered names retain live packages. A deleted package can still be
+;; held by a caller, but the private namespace registry must not pin it.
+(defvar sxcl--namespaces (make-hash-table :test 'eq :weakness 'key))
 
 (defun sxcl--designator (x)
   (cond ((stringp x) x)
@@ -97,7 +99,7 @@
                number real integer ratio float sequence array
                symbol hash-table
                setf psetf rotatef shiftf defsetf define-setf-expander get-setf-expansion
-               get clrhash hash-table-count hash-table-size
+               clrhash hash-table-count hash-table-size
                hash-table-rehash-size hash-table-rehash-threshold hash-table-p
                *random-state* make-random-state random-state-p
                list listp cons consp car cdr caar cadr caddr cddr first second third
@@ -158,6 +160,7 @@
                 "union" "nunion" "intersection" "nintersection" "set-difference" "nset-difference"
                 "set-exclusive-or" "nset-exclusive-or" "subsetp" "tree-equal" "subst" "subst-if"
                 "subst-if-not" "nsubst" "nsubst-if" "nsubst-if-not" "sublis" "nsublis"
+                "get" "remprop" "symbol-plist" "symbol-function" "copy-symbol"
                 "get-properties"
                 "remf" "define-modify-macro" "fixnum" "pushnew" "list*" "defstruct" "copy-structure" "structure-object" "structure-class"
                 "defconstant" "constantp" "defclass" "defgeneric" "defmethod" "define-method-combination" "standard" "with-slots" "with-accessors"
@@ -208,6 +211,10 @@
                 "bit-andc1" "bit-andc2" "bit-orc1" "bit-orc2" "bit-not"
                 "pathname" "pathnamep" "namestring" "file-namestring" "directory-namestring"
                 "pathname-name" "pathname-type" "pathname-directory" "*default-pathname-defaults*"
+                "parse-namestring" "make-pathname" "enough-namestring" "host-namestring"
+                "pathname-host" "pathname-device" "pathname-version" "user-homedir-pathname"
+                "wild-pathname-p" "pathname-match-p" "get-universal-time" "file-write-date"
+                "ensure-directories-exist" "directory" "rename-file"
                 "merge-pathnames" "probe-file" "truename" "open" "file-stream"
                 "with-open-file" "file-error" "file-error-pathname" "file-length" "file-position"
                 "read-sequence" "write-sequence" "finish-output" "force-output" "clear-output"
@@ -242,6 +249,8 @@
                 "package" "make-package" "list-all-packages" "package-nicknames"
                 "package-use-list" "package-used-by-list" "package-shadowing-symbols"
                 "use-package" "unuse-package" "shadow" "import" "export" "unexport"
+                "rename-package" "delete-package" "unintern" "shadowing-import"
+                "do-symbols" "do-external-symbols" "do-all-symbols" "with-package-iterator"
                 "package-error" "package-error-package" "class" "standard-class" "built-in-class" "allocate-instance"
                 "change-class" "update-instance-for-different-class"
                 "make-instance" "initialize-instance" "shared-initialize"
@@ -338,7 +347,8 @@
   ;; The shared obarray and M-x use the editor spelling. Expose the CL
   ;; spelling to Lisp, without changing arbitrary MAKE-SYMBOL prefixes.
   (let ((name (symbol-name symbol)))
-    (cond ((null (sxcl-symbol-package symbol)) name)
+    (cond ((get symbol 'sxcl-original-name))
+          ((null (sxcl-symbol-package symbol)) name)
           ((keywordp symbol) (upcase (substring name 1)))
           (t (upcase name)))))
 
@@ -414,7 +424,9 @@
     ;; present even after UNEXPORT followed by UNUSE-PACKAGE.
     (when (and (not (eq op :unexport))
                (or (null entry) (eq (cdr entry) :inherited)))
-      (unless (sxcl-symbol-package sym) (put sym 'sxcl-home package))
+      (unless (sxcl-symbol-package sym)
+        (put sym 'sxcl-original-name (sxcl--cl-symbol-name sym))
+        (put sym 'sxcl-home package))
       (puthash name (cons sym :internal) (sxcl--namespace-imports ns)))
     (cond ((eq op :export)
            (sxcl--export-as package name sym)
@@ -425,6 +437,67 @@
            (let ((alias (intern-soft (sxcl--command-alias package sym))))
              (when (and alias (fboundp alias) (eq (symbol-function alias) sym))
                (fmakunbound alias)))))))
+
+(defun sxcl--detach-symbol (package name sym)
+  ;; Only remove an editor alias if it still points to this definition.
+  (let ((ns (sxcl--namespace package)))
+    (when (eq package (get sym 'sxcl-home))
+      (when (sxcl--exported package name)
+        (sxcl--update-symbol :unexport package name sym))
+      (put sym 'sxcl-original-name (sxcl--cl-symbol-name sym))
+      (remprop sym 'sxcl-home))
+    (remhash name (sxcl--namespace-exports ns))
+    (remhash name (sxcl--namespace-imports ns))
+    (unintern sym (sxcl--namespace-table ns))
+    (setf (sxcl--namespace-shadows ns) (delq sym (sxcl--namespace-shadows ns)))))
+
+(defun sxcl--install-shadow (package sym)
+  (let* ((ns (sxcl--namespace package))
+         (key (downcase (sxcl--designator sym)))
+         (own (intern-soft key (sxcl--namespace-table ns)))
+         (entry (or (sxcl--exported package key) (and own (cons own :internal))
+                    (gethash key (sxcl--namespace-imports ns)))))
+    (when (and (memq (cdr entry) '(:internal :external)) (not (eq sym (car entry))))
+      (sxcl--detach-symbol package key (car entry)))
+    ;; Do not re-run inherited lookup between removing a shadow and
+    ;; installing its replacement. Two sources may disagree at that point.
+    (unless (and (memq (cdr entry) '(:internal :external)) (eq (car entry) sym))
+      (unless (sxcl-symbol-package sym)
+        (put sym 'sxcl-original-name (sxcl--cl-symbol-name sym))
+        (put sym 'sxcl-home package))
+      (puthash key (cons sym :internal) (sxcl--namespace-imports ns)))
+    (unless (memq sym (sxcl--namespace-shadows ns))
+      (push sym (sxcl--namespace-shadows ns)))))
+
+(defun sxcl--rename-namespace (pkg names commands)
+  (let ((ns (sxcl--namespace pkg)))
+    (dolist (pair commands)
+      (let ((old (intern-soft (sxcl--command-alias pkg (car pair)))))
+        (when (and old (fboundp old) (eq (symbol-function old) (car pair)))
+          (fmakunbound old))))
+    (dolist (alias (sxcl--namespace-names ns)) (remhash alias sxcl--packages))
+    (setf (sxcl--namespace-names ns) names)
+    (aset pkg 1 (car names))
+    (when names
+      (sxcl--register pkg)
+      (dolist (pair commands)
+        (sxcl--publish-command (car pair) (symbol-function (car pair)))))))
+
+(defun sxcl--forget-namespace (pkg)
+  (let ((ns (sxcl--namespace pkg)) entries)
+    (mapatoms (lambda (sym) (push (cons (symbol-name sym) sym) entries))
+              (sxcl--namespace-table ns))
+    (maphash (lambda (key entry) (push (cons key (car entry)) entries))
+             (sxcl--namespace-imports ns))
+    (dolist (pair entries) (sxcl--detach-symbol pkg (car pair) (cdr pair)))
+    (sxcl--rename-namespace pkg nil nil)
+    (setf (sxcl--namespace-uses ns) nil
+          (sxcl--namespace-local-names ns) nil)
+    (maphash (lambda (_ other)
+               (setf (sxcl--namespace-local-names other)
+                     (remove-if (lambda (pair) (eq (cdr pair) pkg))
+                                (sxcl--namespace-local-names other))))
+             sxcl--namespaces)))
 
 (defun sxcl--defpackage (name options)
   (let* ((primary (sxcl--name name)) (names (list primary))
@@ -437,7 +510,7 @@
                                           (cdr option))))
                            (t (cons (car option) (mapcar 'sxcl--name (cdr option))))))
                        options))
-         (existing (sxcl--global-package primary)) uses exports shadows imports locals)
+         (existing (sxcl--global-package primary)) uses exports shadows imports shadow-imports locals)
     (if existing
         (if (and (equal (sxcl-package-name existing) primary)
                  (equal spec (sxcl--namespace-definition (sxcl--namespace existing))))
@@ -456,6 +529,7 @@
               ((eq (car item) :nicknames) (setq names (append names (cdr item))))
               ((eq (car item) :export) (setq exports (append exports (cdr item))))
               ((eq (car item) :shadow) (setq shadows (append shadows (cdr item))))
+              ((eq (car item) :shadowing-import-from) (push (cdr item) shadow-imports))
               ((eq (car item) :import-from) (push (cdr item) imports))
               (t (error "Unsupported package option: %S" (car item)))))
       (dolist (alias names)
@@ -472,6 +546,14 @@
               (setf (sxcl--namespace-local-names ns) locals)
               (dolist (s shadows)
                 (push (sxcl--own-symbol pkg (downcase s)) (sxcl--namespace-shadows ns)))
+              (dolist (item shadow-imports)
+                (let ((source (sxcl--package (car item))))
+                  (dolist (key (cdr item))
+                    (let ((entry (sxcl--lookup-symbol (downcase key) source)))
+                      (unless entry (error "Missing shadowing import: %s" key))
+                      (when (or (member key shadows) (gethash (downcase key) table))
+                        (error "Conflicting shadowing import: %s" key))
+                      (sxcl--install-shadow pkg (car entry))))))
               (dolist (item imports)
                 (let ((source (sxcl--package (car item))))
                   (dolist (key (cdr item))

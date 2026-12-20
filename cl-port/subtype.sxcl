@@ -7,7 +7,7 @@
   (let* ((form (if (consp spec) spec (list spec)))
          (op (car form)) (args (cdr form))
          (x (if args (car args) '*)) (y (if (cdr args) (cadr args) '*))
-         (expander (and (symbolp op) (get op 'sxcl-type-expander))))
+         (expander (and (symbolp op) (elisp:get op 'sxcl-type-expander))))
     (cond
      (expander
       (when (or (elisp:member form seen) (> (length seen) 128))
@@ -65,7 +65,7 @@
   (if (consp spec) (car spec) spec))
 
 (defun sxcl--class-includes (parent child)
-  (if (memq parent (get child 'sxcl-cpl)) :yes :no))
+  (if (memq parent (elisp:get child 'sxcl-cpl)) :yes :no))
 
 ;; Integer bounds are inclusive. A singleton list stands for the number
 ;; of value bits in a byte bound. Compare widths symbolically so even an

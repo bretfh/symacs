@@ -10,7 +10,7 @@
 (defun sxcl--install-report (name method)
   ;; Remove only the method the previous DEFINE-CONDITION installed.
   ;; A subsequently defined independent method belongs to its author.
-  (let ((old (get name 'sxcl-condition-report)))
+  (let ((old (elisp:get name 'sxcl-condition-report)))
     (when old (sxcl--detach-method 'print-object old))
     (put name 'sxcl-condition-report method))
   name)
@@ -35,7 +35,7 @@
         (otherwise (error "Unknown condition option: %S" option))))
     `(progn
        (dolist (parent ',parents)
-         (unless (memq 'condition (get parent 'sxcl-cpl))
+         (unless (memq 'condition (elisp:get parent 'sxcl-cpl))
            (error "Expected a condition superclass: %S" parent)))
        (defclass ,name ,(or parents '(condition)) ,slots ,@(nreverse class-options))
        (sxcl--install-report ',name ,report))))
@@ -79,7 +79,7 @@
 
 (defun make-condition (type &rest arguments)
   (let ((class (if (symbolp type) (find-class type) type)))
-    (unless (memq 'condition (get (class-name class) 'sxcl-cpl))
+    (unless (memq 'condition (elisp:get (class-name class) 'sxcl-cpl))
       (elisp:error "Expected a condition type: %S" type))
     (apply #'make-instance class arguments)))
 

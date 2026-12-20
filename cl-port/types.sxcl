@@ -50,7 +50,7 @@
          (op (car form)) (args (cdr form))
          (first (if args (car args) '*))
          (second (if (cdr args) (cadr args) '*))
-         (expander (and (symbolp op) (get op 'sxcl-type-expander))))
+         (expander (and (symbolp op) (elisp:get op 'sxcl-type-expander))))
     (cond
      (expander
       (when (or (elisp:member form seen) (> (length seen) 128))

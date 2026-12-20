@@ -11,7 +11,10 @@
   (error 'package-error :package package :detail (apply #'elisp:format text args)))
 
 (defun sxcl--require-package (name)
-  (or (find-package name) (sxcl--package-failure name "Unknown package %S" name)))
+  (let ((pkg (find-package name)))
+    (unless (and pkg (package-name pkg))
+      (sxcl--package-failure name "Unknown package %S" name))
+    pkg))
 
 (defun sxcl--mutable-package (name)
   (let ((package (sxcl--require-package name)))
@@ -22,7 +25,7 @@
 
 (defun list-all-packages ()
   (let ((result nil))
-    (elisp:maphash (lambda (package ns) (declare (ignore ns)) (push package result))
+    (elisp:maphash (lambda (package ns) (when (sxcl--namespace-names ns) (push package result)))
                    sxcl--namespaces)
     result))
 
@@ -128,3 +131,161 @@
 
 (defun unexport (symbols &optional (package *package*))
   (sxcl--change-symbols :unexport symbols package))
+
+;; Keep private runtime metadata on the editor plist. A CL program may
+;; replace its entire property list without disowning a live symbol.
+(defun symbol-plist (symbol)
+  (elisp:get symbol 'sxcl-user-plist))
+
+(defun (setf symbol-plist) (properties symbol)
+  (elisp:put symbol 'sxcl-user-plist properties))
+
+(defun get (symbol key &optional default)
+  (getf (symbol-plist symbol) key default))
+
+(defun remprop (symbol key)
+  (remf (symbol-plist symbol) key))
+
+(defun symbol-function (symbol)
+  (unless (symbolp symbol) (error 'type-error :datum symbol :expected-type 'symbol))
+  (or (elisp:get symbol 'sxcl-macro) (fdefinition symbol)))
+
+(defun (setf symbol-function) (function symbol)
+  (unless (symbolp symbol) (error 'type-error :datum symbol :expected-type 'symbol))
+  (unless (functionp function) (error 'type-error :datum function :expected-type 'function))
+  (sxcl--define-function (sxcl--variable symbol) function nil nil)
+  function)
+
+(defun copy-symbol (symbol &optional copy-properties)
+  (let ((copy (make-symbol (symbol-name symbol))))
+    (when copy-properties
+      (when (boundp symbol) (set copy (symbol-value symbol)))
+      (when (fboundp symbol) (elisp:fset copy (elisp:symbol-function symbol)))
+      (when (elisp:get symbol 'sxcl-macro)
+        (elisp:put copy 'sxcl-macro (elisp:get symbol 'sxcl-macro)))
+      (setf (symbol-plist copy) (copy-list (symbol-plist symbol))))
+    copy))
+
+(defun unintern (symbol &optional (target *package*))
+  (let* ((package (sxcl--mutable-package target))
+         (name (downcase (sxcl--designator symbol)))
+         (entry (sxcl--lookup-symbol name package)))
+    (when (and (memq (cdr entry) '(:external :internal)) (eq (car entry) symbol))
+      (when (memq symbol (package-shadowing-symbols package))
+        (let ((seen nil))
+          (dolist (other (package-use-list package))
+            (let ((export (sxcl--exported other name)))
+              (when export
+                (when (and seen (not (eq (car export) (car seen))))
+                  (sxcl--package-failure package "Removing %s exposes conflicting symbols" name))
+                (setq seen export))))))
+      (sxcl--detach-symbol package name symbol)
+      t)))
+
+(defun shadowing-import (symbols &optional (target *package*))
+  (let ((package (sxcl--mutable-package target)) (items (sxcl--package-items symbols)))
+    (dolist (sym items)
+      (unless (symbolp sym) (error 'type-error :datum sym :expected-type 'symbol)))
+    (dolist (sym items) (sxcl--install-shadow package sym))
+    t))
+
+(defun rename-package (target new-name &optional new-nicknames)
+  (let* ((pkg (sxcl--mutable-package target))
+         (names (mapcar #'sxcl--name (cons new-name new-nicknames)))
+         (prefix (concat (downcase (car names)) ":"))
+         (commands nil))
+    (dolist (alias names)
+      (let ((other (sxcl--global-package alias)))
+        (when (and other (not (eq other pkg)))
+          (sxcl--package-failure pkg "Package name in use: %s" alias))))
+    ;; Reserve all new M-x names before withdrawing even one old command.
+    (elisp:maphash
+     (lambda (key entry)
+       (let ((symbol (car entry)))
+         (when (and (eq pkg (symbol-package symbol)) (elisp:commandp symbol))
+           (let ((alias (elisp:intern-soft (concat prefix key))))
+             (when (and alias (fboundp alias) (not (eq (elisp:symbol-function alias) symbol)))
+               (sxcl--package-failure pkg "Command name in use: %s" alias))
+             (push (cons symbol key) commands)))))
+     (sxcl--namespace-exports (sxcl--namespace pkg)))
+    (sxcl--rename-namespace pkg names commands)
+    pkg))
+
+(defun delete-package (target)
+  (let ((package (or (find-package target) (sxcl--require-package target))))
+    (when (package-name package)
+      (sxcl--mutable-package package)
+      (when (package-used-by-list package)
+        (sxcl--package-failure package "Package %s is in use" (package-name package)))
+      (sxcl--forget-namespace package)
+      t)))
+
+(defun sxcl--package-entries (pkg kinds)
+  ;; Snapshot before running user code. A re-export can appear in several
+  ;; tables. Return each accessible symbol once per requested package.
+  (let* ((ns (sxcl--namespace pkg)) (seen (make-hash-table :test 'eq)) (out nil))
+    (labels ((add (symbol kind)
+               (unless (gethash symbol seen)
+                 (puthash symbol t seen)
+                 (when (memq kind kinds) (push (list symbol kind pkg) out))))
+             (external (key entry) (declare (ignore key)) (add (car entry) :external))
+             (internal (symbol) (add symbol :internal)))
+      (elisp:maphash #'external (sxcl--namespace-exports ns))
+      (cond
+        ((memq pkg (list sxcl--user sxcl--elisp sxcl--keyword))
+         (elisp:mapatoms
+          (lambda (symbol)
+            (cond ((eq pkg sxcl--elisp) (add symbol :external))
+                  ((keywordp symbol) (when (eq pkg sxcl--keyword) (add symbol :external)))
+                  ((and (eq pkg sxcl--user)
+                        (not (sxcl--exported sxcl--cl (elisp:symbol-name symbol)))
+                        (not (sxcl--exported sxcl--editor (elisp:symbol-name symbol))))
+                   (internal symbol))))))
+        (t
+         (elisp:mapatoms #'internal (sxcl--namespace-table ns))
+         (elisp:maphash (lambda (key entry) (declare (ignore key)) (internal (car entry)))
+                        (sxcl--namespace-imports ns))))
+      (when (memq :inherited kinds)
+        (dolist (source (package-use-list pkg))
+          (elisp:maphash
+           (lambda (key entry)
+             (unless (memq (car entry) (sxcl--namespace-shadows ns))
+               (when (eq (cdr (sxcl--lookup-symbol key pkg)) :inherited)
+                 (add (car entry) :inherited))))
+           (sxcl--namespace-exports (sxcl--namespace source)))))
+      out)))
+
+(defun sxcl--package-iterator (packages kinds)
+  (let ((todo (mapcar #'sxcl--require-package (sxcl--package-items packages)))
+        (entries nil))
+    (lambda ()
+      (while (and todo (null entries))
+        (setq entries (sxcl--package-entries (pop todo) kinds)))
+      (if entries (values-list (cons t (pop entries))) nil))))
+
+(defmacro with-package-iterator ((name packages &rest kinds) &body body)
+  (unless (and kinds (every (lambda (kind) (memq kind '(:internal :external :inherited))) kinds))
+    (error "Expected at least one package symbol type"))
+  (let ((iterator (gensym)))
+    `(let ((,iterator (sxcl--package-iterator ,packages ',kinds)))
+       (macrolet ((,name () '(funcall ,iterator))) ,@body))))
+
+(defun sxcl--do-package (var packages kinds result forms)
+  (multiple-value-bind (decls body) (sxcl--split-declarations forms)
+    (let ((next (gensym)) (more (gensym)))
+      `(block nil
+         (let ((,next (sxcl--package-iterator ,packages ',kinds)))
+           (loop
+             (multiple-value-bind (,more ,var) (funcall ,next)
+               ,@decls
+               (unless ,more (return-from nil ,result))
+               (tagbody ,@body))))))))
+
+(defmacro do-symbols ((var &optional (package '*package*) result) &body body)
+  (sxcl--do-package var package '(:external :internal :inherited) result body))
+
+(defmacro do-external-symbols ((var &optional (package '*package*) result) &body body)
+  (sxcl--do-package var package '(:external) result body))
+
+(defmacro do-all-symbols ((var &optional result) &body body)
+  (sxcl--do-package var '(list-all-packages) '(:external :internal) result body))

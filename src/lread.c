@@ -2961,6 +2961,12 @@ retry:
 			}
 			if (c == '.')
 				return call0(intern("sxcl--read-evaluated"));
+			if (c == 'P' || c == 'p') {
+				Lisp_Object name = read0(readcharfun);
+				struct gcpro gcpro1;
+				GCPRO1(name);
+				RETURN_UNGCPRO(call1(intern("sxcl--reader-pathname"), name));
+			}
 			if (c == 'C' || c == 'c') {
 				Lisp_Object parts = read0(readcharfun);
 				struct gcpro gcpro1;

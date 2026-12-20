@@ -36,13 +36,21 @@
   `(sxcl--unreadable ,object ,stream ,type ,identity
                      ,(when body `(lambda () ,@body))))
 
+(defmethod print-object ((object pathname) stream)
+  (if (or *print-escape* *print-readably*)
+      (progn
+        (write-string "#P" stream)
+        (write-string (sxcl--print-editor-object (namestring object)) stream))
+    (write-string (namestring object) stream))
+  object)
+
 (defmethod print-object ((object standard-object) stream)
   (print-unreadable-object (object stream :type t :identity t))
   object)
 
 (defmethod print-object ((object structure-object) stream)
   (let ((name (type-of object)))
-    (if (get name 'sxcl-keyword-constructor)
+    (if (elisp:get name 'sxcl-keyword-constructor)
         (progn
           (write-string "#S(" stream)
           (write-string (sxcl--print-editor-object name) stream)

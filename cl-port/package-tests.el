@@ -43,6 +43,43 @@
 (sxcl-source-error "live:visit")
 (sxcl-check (equal (sxcl-eval-string "(live::visit)") (list (current-buffer))) 'still-private)
 
+;; The CL plist never exposes the compiler's own metadata. The command
+;; must keep both its home package and the buffer it closed over.
+(let ((fn (car (sxcl-eval-string
+                "(defpackage :before-cmd (:use :cl :editor) (:export :jump))
+                 (let ((buf (current-buffer)))
+                   (defun before-cmd:jump () (interactive) buf))
+                 (setf (symbol-plist 'before-cmd:jump) '(:label 42))
+                 (symbol-function 'before-cmd:jump)"))))
+  (sxcl-check (and (commandp 'before-cmd:jump)
+                   (equal '(42) (sxcl-eval-string "(get 'before-cmd:jump :label)")))
+              'private-cl-plist)
+  (fset 'taken-cmd:jump 'ignore)
+  (unwind-protect
+      (progn
+        (sxcl-source-error "(rename-package :before-cmd :taken-cmd)")
+        (sxcl-check (and (commandp 'before-cmd:jump) (eq 'ignore (symbol-function 'taken-cmd:jump)))
+                    'no-partial-rename))
+    (fmakunbound 'taken-cmd:jump))
+  (sxcl-eval-string "(rename-package :before-cmd :after-cmd)")
+  (garbage-collect)
+  (sxcl-check (and (not (fboundp 'before-cmd:jump))
+                   (member "after-cmd:jump" (all-completions "after-cmd:" obarray 'commandp))
+                   (eq fn (indirect-function 'after-cmd:jump))
+                   (eq (current-buffer) (command-execute 'after-cmd:jump)))
+              'renamed-command)
+  (sxcl-eval-string "(delete-package :after-cmd)")
+  (sxcl-check (and (not (fboundp 'after-cmd:jump)) (eq (current-buffer) (funcall fn)))
+              'retired-command))
+(sxcl-check
+ (equal (sxcl-eval-string
+         "(defpackage :source-a (:use :cl) (:export :same))
+          (defpackage :source-b (:use :cl) (:export :same))
+          (defpackage :import-client (:use :source-a :source-b)
+            (:shadowing-import-from :source-a :same))
+          (eq 'source-a:same 'import-client::same)") '(t))
+ 'shadowing-import-from)
+
 (dolist (compiled '(nil t))
   (let ((*package* sxcl--user))
     (sxcl-eval-string

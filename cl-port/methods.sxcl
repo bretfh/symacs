@@ -7,7 +7,7 @@
 (defun sxcl--rank (spec arg)
   (if (consp spec)
       (when (eql (cadr spec) arg) -1)
-    (let* ((name (class-name (class-of arg))) (order (get name 'sxcl-cpl)) (index 0))
+    (let* ((name (class-name (class-of arg))) (order (elisp:get name 'sxcl-cpl)) (index 0))
       (when elisp:sxcl--build-watch (sxcl--note-class-use name))
       (while order
         (when (eq (car order) spec) (return-from sxcl--rank index))
@@ -24,8 +24,8 @@
     nil))
 
 (defun sxcl--applicable (name args)
-  (let ((matches nil) (order (get name 'sxcl-precedence)))
-    (dolist (method (get name 'sxcl-methods))
+  (let ((matches nil) (order (elisp:get name 'sxcl-precedence)))
+    (dolist (method (elisp:get name 'sxcl-methods))
       (let ((ranks (mapcar #'sxcl--rank (aref method 1) args)))
         (unless (memq nil ranks)
           ;; Only comparisons are reordered. A method always sees the
@@ -49,10 +49,10 @@
         (error "Method of %S does not accept %S" name key)))))
 
 (defun sxcl--check-keywords (name args methods)
-  (let ((shape (get name 'sxcl-method-shape)))
+  (let ((shape (elisp:get name 'sxcl-method-shape)))
     (when (caddr shape)
       (let ((tail (nthcdr (+ (car shape) (cadr shape)) args))
-            (policy (get name 'sxcl-generic-keys)))
+            (policy (elisp:get name 'sxcl-generic-keys)))
         (when tail
           (dolist (method methods)
             (let ((more (aref method 3)))
@@ -80,11 +80,11 @@
                         (unless (equal all (sxcl--applicable name replacement))
                           (error "Changed applicable methods for %S" name)))
                       (sxcl--run-chain name all (cdr chain) replacement fallback)))))
-        (funcall (aref (car chain) 2) next args (get name 'sxcl-generic) (car chain)))
+        (funcall (aref (car chain) 2) next args (elisp:get name 'sxcl-generic) (car chain)))
     (funcall fallback args)))
 
 (defun sxcl--check-call (name args)
-  (let* ((shape (get name 'sxcl-method-shape))
+  (let* ((shape (elisp:get name 'sxcl-method-shape))
          (extra (- (length args) (car shape))))
     (unless (and (>= extra 0) (or (caddr shape) (<= extra (cadr shape))))
       (error "Wrong argument count for %S" name))))
@@ -123,7 +123,7 @@
       (cond ((eq name 'standard)
              (when args (error "STANDARD takes no combination options"))
              nil)
-            ((and (symbolp name) (get name 'sxcl-combiner))
+            ((and (symbolp name) (elisp:get name 'sxcl-combiner))
              (unless (or (null args)
                          (and (not (cdr args))
                               (memq (car args) '(:most-specific-first :most-specific-last))))
@@ -141,7 +141,7 @@
   (funcall (aref method 2) nil args generic method))
 
 (defun sxcl--combine-primary (combination primary generic args)
-  (let* ((info (get (car combination) 'sxcl-combiner))
+  (let* ((info (elisp:get (car combination) 'sxcl-combiner))
          (op (car info))
          (chain (if (eq (cadr combination) :most-specific-last)
                     (reverse primary) primary)))
@@ -163,8 +163,8 @@
 (defun sxcl--dispatch (name args)
   (sxcl--check-call name args)
   (let* ((all (sxcl--applicable name args))
-         (combination (get name 'sxcl-combination))
-         (generic (get name 'sxcl-generic))
+         (combination (elisp:get name 'sxcl-combination))
+         (generic (elisp:get name 'sxcl-generic))
          (primary (sxcl--qualified all (if combination (car combination) :primary)))
          (around (sxcl--qualified all :around))
          (before (unless combination (sxcl--qualified all :before)))
@@ -172,7 +172,7 @@
     (sxcl--check-keywords name args all)
     (unless all
       (return-from sxcl--dispatch
-        (apply #'no-applicable-method (get name 'sxcl-generic) args)))
+        (apply #'no-applicable-method (elisp:get name 'sxcl-generic) args)))
     (unless primary (error "No applicable primary method for %S" name))
     (sxcl--run-chain
      name all around args
@@ -185,10 +185,10 @@
              (dolist (method after) (sxcl--combined-call method generic actual)))))))))
 
 (defun sxcl--check-generic (name shape)
-  (let ((prior (get name 'sxcl-generic)))
+  (let ((prior (elisp:get name 'sxcl-generic)))
     (cond
-     ((and prior (fboundp name) (eq prior (symbol-function name)))
-      (unless (equal shape (get name 'sxcl-method-shape))
+     ((and prior (fboundp name) (eq prior (elisp:symbol-function name)))
+      (unless (equal shape (elisp:get name 'sxcl-method-shape))
         (error "Incongruent parameters for %S" name))
       prior)
      ((fboundp name) (error "Ordinary function already defined for %S" name)))))
@@ -196,11 +196,11 @@
 (defun sxcl--ensure-generic (name shape params fn explicit policy &optional option)
   (let* ((prior (sxcl--check-generic name shape))
          (combination (if option (sxcl--check-combination option)
-                        (and prior (get name 'sxcl-combination)))))
+                        (and prior (elisp:get name 'sxcl-combination)))))
     (when (and prior explicit)
       ;; Previous inline methods will be removed by this DEFGENERIC.
-      (dolist (method (get name 'sxcl-methods))
-        (unless (memq method (get name 'sxcl-inline-methods))
+      (dolist (method (elisp:get name 'sxcl-methods))
+        (unless (memq method (elisp:get name 'sxcl-inline-methods))
           (sxcl--check-qualifier name combination (aref method 0))
           (sxcl--check-method-keys name policy (aref method 3)))))
     (when (and elisp:sxcl--generation-files (or explicit (not prior)))
@@ -234,7 +234,7 @@
 ;; index lets the inspector and CLOS operations recover its dispatch table.
 (defun sxcl--generic-name (generic)
   (let ((name (elisp:gethash generic sxcl--generic-names)))
-    (unless (and name (eq generic (get name 'sxcl-generic)))
+    (unless (and name (eq generic (elisp:get name 'sxcl-generic)))
       (error "Expected a live generic function"))
     name))
 
@@ -243,18 +243,18 @@
     (when elisp:sxcl--generation-files
       (sxcl--touch-clos :name name)
       (sxcl--touch-clos :method method))
-    (put name 'sxcl-methods (delq method (get name 'sxcl-methods)))
+    (put name 'sxcl-methods (delq method (elisp:get name 'sxcl-methods)))
     (setf (aref method 5) nil)))
 
 (defun sxcl--attach-method (name method &optional definition)
   ;; Validate before detaching the old definition. A replaced method
   ;; remains a valid, independent object, possibly held by a debugger.
   (when (aref method 5) (error "Method already belongs to %S" (aref method 5)))
-  (unless (equal (aref method 4) (get name 'sxcl-method-shape))
+  (unless (equal (aref method 4) (elisp:get name 'sxcl-method-shape))
     (error "Incongruent method for %S" name))
-  (sxcl--check-qualifier name (get name 'sxcl-combination) (aref method 0))
-  (sxcl--check-method-keys name (get name 'sxcl-generic-keys) (aref method 3))
-  (let ((prior (dolist (old (get name 'sxcl-methods))
+  (sxcl--check-qualifier name (elisp:get name 'sxcl-combination) (aref method 0))
+  (sxcl--check-method-keys name (elisp:get name 'sxcl-generic-keys) (aref method 3))
+  (let ((prior (dolist (old (elisp:get name 'sxcl-methods))
                  (when (and (eq (aref old 0) (aref method 0))
                             (sxcl--same-specializers (aref old 1) (aref method 1)))
                    (return old)))))
@@ -267,13 +267,13 @@
         (sxcl--replace-project-method name method prior))
       (sxcl--detach-method name prior)))
   (setf (aref method 5) name)
-  (put name 'sxcl-methods (cons method (get name 'sxcl-methods)))
+  (put name 'sxcl-methods (cons method (elisp:get name 'sxcl-methods)))
   method)
 
 (defun sxcl--register-method (name qualifier specs policy fn)
   (dolist (spec specs)
     (unless (consp spec) (find-class spec)))
-  (let ((method (vector qualifier specs fn policy (get name 'sxcl-method-shape)
+  (let ((method (vector qualifier specs fn policy (elisp:get name 'sxcl-method-shape)
                         nil sxcl--method-tag)))
     (sxcl--remember-definition method nil)
     (sxcl--attach-method name method t)))
@@ -321,10 +321,10 @@
 (defun sxcl--inline-methods (name methods)
   ;; Discard the previous inline methods by identity. Independently
   ;; replaced methods have their own records and remain installed.
-  (dolist (old (get name 'sxcl-inline-methods))
+  (dolist (old (elisp:get name 'sxcl-inline-methods))
     (sxcl--detach-method name old))
   (put name 'sxcl-inline-methods methods)
-  (get name 'sxcl-generic))
+  (elisp:get name 'sxcl-generic))
 
 (defun sxcl--argument-precedence (vars order)
   "Check a permutation of required arguments and lower it to positions."
@@ -503,9 +503,9 @@
                         &optional (errorp t))
   (let* ((name (sxcl--generic-name generic))
          (specs (mapcar #'sxcl--specializer-name specializers)))
-    (unless (= (length specs) (car (get name 'sxcl-method-shape)))
+    (unless (= (length specs) (car (elisp:get name 'sxcl-method-shape)))
       (error "Wrong specializer count for %S" name))
-    (dolist (method (get name 'sxcl-methods))
+    (dolist (method (elisp:get name 'sxcl-methods))
       (when (and (equal qualifiers (method-qualifiers method))
                  (sxcl--same-specializers specs (aref method 1)))
         (return-from find-method method)))

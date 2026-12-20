@@ -12,7 +12,7 @@
   (let ((*sxcl-handler-clusters* (cdr cluster)))
     (dolist (pair (car cluster))
       (let ((type (car pair)))
-        (when (or (and native (memq type (get (car native) 'error-conditions)))
+        (when (or (and native (memq type (elisp:get (car native) 'error-conditions)))
                   (typep condition type))
           (funcall (cdr pair) condition))))))
 
@@ -23,7 +23,7 @@
      (lambda (native)
        ;; A CL handler can signal back into Elisp without unwinding.
        (when (and (memq pairs *sxcl-handler-clusters*)
-                  (memq 'elisp:error (get (car native) 'error-conditions)))
+                  (memq 'elisp:error (elisp:get (car native) 'error-conditions)))
          (sxcl--run-cluster
           cluster (if (and *sxcl-signalled-error*
                            (eq (cdr native) (car *sxcl-signalled-error*)))

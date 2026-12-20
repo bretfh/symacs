@@ -190,6 +190,7 @@
 
 (defun equalp (a b)
   (cond ((eq a b) t)
+        ((sxcl--pathname-class-p (sxcl--instance-class a)) (equal a b))
         ((and (arrayp a) (arrayp b))
          (let ((vectors (and (vectorp a) (vectorp b))))
            (and (if vectors (= (length a) (length b))

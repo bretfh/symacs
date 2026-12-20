@@ -1,0 +1,86 @@
+;;;; uiop.sxcl --- Local Unix file operations for CL systems
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+
+(defpackage :uiop
+  (:use :cl)
+  (:export :getenv :getcwd :native-namestring :parse-native-namestring
+           :absolute-pathname-p :relative-pathname-p :file-pathname-p
+           :directory-pathname-p :ensure-directory-pathname :pathname-directory-pathname
+           :merge-pathnames* :subpathname :file-exists-p :directory-exists-p
+           :directory-files :subdirectories :read-file-string :read-file-lines))
+
+(in-package :uiop)
+
+(defun getenv (name) (elisp:getenv name))
+
+(defun getcwd ()
+  "Resolve against the current editor buffer's working directory."
+  (pathname (elisp:file-name-as-directory elisp:default-directory)))
+
+(defun native-namestring (path) (namestring path))
+(defun parse-native-namestring (text) (pathname text))
+
+(defun absolute-pathname-p (path)
+  (when (and path (eq (first (pathname-directory path)) :absolute)) (pathname path)))
+
+(defun relative-pathname-p (path)
+  (when (and path (not (absolute-pathname-p path))) (pathname path)))
+
+(defun directory-pathname-p (path)
+  (and path (null (pathname-name path)) (null (pathname-type path))))
+
+(defun file-pathname-p (path)
+  (when (and path (not (directory-pathname-p path))) (pathname path)))
+
+(defun ensure-directory-pathname (path)
+  (when path
+    (when (wild-pathname-p path) (error "Expected a non-wild directory"))
+    (if (directory-pathname-p path) (pathname path)
+      (pathname (elisp:file-name-as-directory (namestring path))))))
+
+(defun pathname-directory-pathname (path)
+  (when path (pathname (directory-namestring path))))
+
+(defun merge-pathnames* (path &optional (defaults *default-pathname-defaults*))
+  (cond ((null path) (and defaults (pathname defaults)))
+        ((or (null defaults) (absolute-pathname-p path)) (pathname path))
+        ((absolute-pathname-p defaults) (merge-pathnames path defaults))
+        (t
+         (let ((file (make-pathname :name (or (pathname-name path) (pathname-name defaults))
+                                    :type (or (pathname-type path) (pathname-type defaults)))))
+           (pathname (elisp:concat (directory-namestring defaults)
+                                   (directory-namestring path) (namestring file)))))))
+
+(defun subpathname (base relative &key type)
+  (when (absolute-pathname-p relative) (error "Expected a relative subpath"))
+  (let ((path (merge-pathnames* relative (pathname-directory-pathname base))))
+    (if type (make-pathname :defaults path :type type) path)))
+
+(defun file-exists-p (path)
+  (when path
+    (let ((file (probe-file path)))
+      (when (and file (elisp:file-regular-p (namestring file))) file))))
+
+(defun directory-exists-p (path)
+  (when path
+    (let ((dir (probe-file path)))
+      (when (and dir (elisp:file-directory-p (namestring dir)))
+        (ensure-directory-pathname dir)))))
+
+(defun directory-files (directory &optional (pattern "*.*"))
+  (remove-if-not #'file-exists-p
+                 (directory (subpathname (ensure-directory-pathname directory) pattern))))
+
+(defun subdirectories (directory)
+  (directory (subpathname (ensure-directory-pathname directory) "*/")))
+
+(defun read-file-string (file &key (external-format :default))
+  (with-open-file (in file :external-format external-format)
+    (with-output-to-string (out)
+      (let ((chunk (make-string 4096)))
+        (loop for count = (read-sequence chunk in)
+              while (plusp count) do (write-string chunk out :end count))))))
+
+(defun read-file-lines (file &key (external-format :default))
+  (with-open-file (in file :external-format external-format)
+    (loop for line = (read-line in nil nil) while line collect line)))

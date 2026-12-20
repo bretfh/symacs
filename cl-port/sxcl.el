@@ -40,6 +40,9 @@
          (while (and (consp a) (consp b) (sxcl--cl-equal (car a) (car b)))
            (setq a (cdr a) b (cdr b)))
          (if (and (consp a) (consp b)) nil (sxcl--cl-equal a b)))
+        ((and (sxcl--pathname-class-p (sxcl--instance-class a))
+              (sxcl--pathname-class-p (sxcl--instance-class b)))
+         (equal (sxcl--path-text a) (sxcl--path-text b)))
         ((or (sxcl--array-header a) (sxcl--array-header b))
          (and (or (and (sxcl--cl-stringp a) (sxcl--cl-stringp b))
                   (and (sxcl--bit-vector-p a) (sxcl--bit-vector-p b)))
@@ -275,6 +278,10 @@
 (defconst sxcl--symbol-expansion (make-symbol "sxcl-symbol-expansion"))
 
 ;; The emitter needs macro lookup before it can compile CORE.
+(defun sxcl--global-macro (op)
+  ;; The bootstrap expander must work before CL:GET is available.
+  (get op 'sxcl-macro))
+
 (load (expand-file-name "expand.sxcl" sxcl-directory) nil t t)
 
 (defun sxcl--setq (pairs scope)
@@ -691,7 +698,8 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
     (while (consp key)
       (when (sxcl--indirect-key-p (car key)) (throw 'indirect t))
       (setq key (cdr key)))
-    (sxcl--array-header key)))
+    (or (sxcl--array-header key)
+        (sxcl--pathname-class-p (sxcl--instance-class key)))))
 
 (defun sxcl--hash-key (key table)
   ;; Native EQUAL sees the descriptor of a displaced string or bit
@@ -721,7 +729,7 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
 
 (defconst sxcl-library
   '("core" "sequences" "places" "lambda" "expand" "emit" "control" "lists" "arithmetic" "recovery" "classes"
-    "methods" "class-syntax" "types" "subtype" "arrays" "conversions" "conditions" "bits" "packages" "declarations" "numbers" "strings" "structures" "streams" "files" "readtable" "printer" "restarts" "systems" "asdf" "editor" "session" "workspace" "projects" "headings" "inspector" "debugger"))
+    "methods" "class-syntax" "types" "subtype" "arrays" "conversions" "conditions" "bits" "packages" "declarations" "numbers" "strings" "structures" "streams" "files" "readtable" "printer" "restarts" "systems" "uiop" "asdf" "editor" "session" "workspace" "projects" "headings" "inspector" "debugger"))
 
 (defun sxcl--library-file (name compiled)
   (if compiled

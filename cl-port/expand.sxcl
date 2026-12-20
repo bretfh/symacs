@@ -17,7 +17,7 @@
     (let ((entry (sxcl--assoc-equal (cons 'function op) scope)))
       (if entry
           (unless (symbolp (cdr entry)) (cdr entry))
-        (let ((fn (get op 'sxcl-macro)))
+        (let ((fn (sxcl--global-macro op)))
           (if (and fn sxcl--observed-macros)
               (sxcl--observe-expander op fn :macro)
             fn))))))

@@ -85,6 +85,10 @@
           (concat path ".lisp")
         path))))
 
+(defun sxcl--asd-dependencies (options)
+  ;; UIOP is part of the compiler library and its cache key.
+  (remove "uiop" (mapcar #'sxcl--asd-name (getf options :depends-on)) :test #'equal))
+
 (defun sxcl--asd-expand (definitions)
   ;; Each entry pairs the absolute pathname with its unevaluated definition.
   (let ((groups (make-hash-table :test 'equal)) (units nil))
@@ -121,7 +125,7 @@
                (dir (elisp:file-name-directory (car entry))))
           (collect :system (sxcl--asd-name (second form))
                    (if (getf options :pathname) (sxcl--asd-path dir nil options nil) dir)
-                   options (mapcar #'sxcl--asd-name (getf options :depends-on)))))
+                   options (sxcl--asd-dependencies options))))
       (values
        (sxcl--system-order
         (mapcar (lambda (unit)

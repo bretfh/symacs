@@ -4,7 +4,7 @@
 (defun sxcl--replace-accessors (name methods)
   ;; Remove exactly the generated methods. A later user DEFMETHOD with
   ;; the same specializers is a different object and must survive.
-  (dolist (entry (get name 'sxcl-accessors))
+  (dolist (entry (elisp:get name 'sxcl-accessors))
     (let ((op (car entry)))
       (sxcl--detach-method op (cdr entry))))
   (put name 'sxcl-accessors methods))

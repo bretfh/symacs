@@ -513,7 +513,7 @@ indicator, its value, and the tail of PLIST that starts with it."
   (unless (and args (eq (car-safe fn) 'function) (symbolp (cadr fn)))
     (error "Expected a function name and arguments in APPLY place"))
   (let* ((temps (mapcar (lambda (arg) (gensym)) args))
-         (store (gensym)) (op (cadr fn)) (updater (get op 'sxcl-updater)))
+         (store (gensym)) (op (cadr fn)) (updater (elisp:get op 'sxcl-updater)))
     (values temps args (list store)
             (if updater
                 `(apply (function ,updater) ,@(butlast temps)

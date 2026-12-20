@@ -18,7 +18,11 @@
 ;; Version 10 separates CL strings and declaration bindings from Elisp.
 ;; Version 11 links CL character conversions and numeric operations.
 ;; Version 12 gives CL string comparisons and MAKE-STRING their own cells.
-(defconst sxcl--file-version 12)
+;; Version 13 separates CL property and function access from editor metadata.
+(defconst sxcl--file-version 13)
+
+(defun sxcl--pathname-class-p (class)
+  (and class (eq (aref class 1) (car (sxcl--exported sxcl--cl "pathname")))))
 
 (defun sxcl--split-constants (fn)
   ;; The host bytecode printer already labels uninterned symbols. Give
@@ -33,7 +37,8 @@
                    (sxcl--array-header item) (sxcl--instance-class item))
                (let ((old (gethash item seen)) (header (sxcl--array-header item))
                      (class (sxcl--instance-class item)))
-                 (when (and class (not (get (aref class 1) 'sxcl-structure)))
+                 (when (and class (not (sxcl--pathname-class-p class))
+                            (not (get (aref class 1) 'sxcl-structure)))
                    (error "Cannot save literal instance of %S" (aref class 1)))
                  (when (and (or old header class (sxcl--complex-p item)) (not (gethash item names)))
                    (puthash item (make-symbol "literal") names)
@@ -50,7 +55,8 @@
     (dolist (node nodes)
       (let* ((header (sxcl--array-header node))
              (class (sxcl--instance-class node))
-             (fields (cond (class
+             (fields (cond ((sxcl--pathname-class-p class) (sxcl--path-text node))
+                           (class
                             (let ((slots (cdr (sxcl--instance-storage node))))
                               (vector (aref class 1) (mapcar 'car slots)
                                       (vconcat (mapcar 'cdr slots)))))
@@ -59,7 +65,8 @@
                            ((consp node) (vector (car node) (cdr node)))
                            (t (copy-sequence node)))))
         (push (list (gethash node names)
-                    (cond (class :structure) (header :array) ((sxcl--complex-p node) :complex)
+                    (cond ((sxcl--pathname-class-p class) :pathname)
+                          (class :structure) (header :array) ((sxcl--complex-p node) :complex)
                           ((consp node) :cons) (t :sequence))
                     (sxcl--map-symbols fields 'identity names 'sxcl--link-code))
               bindings)))
@@ -165,6 +172,7 @@ selected by EVAL-WHEN. Ordinary effects run at load time."
   (dolist (entry nodes)
     (puthash (car entry)
              (case (cadr entry)
+               (:pathname (funcall (car (sxcl--exported sxcl--cl "pathname")) (nth 2 entry)))
                (:structure
                 (let* ((symbol (aref (nth 2 entry) 0))
                        (name (gethash symbol links symbol)))
@@ -225,6 +233,7 @@ selected by EVAL-WHEN. Ordinary effects run at load time."
   (and (listp entry) (= (length entry) 3) (symbolp (car entry))
        (let ((fields (nth 2 entry)))
          (case (cadr entry)
+           (:pathname (stringp fields))
            (:complex (and (vectorp fields) (= (length fields) 2)
                           (numberp (aref fields 0)) (numberp (aref fields 1))))
            (:structure (and (vectorp fields) (= (length fields) 3)
@@ -242,8 +251,8 @@ selected by EVAL-WHEN. Ordinary effects run at load time."
     (goto-char (point-min))
     (let ((header (read (current-buffer))) units)
       (when (and (eq (car-safe header) 'sxcl-bytecode)
-                 (memq (cadr header) '(3 4 5 6 7 8 9)))
-        (error "Recompile %s from source: SXCL format 10 requires UTF-8 and current CL bindings" file))
+                 (integerp (cadr header)) (< (cadr header) sxcl--file-version))
+        (error "Recompile %s from source for SXCL format %d" file sxcl--file-version))
       (unless (and (eq (car-safe header) 'sxcl-bytecode)
                    (eq (cadr header) sxcl--file-version)
                    (equal (nth 2 header) emacs-version)
