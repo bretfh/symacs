@@ -3679,6 +3679,10 @@ SXE_CANONICALISE_PATH([ABS_ETCDIR])
 AC_SUBST([ABS_PROGNAME])
 AC_SUBST([ABS_ETCDIR])
 
+dnl Unicode grapheme boundaries and the GNU buffer checksum API.
+AC_CHECK_LIB([unistring], [u32_grapheme_breaks])
+AC_CHECK_LIB([nettle], [nettle_sha1_init])
+
 AC_CONFIG_FILES([src/sxe-paths.h])
 AC_CONFIG_FILES([Makefile])
 AC_CONFIG_FILES([lib-src/Makefile])

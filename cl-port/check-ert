@@ -41,7 +41,7 @@ fi
 if [[ $# -gt 0 ]]; then
     source=$1
     shift
-    if [[ $# -eq 0 ]]; then set -- seq map cl-extra cl-seq cl-lib; fi
+    if [[ $# -eq 0 ]]; then set -- seq map cl-extra cl-seq cl-lib subr-x; fi
     if [[ -d $source ]]; then
         suite=$source/test/lisp/emacs-lisp
     else

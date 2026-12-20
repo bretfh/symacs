@@ -308,14 +308,18 @@ Return t if OBJECT is a string.
 	return STRINGP(object) ? Qt : Qnil;
 }
 
+static Lisp_Object Qencoded_octets;
+
 DEFUN("multibyte-string-p", Fmultibyte_string_p, 1, 1, 0,	/*
-Return t if OBJECT is a string containing a multibyte character.
+Return t if OBJECT is text containing a multibyte character.
+Strings returned by encode-coding-string hold octets.
 Mule has a single internal string representation.  An ASCII-only
 string carries no separate multibyte flag.
 */
       (object))
 {
 	return STRINGP(object) && XSTRING_LENGTH(object) != XSTRING_CHAR_LENGTH(object)
+	    && NILP(Fget(object, Qencoded_octets, Qnil))
 	    ? Qt : Qnil;
 }
 
@@ -3202,6 +3206,7 @@ void syms_of_data(void)
 	DEFSYMBOL(Qlambda);
 	DEFSYMBOL(Qlistp);
 	DEFSYMBOL(Qtrue_list_p);
+	defsymbol(&Qencoded_octets, "encoded-octets");
 	DEFSYMBOL(Qconsp);
 	DEFSYMBOL(Qsubrp);
 	DEFSYMBOL(Qsymbolp);

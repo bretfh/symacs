@@ -1161,13 +1161,13 @@ bytecode. The Guix build runs it with the installed executable. It checks that
 a deliberately failing assertion prints its condition and exits with
 status 1. To run upstream files unchanged, give it a GNU Emacs source
 directory or the Guix source archive. With no suite names the upstream
-selection is =seq=, =map=, =cl-extra=, =cl-seq= and =cl-lib=.
+selection is =seq=, =map=, =cl-extra=, =cl-seq=, =cl-lib= and =subr-x=.
 
 #+begin_src sh
 cl-port/check --ert /gnu/store/*-emacs-30.2.tar.zst
 #+end_src
 
-These five files define 183 tests in Emacs 30.2. ERT counts expected
+These six files define 230 tests in Emacs 30.2. ERT counts expected
 failures according to the upstream declarations. A clean run means
 zero unexpected results. It does not measure all of GNU Elisp.
 
@@ -1969,8 +1969,19 @@ The staged GNU libraries are available to =require= at startup. GNU
 =jsonrpc.el= uses these CL functions for requests and responses. Its
 process filter needs UTF-8 byte counts, independent of the Mule
 representation. [[file:src/mule/file-coding.c::utf8_position][The position conversions]] count from the real beginning
-of the buffer even when narrowed. They assume UTF-8 text. SXCL still
-lacks GNU's distinct unibyte string representation.
+of the buffer even when narrowed. They assume UTF-8 text.
+
+[[file:lisp/coding.el][The string encoders]] return octets for UTF-8 with a signature and UTF-16
+with either byte order. =multibyte-string-p= recognizes the encoded
+result. This marker belongs to the string and can be lost when
+constructing a new string. Mule still has one internal representation.
+
+GNU =string-limit= uses [[file:cl-port/unicode.el][composition boundaries]] to keep a grapheme
+intact when truncating to a byte budget. The Guix build uses
+libunistring for segmentation and Nettle for =buffer-hash=. The
+checksum covers the full text in UTF-8, independent of narrowing and
+the position of the gap. [[file:cl-port/unicode-tests.el][Unicode tests]] exercise combining marks,
+joined emoji, surrogate pairs and a gap moved by an edit.
 
 [[file:cl-port/check-jsonrpc][check-jsonrpc]] runs a client from source and bytecode, comparing with
 GNU Emacs. The private Python peer splits a header and a four-byte

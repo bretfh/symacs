@@ -148,8 +148,9 @@ literals here. Loading Lisp must not run file-local variable hooks."
                          (and (not file) lexical-binding))))))
 
 (defun lexical--entry (name &optional parameter)
-  (unless (and (symbolp name) name (not (eq name t)) (not (keywordp name)))
-    (error "Invalid variable name %S" name))
+  (unless (symbolp name) (signal 'wrong-type-argument (list 'symbolp name)))
+  (when (or (null name) (eq name t) (keywordp name))
+    (signal 'setting-constant (list name)))
   ;; A parameter can shadow a special variable. A let of that name
   ;; binds the dynamic value.
   (if (and (not parameter) (or (memq name macroexp--dynvars) (special-variable-p name)))

@@ -1782,7 +1782,7 @@ Run THEN on success or ELSE with the remaining bindings set to nil."
 
 (defmacro when-let* (bindings &rest body)
   "Run BODY when all BINDINGS yield non-nil values."
-  (list 'if-let* bindings (cons 'progn body)))
+  (list 'if-let* bindings (if (cdr body) (cons 'progn body) (car body))))
 
 (defmacro while-let (bindings &rest body)
   "Run BODY repeatedly while every binding in BINDINGS succeeds."

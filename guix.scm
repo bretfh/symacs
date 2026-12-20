@@ -50,7 +50,7 @@
           "emacs-minimal" "git-minimal" "gzip" "flex" "bison" "wayland-protocols" "perl" "util-linux")))
   (inputs
    (map specification->package
-        '("bash" "coreutils" "ncurses" "gmp" "zlib" "libunistring"
+        '("bash" "coreutils" "ncurses" "gmp" "zlib" "libunistring" "nettle"
           "wayland" "libxkbcommon" "cairo" "pango" "fontconfig")))
   (arguments
    (list

@@ -96,11 +96,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
 #ifdef MULE
 
 Lisp_Object Vthe_lisp_rangetab;
+static Lisp_Object Vregexp_horizontal_space;
 
 void complex_vars_of_regex(void)
 {
 	Vthe_lisp_rangetab = Fmake_range_table();
 	staticpro(&Vthe_lisp_rangetab);
+	DEFVAR_LISP("regexp-horizontal-space", &Vregexp_horizontal_space /*
+Vector of extra horizontal whitespace characters for POSIX blank and space.
+Populate with Mule character objects once Unicode mappings are installed.
+*/);
+	Vregexp_horizontal_space = Qnil;
 }
 
 #else  /* not MULE */
@@ -2705,6 +2711,21 @@ regex_compile(re_char * pattern, int size, reg_syntax_t syntax,
 							}
 #endif
 						}
+#ifdef MULE
+						if ((wct == RECC_BLANK || wct == RECC_SPACE)
+						    && VECTORP(Vregexp_horizontal_space)) {
+							if (!has_extended_chars) {
+								has_extended_chars = 1;
+								goto start_over_with_extended;
+							}
+							Lisp_Object v = Vregexp_horizontal_space;
+							for (int i = 0; i < XVECTOR_LENGTH(v); i++) {
+								Lisp_Object ch = XVECTOR_DATA(v)[i];
+								if (CHARP(ch))
+									SET_RANGETAB_BIT(XCHAR(ch));
+							}
+						}
+#endif
 						had_char_class = true;
 					} else {
 						c1++;

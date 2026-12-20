@@ -21,6 +21,46 @@
   (when (eq (default-value 'buffer-file-coding-system) 'iso-2022-8)
     (setq-default buffer-file-coding-system 'utf-8-unix)))
 
+;; Include Unicode space separators in POSIX blank and space classes.
+(setq regexp-horizontal-space
+      (vconcat (mapcar #'ucs-char
+                       '(#xa0 #x1680 #x2000 #x2001 #x2002 #x2003 #x2004 #x2005
+                         #x2006 #x2007 #x2008 #x2009 #x200a #x202f #x205f #x3000))))
+
+(defun find-composition-internal (position &optional limit string detail)
+  "Find a composition at POSITION or toward LIMIT in STRING or the buffer.
+Honor explicit composition properties before Unicode grapheme boundaries."
+  (let* ((base (if string 0 (point-min)))
+         (text (or string (buffer-substring (point-min) (point-max))))
+         (at (- position base))
+         (end (length text))
+         (bound (if limit (- limit base) (1+ at)))
+         (backward (< bound at))
+         (start (if backward (max 0 bound) at))
+         (stop (min end (if backward (1+ at) bound)))
+         match)
+    (unless (<= 0 at end)
+      (signal 'args-out-of-range (list position base (+ base end))))
+    (while (and (< start stop) (or backward (not match)))
+      (let* ((prop (get-text-property start 'composition text))
+             (left (if prop
+                       (or (previous-single-property-change
+                            (1+ start) 'composition text) 0)
+                     start))
+             (right (cond (prop (or (next-single-property-change
+                                     start 'composition text) end))
+                          ((fboundp 'string-grapheme-end)
+                           (string-grapheme-end text start))
+                          (t (1+ start)))))
+        (when (or prop (> right (1+ start)))
+          (setq match (list (+ base left) (+ base right) prop))
+          (when detail
+            (setq match (append match
+                                (list (substring text left right) nil nil
+                                      (string-width (substring text left right)))))))
+        (setq start right)))
+    match))
+
 ;; Read translated prompt strings only after the UTF-8 decoder exists.
 (load (expand-file-name "mule-prompts.el" (file-name-directory load-file-name)) nil t)
 

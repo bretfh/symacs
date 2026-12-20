@@ -627,13 +627,13 @@ space does not end a sentence, so don't break a line there."
      (barf-if-buffer-read-only nil (region-beginning) (region-end))
      (list (region-beginning) (region-end)
 	   (if current-prefix-arg 'full))))
-  (let (end start)
+  (let (end start unterminated)
     (save-restriction
       (goto-char (max from to))
       (if to-eop
 	  (progn (skip-chars-backward "\n")
 		 (forward-paragraph)))
-      (setq end (point))
+      (setq end (point) unterminated (and (eobp) (not (bolp))))
       (goto-char (setq start (min from to)))
       (beginning-of-line)
       (narrow-to-region (point) end)
@@ -658,7 +658,12 @@ space does not end a sentence, so don't break a line there."
 	      (goto-char start))
 	  (if (>= (point) initial)
 	      (fill-region-as-paragraph (point) end justify nosqueeze)
-	    (goto-char end)))))))
+	    (goto-char end))))
+      ;; The paragraph filler inserts a final newline for navigation.
+      ;; Filling an unterminated region must preserve its original end.
+      (when (and unterminated (> (point-max) (point-min))
+                 (eq (char-before (point-max)) ?\n))
+        (delete-region (1- (point-max)) (point-max))))))
 
 ;; XEmacs addition: from Tim Bradshaw <tfb@edinburgh.ac.uk>
 (defun fill-paragraph-or-region (arg)

@@ -35,6 +35,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
 #include "chartab.h"
 #endif
 #include "file-coding.h"
+#ifdef HAVE_LIBUNISTRING
+#include <unigbrk.h>
+#include <unistr.h>
+#ifdef HAVE_LIBNETTLE
+#include <nettle/sha1.h>
+#endif
+#endif
 
 Lisp_Object Qcoding_system_error;
 
@@ -3659,12 +3666,104 @@ Return the UCS code (a positive integer) corresponding to CHARACTER.
 
 /* Protocols such as JSON-RPC count encoded bytes, while buffer
    positions count characters. Mule's private bytes are neither. */
-static int utf8_character_bytes(Emchar c)
+static uint32_t editor_scalar(Emchar c)
 {
 	if (c < 128)
-		return 1;
-	Lisp_Object u = Fchar_ucs(make_char(c));
-	EMACS_INT scalar = INTP(u) ? XINT(u) : 0x3013;
+		return c;
+	Lisp_Object code = Fchar_ucs(make_char(c));
+	return INTP(code) ? XINT(code) : 0x3013;
+}
+
+#ifdef HAVE_LIBUNISTRING
+DEFUN("string-grapheme-end", Fstring_grapheme_end, 2, 2, 0, /*
+Return the index after the first extended grapheme starting at START.
+START must be a character index in STRING at a grapheme boundary.
+*/
+      (string, start))
+{
+	CHECK_STRING(string);
+	CHECK_NATNUM(start);
+	Charcount from = XINT(start), length = XSTRING_CHAR_LENGTH(string);
+	if (from > length)
+		args_out_of_range(string, start);
+	if (from == length)
+		return start;
+
+	/* Keep normal clusters on the stack. A long sequence of combining
+	   marks can require arbitrary lookahead, so grow only on demand. */
+	uint32_t local[16], *codes = local;
+	char breaks[16], *flags = breaks;
+	const Bufbyte *p = string_char_addr(XSTRING(string), from);
+	size_t size = 16, rest = length - from, count = 0, i;
+	for (;;) {
+		while (count < size && count < rest) {
+			codes[count++] = editor_scalar(charptr_emchar(p));
+			INC_CHARPTR(p);
+		}
+		u32_grapheme_breaks(codes, count, flags);
+		for (i = 1; i < count && !flags[i]; i++)
+			;
+		if (i < count || count == rest)
+			break;
+		size = rest < size * 2 ? rest : size * 2;
+		uint32_t *next = xnew_atomic_array(uint32_t, size);
+		memcpy(next, codes, count * sizeof(*codes));
+		if (codes != local) {
+			xfree(codes);
+			xfree(flags);
+		}
+		codes = next;
+		flags = xnew_atomic_array(char, size);
+	}
+	if (codes != local) {
+		xfree(codes);
+		xfree(flags);
+	}
+	return make_int(from + i);
+}
+
+#ifdef HAVE_LIBNETTLE
+DEFUN("buffer-hash", Fbuffer_hash, 0, 1, 0, /*
+Return the SHA-1 checksum of BUFFER's full text, ignoring narrowing.
+Use the current buffer by default. Encode text as UTF-8 across the gap.
+*/
+      (buffer))
+{
+	struct buffer *b = decode_buffer(buffer, 1);
+	struct sha1_ctx ctx;
+	uint8_t bytes[4096], digest[SHA1_DIGEST_SIZE];
+	char result[2 * SHA1_DIGEST_SIZE + 1];
+	const char *hex = "0123456789abcdef";
+	size_t used = 0;
+	sha1_init(&ctx);
+	for (Bytind at = BI_BUF_BEG(b); at < BI_BUF_Z(b); ) {
+		if (used > sizeof(bytes) - 4) {
+			sha1_update(&ctx, used, bytes);
+			used = 0;
+			QUIT;
+		}
+		uint32_t scalar = editor_scalar(BI_BUF_FETCH_CHAR(b, at));
+		int n = u8_uctomb(bytes + used, scalar, 4);
+		if (n < 0)
+			n = u8_uctomb(bytes + used, 0xfffd, 4);
+		used += n;
+		INC_BYTIND(b, at);
+	}
+	sha1_update(&ctx, used, bytes);
+	sha1_digest(&ctx, sizeof(digest), digest);
+	for (size_t i = 0; i < sizeof(digest); i++) {
+		result[2*i] = hex[digest[i] >> 4];
+		result[2*i+1] = hex[digest[i] & 15];
+	}
+	result[sizeof(result) - 1] = 0;
+	return build_string(result);
+}
+#endif
+#endif
+
+static int utf8_character_bytes(Emchar c)
+{
+	uint32_t scalar = editor_scalar(c);
 	return scalar < 0x80 ? 1 : scalar < 0x800 ? 2 : scalar < 0x10000 ? 3 : 4;
 }
 
@@ -5870,6 +5969,12 @@ void syms_of_file_coding(void)
 	DEFSUBR(Fucs_char);
 	DEFSUBR(Fset_char_ucs);
 	DEFSUBR(Fchar_ucs);
+#ifdef HAVE_LIBUNISTRING
+	DEFSUBR(Fstring_grapheme_end);
+#ifdef HAVE_LIBNETTLE
+	DEFSUBR(Fbuffer_hash);
+#endif
+#endif
 	DEFSUBR(Fstring_bytes);
 	DEFSUBR(Fposition_bytes);
 	DEFSUBR(Fbyte_to_position);

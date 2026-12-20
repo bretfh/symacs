@@ -135,17 +135,78 @@ from a Lisp program, use `detect-coding-region' instead."
   (interactive "r\nP")
   (princ (detect-coding-region start end)))
 
+(defun coding--utf16-unit (unit little)
+  (let ((lo (logand unit 255)) (hi (ash unit -8)))
+    (insert-char (if little lo hi) 1)
+    (insert-char (if little hi lo) 1)))
+
+(defun coding--encode-utf16 (str coding)
+  (let ((little (eq coding 'utf-16le)))
+    (with-temp-buffer
+      (when (eq coding 'utf-16) (coding--utf16-unit #xfeff nil))
+      (mapc (lambda (char)
+              (let ((code (or (char-ucs char) #xfffd)))
+                (if (< code #x10000)
+                    (coding--utf16-unit code little)
+                  (setq code (- code #x10000))
+                  (coding--utf16-unit (+ #xd800 (ash code -10)) little)
+                  (coding--utf16-unit (+ #xdc00 (logand code #x3ff)) little))))
+            str)
+      (buffer-string))))
+
+(defun coding--decode-utf16 (str coding)
+  (let ((little (eq coding 'utf-16le)) (index 0) (size (length str)) high)
+    (when (and (eq coding 'utf-16) (>= size 2))
+      (let ((prefix (substring str 0 2)))
+        (cond ((equal prefix "\376\377") (setq index 2))
+              ((equal prefix "\377\376") (setq index 2 little t)))))
+    (with-temp-buffer
+      (while (< (1+ index) size)
+        (let* ((a (char-int (aref str index)))
+               (b (char-int (aref str (1+ index))))
+               (code (if little (+ (ash b 8) a) (+ (ash a 8) b))))
+          (when high
+            (if (<= #xdc00 code #xdfff)
+                (setq code (+ #x10000 (ash (- high #xd800) 10) (- code #xdc00)))
+              (insert (ucs-char #xfffd)))
+            (setq high nil))
+          (cond ((<= #xd800 code #xdbff) (setq high code))
+                ((<= #xdc00 code #xdfff) (insert (ucs-char #xfffd)))
+                (t (insert (or (ucs-char code) (ucs-char #xfffd))))))
+        (setq index (+ index 2)))
+      (when high (insert (ucs-char #xfffd)))
+      (when (< index size) (insert (ucs-char #xfffd)))
+      (buffer-string))))
+
 (defun decode-coding-string (str coding-system)
-  "Decode the string STR which is encoded in CODING-SYSTEM.
-Does not modify STR.  Returns the decoded string on successful conversion."
-  (with-string-as-buffer-contents
-   str (decode-coding-region (point-min) (point-max) coding-system)))
+  "Decode the octets of STR according to CODING-SYSTEM."
+  (cond ((memq coding-system '(utf-16 utf-16le utf-16be))
+         (coding--decode-utf16 str coding-system))
+        ((eq coding-system 'utf-8-with-signature)
+         (decode-coding-string (if (and (>= (length str) 3)
+                                        (equal (substring str 0 3) "\357\273\277"))
+                                   (substring str 3) str) 'utf-8))
+        (t (with-string-as-buffer-contents
+            str (decode-coding-region (point-min) (point-max) coding-system)))))
 
 (defun encode-coding-string (str coding-system)
-  "Encode the string STR using CODING-SYSTEM.
-Does not modify STR.  Returns the encoded string on successful conversion."
-  (with-string-as-buffer-contents
-   str (encode-coding-region (point-min) (point-max) coding-system)))
+  "Encode STR as an octet string according to CODING-SYSTEM."
+  (let ((bytes
+         (cond ((memq coding-system '(utf-16 utf-16le utf-16be))
+                (coding--encode-utf16 str coding-system))
+               ((eq coding-system 'utf-8-with-signature)
+                (concat "\357\273\277" (encode-coding-string str 'utf-8)))
+               (t (with-string-as-buffer-contents
+                   str (encode-coding-region (point-min) (point-max) coding-system))))))
+    ;; Mule stores a non-ASCII byte as a character. Preserve the distinction
+    ;; between a sequence of encoded octets and the corresponding text.
+    (when (multibyte-string-p bytes) (put bytes 'encoded-octets t))
+    bytes))
+
+(defun string-to-multibyte (string)
+  "Return STRING as text, preserving each octet's character value."
+  (unless (stringp string) (signal 'wrong-type-argument (list 'stringp string)))
+  (if (get string 'encoded-octets) (substring string 0) string))
 
 
 ;;;; Coding system accessors

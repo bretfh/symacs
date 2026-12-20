@@ -12,7 +12,7 @@ esac
 if [ "${1:-}" != --inside ]; then
     [[ $# == 0 ]] || { echo 'usage: cl-port/build [--tty|--wayland]' >&2; exit 2; }
     exec guix shell gcc-toolchain make libtool autoconf automake pkg-config rsync \
-        texinfo@6.8 ncurses bison flex gmp -- bash cl-port/build --inside
+        texinfo@6.8 ncurses bison flex gmp libunistring nettle -- bash cl-port/build --inside
 fi
 port=$PWD/cl-port
 if [[ -f SXCL-SOURCES ]]; then
