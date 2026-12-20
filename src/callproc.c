@@ -37,6 +37,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
 #include "ui/insdel.h"
 #include "lstream.h"
 #include "process.h"
+#include "opaque.h"
 #include "sysdep.h"
 #include "ui/window.h"
 #ifdef FILE_CODING
@@ -120,6 +121,39 @@ static Lisp_Object call_process_cleanup(Lisp_Object fdpid)
 	return Qnil;
 }
 
+/* The parent owns the encoded vector until process startup unwinds. Keep
+   it separate from process-command, whose strings stay in editor form. */
+static Lisp_Object free_exec_args(Lisp_Object opaque)
+{
+	char **args = get_opaque_ptr(opaque);
+	for (int i = 0; args[i]; ++i)
+		xfree(args[i]);
+	xfree(args);
+	free_opaque_ptr(opaque);
+	return Qnil;
+}
+
+char **process_exec_args(Lisp_Object program, Lisp_Object *argv, int nargv)
+{
+	Lisp_Object coding = Qcommand_argument_encoding;
+#if defined(FILE_CODING) && defined(MULE)
+	/* The SXCL Unicode support is loaded after building the dump. */
+	if (!NILP(Ffind_coding_system(Qutf8))) coding = Qutf8;
+#endif
+	char **args = xnew_array(char *, nargv + 2);
+	args[0] = NULL;
+	record_unwind_protect(free_exec_args, make_opaque_ptr(args));
+	for (int i = 0; i <= nargv; ++i) {
+		Lisp_Object arg = i ? argv[i-1] : program;
+		CHECK_STRING(arg);
+		if (memchr(XSTRING_DATA(arg), 0, XSTRING_LENGTH(arg)))
+			invalid_operation("NUL in process argument", arg);
+		LISP_STRING_TO_EXTERNAL_MALLOC(arg, args[i], i ? coding : Qfile_name);
+		args[i+1] = NULL;
+	}
+	return args;
+}
+
 static Lisp_Object fork_error;
 
 DEFUN("old-call-process-internal", Fold_call_process_internal, 1, MANY, 0, /*
@@ -156,7 +190,8 @@ quit again.
 	int bufsize = 16384;
 	int speccount = specpdl_depth();
 	struct gcpro gcpro1, gcpro2, gcpro3;
-	char **new_argv = alloca_array(char *, max(2, nargs - 2));
+	char **new_argv;
+	char *working_dir;
 
 	/* File to use for stderr in the child.
 	   t means use same as standard output.  */
@@ -254,24 +289,13 @@ quit again.
 	} else
 		buffer = Qnil;
 
+	if (NILP(path))
+		report_file_error("Searching for program", Fcons(args[0], Qnil));
+	new_argv = process_exec_args(path, nargs > 4 ? args + 4 : NULL, max(0, nargs - 4));
+	LISP_STRING_TO_EXTERNAL(current_dir, working_dir, Qfile_name);
 	UNGCPRO;
 
 	display = ((nargs >= 4) ? args[3] : Qnil);
-
-	/* From here we assume we won't GC (unless an error is signaled). */
-	{
-		REGISTER int i;
-		for (i = 4; i < nargs; i++) {
-			CHECK_STRING(args[i]);
-			new_argv[i - 3] = (char *)XSTRING_DATA(args[i]);
-		}
-	}
-	new_argv[max(nargs - 3, 1)] = 0;
-
-	if (NILP(path))
-		report_file_error("Searching for program",
-				  Fcons(args[0], Qnil));
-	new_argv[0] = (char *)XSTRING_DATA(path);
 
 	filefd = open((char *)XSTRING_DATA(infile), O_RDONLY | OPEN_BINARY, 0);
 	if (filefd < 0)
@@ -342,8 +366,7 @@ quit again.
 			   that used zsh to call gzip to uncompress an info
 			   file. */
 			disconnect_controlling_terminal();
-			child_setup(filefd, fd1, fd_error, new_argv,
-				    (char *)XSTRING_DATA(current_dir));
+			child_setup(filefd, fd1, fd_error, new_argv, working_dir);
 		}
 		if (fd_error >= 0)
 			close(fd_error);
@@ -377,7 +400,7 @@ quit again.
 		   the facilities for handling SIGCHLD.  */
 		wait_without_blocking();
 #endif				/* NO_SUBPROCESSES */
-		return Qnil;
+		return unbind_to(speccount, Qnil);
 	}
 
 	{
@@ -720,7 +743,9 @@ child_setup(int in, int out, int err, char **new_argv, const char *current_dir)
 	   to pass this environment is to set environ.  Our caller
 	   is responsible for restoring the ambient value of environ.  */
 	environ = env;
-	execvp(new_argv[0], new_argv);
+	/* Already converted before fork. sys_execvp would decode the
+	   external bytes as Mule strings a second time. */
+	raw_execvp(new_argv[0], new_argv);
 
 	stdout_out("Can't exec program %s\n", new_argv[0]);
 	_exit(1);

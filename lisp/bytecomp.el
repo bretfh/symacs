@@ -1856,8 +1856,8 @@ With argument, insert value in current buffer after the form."
 
   ;; back in the inbuffer; determine and set the coding system for the .elc
   ;; file if under Mule.  If there are any extended characters in the
-  ;; input file, use `escape-quoted' to make sure that both binary and
-  ;; extended characters are output properly and distinguished properly.
+  ;; input file, keep the Unicode scalars when UTF-8 is installed.
+  ;; The Mule fallback character codes are local to the current process.
   ;; Otherwise, use `raw-text' for maximum portability with non-Mule
   ;; Emacsen.
   (when (featurep '(or mule file-coding))
@@ -1871,8 +1871,10 @@ With argument, insert value in current buffer after the form."
 					  (char-to-string 255)))
 	      (eq (point) (point-max))))
 	(setq buffer-file-coding-system 'raw-text-unix)
-      (insert "(require 'mule)\n;;;###coding system: escape-quoted\n")
-      (setq buffer-file-coding-system 'escape-quoted)
+      (setq buffer-file-coding-system
+            (if (find-coding-system 'utf-8-unix) 'utf-8-unix 'escape-quoted))
+      (insert "(require 'mule)\n;;;###coding system: "
+              (symbol-name buffer-file-coding-system) "\n")
       ;; #### Lazy loading not yet implemented for MULE files
       ;; mrb - Fix this someday.
       (save-excursion

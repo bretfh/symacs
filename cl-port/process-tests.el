@@ -66,6 +66,22 @@
                    (process-exit-status job) (buffer-string)))
       (terpri))))
 
+(defun sxcl-process-test-arguments ()
+  (with-temp-buffer
+    (let* ((text "café 東 $*'")
+           (args (list "printf" "%s|%s" text ""))
+           (job (make-process :name "arguments" :command args
+                              :buffer (current-buffer) :connection-type 'pipe
+                              :noquery t :coding 'utf-8-unix :sentinel #'ignore)))
+      (garbage-collect)
+      (accept-process-output job 0.1)
+      (sxcl-process-wait job)
+      (unless (and (equal (cdr (process-command job)) (cdr args))
+                   (equal (buffer-string) (concat text "|")))
+        (error "Process arguments %S yielded %S, %S %S" args (buffer-string) (process-status job) (process-exit-status job)))
+      (princ "Unicode, metacharacters and empty arguments passed\n"))))
+
 (defun sxcl-check-process ()
+  (sxcl-process-test-arguments)
   (sxcl-process-test-child)
   (sxcl-process-test-pipe))

@@ -1116,6 +1116,19 @@ a fresh process, then compares the bundled packages with GNU Emacs.
   a compiled SXCL callback across GC. Idle timers and mixed pipe and
   PTY connections remain open.
 
+*** Program arguments and Unicode
+
+[[file:src/callproc.c::process_exec_args][Process startup]] keeps =process-command= in editor characters. It
+converts arguments to UTF-8 before forking once Unicode support is
+loaded. Executable paths continue to use the file name coding system.
+An embedded NUL signals an error before opening the child's pipes.
+The [[file:lisp/bytecomp.el][Elisp compiler]] also selects UTF-8 for extended characters when
+available. This keeps a character's identity across processes that
+allocated their Mule fallback slots in different orders. Older
+escape-quoted files remain readable. =cl-port/check-process= compares
+source and reloaded Elisp with GNU Emacs, including an empty argument,
+shell metacharacters, Latin-1 and CJK text.
+
 *** Elpaca on a local package
 
 =cl-port/check-elpaca /path/to/elpaca= copies the upstream Lisp sources

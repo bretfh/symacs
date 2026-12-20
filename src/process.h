@@ -120,6 +120,7 @@ void kick_status_notify(void);
 
 void deactivate_process(Lisp_Object proc);
 
+char **process_exec_args(Lisp_Object program, Lisp_Object *argv, int nargv);
 void
  child_setup(int in, int out, int err,
 	     char **new_argv, const char *current_dir);

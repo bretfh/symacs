@@ -847,6 +847,11 @@ unix_create_process(Lisp_Process * p,
 	volatile int forkin = -1;
 	volatile int forkout = -1;
 	volatile int pty_flag = 0;
+	/* Conversion can invoke Lisp. Do it before opening pipes and forking. */
+	char **new_argv = process_exec_args(program, argv, nargv);
+	char *current_dir;
+	LISP_STRING_TO_EXTERNAL_MALLOC(cur_dir, current_dir, Qfile_name);
+	record_unwind_protect(free_malloced_ptr, make_opaque_ptr(current_dir));
 
 	if (!NILP(p->stderr_process)) {
 		Lisp_Object out = XPROCESS(p->stderr_process)->pipe_outstream;
@@ -1061,23 +1066,6 @@ unix_create_process(Lisp_Process * p,
 			signal(SIGQUIT, SIG_DFL);
 
 			{
-				char *current_dir;
-				char **new_argv =
-				    alloca_array(char *, nargv + 2);
-				int i;
-
-				/* Nothing below here GCs so our string pointers shouldn't move. */
-				new_argv[0] = (char *)XSTRING_DATA(program);
-				for (i = 0; i < nargv; i++) {
-					CHECK_STRING(argv[i]);
-					new_argv[i + 1] =
-					    (char *)XSTRING_DATA(argv[i]);
-				}
-				new_argv[i + 1] = 0;
-
-				LISP_STRING_TO_EXTERNAL(cur_dir, current_dir,
-							Qfile_name);
-
 				int xforkerr = xforkout;
 				if (errfd >= 0) {
 					/* child_setup closes every editor stream before

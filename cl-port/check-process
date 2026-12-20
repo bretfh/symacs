@@ -35,6 +35,11 @@ done
 "${editor[@]}" -eval '
   (progn
     (let ((before (length (process-list))))
+      (when (ignore-errors
+              (make-process :name "nul" :command (list "printf" "%s" (string 97 0 98))
+                            :noquery t :connection-type (quote pipe)))
+        (error "Passed a truncated argument to exec"))
+      (unless (= before (length (process-list))) (error "Leaked a process on argument error"))
       (with-temp-buffer
         (when (ignore-errors
                 (make-process :name "bad" :command (list "/no/such/sxcl-program")
