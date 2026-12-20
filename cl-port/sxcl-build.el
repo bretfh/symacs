@@ -127,7 +127,8 @@
                         sxcl-condition-report sxcl-structure sxcl-read-only
                         sxcl-structure-accessors sxcl-keyword-constructor sxcl-type-doc
                         sxcl-generic sxcl-method-shape sxcl-methods sxcl-inline-methods
-                        sxcl-precedence sxcl-combination sxcl-combiner sxcl-effective sxcl-generic-keys sxcl-function-doc)))
+                        sxcl-precedence sxcl-combination sxcl-combiner sxcl-effective
+                        sxcl-dispatch-cache sxcl-generic-keys sxcl-function-doc)))
              (:layout (copy-sequence object))
              (:method (aref object 5))
              (:slot (cdr object))

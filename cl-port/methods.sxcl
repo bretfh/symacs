@@ -35,6 +35,38 @@
           (push (cons ranks method) matches))))
     (mapcar #'cdr (elisp:sort* matches #'sxcl--more-specific))))
 
+;; Most readers, writers and initialization methods depend on just
+;; one argument. Key those lookups by the *actual precedence list*.
+;; Installing a class publishes a new list for every affected subclass.
+;; A weak key never keeps a retired hierarchy or an argument alive.
+(defun sxcl--dispatch-cache (name)
+  (let ((axis nil))
+    (dolist (method (elisp:get name 'sxcl-methods))
+      (let ((index 0))
+        (dolist (spec (aref method 1))
+          (unless (eq spec t)
+            (when (or (consp spec) (and axis (/= index axis)))
+              (return-from sxcl--dispatch-cache :general))
+            (setq axis index))
+          (incf index))))
+    (if axis (cons axis (make-hash-table :test 'eq :weakness 'key))
+      ;; With no specializers there is nothing to rank after the first call.
+      (cons nil nil))))
+
+(defun sxcl--dispatch-methods (name args)
+  ;; Expansion must still record every class consulted, even on a hit.
+  (when elisp:sxcl--build-watch (return-from sxcl--dispatch-methods (sxcl--applicable name args)))
+  (let ((cache (or (elisp:get name 'sxcl-dispatch-cache)
+                   (put name 'sxcl-dispatch-cache (sxcl--dispatch-cache name)))))
+    (cond ((eq cache :general) (sxcl--applicable name args))
+          ((null (car cache))
+           (or (cdr cache) (setcdr cache (sxcl--applicable name args))))
+          (t
+           (let* ((arg (nth (car cache) args))
+                  (key (elisp:get (class-name (class-of arg)) 'sxcl-cpl)))
+             (or (elisp:gethash key (cdr cache))
+                 (elisp:puthash key (sxcl--applicable name args) (cdr cache))))))))
+
 (defun sxcl--qualified (methods qualifier)
   (let ((group nil))
     (dolist (method methods (nreverse group))
@@ -371,11 +403,14 @@
 
 (defun sxcl--dispatch (name args)
   (sxcl--check-call name args)
-  (let* ((all (sxcl--applicable name args))
+  (let* ((all (sxcl--dispatch-methods name args))
          (combination (elisp:get name 'sxcl-combination))
          (generic (elisp:get name 'sxcl-generic)))
     (sxcl--check-keywords name args all)
     (unless all (return-from sxcl--dispatch (apply #'no-applicable-method generic args)))
+    ;; A lone primary has no continuation or qualifier groups to build.
+    (when (and (not combination) (not (cdr all)) (not (aref (car all) 0)))
+      (return-from sxcl--dispatch (funcall (aref (car all) 2) nil args generic (car all))))
     (when combination
       (let ((info (elisp:get (car combination) 'sxcl-combiner)))
         (unless info (error "Undefined method combination %S" (car combination)))
@@ -438,6 +473,7 @@
       (sxcl--watch-clos :generic name (or prior fn)))
     (when (or explicit learn (not prior))
       (put name 'sxcl-method-shape shape)
+      (put name 'sxcl-dispatch-cache nil)
       (put name 'sxcl-effective nil)
       (put name 'sxcl-combination combination)
       ;; An implicit generic inherits &key, never the first method's keys.
@@ -465,6 +501,7 @@
     (when elisp:sxcl--generation-files
       (sxcl--touch-clos :name name)
       (sxcl--touch-clos :method method))
+    (put name 'sxcl-dispatch-cache nil)
     (put name 'sxcl-effective nil)
     (put name 'sxcl-methods (delq method (elisp:get name 'sxcl-methods)))
     (setf (aref method 5) nil)))
@@ -490,6 +527,7 @@
       (when (and definition (not elisp:sxcl--generation-files) elisp:sxcl--origin)
         (sxcl--replace-project-method name method prior))
       (sxcl--detach-method name prior)))
+  (put name 'sxcl-dispatch-cache nil)
   (put name 'sxcl-effective nil)
   (unless (elisp:get name 'sxcl-method-shape)
     (put name 'sxcl-method-shape (aref method 4)))
@@ -690,7 +728,7 @@
       (dolist (spec (sxcl--instance-slots object))
         (setq keys (append (cadr spec) keys)))
       (dolist (call (cons (list 'shared-initialize object names) calls))
-        (dolist (method (sxcl--applicable (car call) (cdr call)))
+        (dolist (method (sxcl--dispatch-methods (car call) (cdr call)))
           (let ((policy (aref method 3)))
             (when (car policy) (setq allow t))
             (setq keys (append (cdr policy) keys)))))

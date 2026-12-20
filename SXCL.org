@@ -3313,6 +3313,22 @@ in a scratch buffer.
 The protected call returns =:unknown=. The last call returns the
 buffer name. A detached method keeps its specializers and callable.
 
+** Reusing a method selection
+
+Most accessors specialize a single argument. [[file:cl-port/methods.sxcl][The dispatcher]] finds that
+position when it first sees a generic and keys its ordered methods by
+the identity of the argument class's precedence list. A weak key lets
+obsolete lists die. Replacing a superclass publishes new lists for all
+its descendants. Attaching or detaching methods and redefining the
+generic discard the cache. Failed project loads restore the old cache
+alongside the method definitions.
+
+An =eql= specializer or multiple specialized arguments still require
+ranking the actual arguments. Expansion with dependency tracking uses
+the original walk so that a warm cache cannot hide a build input.
+A lone primary needs neither a continuation nor a list of qualifiers.
+The public =compute-applicable-methods= always computes a fresh list.
+
 ** Combining primary methods
 
 A generic can collect contributions from each applicable class. This

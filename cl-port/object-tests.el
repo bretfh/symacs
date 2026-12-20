@@ -718,4 +718,21 @@
             '(nil (:new) 2))
      'failed-metaclass-redefinition)))
 
+;; Warming an accessor must not retain the receiver or mix up classes
+;; after an update, including a new EQL method for a single object.
+(sxcl-object-check
+ "(defclass sxcl-route-a () ())
+  (defclass sxcl-route-b () ())
+  (defclass sxcl-route-leaf (sxcl-route-a) ())
+  (defmethod sxcl-route (prefix (x sxcl-route-a)) (list prefix :a))
+  (defmethod sxcl-route (prefix (x sxcl-route-b)) (list prefix :b))
+  (defparameter *sxcl-route-x* (make-instance 'sxcl-route-leaf))
+  (defparameter *sxcl-route-first* (sxcl-route 1 *sxcl-route-x*))
+  (defclass sxcl-route-leaf (sxcl-route-b) ())
+  (defparameter *sxcl-route-second* (sxcl-route 2 *sxcl-route-x*))
+  (defmethod sxcl-route (prefix (x (eql *sxcl-route-x*))) (list prefix :only))
+  (values *sxcl-route-first* *sxcl-route-second*
+          (sxcl-route 3 *sxcl-route-x*) (sxcl-route 4 (make-instance 'sxcl-route-leaf)))"
+ '((1 :a) (2 :b) (3 :only) (4 :b)))
+
 (princ "SXCL place, instance, method and inspector checks passed\n")
