@@ -125,7 +125,7 @@
                       '(sxcl-class sxcl-parents sxcl-children sxcl-cpl sxcl-builtin
                         sxcl-slots sxcl-default-initargs sxcl-layout sxcl-accessors
                         sxcl-condition-report sxcl-structure sxcl-read-only
-                        sxcl-structure-accessors sxcl-keyword-constructor sxcl-type-doc
+                        sxcl-structure-accessors sxcl-sequence-layout sxcl-keyword-constructor sxcl-type-doc
                         sxcl-generic sxcl-method-shape sxcl-methods sxcl-inline-methods
                         sxcl-precedence sxcl-combination sxcl-combiner sxcl-effective
                         sxcl-dispatch-cache sxcl-generic-keys sxcl-function-doc)))
@@ -169,8 +169,9 @@
           (puthash object (list nil nil :dispatch label) sxcl--generation-watch))))))
 
 (defun sxcl--note-class-use (name)
-  (dolist (base (get name 'sxcl-cpl))
-    (let ((entry (gethash (get base 'sxcl-class) sxcl--build-watch)))
+  (dolist (base (or (get name 'sxcl-cpl) (list name)))
+    (let ((entry (gethash (or (get base 'sxcl-class) (get base 'sxcl-sequence-layout))
+                          sxcl--build-watch)))
       (when entry (setcar entry t)))))
 
 (defun sxcl--dispatch-providers (label)

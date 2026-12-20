@@ -59,6 +59,17 @@ awk '
     !stop && /^\(deftest / { count++ }
     END { if (!stop || count != 4) exit 1 }
 ' "$MISER_SOURCE/tests/lisp/strings.lisp" > "$out/string-tests.lisp"
+# DEFSTRUCT and SETF assertions in the original package. Later layout
+# and tape cases inspect Miser's private storage and compiler protocols.
+awk '
+    /^  \(:local-nicknames / { next }
+    /^\(defun %redefine/ { skip = 1 }
+    /^\(defun \(setf thing-value\)/ { skip = 0 }
+    /^\(deftest load-forms/ { exit }
+    !skip { print }
+    !skip && /^\(deftest / { count++ }
+    END { if (count != 8) exit 1 }
+' "$MISER_SOURCE/tests/lisp/structures.lisp" > "$out/structure-tests.lisp"
 # The group writes and deletes *file*. Give it a private directory.
 fixture=$(mktemp -d "$out/stream-XXXXXX")
 export SXCL_STREAM_FILE=$fixture/bytes

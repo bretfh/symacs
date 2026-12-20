@@ -1716,7 +1716,7 @@ and binds =*print-case*= to =:upcase= for the literal comparisons.
 The same command runs the [[file:cl-port/miser-library-tests.el][upstream harness]] from =tests/lisp/harness.lisp=.
 The only VM primitive it needs is =%exit=. Here that throws a status back
 to the batch driver. Test registration, assertions and reporting all run
-in SXCL. All 55 groups below pass from source and in a new process that
+in SXCL. All 63 groups below pass from source and in a new process that
 loads the compiled tests.
 
 | Upstream input | Groups | What runs here |
@@ -1726,6 +1726,7 @@ loads the compiled tests.
 | =strings.lisp= | 4 | Unchanged characters, character names, strings and string streams. The remaining groups exercise printer and formatting conventions |
 | =numbers.lisp= | 3 | Public numeric bindings, integer logic and byte field evaluation |
 | =arrays.lisp= | 6 | Array limits, mixed characters, displaced arrays, subscript errors, bit operations and fill pointers |
+| =structures.lisp= | 8 | Named and sequence structures, inclusion, positional constructors, print methods, circular readback, late definitions and setf functions |
 | =hash-tables.lisp= | 3 | Growth, key comparison and iteration |
 | =conditions.lisp= | 4 | Condition classes, handlers, restarts and correctable errors |
 | =streams.lisp= | 6 | Composite streams, string positions and states, bounds, byte vectors and stream columns |
@@ -2874,7 +2875,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 473 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 479 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.
@@ -3386,8 +3387,18 @@ The original Elisp functions remain available through =elisp:=.
   keeps read-only slots protected. Positional constructors use the
   ordinary lambda-list compiler and support optional arguments, keyword
   aliases, supplied flags and auxiliary bindings. Named structures with
-  a keyword constructor print and read as =#S=. Typed slots and alternate
-  representations remain open.
+  a keyword constructor print and read as =#S=. Printer methods from
+  =:print-object= or =:print-function= can be inherited. =equalp=
+  descends into slots only when both structures have the same class.
+- With =:type list= or =:type vector= the result is an ordinary sequence.
+  There is no class. =:named= puts a tag after the initial offset.
+  Inclusion preserves parent offsets and tags, so both predicates and
+  both sets of accessors work on the longer sequence. For example, a
+  =(:type (vector bit))= layout can store flags in a bit vector and
+  =(:type (vector (unsigned-byte 8)))= can store bytes. A specialized
+  vector that cannot contain the symbol cannot have a name tag. Sequence
+  accessors check slot types before writing. SXCL accepts an adjustable
+  vector of the right element type, length and tag as well.
 - [[file:cl-port/class-syntax.sxcl][defclass]] generates methods for readers, writers and accessors.
   [[file:cl-port/classes.sxcl][Class layout]] supports multiple inheritance, per-instance slots,
   =:initarg= aliases and lexical =:initform= thunks. Reading an unbound
