@@ -111,7 +111,10 @@ if ime:
                         out / ('input-method.' + suffix)], check=True)
     subprocess.run(['gcc','-Wall','-Wextra','-I',out,'cl-port/harbor/test-ime.c',
                     out/'input-method.c','-o',out/'test-ime',*flags], check=True)
-runtime = Path(tempfile.mkdtemp(prefix='seat-', dir=out.parent.parent))
+# sockaddr_un has room for 107 path bytes on Linux. Keep Sway IPC and
+# Wayland sockets short even when testing a deeply nested source release.
+seat = tempfile.TemporaryDirectory(prefix='sxcl-seat-', dir='/tmp')
+runtime = Path(seat.name)
 os.environ.update(XDG_RUNTIME_DIR=str(runtime), WLR_BACKENDS='headless',
                   WLR_HEADLESS_OUTPUTS='1', WLR_LIBINPUT_NO_DEVICES='1',
                   WLR_RENDERER='pixman', XKB_DEFAULT_OPTIONS='', XKB_DEFAULT_LAYOUT='us', TERM='xterm-256color')
@@ -130,6 +133,8 @@ wm = subprocess.Popen(['sway','-c',config],stdout=(out/'sway.log').open('wb'),st
 def wait_for(test, label, timeout=8):
     until = time.monotonic()+timeout
     while time.monotonic()<until:
+        if label == 'compositor' and wm.poll() is not None:
+            raise RuntimeError('Private Sway exited. See ' + str(out / 'sway.log'))
         result = test()
         if result:
             return result
@@ -1221,5 +1226,6 @@ finally:
         pointer.wait(timeout=5)
     wm.terminate()
     wm.wait(timeout=5)
+    seat.cleanup()
     if os.getenv('SXCL_VERIFY_DAMAGE') and 'probe' in globals() and probe.exists():
         assert 'repaint error' not in probe.read_text(), f'Partial repaint differed in {probe}'
