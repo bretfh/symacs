@@ -57,7 +57,8 @@
     (nreverse seen)))
 
 (defun sxcl--compute-slots (order changed slots)
-  ;; Direct slot = (name initarg-names initializer-thunk shared-cell). A missing
+  ;; Direct slots start with (name initarg-names initializer-thunk shared-cell).
+  ;; Optional trailing fields retain declared type and documentation. A missing
   ;; initializer can be inherited. An explicit nil initializer is a thunk.
   (let ((result nil))
     (dolist (base order)

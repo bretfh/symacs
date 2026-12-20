@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Compile trusted upstream sources. The second editor only loads bytecode.
+set -euo pipefail
+port=$(cd "$(dirname "$0")" && pwd)
+if [[ $# != 1 || ! -f "$1/cl-ppcre.asd" ]]; then
+    echo 'usage: check-ppcre CL-PPCRE-DIRECTORY' >&2
+    exit 2
+fi
+export SXCL_PPCRE_SYSTEM=$(realpath "$1/cl-ppcre.asd")
+export SXCL_PPCRE_OUTPUT=${SXCL_BUILD_ROOT:-$port/.build}/ppcre
+mkdir -p "$SXCL_PPCRE_OUTPUT"
+for stage in build reload; do
+    SXCL_PPCRE_STAGE=$stage "${SXCL_TEST_EXECUTABLE:-$port/../sxcl}" -Q --batch \
+        -l "$port/ppcre-tests.el" </dev/null
+done

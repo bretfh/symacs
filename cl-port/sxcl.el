@@ -189,6 +189,17 @@
         (setq form (sxcl--expand next scope)))))
   form)
 
+;; The abbreviated declaration (type-name var ...) must name a type in
+;; this package. A same-named private symbol is a different declaration.
+(defun sxcl--declaration-type-p (kind)
+  (and (symbolp kind)
+       (or (get kind 'sxcl-class) (get kind 'sxcl-type-expander)
+           (let ((name (symbol-name kind)))
+             (and (member name '("boolean" "bit" "signed-byte" "unsigned-byte"
+                                 "simple-array" "simple-vector" "simple-string"
+                                 "simple-bit-vector"))
+                  (eq kind (car (sxcl--exported sxcl--cl name))))))))
+
 ;; The interpreter and byte compiler can conservatively decline type,
 ;; optimization and allocation hints. Keep rejecting unknown declarations.
 (defun sxcl--declaration-hint-p (spec)
@@ -196,13 +207,12 @@
     (and kind (symbolp kind)
          (or (memq kind '(ignore ignorable type ftype dynamic-extent
                            inline notinline optimize))
-             (get kind 'sxcl-declaration) (get kind 'sxcl-class)
-             (get kind 'sxcl-type-expander)))))
+             (get kind 'sxcl-declaration) (sxcl--declaration-type-p kind)))))
 
 (defun sxcl--bind (bindings body slot scope sequential
                             &optional emitted-inits block-name formals)
   (let ((outer scope) specials policies seen emitted)
-    ;; Support local SPECIAL declarations on the bindings of this form.
+    ;; Collect SPECIAL declarations before deciding which bindings are lexical.
     (while (eq (car-safe (car body)) 'declare)
       (dolist (spec (cdar body))
         (cond ((eq (car-safe spec) 'special)
@@ -232,7 +242,10 @@
         (push (list (or var name) flags init) emitted)))
     (dolist (policy (nreverse policies)) (setq scope (sxcl--inline-scope policy scope)))
     (dolist (name specials)
-      (unless (memq name seen) (error "SPECIAL needs a local binding: %S" name)))
+      ;; A free SPECIAL shadows an outer lexical reference in the body.
+      ;; It neither establishes a new value nor changes initializer scope.
+      (unless (memq name seen)
+        (push (list (sxcl--variable name)) scope)))
     (let ((code (if block-name (sxcl--block block-name body slot scope)
                   (sxcl--body body slot scope)))
           lowered)

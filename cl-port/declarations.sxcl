@@ -70,8 +70,9 @@
              (error "Invalid optimization quality %S" quality))
            (put (car entry) 'sxcl-optimization (cadr entry)))))
       (otherwise
-       (unless (elisp:get kind 'sxcl-declaration)
-         (error "Unsupported proclamation %S" spec)))))
+       (cond ((elisp:get kind 'sxcl-declaration))
+             ((sxcl--declaration-type-p kind) (proclaim (cons 'type spec)))
+             (t (error "Unsupported proclamation %S" spec))))))
   nil)
 
 (defmacro declaim (&rest declarations)
@@ -101,12 +102,14 @@
   (case kind
     (function (elisp:get (sxcl--function-name name) 'sxcl-function-doc))
     (variable (elisp:get name 'variable-documentation))
+    (type (elisp:get (if (symbolp name) name (class-name name)) 'sxcl-type-doc))
     (otherwise nil)))
 
 (defun (setf documentation) (text name kind)
   (case kind
     (function (put (sxcl--function-name name) 'sxcl-function-doc text))
     (variable (put name 'variable-documentation text))
+    (type (put (if (symbolp name) name (class-name name)) 'sxcl-type-doc text))
     (otherwise (error "Unsupported documentation type %S" kind)))
   text)
 

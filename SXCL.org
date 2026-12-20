@@ -1617,6 +1617,25 @@ directory, detects a PNG by extension and selects a text clause for HTML.
 The external =file= probe is conditional on ASDF 3, which SXCL does not
 advertise. Run =cl-port/check-trivial-mimes /path/to/trivial-mimes=.
 
+** Searching a live buffer with CL-PPCRE
+
+Run =cl-port/check-ppcre /path/to/cl-ppcre= on a trusted checkout.
+The [[file:cl-port/ppcre-tests.el][driver]] builds upstream =a2ea581=, then opens a fresh editor and loads
+the compiled system. Each pass creates a scanner, runs the collector,
+matches the current buffer and uses the second capture to edit it from
+Elisp. It also checks splitting, replacement, lookahead, case folding
+and a failed search. These are focused checks, not the upstream suite.
+
+After building, evaluate in a buffer containing =edit foo42=.
+
+#+begin_src lisp
+(sxcl-load-system "cl-port/.build/ppcre")
+(ppcre:scan "([a-z]+)([0-9]+)" (elisp:buffer-string))
+#+end_src
+
+The four values are =5=, =10=, =#(5 8)= and =#(8 10)=. Add
+=(elisp:point-min)= to the capture offsets to get editor positions.
+
 ** An editor command built with Alexandria
 
 Run =cl-port/check-alexandria /path/to/alexandria= with a trusted
@@ -1982,6 +2001,8 @@ whether removing a shadow would expose conflicting inherited symbols.
 =shadowing-import= replaces the current symbol in one operation. Iteration
 with =do-symbols=, =do-external-symbols=, =do-all-symbols= and
 =with-package-iterator= snapshots the entries of each package in turn.
+=loop= uses the same entries for =symbols=, =present-symbols= and
+=external-symbols=, evaluating the package expression once.
 
 CL =get=, =remprop= and =symbol-plist= share a list on the symbol.
 Elisp keeps its own plist with compiler metadata and package ownership.
@@ -2303,8 +2324,9 @@ or several bytecode records. Each retains the original form's location.
   context. Ordinary function parameters still require variable names.
 - =symbol-macrolet= introduces a local expansion in the variable
   namespace. A closer lexical binding shadows it. Assignment through
-  =setq= uses the same place expansion as =setf=. A =locally= form can
-  introduce a =special= declaration without binding a new value.
+  =setq= uses the same place expansion as =setf=. A free =special= declaration in
+  a function, =let= body or =locally= refers to the current dynamic
+  binding even when an outer lexical binding has the same name.
 - =block=, =return-from=, =catch=, =throw= and =unwind-protect= use the
   shared catch stack. The target catch receives secondary values. A
   cleanup clause can supersede the pending transfer.
@@ -2314,7 +2336,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 366 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 370 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.
@@ -2644,6 +2666,12 @@ a one-argument reciprocal. The underlying Elisp operations retain their
 original behavior.
 
 ** Places, classes and methods
+
+=defclass= and =defstruct= retain slot types as declarations. Inspect a
+class to see its documentation, slot types and slot documentation.
+=(documentation 'my-class 'type)= also accepts a class object in place
+of the name. Type declarations, including abbreviated =declaim= forms
+and =loop for i of-type fixnum=, do not insert runtime checks.
 
 [[file:cl-port/places.sxcl][Generalized assignment]] builds on the five results of =get-setf-expansion=.
 The temporaries and their input forms locate a place once. The remaining

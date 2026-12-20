@@ -345,6 +345,12 @@
     (setq vars (nreverse vars))
     (dolist (option options)
       (cond ((eq (car option) :documentation) (setq doc (cadr option)))
+            ((eq (car option) 'declare)
+             ;; Only OPTIMIZE is portable on the generic itself. Keep the
+             ;; hints local rather than proclaiming a global policy.
+             (dolist (spec (cdr option))
+               (unless (and (consp spec) (eq (car spec) 'optimize))
+                 (error "Unsupported generic function declaration %S" spec))))
             ((eq (car option) :argument-precedence-order)
              (when order (error "Duplicate :argument-precedence-order for %S" name))
              (setq order option))

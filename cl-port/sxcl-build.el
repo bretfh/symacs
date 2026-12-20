@@ -115,7 +115,7 @@
                       '(sxcl-class sxcl-parents sxcl-children sxcl-cpl sxcl-builtin
                         sxcl-slots sxcl-default-initargs sxcl-layout sxcl-accessors
                         sxcl-condition-report sxcl-structure sxcl-read-only
-                        sxcl-structure-accessors sxcl-keyword-constructor sxcl-structure-doc
+                        sxcl-structure-accessors sxcl-keyword-constructor sxcl-type-doc
                         sxcl-generic sxcl-method-shape sxcl-methods sxcl-inline-methods
                         sxcl-precedence sxcl-combination sxcl-combiner sxcl-generic-keys)))
              (:layout (copy-sequence object))

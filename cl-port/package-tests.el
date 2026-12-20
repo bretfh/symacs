@@ -5,6 +5,17 @@
                 (error t))
               (list 'reader-must-reject text)))
 
+(dolist (compilep '(nil t))
+  (sxcl-check
+   (equal (sxcl-eval-string
+           "(declaim (boolean *flag*) (fixnum *count*))
+            (let ((s \"abc\")) (declare (simple-string s)) (length s))" compilep)
+          '(3)) 'abbreviated-declarations)
+  (dolist (entry '((*flag* . boolean) (*count* . fixnum)))
+    (sxcl-check (eq (get (car entry) 'sxcl-declared-type)
+                    (sxcl--read-symbol (cdr entry))) 'declared-type-identity)))
+(sxcl-source-error "(declaim (#:boolean *flag*))")
+
 (sxcl-eval-string
  "(defpackage :loc-a (:use :cl) (:export :f))
   (defpackage :loc-b (:use :cl) (:export :f))

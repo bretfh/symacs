@@ -16,7 +16,7 @@
   (put name 'sxcl-read-only read-only)
   (put name 'sxcl-structure-accessors accessors)
   (put name 'sxcl-keyword-constructor keyword)
-  (put name 'sxcl-structure-doc doc)
+  (put name 'sxcl-type-doc doc)
   (sxcl--remember-definition (find-class name) nil)
   name)
 
@@ -49,17 +49,18 @@
 
 (defun sxcl--structure-slots (parent overrides slots)
   ;; Keep inherited slot identity and the parent's lexical initializer.
-  ;; Return (key form read-only) rows in construction order.
+  ;; Return (key form read-only type) rows in construction order.
   (let ((fixed (elisp:get parent 'sxcl-read-only)) (result nil) (replaced nil))
     (dolist (spec (elisp:get parent 'sxcl-slots))
       (let ((key (car spec)))
         (push (list key `(sxcl--structure-default ',parent ',key)
-                    (not (null (memq key fixed)))) result)))
+                    (not (null (memq key fixed))) (nth 4 spec)) result)))
     (dolist (item (append overrides slots))
       (let* ((slot (if (consp item) item (list item)))
              (key (sxcl--variable (car slot)))
              (prior (sxcl--slot-by-name key result))
-             (options (sxcl--keywords (cddr slot) '(:read-only) nil))
+             (options (sxcl--keywords (cddr slot) '(:read-only :type) nil))
+             (declared (assq :type options))
              (readonly (assq :read-only options)))
         (cond (overrides
                (pop overrides)
@@ -69,9 +70,11 @@
                (when (and (nth 2 prior) readonly (not (cdr readonly)))
                  (error "Included slot %S must remain read-only" key))
                (setf (nth 1 prior) (cadr slot))
+               (when declared (setf (nth 3 prior) (cdr declared)))
                (when (cdr readonly) (setf (nth 2 prior) t)))
               (prior (error "Duplicate structure slot %S" key))
-              (t (push (list key (cadr slot) (cdr readonly)) result)))))
+              (t (push (list key (cadr slot) (cdr readonly)
+                             (if declared (cdr declared) t)) result)))))
     (nreverse result)))
 
 (defun sxcl--boa-definition (constructor name params slots)
@@ -150,7 +153,7 @@
       (let* ((key (car slot))
              (accessor (sxcl--structure-name prefix (symbol-name key)))
              (initarg (sxcl--parameter-keyword key)))
-        (push `(list ',key '(,initarg) (lambda () ,(cadr slot)) nil) specs)
+        (push `(list ',key '(,initarg) (lambda () ,(cadr slot)) nil ',(nth 3 slot)) specs)
         (when (nth 2 slot) (push key read-only))
         (push (cons key accessor) accessors)
         (unless (sxcl--inherited-accessor parent key accessor)
