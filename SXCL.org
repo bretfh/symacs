@@ -51,8 +51,8 @@ layout, including the correspondence between text and buffer positions.
 
 From this checkout, [[file:guix.scm][the Guix package]] builds an editor you can run
 from any directory. It uses the working contents of files known to
-Git and four source files from the sibling Harbor checkout. Set
-=SXCL_HARBOR= before building if Harbor lives elsewhere.
+Git, including the [[file:cl-port/vendor/README.org][four Harbor sources]]. Set =SXCL_HARBOR= before
+building to test another trusted revision.
 
 #+begin_src sh
 guix shell -f guix.scm -- sxcl SXCL.org
@@ -79,8 +79,7 @@ The loop returns 55 and 89. The installed command uses the store for
 the editor, its compiled library and Harbor. Neither checkout is needed
 at run time. The shell command leaves the user's profile alone.
 
-For development, build in the checkout. Set =SXCL_HARBOR= to a trusted Harbor
-checkout if it is outside =~/git/cl/harbor=. The [[file:sxcl][checkout script]] runs
+For development, build in the checkout. The [[file:sxcl][checkout script]] runs
 =cl-port/.build/tty/src/sxcl=. The editor selects Wayland when =WAYLAND_DISPLAY= is set and otherwise uses the
 terminal. It uses the prebuilt view, never invoking Guix at launch.
 If a library unit is missing or stale it starts the library from source.
@@ -1051,6 +1050,43 @@ Elpaca itself is an optional source checkout. This test does not cover
 network recipes, external dependency resolution or the manager UI.
 The built-in GNU package version list starts empty.
 
+**** Review edits across buffers
+
+[[file:cl-port/examples/review/review.sxcl][Review]] is a CL extension that uses [[https://github.com/emacs-evil/goto-chg][goto-chg]] for undo navigation and
+Alexandria for its queue. Elpaca installs and byte-compiles the unmodified
+GNU package. In the editor the first =review:pin= runs its autoload and
+calls =goto-last-change= on the current buffer. The CL command retains
+the resulting position as a marker and highlights the line with an overlay.
+It leaves point where it was. Edit above the line and the marker moves.
+No process boundary separates the two libraries during editing.
+
+Use trusted local sources for Elpaca, goto-chg and Alexandria. Tested
+revisions are =abda553=, =72f5565= and =8514d8e= respectively. Build
+into a new directory, then load the same installation in later sessions.
+
+#+begin_src sh
+cl-port/examples/review/build "$PWD/review-build" "$ELPACA" "$GOTO_CHG/goto-chg.el" "$ALEXANDRIA"
+./sxcl -l "$PWD/review-build/review.el" notes.txt
+#+end_src
+
+- Edit a line and run =M-x review:pin=. Enter a short note.
+- Repeat in another buffer. =review:next= and =review:previous= cycle
+  between the edits. =review:jump= completes on the note and file.
+- =review:replace-line= replaces the active line in one undo step.
+  =review:drop= resolves one item. =review:clear= releases the whole queue.
+
+[[file:cl-port/install-elisp][install-elisp]] accepts a new directory, an Elpaca checkout and one or
+more trusted single-file packages. It leaves =activate.el= beside the
+private Elpaca installation. Keep the directory in place. This build
+runs offline and ignores the GNU Emacs version dependency in the build
+process. The CL side uses the same Alexandria component reader as the
+library tests. To repeat the complete check with a fresh installation,
+including a native Wayland session, run
+
+#+begin_src sh
+cl-port/check-review "$ELPACA" "$GOTO_CHG/goto-chg.el" "$ALEXANDRIA" --wayland
+#+end_src
+
 **** The compiler index
 
 Open =M-x sxcl-compiler-index= or choose =SXCL > Compiler Index=.
@@ -1434,8 +1470,8 @@ The default SXCL installation has no dependency on that checkout.
 
 At =bd780c8= the [[file:cl-port/miser-surface.el][inventory]] reads the 978 external names in
 =src/kernel/common-lisp.lisp= as data and asks the running CL package
-which it exports. This pass went from 745 to 836 names. The remaining
-142 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
+which it exports. This pass went from 836 to 839 names. The remaining
+139 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
 options in an exported operation need independent behavioral tests.
 
 The [[file:cl-port/miser-tests.el][client]] loads the original files from Miser's =src/compiler/= directory.
@@ -1611,8 +1647,26 @@ below can share a separate library directory across client builds.
 Macro use tracking covers units in the current build graph. The =equalp= table
 adapter scans keys on lookup and update. Decimal =format= handles the
 fixed and exponential controls used here, with limited scale parameters.
-General compiler diagnostics and compiling arbitrary existing closures
-remain open.
+=compile= accepts a lambda expression, an existing SXCL closure or a
+global function or macro name. For an interpreted closure the [[file:src/eval.c::Fsxcl_compile_closure][VM]] compiles
+the code and retains the environment, arity, properties and documentation.
+The returned function and its siblings still share the captured cells.
+=compiled-function-p= distinguishes interpreted closures from compiled
+ones. =compile-file-pathname= uses the compiler's output naming rule.
+General warning and failure reporting remains open.
+
+#+begin_src lisp
+(let* ((n 0)
+       (counter (lambda (&optional (step 1)) (incf n step)))
+       (fast (compile nil counter)))
+  (values (compiled-function-p fast)
+          (funcall counter) (funcall fast 41) (funcall counter)))
+#+end_src
+
+This returns =t 1 42 43=. [[file:cl-port/workspace-tests.el][The editor checks]] exercise this after GC.
+The native printer uses 17 significant digits for readable binary64
+output. A saved unit must distinguish =1.0000000000000002= from =1.0=,
+including during a rebuild of the compiler itself.
 
 ** Work on a live project
 
@@ -2169,7 +2223,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 343 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 347 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.
@@ -3273,7 +3327,7 @@ show the same example. Follow the first entry under SXCL.
    reads that vector, looks up the key binding and evaluates the
    availability predicate in the current buffer. Try Evaluate Region
    with no region. It is disabled.
-2. [[file:cl-port/harbor/pane.sxcl][The SXCL pane]] calls Harbor's [[file:../../cl/harbor/src/menu/menu.lisp::(defun menu-rows][menu-rows]]. The returned column contains
+2. [[file:cl-port/harbor/pane.sxcl][The SXCL pane]] calls Harbor's [[file:cl-port/vendor/harbor/src/menu/menu.lisp::(defun menu-rows][menu-rows]]. The returned column contains
    action objects, rules and disabled rows. Harbor lays them out. The
    result supplies the hit rectangles and the callbacks for both mouse
    and keyboard. The popup stays inside the same Wayland surface.
@@ -3375,10 +3429,9 @@ to paint. The process runs without a terminal, a PTY or =TERM=.
 *** The development mirror
 
 Run =cl-port/run --wayland= from a terminal. The [[file:cl-port/harbor/import.el][loader]] evaluates
-selected forms from a trusted Harbor checkout. The first experiment
-used Harbor revision =385894b=.
+selected forms from the bundled Harbor sources or a trusted override.
 
-Use =C-x C-e= at the initial expression or =M-:= for a new one.
+Use =M-:= to evaluate a form or open =M-x sxcl-example= and type =C-x C-e=.
 Try =M-x sxcl-harbor-inspect= and follow =tree= with =RET=. This is the
 Harbor pane that is currently drawing the inspector. It contains a
 column with the menu bar, toolbar, editor viewport and echo area.
@@ -3389,8 +3442,8 @@ Closing this development view leaves the terminal running. The
 *** What runs where
 
 - [[file:cl-port/harbor/import.el][The loader]] selects the pane class and sizing function from
-  [[file:../../cl/harbor/src/wayland/pane.lisp][Harbor's pane code]], classes from [[file:../../cl/harbor/src/ui/widget.lisp][widget.lisp]] and the relevant measure,
-  lay and paint definitions from [[file:../../cl/harbor/src/ui/layout.lisp][layout.lisp]]. SXCL now handles inline
+  [[file:cl-port/vendor/harbor/src/wayland/pane.lisp][Harbor's pane code]], classes from [[file:cl-port/vendor/harbor/src/ui/widget.lisp][widget.lisp]] and the relevant measure,
+  lay and paint definitions from [[file:cl-port/vendor/harbor/src/ui/layout.lisp][layout.lisp]]. SXCL now handles inline
   =defgeneric= methods and =ignore= declarations. The [[file:cl-port/harbor/compat.sxcl][package declarations]]
   inherit =loop=, =ecase= and =prog1= from CL. This selection leaves out
   Harbor's graph, theme system, WM, and Wayflan display pump. The native

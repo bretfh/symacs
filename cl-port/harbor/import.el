@@ -2,7 +2,7 @@
 (defconst sxcl-harbor-dir (expand-file-name "harbor/" sxcl-directory))
 (defvar sxcl-harbor-source
   (file-name-as-directory
-   (expand-file-name (or (getenv "SXCL_HARBOR") "../../../cl/harbor") sxcl-directory)))
+   (expand-file-name (or (getenv "SXCL_HARBOR") "vendor/harbor") sxcl-directory)))
 
 (defun sxcl-harbor-import (package file forms)
   "Read the requested top-level FORMS by name, preserving source locations.

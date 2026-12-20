@@ -8,7 +8,7 @@
 (define harbor
   ;; Import only the sources read by cl-port/harbor/import.el. Edits
   ;; elsewhere in the desktop checkout need not invalidate this package.
-  (let ((path (or (getenv "SXCL_HARBOR") (string-append root "/../../cl/harbor"))))
+  (let ((path (or (getenv "SXCL_HARBOR") (string-append root "/cl-port/vendor/harbor"))))
     (file-union "harbor-pane-sources"
                 (map (lambda (name)
                        (list name (local-file (canonicalize-path

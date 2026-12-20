@@ -1,69 +1,48 @@
-SXCL development branch (based on SXEmacs)
-Read SXCL.org for the single-heap design and the Guix build.
-For the Harbor view on Wayland, run these from the checkout in a terminal.
+SXCL
+
+SXCL is an Emacs built around a Common Lisp implementation in the
+SXEmacs runtime. Elisp and CL share buffers, markers, closures and one
+garbage collector. It runs on Linux with Wayland or a terminal.
+
+Build and run on Guix from a Git checkout
+
+    guix shell -f guix.scm -- sxcl SXCL.org
+
+For development
 
     cl-port/build --wayland
-    cl-port/check --wayland
-    cl-port/run --wayland
+    ./sxcl --batch -f sxcl-compile-library
+    ./sxcl SXCL.org
 
-For a live walkthrough with the first example already evaluated, use
+Run ./sxcl with no arguments for an empty CL scratch buffer. Use -nw
+for a terminal, -Q to skip init and history, or --tower to explore
+the compiler. Harbor's required sources are included. SXCL_HARBOR
+can point to another trusted Harbor checkout.
 
-    cl-port/run --wayland -l "$PWD/cl-port/tour.el"
+In a .sxcl buffer, C-x C-e evaluates the preceding form and C-M-x
+defines the function at point. M-x sxcl-example opens a small example.
+C-c C-e shows the values in a second window. Switch to it with C-x o,
+press g to reevaluate, RET to inspect an object or d to visit source.
 
-This opens an editable copy of cl-port/tour.sxcl alongside its results.
-Use C-c C-e after a form. C-u C-c C-e compiles that form before running it.
+Try the shared runtime from the shell
 
-For a live buffer method and a source index into the compiler, run
+    ./sxcl --eval '(let ((f (compile nil (lambda (x) (+ x 2))))) (values (funcall f 40) (compiled-function-p f)))'
 
-    cl-port/run --wayland -l "$PWD/cl-port/tower.el"
+See SXCL.org for the architecture, supported language features and
+remaining gaps. The section “Review edits across buffers” builds a CL
+extension with Alexandria and an unmodified GNU package via Elpaca.
+It is optional. Loading an extension executes trusted source and bytecode.
 
-Use C-c C-s on an index row to see that definition in the other window.
-The minibuffer accepts C-g and graphical Escape. To test cancellation
-and source navigation, run cl-port/harbor/test --minibuffer.
+Checks
 
-This uses the sibling ~/git/cl/harbor checkout (or set SXCL_HARBOR).
-In *SXCL*, try SXCL > Evaluate into Values Window at the end of the
-last form. F10 s v and C-c C-e run the same command. The other window
-shows 42, 3/2 and the buffer on the left. Change n from 6 to 8, switch
-to *SXCL Values* with C-x o and press g. The first two values are now
-56 and 2. Press RET on the third to inspect the buffer you edited.
-Click in the source to put point there. C-u C-c C-e compiles first.
+    cl-port/check
+    cl-port/check-conformance
+    cl-port/check-chain
+    cl-port/check-package --wayland
 
-Each window has two scrollbars. Drag a thumb or use the wheel over a
-window without moving keyboard focus. Shift-wheel pans horizontally.
-
-Drag over text to select it. M-w copies to Wayland, C-w cuts and C-y
-pastes. M-y cycles earlier kills. Shift-Insert and Ctrl-Shift-V also
-paste. Regular C-v still scrolls. The Edit menu and toolbar use the
-same commands. Test the clipboard alone with cl-port/harbor/test --clipboard.
-
-Wayland draws the terminal frame's windows. Keep the terminal open.
-Closing the view leaves that editor running. M-x sxcl-harbor-open
-reopens it. The graphical tests run under a private headless Sway.
-For a terminal, run cl-port/build, cl-port/check and cl-port/run.
-For the first GNU Elisp cl-lib subset, rebuild the editor and run
-cl-port/check --cl-lib. See "Where GNU cl-lib belongs" in SXCL.org.
-Elisp files can request lexical scope with -*- lexical-binding: t; -*-.
-Try cl-port/check --lexical and cl-port/check --lexical-cl-lib.
-cl-port/check --libraries exercises GNU Emacs's thunk.el and ring.el,
-then uses both in an SXCL callback. See cl-port/lazy-marker.el.
-cl-port/check --properties runs GNU text-property-search.el and edits
-a match from SXCL. See cl-port/property-edits.el.
-See cl-port/shared-counter.el for an Elisp and SXCL closure sharing a variable.
-For compiled startup, run cl-port/run -batch -f sxcl-compile-library,
-then cl-port/run --compiled or cl-port/run --wayland --compiled.
-Recompile after editing the library. See SXCL.org for .sxclc files.
-Run the mixed Elisp and SXCL editing example with
-cl-port/run -batch -l "$PWD/cl-port/interop.el" -eval '(prin1 (sxcl-interop-demo))'
-In *SXCL*, try C-j, then C-c C-k and M-x count-up.
-C-c C-m shows the preceding form's outer macro expansion. C-u stops after one step.
-Try M-x sxcl-inspect-buffer or C-c C-i after a form. RET follows a field,
-b goes back, e edits a starred slot, d visits class source and q closes.
-Edit the class, evaluate it with C-M-x and press M-, to see the updated instance.
-C-c C-d installs a definition for debugging. Try (break "pause") inside
-it, use e to evaluate in the suspended call, s to step, o to step over,
-u to step out, . to visit the current expression, and c to continue.
-Open the project notebook with cl-port/run SXCL.org and try M-x headings:jump.
+The last check builds the Guix package and runs it under a private Sway.
+The editor is under development. ANSI Common Lisp and modern GNU Emacs
+compatibility are both incomplete. See COPYING and cl-port/vendor/README.org.
 
 Historical SXEmacs notes (use the SXCL build instructions above)
 

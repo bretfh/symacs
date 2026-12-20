@@ -1,5 +1,16 @@
 #+title: Editor packages shipped with SXCL
 
+** Harbor
+
+The four Common Lisp files under =harbor/src/= are unmodified sources from
+[[https://github.com/bretfh/harbor][Harbor]] revision =385894b0b10a0fe67ec3fbb9b5d2101ef170a12d=. Harbor's
+=harbor.asd= names Bret Horne as author and declares the GPL. See
+[[file:../../COPYING][COPYING]]. The editor reads selected definitions from =ui/layout.lisp=,
+=ui/widget.lisp=, =menu/menu.lisp= and =wayland/pane.lisp=. Update these
+together and check the packaged Wayland editor against the same revision.
+
+** Emacs Lisp
+
 These are unmodified upstream Emacs Lisp sources, checked against the
 corresponding Guix site-lisp files. The editor reads source only.
 Generated package metadata, bytecode, tests and development tools are
