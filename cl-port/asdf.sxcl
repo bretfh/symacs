@@ -3,7 +3,9 @@
 
 (defpackage :asdf
   (:use :cl)
-  (:export :*central-registry* :load-asd :load-system
+  (:export :*central-registry* :load-asd :load-system :system :find-system
+           :component-name :component-version :system-description :system-depends-on
+           :primary-system-name
            :system-source-file :system-source-directory :system-relative-pathname))
 
 (defvar asdf:*central-registry* nil
@@ -13,21 +15,50 @@
 (defvar sxcl-asd-cache-directory nil
   "Optional directory for local system bytecode. Defaults to the XDG cache.")
 
+(defclass asdf:system ()
+  ((name :reader asdf:component-name :initarg :name)
+   (file :reader sxcl--asd-source :initarg :file)
+   (definition :accessor sxcl--asd-form :initarg :definition)))
+
+(defvar sxcl--asd-systems (make-hash-table :test 'equal))
+
+(defun sxcl--system-name (designator)
+  (if (typep designator 'asdf:system) (asdf:component-name designator)
+    (sxcl--asd-system-name designator)))
+
+(defun asdf:primary-system-name (system)
+  (let ((name (sxcl--system-name system)))
+    (subseq name 0 (position #\/ name))))
+
 (defun asdf:load-asd (file)
-  "Register the leading declarative system in FILE without loading its components."
+  "Register all systems in FILE without loading components. Return the first name."
   (let* ((path (elisp:file-truename (elisp:expand-file-name (namestring file))))
-         (name (sxcl--asd-name (second (sxcl--asd-definition path)))))
-    (puthash name path sxcl--asd-files)
-    name))
+         (entries (sxcl--asd-definitions path)))
+    (dolist (entry entries) (puthash (car entry) path sxcl--asd-files))
+    (caar entries)))
+
+(defun sxcl--asd-locate (name)
+  (let* ((primary (asdf:primary-system-name name)) (file (concat primary ".asd")))
+    (or (gethash name sxcl--asd-files) (gethash primary sxcl--asd-files)
+        (dolist (base asdf:*central-registry*)
+          (let ((path (elisp:expand-file-name file (namestring base))))
+            (when (elisp:file-regular-p path) (return (elisp:file-truename path))))))))
+
+(defun asdf:find-system (system &optional (errorp t))
+  "Resolve a local system, including a secondary name in its primary's file."
+  (if (typep system 'asdf:system) system
+    (let* ((name (sxcl--system-name system)) (path (sxcl--asd-locate name))
+           (form (and path (sxcl--asd-definition path name))))
+      (cond (form
+             (let ((prior (gethash name sxcl--asd-systems)))
+               (if (and prior (equal (sxcl--asd-source prior) path))
+                   (progn (setf (sxcl--asd-form prior) form) prior)
+                 (puthash name (make-instance 'asdf:system :name name :file path :definition form)
+                          sxcl--asd-systems))))
+            (errorp (error "No system %s in the local ASDF registry" name))))))
 
 (defun asdf:system-source-file (system)
-  (let* ((name (sxcl--asd-name system)) (file (concat name ".asd")))
-    (pathname
-     (or (gethash name sxcl--asd-files)
-         (dolist (base asdf:*central-registry*)
-           (let ((path (elisp:expand-file-name file (namestring base))))
-             (when (elisp:file-regular-p path) (return (elisp:file-truename path)))))
-         (error "No system %s in the local ASDF registry" name)))))
+  (pathname (sxcl--asd-source (asdf:find-system system))))
 
 (defun asdf:system-source-directory (system)
   (pathname (directory-namestring (asdf:system-source-file system))))
@@ -35,8 +66,17 @@
 (defun asdf:system-relative-pathname (system path)
   (uiop:subpathname (asdf:system-source-directory system) path))
 
+(defun asdf:system-description (system)
+  (getf (cddr (sxcl--asd-form (asdf:find-system system))) :description))
+
+(defun asdf:system-depends-on (system)
+  (mapcar #'car (sxcl--asd-requirements (cddr (sxcl--asd-form (asdf:find-system system))))))
+
+(defun asdf:component-version (system)
+  (let ((object (asdf:find-system system)))
+    (sxcl--asd-version (sxcl--asd-source object) (sxcl--asd-form object))))
+
 (defun sxcl--asd-plan (name)
-  ;; Resolve every dependency and check the names before running any source.
   (let ((seen (make-hash-table :test 'equal)) (definitions nil))
     (labels ((visit (id)
                (case (gethash id seen)
@@ -44,12 +84,9 @@
                  (:done nil)
                  (otherwise
                   (puthash id :visiting seen)
-                  (let* ((path (namestring (asdf:system-source-file id)))
-                         (form (sxcl--asd-definition path)))
-                    (unless (equal id (sxcl--asd-name (second form)))
-                      (error "Expected system %s in %s" id path))
-                    (dolist (dep (sxcl--asd-dependencies (cddr form))) (visit dep))
-                    (push (cons path form) definitions)
+                  (let* ((obj (asdf:find-system id)) (form (sxcl--asd-form obj)))
+                    (mapc #'visit (sxcl--asd-dependencies (cddr form)))
+                    (push (cons (sxcl--asd-source obj) form) definitions)
                     (puthash id :done seen))))))
       (visit name))
     (nreverse definitions)))
@@ -66,19 +103,22 @@
   (let* ((definitions (sxcl--asd-plan name))
          (cache (sxcl--asd-cache)) (compiler (sxcl--compiler-key))
          (outputs (make-hash-table :test 'equal)) (keys (make-hash-table :test 'equal))
+         (metadata (make-hash-table :test 'equal))
          (groups nil) (changed nil) (resident nil) (pending nil))
-    (multiple-value-bind (order members) (sxcl--asd-expand definitions)
+    (multiple-value-bind (order members versions) (sxcl--asd-expand definitions)
       (dolist (entry definitions)
-        (let* ((form (cdr entry)) (id (sxcl--asd-name (second form)))
-               (dir (elisp:expand-file-name id cache))
-               (files (remove-if-not (lambda (unit) (member (car unit) (gethash id members)
+        (let* ((form (cdr entry)) (id (sxcl--asd-system-name (second form)))
+               (dir (elisp:expand-file-name (sxcl--asd-id id) cache))
+               (files (remove-if-not (lambda (unit) (member (car unit) (gethash (sxcl--asd-id id) members)
                                                              :test #'equal)) order))
                (deps (sxcl--asd-dependencies (cddr form)))
+               (description (list (car entry) (sxcl--file-key (car entry)) (gethash id versions)))
                (signature (sxcl--input-key
-                           (list compiler (car entry) files
+                           (list compiler description files
                                  (mapcar (lambda (unit) (sxcl--file-key (second unit))) files)
                                  (mapcar (lambda (dep) (gethash dep keys)) deps))))
                (old (gethash dir sxcl--asd-live)))
+          (puthash dir description metadata)
           (puthash id signature keys)
           (if (and (not force) old (equal signature (car old)))
               (setq resident (append (cdr old) resident))
@@ -88,7 +128,7 @@
               (push (cons dir signature) pending)))))
       (when groups
         (let ((active (remove-if-not (lambda (unit) (gethash (car unit) outputs)) order)))
-          (setq changed (sxcl--build-graph active outputs (nreverse groups) force resident)))
+          (setq changed (sxcl--build-graph active outputs (nreverse groups) force resident metadata)))
         ;; A failed load rolls back definitions. Only a committed generation
         ;; may satisfy future requests for this system or its dependencies.
         (dolist (item pending)
@@ -98,7 +138,7 @@
 (defun asdf:load-system (system &key force)
   "Load a local declarative system and its dependencies. FORCE rebuilds the graph."
   (let ((*package* (find-package :cl-user)))
-    (let ((name (sxcl--asd-name system)))
+    (let ((name (sxcl--system-name system)))
       (unless (equal name "uiop") (sxcl--asd-load name force)))
     t))
 

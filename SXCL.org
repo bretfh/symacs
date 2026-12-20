@@ -1742,8 +1742,8 @@ the paths to the two local sources. Alexandria uses =#.= in its sources.
 (parse-float:parse-float " -12.5e1x" :type 'number :junk-allowed t)
 #+end_src
 
-The result is =-125= and =8=. To register one definition explicitly,
-use =(asdf:load-asd "path/to/name.asd")=. Explicit registrations take
+The result is =-125= and =8=. Register every definition in one file
+with =(asdf:load-asd "path/to/name.asd")=. Explicit registrations take
 precedence over directory lookup. =asdf:system-source-file=,
 =asdf:system-source-directory= and =asdf:system-relative-pathname=
 return CL pathnames.
@@ -1757,12 +1757,36 @@ The [[file:cl-port/system-tests.el][regression tests]] load two clients of one m
 repair a client and change the shared macro.
 
 The [[file:cl-port/systems.sxcl][component reader]] handles a declarative subset of ASDF. It reads the
-leading =defsystem= or =asdf:defsystem=, including nested modules,
-=:serial=, =:depends-on=, relative =:pathname= and =:if-feature=.
-Static files and test operations are skipped. Multiple definitions in
-one file, computed forms, custom operations and network installation
-remain outside this loader. =sxcl-asd-units= still accepts explicit paths
+=defsystem= and =asdf:defsystem= forms in a file with reader evaluation
+disabled. Package declarations and test hooks are data. It supports nested
+modules, =:serial=, relative =:pathname=, =:if-feature= and =:depends-on=
+with =:feature= and numeric =:version= requirements. A version can be
+a literal string or =(:read-file-form "version.sexp")=. A changed version
+invalidates cached macro clients. Static files are skipped. Computed
+definitions, custom operations and network installation remain outside
+this loader. =sxcl-asd-units= selects the first definition in each file
 for callers building a combined graph.
+
+A secondary system like =parse-number/tests= resolves through the
+primary file =parse-number.asd=. Inspect it without loading its sources.
+
+#+begin_src lisp
+(asdf:load-asd "/path/to/parse-number.asd")
+(let ((tests (asdf:find-system "parse-number/tests")))
+  (values (asdf:component-name tests)
+          (asdf:component-version (asdf:primary-system-name tests))
+          (asdf:system-depends-on tests)))
+(asdf:load-system "parse-number/tests")
+(org.mapcar.parse-number-tests:run-tests)
+#+end_src
+
+[[file:cl-port/check-parse-number][check-parse-number]] takes a trusted parse-number checkout. Revision
+=cb9e487= passes the upstream tests in a clean build and a second editor
+loading cached code. Its tests compare the CL reader and library with
+both default float settings. SXCL uses binary64 for both. The exact
+integer and ratio conversions round halfway cases to even. CL =eql=
+and its hash tables compare numeric values, including complex parts,
+without changing Elisp's =eql=.
 
 Run =cl-port/check-binding-arrows /path/to/binding-arrows= with revision
 =46bcba8=. The [[file:cl-port/binding-arrows-tests.el][driver]] implements the three test forms used by this

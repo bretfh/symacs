@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Load the upstream test system from its primary file, then reuse both
+# compiled systems in a fresh editor. Neither stage modifies the checkout.
+set -euo pipefail
+port=$(cd "$(dirname "$0")" && pwd)
+if [[ $# != 1 || ! -r "$1/parse-number.asd" ]]; then
+    echo 'usage: check-parse-number PARSE-NUMBER-DIRECTORY' >&2
+    exit 2
+fi
+export SXCL_PARSE_ASD=$(realpath "$1/parse-number.asd")
+export HOME=${SXCL_BUILD_ROOT:-$port/.build}/parse-number
+if [[ -n ${SXCL_TEST_EXECUTABLE:-} ]]; then HOME+=-external; fi
+export XDG_CACHE_HOME=$HOME/cache
+mkdir -p "$HOME"
+for stage in build reload; do
+    SXCL_PARSE_STAGE=$stage "${SXCL_TEST_EXECUTABLE:-$port/../sxcl}" -Q --batch -eval '
+    (let* ((build (equal (getenv "SXCL_PARSE_STAGE") "build"))
+           (result (sxcl-eval-string
+                    "(asdf:load-asd (elisp:getenv \"SXCL_PARSE_ASD\"))
+                     (sxcl--asd-load \"parse-number/tests\"
+                           (equal (elisp:getenv \"SXCL_PARSE_STAGE\") \"build\"))")))
+      (unless (equal (car result) (and build (list "parse-number.parse-number"
+                                                  "parse-number@tests.tests")))
+        (error "Unexpected compilation list %S" result))
+      (unless (equal (sxcl-eval-string "(org.mapcar.parse-number-tests:run-tests)") (list t))
+        (error "parse-number tests failed"))
+      (princ (format "\nparse-number %s passed in %s.\n"
+                     (car (sxcl-eval-string "(asdf:component-version :parse-number)"))
+                     (getenv "SXCL_PARSE_STAGE"))))' </dev/null
+done
