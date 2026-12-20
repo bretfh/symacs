@@ -369,7 +369,7 @@ def clipboard_test():
     expect(lambda: click(56, 14), 'menu Edit')
     expect(lambda: type_keys('p'), 'yank', f'clip {len(sample)} ring 1')
     assert (out/'events.txt').read_bytes() == sample.encode('utf-8')
-    # A second editor has no previous clipboard character mappings.
+    # Reopen the saved UTF-8 in an independent editor.
     batch = [installed, '--batch'] if installed else ['cl-port/run', '-batch']
     reopened = run(*batch, '-eval',
                    '(progn (load (expand-file-name "native.el" sxcl-directory) nil t) '
@@ -395,8 +395,11 @@ def clipboard_test():
     shot('region')
     expect(lambda: click(144, 48), 'copy-region-as-kill')
     assert run('wl-paste', '--no-newline') == 'café'
-    # A selection larger than a pipe has to be drained in chunks.
-    large = 'x' * 80000
+    # Drain a selection larger than a pipe. Include 16,384 distinct
+    # supplementary characters, sharing low bits across all four banks.
+    large = 'x' * 16384 + ''.join(chr(base + offset)
+                                 for base in (0x10000, 0x50000, 0x90000, 0xd0000)
+                                 for offset in range(4096))
     run('wl-copy','--type','text/plain',large)
     expect(lambda: type_keys('-M','ctrl','-k','y','-m','ctrl'),
            'yank', f'clip {4*len(sample)+len(large)} ring 5')

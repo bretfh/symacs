@@ -3445,7 +3445,10 @@ character that copies and saves correctly.
 
 Run =cl-port/harbor/test --clipboard= for the focused regression.
 It uses =wl-copy= and =wl-paste= on its own Sway seat and reopens
-the pasted file in a fresh editor. The normal Wayland tests include
+the pasted file in a fresh editor. A second transfer includes 16,384
+distinct supplementary characters across all four banks. The test
+compares the entire selection after copying it back to the compositor.
+The normal Wayland tests include
 the same checks. The running editor talks to Wayland directly.
 
 ** Unicode in strings and buffers
