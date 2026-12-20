@@ -30,6 +30,89 @@
       (dolist (unit units) (visit (car unit))))
     (nreverse order)))
 
+;;;; Read declarative systems as data. Resolve groups after collecting all
+;;;; the files, so a module can depend on a sibling that comes later.
+(defun sxcl--asd-name (value)
+  (let ((name (cond ((stringp value) value)
+                    ((and value (symbolp value)) (elisp:downcase (elisp:symbol-name value))))))
+    (unless (sxcl--unit-name-p name)
+      (error "Unsupported system or component name %S" value))
+    name))
+
+(defun sxcl--asd-options (kind options)
+  (let ((tail options))
+    (while tail
+      (let ((key (pop tail)))
+        (unless tail (error "Missing value for %S" key))
+        (unless (or (eq key :depends-on)
+                    (and (not (eq kind :file)) (memq key '(:serial :components)))
+                    (and (eq kind :system)
+                         (or (memq key '(:name :license :licence :author :maintainer
+                                         :version :description :long-description :homepage
+                                         :bug-tracker :source-control))
+                             (and (eq key :in-order-to)
+                                  (every (lambda (spec)
+                                           (equal (sxcl--asd-name (car spec)) "test-op"))
+                                         (car tail))))))
+          (error "Unsupported %S option %S" kind key))
+        (pop tail)))))
+
+(defun sxcl--asd-definition (path)
+  ;; Read before package resolution. ASDF:DEFSYSTEM is data here, so an
+  ;; ASDF package need not be present in the editor.
+  (let ((*read-eval* nil) (*readtable* (copy-readtable nil)))
+    (with-temp-buffer
+      (insert (sxcl--file-input path))
+      (goto-char (point-min))
+      (let ((form (cdr (sxcl--read-next))))
+        (unless (and (consp form) (symbolp (car form))
+                     (member (elisp:downcase (elisp:symbol-name (car form)))
+                             '("defsystem" "asdf:defsystem") :test #'equal))
+          (error "Expected a leading DEFSYSTEM in %s" path))
+        form))))
+
+(defun sxcl-asd-units (&rest files)
+  "Read the first declarative DEFSYSTEM in each trusted .asd file.
+Supply dependencies explicitly in any order. Return SXCL-BUILD-SYSTEM units."
+  (let ((groups (make-hash-table :test 'equal)) (units nil))
+    (labels
+        ((collect (kind name path options inherited)
+           (when (gethash name groups) (error "Duplicate component %s" name))
+           (puthash name :pending groups)
+           (sxcl--asd-options kind options)
+           (if (eq kind :file)
+               (progn
+                 (push (list* name (concat path ".lisp") inherited) units)
+                 (puthash name (list name) groups))
+             (let ((previous nil) (members nil) (prefix (concat name ".")))
+               (dolist (child (getf options :components))
+                 (unless (eq (car child) :static-file)
+                   (unless (memq (car child) '(:module :file))
+                     (error "Unsupported component %S" child))
+                   (let* ((part (sxcl--asd-name (second child)))
+                          (id (concat prefix part))
+                          (needs (mapcar (lambda (dep) (concat prefix (sxcl--asd-name dep)))
+                                         (getf (cddr child) :depends-on))))
+                     (when (and previous (getf options :serial)) (push previous needs))
+                     (collect (car child) id (elisp:expand-file-name part path)
+                              (cddr child) (append inherited needs))
+                     (setq members (append members (gethash id groups)) previous id))))
+               (unless members (error "Empty component group %s" name))
+               (puthash name members groups))))
+         (members-of (name)
+           (copy-list (or (gethash name groups) (error "Missing dependency %s" name)))))
+      (dolist (file files)
+        (let* ((path (elisp:expand-file-name (namestring file)))
+               (form (sxcl--asd-definition path))
+               (options (cddr form)))
+          (collect :system (sxcl--asd-name (second form)) (elisp:file-name-directory path)
+                   options (mapcar #'sxcl--asd-name (getf options :depends-on)))))
+      (sxcl--system-order
+       (mapcar (lambda (unit)
+                 (list* (car unit) (second unit)
+                        (remove-duplicates (mapcan #'members-of (cddr unit)) :test #'equal)))
+               (nreverse units))))))
+
 (defun sxcl--input-key (inputs)
   ;; A change detector for local build inputs. Only load trusted artifacts.
   (let ((elisp:print-length nil) (elisp:print-level nil))

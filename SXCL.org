@@ -2,30 +2,31 @@
 #+date: 2026-12-18
 #+options: toc:2 num:nil
 
-* What are we trying to build?
+* SXCL
 
-SXCL is the working name for this editor and its developing Common Lisp
-implementation. The public command is [[file:sxcl][sxcl]]. Its underlying binary
-and much of the source tree still use SXEmacs names.
+SXCL is an Emacs with its own Common Lisp implementation. Start it
+with [[file:sxcl][sxcl]]. The editor, compiler and debugger share a running Lisp
+environment. A mode written in Elisp can pass a buffer, marker or
+extent to a CL function, get the same object back and keep using it
+after the function has been redefined.
 
-The goal is an Emacs built around Common Lisp. Editing, the
-compiler and the debugger should all be accessible from the running Lisp.
-A mode written in Elisp should be able to pass a buffer, marker or extent
-to a CL function and get the same object back. A user should be able to
-redefine that function without restarting the editor.
+The fork starts at [[https://www.sxemacs.org/][SXEmacs]] commit =b4fd747=. The directory name
+=cl-port/= dates to the first integration commit, =a68e891=. It
+contains SXCL's compiler, libraries, editor commands and bootstrap
+code. Both languages run on the same C evaluator and bytecode VM.
 
-This is a local fork of [[https://www.sxemacs.org/][SXEmacs]], based on =b4fd747= on branch =sxemacs-cl=.
-The concrete starting point is the existing C editor, object representation,
-collector, evaluator, byte compiler and portable dumper. We keep them running
-while changing one language feature at a time. The editor has no dependency
-on a second Lisp executable, runtime, heap or object marshalling layer.
+| Follow a definition | Source |
+|---------------------+--------|
+| Read a form and resolve its symbols | [[file:src/lread.c::Fsxcl_read_item][C reader]], [[file:cl-port/sxcl-source.el][source forms]], [[file:cl-port/sxcl-packages.el][packages]] |
+| Expand and compile it | [[file:cl-port/lambda.sxcl][lambda lists]], [[file:cl-port/expand.sxcl][expansion]], [[file:cl-port/emit.sxcl][code generation]], [[file:cl-port/sxcl-compile.el][bytecode files]] |
+| Call it and return values | [[file:src/eval.c::Fsxcl_compile_closure][closures]], [[file:src/bytecode.c][bytecode VM]] |
+| Build its dependencies | [[file:cl-port/systems.sxcl][systems]], [[file:cl-port/projects.sxcl][projects]] |
+| Use both languages in one command | [[*Review edits across buffers][Review edits across buffers]] |
 
-* Decision for the first working editor
+* Editor and runtime boundaries
 
-Start from SXEmacs. We can spend the next several iterations on a Lisp
-implementation and use a real editor at every step. The test for keeping
-a subsystem is whether we can use it from the new language and from
-existing Elisp with the same objects.
+The test for keeping a subsystem is whether we can use it from
+Common Lisp and existing Elisp with the same objects.
 
 | Keep running | Change in small steps | Defer until there is a failing example |
 |--------------+-----------------------+----------------------------------------|
@@ -35,13 +36,12 @@ existing Elisp with the same objects.
 | Elisp reader and compiler | Separate CL reader and package rules | Whole-package GNU emulation |
 
 A fresh C editor would let us choose a cleaner object layout, but it would
-make every language experiment wait on an editor or use substitutes for
-editor objects. Revisit the evaluator independently if its stack discipline
+require us to rebuild the buffer model, redisplay and command loop. Revisit the evaluator independently if its stack discipline
 or bytecode prevents correct nonlocal exits or acceptable call performance.
 Measure that on real commands. The buffer and event machinery can survive
 an evaluator replacement.
 
-The first cleanup has already paid off. The multiple-value experiment used
+The first implementation of multiple values used
 a pair of named functions and a symbol property for each definition. One
 callable object now handles both styles of caller. The same principle applies to the
 display. The editor lays out a window once and Harbor can read that
@@ -1552,11 +1552,27 @@ compound hash keys. =equalp= compares array elements in row-major order.
 
 Run =cl-port/check-alexandria /path/to/alexandria= with a trusted
 checkout. Tested with =20240503-8514d8e=. The [[file:cl-port/alexandria-tests.el][driver]] reads the first
-=defsystem= in =alexandria.asd= as data. Its adapter understands this
-release's two modules, files and declared dependencies. It loads all
-22 library files unchanged, plus an editor command. Two more processes
-run the [[*Upstream tests and a second library][upstream tests]]. This adapter only reads the file graph needed
-here. It does not implement ASDF.
+=defsystem= in =alexandria.asd= as data. It loads all 22 library files
+unchanged, plus an editor command. Two more processes run the
+[[*Upstream tests and a second library][upstream tests]].
+
+[[file:cl-port/systems.sxcl][editor:sxcl-asd-units]] reads the leading =defsystem= or =asdf:defsystem=
+in each file with read-time evaluation disabled. Pass paths in any order.
+It resolves =:depends-on= between systems and between siblings, nested
+modules, =:serial= and Lisp files. Static files are skipped. The ordinary
+incremental builder checks dependency order and caches each compilation.
+
+#+begin_src lisp
+(editor:sxcl-build-system
+ (editor:sxcl-asd-units "parse-float/parse-float.asd"
+                        "alexandria/alexandria.asd")
+ "compiled/")
+#+end_src
+
+Supply trusted local sources. The reader accepts a declarative subset
+of ASDF. It has no system registry, custom build operations or support
+for computed component lists. Unknown build options signal an error.
+The test operation is ignored. Loading and compiling execute Lisp code.
 
 | Fresh process | Client exercised | Units compiled |
 |---------------+------------------+----------------|
@@ -1641,7 +1657,7 @@ alexandria-1.definitions -> control-flow -> features
          all Alexandria files -> parse-float.package -> parse-float
 #+end_example
 
-The dependency between libraries is declared at package granularity.
+The dependency between libraries comes from the system's =:depends-on= clause.
 This two-library fixture uses one output directory. The project builder
 below can share a separate library directory across client builds.
 Macro use tracking covers units in the current build graph. The =equalp= table

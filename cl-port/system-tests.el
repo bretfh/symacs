@@ -37,6 +37,36 @@
                     (list "wrapper" wrapper "syntax") (list "syntax" syntax)))
        (out (expand-file-name "cache/" root)))
   (make-directory root t)
+  (let ((base (expand-file-name "base.asd" root))
+        (client-asd (expand-file-name "app.asd" root)))
+    (sxcl--file-output base
+      "(defsystem \"base\" :serial t :components
+        ((:file \"syntax\") (:static-file \"COPYING\") (:file \"wrapper\")))" :supersede)
+    (sxcl--file-output client-asd
+      "(asdf:defsystem #:app :depends-on (#:base) :components
+        ((:file \"client\" :depends-on (\"lib\"))
+         (:module \"lib\" :components ((:file \"fields\")))))
+       (error \"must not run\")" :supersede)
+    (let ((units (sxcl-asd-units client-asd base)))
+      (sxcl-check (equal (mapcar 'car units)
+                         '("base.syntax" "base.wrapper" "app.lib.fields" "app.client"))
+                  'asd-order)
+      (sxcl-check (equal (nth 1 units) (list "base.wrapper" wrapper "base.syntax"))
+                  'asd-serial)
+      (sxcl-check (equal (cadr (nth 2 units)) (expand-file-name "lib/fields.lisp" root))
+                  'asd-path)
+      (sxcl-check (equal (cddr (nth 3 units))
+                         '("base.syntax" "base.wrapper" "app.lib.fields")) 'asd-edges))
+    (dolist (bad '("(defsystem \"x\" :components ((:file \"x\" :depends-on (\"y\"))))"
+                   "(defsystem \"x\" :components ((:file \"x\" :depends-on (\"x\"))))"
+                   "(defsystem \"x\" :components ((:file \"../x\")))"
+                   "(defsystem \"x\" :components ((:file \"x\" :if-feature :foo)))"
+                   "(defsystem \"x\" :components ((:file \"x\")) :perform (load-op ()))"
+                   "(defsystem \"x\" :components ((:file #.(identity \"x\"))))"))
+      (sxcl--file-output client-asd bad :supersede)
+      (sxcl-check (condition-case nil
+                      (let ((*read-eval* t)) (sxcl-asd-units client-asd) nil)
+                    (error t)) (list 'reject-asd bad))))
   (sxcl--file-output syntax "(defmacro sxcl-offset (x) (list '+ x 1))" :supersede)
   (sxcl--file-output other "(defun sxcl-unrelated () 7)" :supersede)
   (sxcl--file-output wrapper "(defmacro sxcl-plus (x) (list 'sxcl-offset x))" :supersede)

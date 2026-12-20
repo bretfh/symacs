@@ -106,7 +106,7 @@
                keywordp integerp characterp floatp vector
                < > <= >= 1+ 1- min max evenp oddp))
   (sxcl--export-as sxcl--cl (symbol-name sym) sym))
-(dolist (sym '(sxcl-build-system sxcl-load-system sxcl-build-project sxcl-open-project
+(dolist (sym '(sxcl-asd-units sxcl-build-system sxcl-load-system sxcl-build-project sxcl-open-project
                sxcl-rebuild-project sxcl-save-and-rebuild-project sxcl-reload-project sxcl-project-status
                sxcl-project-error sxcl-project-find-definition sxcl-project-run-command
                sxcl-inspection-fields interactive while buffer marker extent with-current-buffer current-buffer buffer-name

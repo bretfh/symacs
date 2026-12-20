@@ -23,7 +23,7 @@
      ("lisp/lexical.el" "lexical--finish")
      ("cl-port/sxcl-compile.el" "sxcl--compile-unit" "sxcl--split-constants" "sxcl--join-constants" "sxcl--link-unit")
      ("cl-port/sxcl-build.el" "sxcl--compile-observing" "sxcl--record-binding" "sxcl--call-with-generation")
-     ("cl-port/systems.sxcl" "sxcl--system-order" "sxcl--build-key" "sxcl--build-graph" "sxcl-build-system" "sxcl-load-system")
+     ("cl-port/systems.sxcl" "sxcl-asd-units" "sxcl--system-order" "sxcl--build-key" "sxcl--build-graph" "sxcl-build-system" "sxcl-load-system")
      ("cl-port/projects.sxcl" "sxcl-build-project" "sxcl-open-project" "sxcl-rebuild-project" "sxcl-project-status" "sxcl-project-error" "sxcl-project-run-command")
      ("lisp/bytecomp.el" "byte-compile"))
     ("Execute and dispatch"

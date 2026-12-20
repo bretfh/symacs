@@ -7,12 +7,9 @@
       (root (getenv "PARSE_FLOAT_SOURCE")))
   (if (equal mode "load")
       (unless (= 24 (length (sxcl-load-system out))) (error "Incomplete client system"))
-    (let* ((library (sxcl-test-alexandria-units (getenv "ALEXANDRIA_SOURCE")))
-           (package (list* "parse-float.package" (expand-file-name "package.lisp" root)
-                           (mapcar 'car library)))
-           (client (list "parse-float" (expand-file-name "parse-float.lisp" root)
-                         "parse-float.package"))
-           (unit (assoc "alexandria-1.definitions" library))
+    (let* ((units (sxcl-test-alexandria-units (getenv "ALEXANDRIA_SOURCE")
+                                              (expand-file-name "parse-float.asd" root)))
+           (unit (assoc "alexandria.alexandria-1.definitions" units))
            (copy (expand-file-name "definitions.lisp" out))
            (*read-eval* t))
       ;; Change the contents of a private copy, keeping its path fixed.
@@ -21,13 +18,15 @@
                                         (if (equal mode "change") "\n;; changed input\n" ""))
                            :supersede)
         (setcar (cdr unit) copy))
-      (let ((built (sxcl-build-system (append library (list package client)) out
+      (let ((built (sxcl-build-system units out
                                       :mode (if (equal mode "source") :source :build)
                                       :force (equal mode "build"))))
         (unless (cond ((equal mode "build") (= 24 (length built)))
                       ((equal mode "change")
-                       (equal built '("alexandria-1.definitions" "alexandria-1.control-flow"
-                                      "alexandria-1.features" "parse-float.package" "parse-float")))
+                       (equal built '("alexandria.alexandria-1.definitions"
+                                      "alexandria.alexandria-1.control-flow"
+                                      "alexandria.alexandria-1.features"
+                                      "parse-float.package" "parse-float.parse-float")))
                       (t (null built)))
           (error "Unexpected recompilation in %s: %S" mode built))
         (princ (format "parse-float %s rebuilt %d units.\n" mode (length built))))))
