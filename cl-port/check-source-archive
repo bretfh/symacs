@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p cl-port/.build
+out=$(mktemp -d "$PWD/cl-port/.build/release.XXXXXXXX")
+name=sxcl-$(git rev-parse HEAD | cut -c1-12)
+archive=$name.tar.gz
+echo "$out/$archive"
+cl-port/source-archive > "$out/$archive"
+cl-port/source-archive | cmp - "$out/$archive"
+(cd "$out" && sha256sum "$archive" > "$archive.sha256" && tar -xzf "$archive")
+test "$(head -1 "$out/$name/SXCL-SOURCES")" = "$(git rev-parse HEAD)"
+test ! -e "$out/$name/.git"
+test ! -e "$out/$name/cl-port/.build"
+# Unlisted files must not reach the Guix store. A distribution build
+# and a clean checkout must resolve to exactly the same derivation.
+mkdir -p "$out/$name/cl-port/.build"
+echo untracked > "$out/$name/cl-port/.build/check"
+echo untracked > "$out/$name/extra"
+unset SXCL_HARBOR
+checkout=$(guix build --no-grafts --derivations -f guix.scm)
+release=$(cd "$out/$name" && guix build --no-grafts --derivations -f guix.scm)
+if [[ $checkout != "$release" ]]; then
+    printf 'checkout %s\narchive  %s\n' "$checkout" "$release" >&2
+    exit 1
+fi
+echo "Reproducible source archive and matching Guix derivation $release"

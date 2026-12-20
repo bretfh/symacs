@@ -6,17 +6,18 @@ port=$(cd "$(dirname "$0")" && pwd)
 out=${1:?destination directory}
 org=${SXCL_ORG_SOURCE:-}
 if [[ -z $org ]]; then
-    # The Guix package provides this path directly in its build environment.
-    stores=$(guix build emacs-org)
-    for store in $stores; do
-        if [[ -f $store/share/emacs/site-lisp/org-9.8.3/org.el ]]; then
-            org=$store/share/emacs/site-lisp/org-9.8.3
+    # The Guix package passes its input directly. Select by source
+    # files so an Org update doesn't require editing two version strings.
+    store=${2:-$(guix build emacs-org)}
+    for candidate in "$store"/share/emacs/site-lisp/org-*; do
+        if [[ -f $candidate/org.el && -f $candidate/org-loaddefs.el ]]; then
+            org=$candidate
             break
         fi
     done
 fi
 if [[ -z $org || ! -f $org/org-loaddefs.el || ! -f $org/org.el ]]; then
-    echo "Expected the Org 9.8.3 source directory with org-loaddefs.el" >&2
+    echo "Expected the Org source directory with org-loaddefs.el" >&2
     exit 1
 fi
 mkdir -p "$out/org"

@@ -15,7 +15,12 @@ if [ "${1:-}" != --inside ]; then
         texinfo@6.8 ncurses bison flex gmp -- bash cl-port/build --inside
 fi
 port=$PWD/cl-port
-rev=$(git rev-parse --short HEAD 2>/dev/null || echo development)
+if [[ -f SXCL-SOURCES ]]; then
+    read -r rev < SXCL-SOURCES
+    rev=${rev:0:12}
+else
+    rev=$(git rev-parse --short HEAD)
+fi
 out=${SXCL_BUILD_ROOT:-$port/.build}
 mapfile -t options < cl-port/configure-flags
 mkdir -p "$out/source" "$out/tty"
@@ -35,9 +40,34 @@ stage() {
 }
 # Use working files, including unstaged edits. Leave generated files and
 # unchanged timestamps alone so make can do its own dependency tracking.
-git ls-files -z -- . ':!cl-port' | rsync -clp --from0 --files-from=- ./ "$out/source/"
+source_files() {
+    if [[ ! -f SXCL-SOURCES ]]; then
+        if [[ $1 == bootstrap ]]; then
+            git ls-files -z -- autogen.sh configure.ac '*.am' 'm4/*' configgmp.*
+        else
+            git ls-files -z -- . ':!cl-port'
+        fi
+        return
+    fi
+    local path
+    while IFS= read -r path; do
+        case $path in
+            cl-port/*) continue ;;
+            /*|../*|*/../*|..|*/..) echo "Invalid source path $path" >&2; return 1 ;;
+        esac
+        [[ ! -d $path ]] || continue
+        if [[ $1 == bootstrap ]]; then
+            case $path in
+                autogen.sh|configure.ac|*.am|m4/*|configgmp.*) ;;
+                *) continue ;;
+            esac
+        fi
+        printf '%s\0' "$path"
+    done < <(tail -n +2 SXCL-SOURCES)
+}
+source_files runtime | rsync -clp --from0 --files-from=- ./ "$out/source/"
 bootstrap=$({
-    git ls-files -z -- autogen.sh configure.ac '*.am' 'm4/*' configgmp.* | xargs -0 sha256sum
+    source_files bootstrap | xargs -0 sha256sum --
     readlink -f "$(command -v autoreconf)" "$(command -v automake)" "$(command -v libtoolize)"
 } | sha256sum)
 cd "$out/source"

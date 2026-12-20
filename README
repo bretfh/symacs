@@ -4,9 +4,13 @@ SXCL is an Emacs built around a Common Lisp implementation in the
 SXEmacs runtime. Elisp and CL share buffers, markers, closures and one
 garbage collector. It runs on Linux with Wayland or a terminal.
 
-Build and run on Guix from a Git checkout
+Build and run on Guix from a Git checkout or an unpacked SXCL release
 
     guix shell -f guix.scm -- sxcl SXCL.org
+
+To share the committed sources, run cl-port/check-source-archive from
+a clean checkout. It prints the archive path, writes a SHA-256 checksum
+alongside it and checks that the Guix derivations match.
 
 For development
 

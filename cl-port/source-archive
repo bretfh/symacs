@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Write a release source tree to stdout. Never include a working-tree
+# overlay, generated module, local checkout path or Git history.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [[ $# != 0 || -t 1 ]]; then
+    echo 'usage: cl-port/source-archive > sxcl.tar.gz' >&2
+    exit 2
+fi
+commit=$(git rev-parse --verify HEAD)
+prefix=sxcl-${commit:0:12}/
+# A manifest lets Guix and the development build select the same files
+# after unpacking, even with a local .build or another Git tree nearby.
+manifest=$(git -c core.quotePath=false ls-tree -rt --name-only "$commit")
+if grep -q '^"' <<<"$manifest"; then
+    echo 'Source paths must be representable one per line.' >&2
+    exit 1
+fi
+git archive --format=tar --prefix="$prefix" \
+    --add-virtual-file="${prefix}SXCL-SOURCES:$commit
+$manifest
+" "$commit" | gzip -n -9

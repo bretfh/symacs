@@ -1,10 +1,32 @@
 ;;; Build the working tree with "guix build -f guix.scm".
 ;;; SPDX-License-Identifier: GPL-3.0-or-later
-(use-modules (guix packages) (guix gexp) (guix git-download)
+(use-modules (ice-9 rdelim) (guix packages) (guix gexp) (guix git-download)
              (guix build-system gnu) (gnu packages)
              ((guix licenses) #:prefix license:))
 
-(define root (dirname (current-filename)))
+(define root (canonicalize-path (dirname (current-filename))))
+
+(define (archive-predicate manifest)
+  ;; Include only the tree recorded by source-archive. Never recursively
+  ;; import an unpacked directory with local builds or untracked files.
+  (let ((paths (make-hash-table)))
+    (hash-set! paths root #t)
+    (call-with-input-file manifest
+      (lambda (port)
+        (read-line port)                ; commit
+        (let loop ((path (read-line port)))
+          (unless (eof-object? path)
+            (hash-set! paths (string-append root "/" path) #t)
+            (loop (read-line port))))))
+    (lambda (file stat) (hash-ref paths file))))
+
+(define select-source
+  (let ((manifest (string-append root "/SXCL-SOURCES")))
+    (if (file-exists? manifest)
+        (archive-predicate manifest)
+        (or (git-predicate root)
+            (error "Use a Git checkout or a cl-port/source-archive release")))))
+
 (define harbor
   ;; Import only the sources read by cl-port/harbor/import.el. Edits
   ;; elsewhere in the desktop checkout need not invalidate this package.
@@ -20,8 +42,7 @@
   (name "sxcl")
   (version "22.1.17-sxcl")
   (source (local-file root "sxcl-source" #:recursive? #t
-                      #:select? (or (git-predicate root)
-                                    (error "Build SXCL from a Git checkout"))))
+                      #:select? select-source))
   (build-system gnu-build-system)
   (native-inputs
    (map specification->package
@@ -67,11 +88,9 @@
             (invoke "bash" "cl-port/stage-editor"
                     (string-append (getenv "SXCL_BUILD_ROOT") "/gnu-editor")
                     #$(specification->package "emacs-consult"))
-            (setenv "SXCL_ORG_SOURCE"
-                    (string-append #$(specification->package "emacs-org")
-                                   "/share/emacs/site-lisp/org-9.8.3"))
             (invoke "bash" "cl-port/stage-org"
-                    (string-append (getenv "SXCL_BUILD_ROOT") "/org-runtime"))
+                    (string-append (getenv "SXCL_BUILD_ROOT") "/org-runtime")
+                    #$(specification->package "emacs-org"))
             ;; Guix Magit names its Git executable. GNU VC also runs
             ;; git by name when the commit message buffer is saved.
             (invoke "bash" "cl-port/stage-magit"

@@ -49,9 +49,9 @@ layout, including the correspondence between text and buffer positions.
 
 * Try it on Guix
 
-From this checkout, [[file:guix.scm][the Guix package]] builds an editor you can run
-from any directory. It uses the working contents of files known to
-Git, including the [[file:cl-port/vendor/README.org][four Harbor sources]]. Set =SXCL_HARBOR= before
+[[file:guix.scm][The Guix package]] builds an editor you can run from any directory.
+Use a Git checkout or unpack a release and run the commands below
+in its top directory. Both include the [[file:cl-port/vendor/README.org][four Harbor sources]]. Set =SXCL_HARBOR= before
 building to test another trusted revision.
 
 #+begin_src sh
@@ -60,6 +60,21 @@ app=$(guix build -f guix.scm)
 "$app/bin/sxcl" --eval '(do ((n 10 (1- n)) (a 0 b) (b 1 (+ a b))) ((zerop n) (values a b)))'
 cl-port/check-package --wayland
 #+end_src
+
+In a checkout the Guix and development builds use the working contents
+of tracked files. To distribute a specific revision, commit it first.
+
+#+begin_src sh
+cl-port/source-archive > sxcl.tar.gz
+tar -xzf sxcl.tar.gz
+#+end_src
+
+The archive contains a single =sxcl-REVISION/= directory. =SXCL-SOURCES=
+records the full commit ID and paths in the tree. Keep it in place for
+both builds. To add files during development, use a checkout and stage
+the files with Git. [[file:cl-port/check-source-archive][check-source-archive]] builds the archive twice, compares
+the bytes, writes a checksum and verifies that Guix sees the same
+sources after unpacking, even with unrelated files present.
 
 The installed =bin/sxcl= links directly to the native ELF editor.
 [[file:cl-port/make-image][make-image]] adds the matching bootstrap dump as a 16-byte-aligned
