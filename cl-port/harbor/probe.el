@@ -239,6 +239,8 @@
                             ((string-match "^Inspect SXCL expression" prompt) "inspect input")
                             ((string-match "^New value (SXCL)" prompt) "field input")
                             ((string-match "^SXCL>" prompt) "expression input")
+                            ((string-match "^SXCL input:" prompt) "terminal input")
+                            ((string-match "^Compile SXCL file:" prompt) "compile prompt")
                             ((string-match "^Expected integer, got :bad.*Restart" prompt) "type restart")
                             ((string-match "^Replacement value" prompt) "replacement input")
                             ((string-match "^Find file:" prompt) "find-file prompt")

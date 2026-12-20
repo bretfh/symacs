@@ -619,8 +619,20 @@ try:
         type_keys('-k', 'Return', "'(defun countdown (n) (if (zerop n) (values 42 :finished) (countdown (1- n))))")
         execute_extended('sxcl-pprint-last-sexp', 'windows (*SXCL* *SXCL Pretty Print*)')
         shot('pretty')
+        # Read from the actual minibuffer, then reuse all returned values.
+        execute_extended('sxcl-eval-expression', 'expression input')
+        expect(lambda: type_keys('(values (read) 2)', '-k', 'Return'), 'terminal input')
+        expect(lambda: type_keys('40', '-k', 'Return'), 'prompt closed')
+        execute_extended('sxcl-eval-expression', 'expression input')
+        expect(lambda: type_keys("(setq sxcl-proof (apply #'+ /))", '-k', 'Return'), 'proof 42')
+        source = home / 'forward.sxcl'
+        source.write_text(';; A forward call\n(defun caller (n) (missing-helper n))\n')
+        execute_extended('sxcl-compile-file', 'compile prompt')
+        expect(lambda: type_keys('~/forward.sxcl', '-k', 'Return'), 'selected *SXCL Compilation*')
+        assert (home / 'forward.sxclc').is_file()
+        expect(lambda: type_keys('-k', 'Return'), 'selected forward.sxcl')
         close_editor()
-        print('Wayland scratch trace and values passed', profile)
+        print('Wayland trace, values, CL input, history and compiler navigation passed', profile)
         sys.exit(0)
     if review_only:
         if load_asd:

@@ -1,6 +1,28 @@
 ;;;; workspace.sxcl --- Live evaluation in an SXEmacs buffer
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;; History lives in the CL value cells. The arithmetic function cells
+;; stay callable even when the previous value was a live editor object.
+(defvar - nil)
+(defvar + nil)
+(defvar ++ nil)
+(defvar +++ nil)
+(defvar * nil)
+(defvar ** nil)
+(defvar *** nil)
+(defvar / nil)
+(defvar // nil)
+(defvar /// nil)
+
+(defun sxcl--workspace-form (form mode)
+  "Evaluate one resolved editor input. Commit history only on return."
+  (let* ((- form)
+         (results (sxcl--top-level form nil mode)))
+    (setq +++ ++ ++ + + form
+          *** ** ** * * (car results)
+          /// // // / / results)
+    results))
+
 (defun sxcl--display-string (object)
   (let ((*print-length* 12) (*print-level* 5) (print-escape-newlines t))
     (declare (special print-escape-newlines))
@@ -18,7 +40,7 @@
   "Read SXCL forms in the minibuffer and display the last values."
   (interactive "sSXCL> ")
   (handler-bind ((error #'sxcl--workspace-error))
-    (message "%s" (sxcl-format-values (sxcl-eval-string text)))))
+    (message "%s" (sxcl-format-values (sxcl-eval-string text nil nil nil t)))))
 
 (defun sxcl-eval-last-sexp (&optional compilep)
   "Evaluate the preceding form. With a prefix argument, byte-compile it."
@@ -56,13 +78,13 @@
 (defun sxcl-eval-buffer (&optional compilep)
   "Evaluate the current buffer sequentially. A prefix compiles each form."
   (interactive "P")
-  (message "%s" (sxcl-format-values (sxcl-eval-string (buffer-string) compilep (current-buffer) (point-min)))))
+  (message "%s" (sxcl-format-values (sxcl-eval-string (buffer-string) compilep (current-buffer) (point-min) t))))
 
 (defun sxcl-eval-region (start end)
   "Evaluate all SXCL forms in the region."
   (interactive "r")
   (message "%s" (sxcl-format-values
-                 (sxcl-eval-string (buffer-substring start end) nil (current-buffer) start))))
+                 (sxcl-eval-string (buffer-substring start end) nil (current-buffer) start t))))
 
 (defvar sxcl-definition-history nil "Locations visited by sxcl-find-definition.")
 
@@ -147,6 +169,14 @@
   (interactive)
   (switch-to-buffer (get-buffer-create "*SXCL*"))
   (unless (eq major-mode 'sxcl-mode) (sxcl-mode)))
+
+(defun ed (&optional target)
+  "Open scratch, a file, or the live definition of a function name."
+  (cond ((null target) (sxcl-scratch))
+        ((or (stringp target) (pathnamep target))
+         (switch-to-buffer (find-file-noselect (namestring target))))
+        (t (sxcl-find-definition (sxcl--function-name target))))
+  (values))
 
 (defun sxcl-example ()
   "Open the editable counter example separately from scratch."

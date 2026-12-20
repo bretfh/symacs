@@ -148,6 +148,8 @@
                 "stream-external-format" "file-string-length" "delete-file"
                 "declaim" "proclaim" "define-compiler-macro" "compiler-macro-function"
                 "compiler-macro" "with-compilation-unit"
+                "**" "***" "++" "+++" "//" "///" "ed"
+                "*query-io*" "*debug-io*" "y-or-n-p" "yes-or-no-p"
                 "with-standard-io-syntax" "short-float" "long-float"
                 "array-dimension-limit" "array-total-size-limit"
                 "documentation" "do-external-symbols" "most-positive-fixnum" "most-negative-fixnum"

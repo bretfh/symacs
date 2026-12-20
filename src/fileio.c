@@ -45,6 +45,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
 #include "syspwd.h"
 #include "systime.h"
 #include "sysdir.h"
+#include <poll.h>
 
 #ifdef HPUX
 #include <netio.h>
@@ -777,6 +778,39 @@ In Unix-syntax, this function just removes the final slash.
    --hniksic */
 
 static unsigned int temp_name_rand;
+
+DEFUN("sxcl--stdin-chunk", Fsxcl_stdin_chunk, 0, 1, 0, /*
+Read a batch input chunk as octets.  Return nil at EOF.
+With NOWAIT return t if the next byte is not yet available.
+Interactive input belongs to the editor event loop.
+*/
+      (nowait))
+{
+	Extbyte bytes[4096];
+	ssize_t count;
+
+	if (!noninteractive)
+		error("Standard input belongs to the interactive editor");
+	if (!NILP(nowait)) {
+		struct pollfd input = { STDIN_FILENO, POLLIN, 0 };
+		int ready;
+		do {
+			QUIT;
+			ready = poll(&input, 1, 0);
+		} while (ready < 0 && errno == EINTR);
+		if (!ready)
+			return Qt;
+		if (ready < 0)
+			report_file_error("Polling standard input", Qnil);
+	}
+	count = read_allowing_quit(STDIN_FILENO, bytes, sizeof bytes);
+	if (count < 0) {
+		if (!NILP(nowait) && (errno == EAGAIN || errno == EWOULDBLOCK))
+			return Qt;
+		report_file_error("Reading standard input", Qnil);
+	}
+	return count ? make_ext_string(bytes, count, Qbinary) : Qnil;
+}
 
 DEFUN("sxcl--create-temporary", Fsxcl_create_temporary, 3, 3, 0, /*
 Create local NAME exclusively, as a directory if DIRECTORY is non-nil.
@@ -3948,6 +3982,7 @@ void syms_of_fileio(void)
 	DEFSUBR(Ffile_name_as_directory);
 	DEFSUBR(Fdirectory_file_name);
 	DEFSUBR(Fmake_temp_name);
+	DEFSUBR(Fsxcl_stdin_chunk);
 	DEFSUBR(Fsxcl_create_temporary);
 	DEFSUBR(Fexpand_file_name);
 	DEFSUBR(Ffile_truename);

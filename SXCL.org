@@ -230,6 +230,33 @@ inside the editor, so use trusted files.
   (fact 6))
 #+end_src
 
+Evaluate these two forms one at a time with =C-x C-e=. Insert text
+before the first form between evaluations to see the marker move.
+
+#+begin_src lisp
+(values (point-marker) (current-buffer))
+(list (marker-position *) (eq (second /) (current-buffer)) +)
+#+end_src
+
+The workspace keeps three successful inputs. In the following table
+each row runs from the newest to the oldest.
+
+| Input forms | =+= | =++= | =+++= |
+| Primary values | =*= | =**= | =***= |
+| Lists of all values | =/= | =//= | =///= |
+
+During evaluation =-= holds the current form. A form returning no
+values leaves nil in both =*= and =/=. Returning one nil leaves
+=(nil)= in =/=. Files loaded by a form, read-time evaluation and
+failed forms leave the last successful results intact. This works in
+the minibuffer, in source buffers, in the values window and across
+forms in one =--eval= invocation. The history uses CL value cells.
+Arithmetic calls keep using the function cells.
+
+Use =(ed 'split-total)= to jump back to its definition. The editor
+follows unsaved changes using the live source marker. =(ed)= takes
+you to scratch and =(ed "notes.sxcl")= opens a file.
+
 Try this through =M-:=. Type =Use zero= at the restart prompt. The
 result is two values, =0= and =42=.
 
@@ -1545,8 +1572,8 @@ The default SXCL installation has no dependency on that checkout.
 
 At =bd780c8= the [[file:cl-port/miser-surface.el][inventory]] reads the 978 external names in
 =src/kernel/common-lisp.lisp= as data and asks the running CL package
-which it exports. SXCL exports 943 of those names. The remaining
-35 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
+which it exports. SXCL exports 954 of those names. The remaining
+24 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
 options in an exported operation need independent behavioral tests.
 
 The [[file:cl-port/miser-tests.el][client]] loads the original files from Miser's =src/compiler/= directory.
@@ -2543,7 +2570,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 434 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 437 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.
@@ -2647,9 +2674,26 @@ including nil to collect text, t for =*standard-output*= and explicit
 output streams. It handles simple object, character and integer
 directives, padding, line breaks, indirection and list iteration.
 =elisp:format= keeps the editor's percent syntax. The default output
-streams write to the editor. Bind =*standard-input*= or pass a string
-stream explicitly for input. Terminal input, a full CL printer
-and the rest of FORMAT remain open.
+streams write to the editor. The default input stream asks for a line
+in the minibuffer. In batch mode it reads UTF-8 from standard input.
+
+#+begin_src sh
+printf '40 2\n' | ./sxcl -Q --eval '(values (read) (read)) (apply (function +) /)'
+#+end_src
+
+The [[file:src/fileio.c::Fsxcl_stdin_chunk][batch input primitive]] supplies octets. [[file:cl-port/streams.sxcl][SXCL]] carries an incomplete
+UTF-8 sequence to the next chunk, and the [[file:src/lread.c::Vsxcl_read_refill][reader]] extends the same
+buffer while reading a form. This keeps reader macros and graph labels
+intact across reads. =listen= and =read-char-no-hang= poll a pipe
+without waiting for its writer to close. In the graphical editor they
+only inspect the buffered input.
+
+=*query-io*= and =*debug-io*= follow =*terminal-io*= by default.
+=y-or-n-p= and =yes-or-no-p= use the editor's ordinary prompts.
+A program can also bind the query or debugger stream to a two-way
+stream. The [[file:cl-port/terminal-tests.el][terminal tests]] supply replies, capture prompts, and read a
+form spanning two chunks. The [[file:cl-port/debugger-tests.el][debugger test]] supplies an expression
+to a restart in a suspended lexical frame.
 
 A synonym stream follows the current special binding on each call.
 Two-way and echo streams pair an input with an output. Unreading a
@@ -2826,8 +2870,8 @@ printing for a type. Bind =*print-pprint-dispatch*= locally or pass the
 table to =write= with =:pprint-dispatch=. The built-in table covers
 lists, calls, common binding forms, definitions, quotes and vectors.
 The printer also accepts =:lines= and =:miser-width=. The output
-designator =t= uses =*terminal-io*=, initially the editor output stream.
-Terminal input through that variable remains open.
+designator =t= uses =*terminal-io*=, initially a two-way stream.
+The same designator works for input functions such as =read=.
 
 Inside a logical block =format= accepts =~W=, =~_=, =~I= and section tabs
 with =~:T=. Full =~<...~:>= format syntax remains open. Margins count

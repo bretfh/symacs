@@ -155,10 +155,13 @@
 
   ;; The inspector must preserve the restart's identity, use the
   ;; selected frame's lexical cells and release the suspended inspection.
-  (let ((original (symbol-function 'read-string)) inspection)
+  (let* ((io (car (sxcl--exported sxcl--cl "*debug-io*")))
+         (original (symbol-value io)) inspection)
     (unwind-protect
         (progn
-          (fset 'read-string (lambda (&rest args) "(* scale 6)"))
+          (set io (car (sxcl-eval-string
+                        "(make-two-way-stream (make-string-input-stream \"(* scale 6)\")
+                                              (make-string-output-stream))")))
           (sxcl-test-debug
            "(defun sxcl-dbg-correct (x scale)
               (check-type x integer) (values x scale))"
@@ -176,7 +179,7 @@
              (sxcl-test-debug-key "R"))
            '(42 7))
           (sxcl-check (not (buffer-live-p inspection)) 'inspection-unwound))
-      (fset 'read-string original)))
+      (set io original)))
 
   ;; A restart can still take explicit arguments from frame evaluation.
   (sxcl-test-debug

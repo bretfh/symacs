@@ -97,16 +97,20 @@ A generated accessor points at the DEFCLASS form that created it."
               ((eq sxcl-mode :bytecode) (funcall (byte-compile (list 'lambda nil sxcl-code))))
               (t (sxcl--compile-unit sxcl-form sxcl-code sxcl-mode))))))))
 
-(defun sxcl-eval-values (sxcl-form &optional sxcl-compile sxcl--origin resolved-objects)
+(defun sxcl-eval-values (sxcl-form &optional sxcl-compile sxcl--origin resolved-objects sxcl-history-p)
   "Resolve raw SXCL-FORM in *package* and return all values as a list.
-With SXCL-COMPILE, run the byte compiler before executing the form."
+With SXCL-COMPILE, run the byte compiler before executing the form.
+SXCL-HISTORY-P marks a top-level editor submission. Loads, nested evaluation
+and read-time evaluation must leave the workspace history alone."
   (let* ((sxcl--class-source nil)
          (seen (or resolved-objects (make-hash-table :test 'eq)))
          (resolved (sxcl--map-symbols sxcl-form 'sxcl--read-symbol seen))
          (sxcl--debug-sites (and sxcl--debug-build sxcl--read-positions
                                  (sxcl--resolve-sites seen sxcl-form sxcl--origin)))
          (sxcl--read-positions nil))
-    (sxcl--top-level resolved nil (if sxcl-compile :bytecode :eval))))
+    (if sxcl-history-p
+        (sxcl--workspace-form resolved (if sxcl-compile :bytecode :eval))
+      (sxcl--top-level resolved nil (if sxcl-compile :bytecode :eval)))))
 
 (defvar sxcl--graph-unit nil)
 (defvar sxcl--array-read nil)
@@ -386,6 +390,16 @@ With SXCL-COMPILE, run the byte compiler before executing the form."
         (sxcl--required-item)))
     take))
 
+(defun sxcl--refill-reader ()
+  ;; Keep point and all native reader state, including graph labels.
+  (sxcl--fill-terminal sxcl--reader-stream nil))
+
+(defun sxcl--extend-reader (text)
+  (with-current-buffer sxcl--read-buffer
+    (save-excursion
+      (goto-char (point-max))
+      (insert text))))
+
 (defun sxcl--read-next (&optional data stream start delimiter)
   "Read one (POSITION . FORM) from this buffer, or nil at a clean EOF."
   (let* ((sxcl--read-buffer (current-buffer))
@@ -393,6 +407,8 @@ With SXCL-COMPILE, run the byte compiler before executing the form."
          (sxcl--token-case (and sxcl--reader-macros (gethash :case sxcl--reader-macros)))
          (sxcl--token-base (sxcl--input-base))
          (sxcl--reader-stream stream) (sxcl--reader-start (or start 0))
+         (sxcl--read-refill (and stream (eq stream sxcl--terminal-input)
+                                 'sxcl--refill-reader))
          sxcl--labels sxcl--references sxcl--array-read sxcl--structure-read
          (entry (sxcl--next-item delimiter)) (object (cdr entry)))
     (when sxcl--references (sxcl--finish-labels object))
@@ -501,7 +517,7 @@ change the package or syntax used to read the next form."
       (setq pos (+ (cadr edit) (max 0 (- pos (car edit) (nth 2 edit)))))))
   pos)
 
-(defun sxcl-eval-string (sxcl-text &optional sxcl-compile sxcl-source sxcl-start)
+(defun sxcl-eval-string (sxcl-text &optional sxcl-compile sxcl-source sxcl-start sxcl-history-p)
   "Evaluate forms in SXCL-TEXT in order. Return the last list of values.
 SXCL-SOURCE can be a filename or a live buffer starting at position SXCL-START."
   (let* ((sxcl-log (list sxcl-source))
@@ -517,7 +533,7 @@ SXCL-SOURCE can be a filename or a live buffer starting at position SXCL-START."
          (lambda (entry)
            (let* ((pos (+ (1- (or sxcl-start 1)) (car entry)))
                   (origin (sxcl--origin-at sxcl-source (sxcl--live-position pos (cdr sxcl-log)))))
-             (let ((results (sxcl-eval-values (cdr entry) sxcl-compile origin sxcl--read-resolved)))
+             (let ((results (sxcl-eval-values (cdr entry) sxcl-compile origin sxcl--read-resolved sxcl-history-p)))
                (when (and sxcl--load-report (stringp sxcl-source) results)
                  (sxcl--report-form (car results)))
                results)))
@@ -585,7 +601,7 @@ An unfinished surrounding definition is normal when evaluating a subform."
   (list (sxcl--origin-at (current-buffer) (car raw)) (cdr raw) end sxcl--read-resolved))
 
 (defun sxcl--eval-entry (entry compilep)
-  (sxcl-eval-values (cadr entry) compilep (car entry) (nth 3 entry)))
+  (sxcl-eval-values (cadr entry) compilep (car entry) (nth 3 entry) t))
 
 (defun sxcl--read-nearby (definition)
   "Return (ORIGIN FORM END RESOLVED) using the extent consumed by READ."

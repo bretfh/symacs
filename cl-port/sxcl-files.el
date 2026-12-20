@@ -34,4 +34,15 @@
                   (setq temp nil)))
             (when temp (delete-file temp))))))))
 
+(defun sxcl--utf8-prefix (bytes)
+  "Return the length before a possibly incomplete final UTF-8 sequence."
+  (let* ((n (length bytes)) (at (1- n)) lead)
+    (while (and (>= at 0) (> at (- n 4))
+                (= (logand (aref bytes at) 192) 128))
+      (setq at (1- at)))
+    (setq lead (and (>= at 0) (aref bytes at)))
+    (if (and lead (>= lead 194) (<= lead 244)
+             (< (- n at) (cond ((< lead 224) 2) ((< lead 240) 3) (t 4))))
+        at n)))
+
 (provide 'sxcl-files)

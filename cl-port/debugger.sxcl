@@ -124,7 +124,13 @@
   (inspect sxcl--debug-condition))
 
 (defun sxcl--replacement-arguments ()
-  (let ((text (read-string "Replacement value (SXCL): ")))
+  (let* ((prompt "Replacement value (SXCL): ")
+         (text (if (and (not elisp:noninteractive)
+                        (eq (sxcl--input *debug-io*) sxcl--terminal-input))
+                   (elisp:read-string prompt)
+                 (progn (write-string prompt *debug-io*)
+                        (finish-output *debug-io*)
+                        (read-line *debug-io*)))))
     (list (car (if sxcl--debug-frames (sxcl--debug-values text) (sxcl-eval-string text))))))
 
 (defun sxcl-debug-source ()

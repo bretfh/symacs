@@ -146,6 +146,10 @@ check_sxcl_library() {
         -l "$port/package-tests.el" -l "$port/sequence-tests.el" -l "$port/control-tests.el" -l "$port/object-tests.el" -l "$port/migration-tests.el" \
         -l "$port/debugger-tests.el" -l "$port/interop-tests.el" \
         -l "$port/lexical-editor-tests.el" </dev/null
+    # Split a UTF-8 scalar at byte 4096 after a side-effecting reader macro.
+    # A short read from the pipe is valid as well.
+    { printf '(#.(incf *hits*) "%*s' 4077 ''; printf 'λ")\n42\nlast'; } |
+        "$port/run" "$@" -batch -l "$port/check.el" -l "$port/terminal-tests.el"
     "$port/run" "$@" -batch -l "$port/unicode-tests.el" -l "$port/native-tests.el" </dev/null
 }
 check_sxcl_library

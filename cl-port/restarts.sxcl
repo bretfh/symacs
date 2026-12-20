@@ -81,7 +81,7 @@
              :interactive
              (lambda ()
                ,@(mapcar (lambda (place)
-                           `(when (y-or-n-p (format nil "Replace ~S? " ',place))
+                           `(when (y-or-n-p "Replace ~S? " ',place)
                               (setf ,place (car (sxcl--replacement-arguments)))))
                          places)
                nil)

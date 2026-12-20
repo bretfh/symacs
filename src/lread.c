@@ -251,6 +251,8 @@ static Lisp_Object continuable_read_syntax_error(const char *string)
 		       list1(build_translated_string(string)));
 }
 
+static Lisp_Object Vsxcl_read_buffer, Vsxcl_read_positions, Vsxcl_read_refill;
+
 /* Handle unreading and rereading of characters. */
 static Emchar readchar(Lisp_Object readcharfun)
 {
@@ -263,8 +265,16 @@ static Emchar readchar(Lisp_Object readcharfun)
 		if (!BUFFER_LIVE_P(b))
 			error("Reading from killed buffer");
 
-		if (BUF_PT(b) >= BUF_ZV(b))
-			return -1;
+		if (BUF_PT(b) >= BUF_ZV(b)) {
+			/* Continue the same parser invocation across chunks.
+			   Re-reading the prefix could run reader macros twice. */
+			if (!EQ(readcharfun, Vsxcl_read_buffer) ||
+			    NILP(Vsxcl_read_refill))
+				return -1;
+			call0(Vsxcl_read_refill);
+			if (!BUFFER_LIVE_P(b) || BUF_PT(b) >= BUF_ZV(b))
+				return -1;
+		}
 		c = BUF_FETCH_CHAR(b, BUF_PT(b));
 		BUF_SET_PT(b, BUF_PT(b) + 1);
 
@@ -2587,7 +2597,6 @@ static Lisp_Object read_vector(Lisp_Object readcharfun, int terminator);
 
 /* Only the buffer dynamically selected by the SXCL source loader gets
    these extensions. A nested read from an Elisp stream stays Elisp. */
-static Lisp_Object Vsxcl_read_buffer, Vsxcl_read_positions;
 
 static int
 sxcl_source_p(Lisp_Object stream)
@@ -4095,6 +4104,10 @@ Custom syntax entries for the active SXCL input buffer.
 Buffer currently being read as SXCL source, or nil for ordinary Elisp.
 */ );
 	Vsxcl_read_buffer = Qnil;
+	DEFVAR_LISP("sxcl--read-refill", &Vsxcl_read_refill /*
+Function to extend the active SXCL reader buffer at end of input.
+*/);
+	Vsxcl_read_refill = Qnil;
 	DEFVAR_LISP("sxcl--read-positions", &Vsxcl_read_positions /*
 Optional EQ table mapping SXCL source lists to starting buffer positions.
 */ );

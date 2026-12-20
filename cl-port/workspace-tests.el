@@ -60,6 +60,32 @@
               'stop-at-incomplete-form))
 (sxcl-check (equal (sxcl-eval-string " ; just comments\n  ") nil) 'no-forms)
 
+(dolist (compiled '(nil t))
+  (sxcl-eval-string "(* 6 7) (values 2 3) (values)" compiled nil nil t)
+  (sxcl-check
+   (equal (sxcl-eval-string
+           "(values * ** *** / // /// (equal + '(values))
+                    (equal ++ '(values 2 3)) (equal +++ '(* 6 7))
+                    (+ ** ***) (/ *** **) (- *** **) (* ** **))" compiled)
+          '(nil 2 42 nil (2 3) (42) t t t 44 21 40 4)) 'workspace-history)
+  (sxcl-check (equal (sxcl-eval-string "(eq (car -) 'eq)" compiled nil nil t) '(t))
+              'workspace-current-form)
+  (condition-case nil
+      (sxcl-eval-string "(values :live 2) (error \"stop here\")" compiled nil nil t)
+    (error nil))
+  (sxcl-check (equal (sxcl-eval-string "(values * / ** (equal + '(values :live 2)))")
+                     '(:live (:live 2) t t)) 'workspace-abort)
+  (with-temp-buffer
+    (sxcl-mode)
+    (insert "(values (current-buffer) (point-marker))")
+    (sxcl--eval-nearby nil compiled)
+    (goto-char (point-min))
+    (insert ";; edit\n")
+    (garbage-collect)
+    (sxcl-check (equal (sxcl-eval-string
+                        "(values (eq * (current-buffer)) (marker-position (second /)))")
+                       (list t (point-max))) 'workspace-live-values)))
+
 ;; SXCL can compile closures with a nonempty lexical environment.
 ;; SBCL's interpreter rejects this case, so exercise it here separately.
 (sxcl-check
@@ -197,7 +223,7 @@
       (goto-char (point-min))
       (insert ";; This edit should move the definition.\n")
       (garbage-collect)
-      (sxcl-find-definition 'count-up)
+      (sxcl-check (null (sxcl-eval-string "(ed 'count-up)")) 'ed-no-values)
       (sxcl-check (looking-at "(defun count-up ") 'source-marker)
       (let ((old (symbol-function 'count-up)))
         (sxcl-eval-string "(defun count-up (a b) (+ a b))")

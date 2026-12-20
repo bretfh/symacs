@@ -29,7 +29,7 @@
   "Read the launcher's UTF-8 CL expression and print all its values."
   (let ((terminal-coding-system (sxcl--file-coding)))
     (princ (sxcl-format-values
-            (sxcl-eval-string (sxcl--decode-argument (getenv "SXCL_INPUT")))))
+            (sxcl-eval-string (sxcl--decode-argument (getenv "SXCL_INPUT")) nil nil nil t)))
     (terpri)))
 
 (defun sxcl-run-script ()
