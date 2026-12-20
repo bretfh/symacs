@@ -16,18 +16,36 @@
     (declare (special elisp:common-lisp-slash))
     (apply #'elisp:/ number divisors)))
 
+(defun sxcl--negative-sign-p (real)
+  (minusp (if (floatp real) (float-sign real) real)))
+
 (defun sxcl--quotient (operation number divisor rounding &optional floating)
+  (unless (elisp:numberp number)
+    (error 'type-error :datum number :expected-type 'real))
+  (unless (elisp:numberp divisor)
+    (error 'type-error :datum divisor :expected-type 'real))
   (when (zerop divisor)
     (error 'division-by-zero :operation operation :operands (list number divisor)))
-  (let ((q (funcall rounding (/ number divisor))))
-    ;; Compute the remainder before coercing a large quotient to a float.
-    (values (if floating (elisp:float q) q) (- number (* divisor q)))))
+  ;; Divide the represented values exactly. Even a single rounding of
+  ;; 1 / 0.1d0 to binary64 would change its floor from 9 to 10.
+  (let* ((a (if (floatp number) (rational number) number))
+         (b (if (floatp divisor) (rational divisor) divisor))
+         (q (funcall rounding (/ a b)))
+         (r (- a (* b q))))
+    (values (cond ((not floating) q)
+                  ((and (zerop q) (not (eq (sxcl--negative-sign-p number)
+                                            (sxcl--negative-sign-p divisor)))) -0.0)
+                  (t (elisp:float q)))
+            (cond ((and (floatp number) (zerop number)) number)
+                  ((or (floatp number) (floatp divisor)) (elisp:float r))
+                  (t r)))))
 
 (defun sxcl--nearest-even (ratio)
   (let ((base (elisp:truncate ratio)))
-    (if (and (evenp base) (= (abs (- ratio base)) 1/2))
-        base
-      (elisp:round ratio))))
+    (let ((distance (abs (- ratio base))))
+      (if (or (< distance 1/2) (and (= distance 1/2) (evenp base)))
+          base
+        (if (minusp ratio) (1- base) (1+ base))))))
 
 (defun sxcl--cl-round (number &optional (divisor 1))
   (sxcl--quotient 'round number divisor #'sxcl--nearest-even))

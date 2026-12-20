@@ -9,30 +9,12 @@
   value)
 
 (defun ash (integer count)
-  ;; Native ASH truncates at the editor word size. Scaling by an exact
-  ;; power of two also handles negatives and promotes through bignums.
-  (sxcl--check-integer integer)
-  (sxcl--check-integer count)
-  (cond ((or (zerop count) (zerop integer)) integer)
-        ((and (minusp count) (>= (- count) (integer-length integer)))
-         (if (minusp integer) -1 0))
-        (t
-         (let ((factor 1) (power 2) (remaining (abs count)))
-           (while (plusp remaining)
-             (when (oddp remaining) (setq factor (* factor power)))
-             (setq remaining (floor remaining 2))
-             (when (plusp remaining) (setq power (* power power))))
-           (if (plusp count) (* integer factor) (values (floor integer factor)))))))
+  (elisp:ash (sxcl--check-integer integer) (sxcl--check-integer count)))
 
 (defun lognot (integer) (elisp:lognot (sxcl--check-integer integer)))
 
 (defun logcount (integer)
-  (sxcl--check-integer integer)
-  (let ((n (if (minusp integer) (lognot integer) integer)) (count 0))
-    (while (plusp n)
-      (setq n (elisp:logand n (1- n)))
-      (incf count))
-    count))
+  (elisp:logcount (sxcl--check-integer integer)))
 
 (defun sxcl--bit-fold (op integers identity)
   (let ((result identity))

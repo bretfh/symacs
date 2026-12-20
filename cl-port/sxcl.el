@@ -61,40 +61,54 @@
               (sxcl--equal-vector-elements a b)))
         (t (equal a b))))
 
+(defun sxcl--checked-complex-p (value)
+  ;; Validate operands while choosing between native and complex arithmetic.
+  (cond ((numberp value) nil)
+        ((sxcl--complex-p value) t)
+        (t (sxcl--cl-error (car (sxcl--exported sxcl--cl "type-error"))
+                           :datum value :expected-type 'number))))
+
+(defun sxcl--complex-operands-p (numbers &optional complex)
+  (dolist (value numbers)
+    (when (sxcl--checked-complex-p value) (setq complex t)))
+  complex)
+
 (defun sxcl--cl-multiply (&rest numbers)
-  (if (some 'sxcl--complex-p numbers)
+  (if (sxcl--complex-operands-p numbers)
       (sxcl--complex-product numbers)
     (apply '* numbers)))
 
 (defun sxcl--cl-zerop (value)
-  (if (sxcl--complex-p value)
+  (if (sxcl--checked-complex-p value)
       (and (zerop (aref value 1)) (zerop (aref value 2)))
     (zerop value)))
 
 (defun sxcl--cl-numeric-equal (first &rest rest)
-  (if (or (sxcl--complex-p first) (some 'sxcl--complex-p rest))
+  (if (sxcl--complex-operands-p rest (sxcl--checked-complex-p first))
       (sxcl--complex-equal first rest)
     (apply '= first rest)))
 
 (defun sxcl--cl-distinct (first &rest rest)
   ;; CL compares every pair. The editor compares adjacent values.
-  (catch 'duplicate
-    (while rest
-      (dolist (other rest)
-        (when (sxcl--cl-numeric-equal first other) (throw 'duplicate nil)))
-      (setq first (pop rest)))
-    t))
+  (let ((complex (sxcl--complex-operands-p rest (sxcl--checked-complex-p first))))
+    (catch 'duplicate
+      (while rest
+        (dolist (other rest)
+          (when (if complex (sxcl--complex-equal first (list other)) (= first other))
+            (throw 'duplicate nil)))
+        (setq first (pop rest)))
+      t)))
 
 (defun sxcl--cl-abs (value)
-  (if (sxcl--complex-p value) (sxcl--magnitude value) (abs value)))
+  (if (sxcl--checked-complex-p value) (sxcl--magnitude value) (abs value)))
 
 (defun sxcl--cl-add (&rest numbers)
-  (if (some 'sxcl--complex-p numbers)
+  (if (sxcl--complex-operands-p numbers)
       (sxcl--complex-sum '+ numbers)
     (apply '+ numbers)))
 
 (defun sxcl--cl-subtract (first &rest rest)
-  (if (or (sxcl--complex-p first) (some 'sxcl--complex-p rest))
+  (if (sxcl--complex-operands-p rest (sxcl--checked-complex-p first))
       (sxcl--complex-sum '- (cons first rest))
     (apply '- first rest)))
 

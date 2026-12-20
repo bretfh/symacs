@@ -1592,7 +1592,7 @@ Arguments may be integers, or markers or characters converted to integers.
 		result = wrong_type_argument(Qintegerp, result);
 
 	if (nargs == 1)
-		return make_int(ent_int(result));
+		return BIGZP(result) ? result : make_int(ent_int(result));
 
 	for (i = 1; i < nargs; i++) {
 		other = args[i];
@@ -1655,7 +1655,7 @@ Arguments may be integers, or markers or characters converted to integers.
 		result = wrong_type_argument(Qintegerp, result);
 
 	if (nargs == 1)
-		return make_int(ent_int(result));
+		return BIGZP(result) ? result : make_int(ent_int(result));
 
 	for (i = 1; i < nargs; i++) {
 		other = args[i];
@@ -1719,7 +1719,7 @@ Arguments may be integers, or markers or characters converted to integers.
 		result = wrong_type_argument(Qintegerp, result);
 
 	if (nargs == 1)
-		return make_int(ent_int(result));
+		return BIGZP(result) ? result : make_int(ent_int(result));
 
 	for (i = 1; i < nargs; i++) {
 		other = args[i];
@@ -1778,7 +1778,7 @@ NUMBER may be an integer, marker or character converted to integer.
 		bigz_init(bz);
 
 		bigz_not(bz, XBIGZ_DATA(number));
-		result = make_bigz_bz(bz);
+		result = ent_mpz_downgrade_maybe(bz);
 
 		bigz_fini(bz);
 		return result;
@@ -1810,12 +1810,94 @@ In this case, the sign bit is duplicated.
 */
       (value, count))
 {
-	CHECK_INT_COERCE_CHAR(value);
-	CONCHECK_INT(count);
+	EMACS_INT shift;
+	if (CHARP(value))
+		value = make_int(XCHAR(value));
+	CHECK_INTEGER(value);
+	CHECK_INTEGER(count);
+#if defined HAVE_MPZ && defined WITH_GMP
+	if (BIGZP(count)) {
+		if (EQ(value, Qzero))
+			return value;
+		if (bigz_sign(XBIGZ_DATA(count)) > 0)
+			signal_error(Qoverflow_error, list2(value, count));
+		return make_int((BIGZP(value) ? bigz_sign(XBIGZ_DATA(value))
+					      : XINT(value)) < 0 ? -1 : 0);
+	}
+#endif
+	shift = XINT(count);
+	if (!shift || EQ(value, Qzero))
+		return value;
+	if (INTP(value)) {
+		EMACS_INT n = XINT(value);
+		if (shift < 0)
+			return make_int(shift <= -INT_VALBITS ? (n < 0 ? -1 : 0)
+							      : n >> -shift);
+		if (shift < INT_VALBITS && n <= (EMACS_INT_MAX >> shift)
+		    && n >= (EMACS_INT_MIN >> shift))
+			return make_int(n * ((EMACS_INT)1 << shift));
+	}
+#if defined HAVE_MPZ && defined WITH_GMP
+	/* GMP right shifts round towards minus infinity, including for
+	   negative integers with nonzero discarded low bits. */
+	if (shift > INT_MAX)
+		signal_error(Qoverflow_error, list2(value, count));
+	if (BIGZP(value))
+		bigz_set(ent_scratch_bigz, XBIGZ_DATA(value));
+	else
+		bigz_set_long(ent_scratch_bigz, XINT(value));
+	if (shift > 0)
+		bigz_lshift(ent_scratch_bigz, ent_scratch_bigz, shift);
+	else
+		bigz_rshift(ent_scratch_bigz, ent_scratch_bigz, -shift);
+	return ent_mpz_downgrade_maybe(ent_scratch_bigz);
+#else
+	signal_error(Qoverflow_error, list2(value, count));
+#endif
+}
 
-	return make_int(XINT(count) > 0 ?
-			XINT(value) << XINT(count) :
-			XINT(value) >> -XINT(count));
+static Lisp_Object
+integer_bit_count(Lisp_Object value, int population)
+{
+	EMACS_INT n, bits = 0;
+	CHECK_INTEGER(value);
+#if defined HAVE_MPZ && defined WITH_GMP
+	if (BIGZP(value)) {
+		mpz_srcptr z = XBIGZ_DATA(value);
+		if (mpz_sgn(z) < 0) {
+			mpz_com(ent_scratch_bigz, z);
+			z = ent_scratch_bigz;
+		}
+		if (!mpz_sgn(z))
+			return Qzero;
+		return make_integer((EMACS_INT)(population ? mpz_popcount(z)
+							  : mpz_sizeinbase(z, 2)));
+	}
+#endif
+	n = XINT(value);
+	if (n < 0)
+		n = ~n;
+	while (n) {
+		n = population ? (n & (n - 1)) : (n >> 1);
+		bits++;
+	}
+	return make_int(bits);
+}
+
+DEFUN("integer-length", Finteger_length, 1, 1, 0, /*
+Count bits in INTEGER excluding leading copies of the sign bit.
+*/
+      (integer))
+{
+	return integer_bit_count(integer, 0);
+}
+
+DEFUN("logcount", Flogcount, 1, 1, 0, /*
+Count one bits of nonnegative INTEGER or zero bits of negative INTEGER.
+*/
+      (integer))
+{
+	return integer_bit_count(integer, 1);
 }
 
 DEFUN("lsh", Flsh, 2, 2, 0,	/*
@@ -3311,6 +3393,8 @@ void syms_of_data(void)
 	DEFSUBR(Flogxor);
 	DEFSUBR(Flsh);
 	DEFSUBR(Fash);
+	DEFSUBR(Finteger_length);
+	DEFSUBR(Flogcount);
 	DEFSUBR(Flognot);
 #if defined(WITH_GMP) && defined(HAVE_MPZ)
 	DEFSUBR(Fprimep);

@@ -785,45 +785,59 @@ ent_ne_int_bigz(Lisp_Object l, Lisp_Object r)
 }
 
 #ifdef HAVE_FPFLOAT
+/* Compare against the exact dyadic value.  Converting the integer or
+   ratio to double first loses low bits and can overflow.  Keep nonfinite
+   values out of GMP and let the relation handle unordered comparisons. */
+static inline fpfloat
+ent_compare_bigzq_float(Lisp_Object number, fpfloat f)
+{
+	if (!isfinite(f))
+		return -f;
+	if (BIGZP(number))
+		return mpz_cmp_d(XBIGZ_DATA(number), f);
+	bigq_set_fpfloat(ent_scratch_bigq, f);
+	return bigq_cmp(XBIGQ_DATA(number), ent_scratch_bigq);
+}
+
 static int
 ent_lt_bigzq_float(Lisp_Object l, Lisp_Object r)
 {
-	return ent_binrel_lift_1(ASE_BINARY_REL_LESSP, l, r, NULL);
+	return ent_compare_bigzq_float(l, XFLOAT_DATA(r)) < 0;
 }
 static int
 ent_lt_float_bigzq(Lisp_Object l, Lisp_Object r)
 {
-	return ent_binrel_lift_2(ASE_BINARY_REL_LESSP, l, r, NULL);
+	return ent_compare_bigzq_float(r, XFLOAT_DATA(l)) > 0;
 }
 static int
 ent_gt_bigzq_float(Lisp_Object l, Lisp_Object r)
 {
-	return ent_binrel_lift_1(ASE_BINARY_REL_GREATERP, l, r, NULL);
+	return ent_compare_bigzq_float(l, XFLOAT_DATA(r)) > 0;
 }
 static int
 ent_gt_float_bigzq(Lisp_Object l, Lisp_Object r)
 {
-	return ent_binrel_lift_2(ASE_BINARY_REL_GREATERP, l, r, NULL);
+	return ent_compare_bigzq_float(r, XFLOAT_DATA(l)) < 0;
 }
 static int
 ent_eq_bigzq_float(Lisp_Object l, Lisp_Object r)
 {
-	return ent_binrel_lift_1(ASE_BINARY_REL_EQUALP, l, r, NULL);
+	return ent_compare_bigzq_float(l, XFLOAT_DATA(r)) == 0;
 }
 static int
 ent_eq_float_bigzq(Lisp_Object l, Lisp_Object r)
 {
-	return ent_binrel_lift_2(ASE_BINARY_REL_EQUALP, l, r, NULL);
+	return ent_compare_bigzq_float(r, XFLOAT_DATA(l)) == 0;
 }
 static int
 ent_ne_bigzq_float(Lisp_Object l, Lisp_Object r)
 {
-	return ent_binrel_lift_1(ASE_BINARY_REL_NEQP, l, r, NULL);
+	return ent_compare_bigzq_float(l, XFLOAT_DATA(r)) != 0;
 }
 static int
 ent_ne_float_bigzq(Lisp_Object l, Lisp_Object r)
 {
-	return ent_binrel_lift_2(ASE_BINARY_REL_NEQP, l, r, NULL);
+	return ent_compare_bigzq_float(r, XFLOAT_DATA(l)) != 0;
 }
 #endif
 

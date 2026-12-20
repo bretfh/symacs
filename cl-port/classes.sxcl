@@ -279,6 +279,7 @@
       (find-class
        (cond ((null object) 'null)
              ((integerp object) 'integer)
+             ((floatp object) 'float)
              ((characterp object) 'character)
              ((elisp:stringp object) 'string)
              ((and (elisp:vectorp object) (packagep object)) 'package)
@@ -299,7 +300,8 @@
              (t t)))))
 
 (defun sxcl-type-of (object)
-  (cond ((characterp object) 'character)
+  (cond ((floatp object) 'float)
+        ((characterp object) 'character)
         ((elisp:stringp object) 'string)
         ((sxcl--instance-class object)
          (let* ((class (class-of object)) (name (class-name class)))

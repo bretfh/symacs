@@ -38,6 +38,13 @@
 (defconstant long-float-epsilon double-float-epsilon)
 (defconstant long-float-negative-epsilon double-float-negative-epsilon)
 
+(defun sxcl--cl-float (number &optional (prototype 1.0))
+  (unless (elisp:numberp number)
+    (error 'type-error :datum number :expected-type 'real))
+  (unless (floatp prototype)
+    (error 'type-error :datum prototype :expected-type 'float))
+  (elisp:float number prototype))
+
 (defun float-radix (value) (check-type value float) 2)
 (defun float-digits (value) (check-type value float) 53)
 
@@ -60,9 +67,9 @@
 
 (defun integer-decode-float (value)
   (multiple-value-bind (fraction exponent sign) (decode-float value)
-    (if (zerop fraction) (values 0 0 (truncate sign))
+    (if (zerop fraction) (values 0 0 (elisp:truncate sign))
       (let ((bits (float-precision value)))
-        (values (truncate (scale-float fraction bits)) (- exponent bits) (truncate sign))))))
+        (values (elisp:truncate (scale-float fraction bits)) (- exponent bits) (elisp:truncate sign))))))
 
 (deftype bignum () '(and integer (not fixnum)))
 (deftype keyword () '(satisfies keywordp))
@@ -254,7 +261,18 @@
         ((minusp number) -1)
         (t 1)))
 
+(defun sxcl--positive-root (number)
+  ;; Keep perfect rational squares exact even beyond the float range.
+  (when (rationalp number)
+    (let* ((n (numerator number)) (a (isqrt n)))
+      (when (= (* a a) n)
+        (let* ((d (denominator number)) (b (isqrt d)))
+          (when (= (* b b) d)
+            (return-from sxcl--positive-root (/ a b)))))))
+  (elisp:sqrt (float number)))
+
 (defun sxcl--cl-sqrt (number)
+  (check-type number number)
   (if (complexp number)
       (let ((x (realpart number)) (y (imagpart number)))
         (when (zerop number) (return-from sxcl--cl-sqrt (complex 0.0 y)))
@@ -262,8 +280,8 @@
           (if (minusp x)
               (complex (/ (abs y) (* 2 root)) (if (floatp y) (float-sign y root) (if (minusp y) (- root) root)))
             (complex root (/ y (* 2 root))))))
-    (if (minusp number) (complex 0.0 (elisp:sqrt (float (- number))))
-      (elisp:sqrt (float number)))))
+    (if (minusp number) (complex 0 (sxcl--positive-root (- number)))
+      (sxcl--positive-root number))))
 
 (defconstant pi 3.141592653589793)
 

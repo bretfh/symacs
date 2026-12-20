@@ -10,7 +10,7 @@ export HOME=$out/home SXCL_MISSING=$out/missing.txt SXCL_IR_OUTPUT=$out
 test -r "$MISER_SOURCE/src/compiler/ir.lisp" || { echo "usage: cl-port/check-miser [miser-checkout]" >&2; exit 2; }
 editor=("${SXCL_TEST_EXECUTABLE:-$port/../sxcl}" -Q --batch)
 "${editor[@]}" -l "$port/miser-surface.el"
-# The rest of numbers.lisp depends on Miser's private VM representation.
+# Omit groups requiring Miser's private VM or distinct float formats.
 # Select complete top-level forms verbatim, in a CL-only test package.
 awk '
     BEGIN {
@@ -21,8 +21,13 @@ awk '
     /^\(deftest public-numeric-bindings$/ { take = 1; bindings++ }
     /^\(deftest integer-logic-and-fields$/ { take = 1; logic++ }
     /^\(deftest byte-field-evaluation$/ { take = 1; fields++ }
+    /^\(deftest float-rounding-by-one$/ { take = 1; rounding++ }
+    /^\(deftest integer-roots-and-divisors$/ { take = 1; roots++ }
+    /^\(deftest numeric-errors$/ { take = 1; errors++ }
+    /^\(deftest ratio-arithmetic-in-lowest-terms$/ { take = 1; ratios++ }
     take { print }
-    END { if (logic != 1 || fields != 1 || bindings != 1) exit 1 }
+    END { if (logic != 1 || fields != 1 || bindings != 1 || rounding != 1 ||
+              roots != 1 || errors != 1 || ratios != 1) exit 1 }
 ' "$MISER_SOURCE/tests/lisp/numbers.lisp" > "$out/integer-tests.lisp"
 # The other two array groups require Miser's type upgrader or VM counters.
 awk '

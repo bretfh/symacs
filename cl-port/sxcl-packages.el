@@ -296,6 +296,7 @@
                    (zerop . sxcl--cl-zerop)
                    (abs . sxcl--cl-abs)
                    (sqrt . sxcl--cl-sqrt)
+                   (float . sxcl--cl-float)
                    (+ . sxcl--cl-add)
                    (- . sxcl--cl-subtract)
                    (make-hash-table . sxcl--cl-make-hash-table)

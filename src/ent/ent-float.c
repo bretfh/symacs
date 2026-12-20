@@ -304,6 +304,18 @@ ent_pow_FLOAT_T_float(Lisp_Object l, Lisp_Object r)
 }
 
 /* relations */
+
+/* Only a tie after conversion can lose low bits of the integer.  In
+   that case f came from a fixnum and fits the wider signed C type. */
+static inline fpfloat
+ent_compare_int_float(EMACS_INT i, fpfloat f)
+{
+	fpfloat rounded = (fpfloat)i;
+	if (rounded != f)
+		return rounded - f;
+	return (i > (EMACS_INT)f) - (i < (EMACS_INT)f);
+}
+
 static inline int
 ent_lt_float(Lisp_Object l, Lisp_Object r)
 {
@@ -312,12 +324,12 @@ ent_lt_float(Lisp_Object l, Lisp_Object r)
 static inline int
 ent_lt_int_float(Lisp_Object l, Lisp_Object r)
 {
-	return (ent_int(l) < XFLOAT_DATA(r));
+	return ent_compare_int_float(ent_int(l), XFLOAT_DATA(r)) < 0;
 }
 static inline int
 ent_lt_float_int(Lisp_Object l, Lisp_Object r)
 {
-	return (XFLOAT_DATA(l) < ent_int(r));
+	return ent_compare_int_float(ent_int(r), XFLOAT_DATA(l)) > 0;
 }
 
 static inline int
@@ -328,12 +340,12 @@ ent_gt_float(Lisp_Object l, Lisp_Object r)
 static inline int
 ent_gt_float_int(Lisp_Object l, Lisp_Object r)
 {
-	return (XFLOAT_DATA(l) > ent_int(r));
+	return ent_compare_int_float(ent_int(r), XFLOAT_DATA(l)) < 0;
 }
 static inline int
 ent_gt_int_float(Lisp_Object l, Lisp_Object r)
 {
-	return (ent_int(l) > XFLOAT_DATA(r));
+	return ent_compare_int_float(ent_int(l), XFLOAT_DATA(r)) > 0;
 }
 
 static inline int
@@ -359,12 +371,12 @@ ent_eq_float(Lisp_Object l, Lisp_Object r)
 static inline int
 ent_eq_int_float(Lisp_Object l, Lisp_Object r)
 {
-	return (ent_int(l) == XFLOAT_DATA(r));
+	return ent_compare_int_float(ent_int(l), XFLOAT_DATA(r)) == 0;
 }
 static inline int
 ent_eq_float_int(Lisp_Object l, Lisp_Object r)
 {
-	return (XFLOAT_DATA(l) == ent_int(r));
+	return ent_compare_int_float(ent_int(r), XFLOAT_DATA(l)) == 0;
 }
 
 static inline int
@@ -375,12 +387,12 @@ ent_ne_float(Lisp_Object l, Lisp_Object r)
 static inline int
 ent_ne_int_float(Lisp_Object l, Lisp_Object r)
 {
-	return (ent_int(l) != XFLOAT_DATA(r));
+	return ent_compare_int_float(ent_int(l), XFLOAT_DATA(r)) != 0;
 }
 static inline int
 ent_ne_float_int(Lisp_Object l, Lisp_Object r)
 {
-	return (XFLOAT_DATA(l) != ent_int(r));
+	return ent_compare_int_float(ent_int(r), XFLOAT_DATA(l)) != 0;
 }
 
 
