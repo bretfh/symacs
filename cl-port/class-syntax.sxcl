@@ -12,9 +12,13 @@
 (defmacro defclass (name parents slots &rest options)
   (sxcl--variable name)
   (let ((names nil) (specs nil) (methods nil) (checks nil) (accessors nil)
-        (defaults nil) (seen nil) (doc nil))
+        (defaults nil) (seen nil) (doc nil) (metaclass nil) (extra nil))
     (dolist (option options)
       (case (car option)
+        (:metaclass
+         (unless (and (null metaclass) (= (length option) 2))
+           (error "Invalid or duplicate metaclass for %S" name))
+         (setq metaclass (sxcl--variable (cadr option))))
         (:documentation
          (unless (and (null doc) (= (length option) 2) (stringp (cadr option)))
            (error "Invalid or duplicate class documentation for %S" name))
@@ -28,7 +32,12 @@
                (unless (and args (symbolp key) (not (assq key defaults)))
                  (error "Invalid or duplicate default initarg %S" key))
                (push (cons key (pop args)) defaults)))))
-        (t (error "Unsupported class option %S" option))))
+        (t
+         (unless (and (symbolp (car option))
+                      (not (memq (car option) '(:name :direct-superclasses :allow-other-keys))))
+           (error "Invalid class option %S" option))
+         (when (assq (car option) extra) (error "Duplicate class option %S" (car option)))
+         (push option extra))))
     (dolist (slot slots)
       (let* ((spec (if (symbolp slot) (list slot) slot))
              (key (sxcl--variable (car spec))) (args (cdr spec))
@@ -82,7 +91,9 @@
        (dolist (spec ',checks)
          (sxcl--check-generic (car spec) (cdr spec)))
        (sxcl--install-class ',name ',(or parents '(standard-object))
-                           (list ,@(nreverse specs)) nil)
+                           (list ,@(nreverse specs)) nil nil ',metaclass
+                           ',(mapcan (lambda (entry) (list (car entry) (cdr entry)))
+                                     (nreverse extra)))
        (put ',name 'sxcl-type-doc ,doc)
        (put ',name 'sxcl-default-initargs
             (list ,@(mapcar (lambda (entry)

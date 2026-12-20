@@ -644,8 +644,19 @@ struct sxcl_instance {
 };
 
 DECLARE_LRECORD(sxcl_instance, struct sxcl_instance);
-#define XSXCL_INSTANCE(x) XRECORD(x, sxcl_instance, struct sxcl_instance)
-#define SXCL_INSTANCEP(x) RECORDP(x, sxcl_instance)
+/* Only class objects need a name. Their metaclass and slot bindings
+   use the same layout and accessors as every other CLOS instance. */
+struct sxcl_class {
+	struct sxcl_instance base;
+	Lisp_Object name;
+};
+
+DECLARE_LRECORD(sxcl_class, struct sxcl_class);
+#define SXCL_CLASSP(x) RECORDP(x, sxcl_class)
+#define XSXCL_CLASS(x) XRECORD(x, sxcl_class, struct sxcl_class)
+#define SXCL_INSTANCEP(x) (RECORDP(x, sxcl_instance) || SXCL_CLASSP(x))
+#define XSXCL_INSTANCE(x) (SXCL_CLASSP(x) ? &XSXCL_CLASS(x)->base : \
+			   XRECORD(x, sxcl_instance, struct sxcl_instance))
 
 static Lisp_Object mark_sxcl_instance(Lisp_Object object)
 {
@@ -664,6 +675,51 @@ DEFINE_LRECORD_IMPLEMENTATION("sxcl-instance", sxcl_instance,
 			      mark_sxcl_instance, 0, 0, 0, 0,
 			      sxcl_instance_description, struct sxcl_instance);
 
+static Lisp_Object mark_sxcl_class(Lisp_Object object)
+{
+	mark_object(XSXCL_CLASS(object)->name);
+	return mark_sxcl_instance(object);
+}
+
+static const struct lrecord_description sxcl_class_description[] = {
+	{XD_LISP_OBJECT, offsetof(struct sxcl_class, base.klass)},
+	{XD_LISP_OBJECT, offsetof(struct sxcl_class, base.storage)},
+	{XD_LISP_OBJECT, offsetof(struct sxcl_class, name)},
+	{XD_END}
+};
+
+DEFINE_LRECORD_IMPLEMENTATION("sxcl-class", sxcl_class,
+			      mark_sxcl_class, 0, 0, 0, 0,
+			      sxcl_class_description, struct sxcl_class);
+
+DEFUN("sxcl--allocate-class", Fsxcl_allocate_class, 3, 3, 0, /*
+Allocate a named class with METACLASS and slot STORAGE.
+A nil METACLASS bootstraps STANDARD-CLASS as its own metaclass.
+*/
+      (name, metaclass, storage))
+{
+	struct sxcl_class *klass;
+	Lisp_Object object;
+	CHECK_SYMBOL(name);
+	CHECK_CONS(storage);
+	if (!NILP(metaclass) && !SXCL_CLASSP(metaclass))
+		signal_simple_error("Expected a metaclass", metaclass);
+	klass = alloc_lcrecord_type(struct sxcl_class, &lrecord_sxcl_class);
+	XSETRECORD(object, klass, sxcl_class);
+	klass->name = name;
+	klass->base.klass = NILP(metaclass) ? object : metaclass;
+	klass->base.storage = storage;
+	return object;
+}
+
+DEFUN("sxcl--class-symbol", Fsxcl_class_symbol, 1, 1, 0, /*
+Return the name of a native class object, or nil for other objects.
+*/
+      (object))
+{
+	return SXCL_CLASSP(object) ? XSXCL_CLASS(object)->name : Qnil;
+}
+
 DEFUN("sxcl--allocate-instance", Fsxcl_allocate_instance, 2, 2, 0, /*
 Allocate an instance of KLASS with STORAGE, a pair of layout and slot alist.
 */
@@ -671,7 +727,8 @@ Allocate an instance of KLASS with STORAGE, a pair of layout and slot alist.
 {
 	struct sxcl_instance *instance;
 	Lisp_Object result;
-	CHECK_VECTOR(klass);
+	if (!SXCL_CLASSP(klass))
+		signal_simple_error("Expected a class", klass);
 	CHECK_CONS(storage);
 	instance = alloc_lcrecord_type(struct sxcl_instance, &lrecord_sxcl_instance);
 	instance->klass = klass;
@@ -3124,6 +3181,7 @@ void syms_of_data(void)
 {
 	INIT_LRECORD_IMPLEMENTATION(weak_list);
 	INIT_LRECORD_IMPLEMENTATION(sxcl_instance);
+	INIT_LRECORD_IMPLEMENTATION(sxcl_class);
 	INIT_LRECORD_IMPLEMENTATION(elisp_record);
 
 	DEFSYMBOL(Qquote);
@@ -3205,6 +3263,8 @@ void syms_of_data(void)
 	DEFSUBR(Fsubr_max_args);
 	DEFSUBR(Fsubr_arity);
 	DEFSUBR(Fsubr_interactive);
+	DEFSUBR(Fsxcl_allocate_class);
+	DEFSUBR(Fsxcl_class_symbol);
 	DEFSUBR(Fsxcl_allocate_instance);
 	DEFSUBR(Fsxcl_instance_class);
 	DEFSUBR(Fsxcl_instance_storage);

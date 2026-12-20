@@ -3391,7 +3391,45 @@ its first method. Updating options keeps inline methods. Pass the
 object returned by =(sxcl-method-combination #'actions-for)= as
 =:method-combination= to reuse the same options on a new generic.
 SXCL supports the standard generic function and method classes here.
-Custom metaclasses and a general metaobject protocol remain open.
+** A class is itself an instance
+
+=standard-class= is its own metaclass. Elisp sees =sxcl-class=, a
+[[file:src/data.c::struct sxcl_class][native record]] with the same class and slot storage as ordinary
+instances plus a name. The collector follows the cycle. The initial
+metaclasses are allocated before the superclass graph, as in Miser's
+=bootstrap-classes=. Ordinary instances still cost two Lisp fields.
+[[file:cl-port/classes.sxcl][The class installer]] keeps a class object's identity across redefinition.
+
+#+begin_src lisp
+(defclass counted-class (standard-class)
+  ((label :initarg :label :reader label-of)
+   (created :initform 0 :accessor created)))
+
+(defmethod allocate-instance :after ((class counted-class) &rest args)
+  (incf (created class)))
+
+(defclass note ()
+  ((buffer :initform (elisp:current-buffer) :reader note-buffer))
+  (:metaclass counted-class)
+  (:label :draft))
+
+(let* ((item (make-instance 'note))
+       (class (class-of item)))
+  (values (type-of class) (label-of class) (created class)
+          (eq (note-buffer item) (elisp:current-buffer))))
+#+end_src
+
+A first evaluation returns =counted-class=, =(:draft)=, =1= and =t=.
+The extra class option supplies an unevaluated list. Specializing
+=allocate-instance= on the metaclass counts allocations of its instances.
+The class inspector shows the metaclass and its slots above the instance
+layout. A compiled literal class resolves to the live definition on load.
+
+[[file:cl-port/object-tests.el][The tests]] redefine the class and metaclass, migrate both sets of
+slots, collect and reject a failed reinitialization. A redefinition
+can omit =:metaclass= to keep the existing metaclass. Changing it in
+place, custom slot definition classes, forward-referenced superclasses
+and the general MOP are still open.
 
 ** How existing instances catch up
 

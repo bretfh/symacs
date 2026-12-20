@@ -32,8 +32,8 @@
           (featurep 'bigfloat) (featurep 'fpfloat)))
 
 (defun sxcl--pathname-class-p (class)
-  (and class (or (eq (aref class 1) (car (sxcl--exported sxcl--cl "pathname")))
-                 (eq (aref class 1) (car (sxcl--exported sxcl--cl "logical-pathname"))))))
+  (and class (or (eq (sxcl--class-symbol class) (car (sxcl--exported sxcl--cl "pathname")))
+                 (eq (sxcl--class-symbol class) (car (sxcl--exported sxcl--cl "logical-pathname"))))))
 
 ;; Compiler keys are object identities, loader keys are file-local numbers.
 ;; Nested COMPILE-FILE and LOAD calls bind their own table.
@@ -51,11 +51,6 @@
          (code (sxcl--emit form nil nil)))
     (sxcl--compile-lowered
      (list 'lambda nil (lexical--finish (sxcl--prepend-load-forms code))))))
-
-(defun sxcl--literal-class-p (object)
-  (and (vectorp object) (= (length object) 2)
-       (eq (aref object 0) 'sxcl-class) (symbolp (aref object 1))
-       (eq object (get (aref object 1) 'sxcl-class))))
 
 (defun sxcl--literal-plan (object)
   (let ((id (gethash object sxcl--file-objects)))
@@ -82,7 +77,7 @@
                    (sxcl--array-header item) (sxcl--instance-class item))
                (let* ((old (gethash item seen)) (header (sxcl--array-header item))
                       (class (sxcl--instance-class item))
-                      (custom (or (hash-table-p item) (sxcl--literal-class-p item)
+                      (custom (or (hash-table-p item) (sxcl--class-symbol item)
                                   (and class (or (not (sxcl--pathname-class-p class))
                                                  (sxcl--path-components item))))))
                  (when (or header class custom (sxcl--complex-p item))

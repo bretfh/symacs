@@ -45,6 +45,7 @@
      ("src/data.c" "Felisp_record" "DEFUN(\"record\", Felisp_record,")
      ("src/data.c" "Ftype_of" "DEFUN(\"type-of\", Ftype_of,")
      ("lisp/cl-lib.el" "cl--find-class" "cl--class-allparents")
+     ("src/data.c" "Fsxcl_allocate_class" "DEFUN(\"sxcl--allocate-class\",")
      ("src/data.c" "Fsxcl_allocate_instance" "DEFUN(\"sxcl--allocate-instance\",")
      ("src/data.c" "Fsxcl_swap_instance_state" "DEFUN(\"sxcl--swap-instance-state\",")
      ("cl-port/structures.sxcl" "defstruct" "sxcl--structure-slots" "sxcl--boa-definition" "sxcl--construct-structure" "copy-structure")

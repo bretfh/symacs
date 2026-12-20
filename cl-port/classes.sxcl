@@ -14,11 +14,17 @@
       (when errorp (error "Unknown class %S" name))))
 
 (defun class-name (class)
-  (unless (and (elisp:vectorp class) (= (length class) 2)
-               (eq (aref class 0) 'sxcl-class)
-               (eq (find-class (aref class 1) nil) class))
-    (error "Expected a class"))
-  (aref class 1))
+  (or (sxcl--class-symbol class) (error "Expected a class")))
+
+;; Establish the metaclass cycle before the ordinary superclass graph.
+;; The three kernel metaclasses have no user slots.  Their instances
+;; share an empty layout until a custom metaclass supplies its own.
+(defvar sxcl--empty-class-layout (vector nil nil))
+(dolist (name '(standard-class built-in-class structure-class))
+  (unless (find-class name nil)
+    (put name 'sxcl-class
+         (sxcl--allocate-class name (find-class 'standard-class nil)
+                               (list sxcl--empty-class-layout)))))
 
 ;; Check the proposed parent list against every affected class before
 ;; changing the graph. Each row imposes its local left-to-right order.
@@ -92,10 +98,55 @@
         (when old (setf (aref old 1) new))
         (put name 'sxcl-layout new)))))
 
-(defun sxcl--install-class (name parents slots builtin &optional structure)
+(defun sxcl--new-storage (name)
+  (let ((layout (elisp:get name 'sxcl-layout)))
+    (cons layout
+          (mapcar (lambda (spec)
+                    (or (nth 3 spec) (cons (car spec) sxcl--unbound-slot)))
+                  (aref layout 0)))))
+
+(defun sxcl--class-object (name old meta options parents)
+  (let ((metaclass (find-class meta)))
+    (cond ((memq meta '(standard-class structure-class built-in-class))
+           (when options (error "Unsupported class options %S" options))
+           (or old (sxcl--allocate-class name metaclass (list sxcl--empty-class-layout))))
+          (t
+           ;; Pass custom DEFCLASS options as unevaluated lists.  The
+           ;; normal protocol dispatches on the actual metaclass object.
+           (let ((args (list* :name name :direct-superclasses
+                              (mapcar #'find-class parents) options)))
+             (if (not old)
+                 (apply #'make-instance metaclass args)
+               (let* ((storage (sxcl--current-storage old))
+                      (saved (mapcar (lambda (cell) (cons cell (cdr cell))) (cdr storage)))
+                      (done nil))
+                 (unwind-protect
+                     (progn
+                       (apply #'reinitialize-instance old args)
+                       (setq done t)
+                       old)
+                   (unless done
+                     (dolist (pair saved) (setcdr (car pair) (cdr pair))))))))))))
+
+(defun sxcl--install-class (name parents slots builtin &optional structure metaclass options)
   (when (and (not structure) (elisp:get name 'sxcl-structure))
     (error "Cannot redefine structure %S as a class" name))
-  (let ((old (find-class name nil)) (plans nil))
+  (let* ((old (find-class name nil)) (plans nil) (class nil)
+         (meta (cond (structure 'structure-class)
+                     ((and builtin (eq name 'structure-object)) 'structure-class)
+                     ((and builtin (not (memq name '(standard-object class standard-class
+                                                     structure-class built-in-class method
+                                                     standard-method generic-function
+                                                     standard-generic-function))))
+                      'built-in-class)
+                     (metaclass metaclass)
+                     (old (class-name (sxcl--instance-class old)))
+                     (t 'standard-class))))
+    (when (and old (not (eq (sxcl--instance-class old) (find-class meta))))
+      (error "Cannot change the metaclass of %S" name))
+    (unless (or builtin structure (eq meta 'standard-class)
+                (memq 'standard-class (elisp:get meta 'sxcl-cpl)))
+      (error "Expected a subclass of standard-class, got %S" meta))
     (when (elisp:get name 'sxcl-type-expander) (error "Already a defined type: %S" name))
     (when (and (not builtin) (elisp:get name 'sxcl-builtin))
       (error "Cannot redefine built-in class %S" name))
@@ -104,7 +155,7 @@
         (error "Duplicate superclass %S" parent))
       (find-class parent)
       ;; Structures share native storage but have their own class hierarchy.
-      (unless (or builtin (eq parent 'standard-object)
+      (unless (or builtin (memq parent '(standard-object standard-class))
                   (and structure (or (eq parent 'structure-object) (elisp:get parent 'sxcl-structure)))
                   (not (or (elisp:get parent 'sxcl-builtin) (elisp:get parent 'sxcl-structure))))
         (error "Expected a standard superclass, got %S" parent)))
@@ -123,6 +174,12 @@
       (let ((cell (nth 3 spec)) (init (nth 2 spec)))
         (when (and cell init (not (nth 3 (assq (car spec) (elisp:get name 'sxcl-slots)))))
           (setcdr cell (funcall init)))))
+    ;; A rejected metaclass option or failed initializer must not publish
+    ;; any parent links, accessors or successor layouts.
+    (setq class (sxcl--class-object name old meta options parents))
+    (unless (and (eq (sxcl--class-symbol class) name)
+                 (eq (sxcl--instance-class class) (find-class meta)))
+      (error "Metaclass did not allocate a class named %S" name))
     (when elisp:sxcl--generation-files
       (sxcl--touch-clos :name name)
       (dolist (parent (append parents (elisp:get name 'sxcl-parents)))
@@ -139,9 +196,9 @@
       (let ((child (car plan)) (order (cadr plan)))
         (sxcl--publish-layout child (nth 2 plan) (not (equal order (elisp:get child 'sxcl-cpl))))
         (put child 'sxcl-cpl order)))
-    (let ((class (or old (put name 'sxcl-class (vector 'sxcl-class name)))))
-      (when elisp:sxcl--generation-files (sxcl--watch-clos :class name class))
-      class)))
+    (put name 'sxcl-class class)
+    (when elisp:sxcl--generation-files (sxcl--watch-clos :class name class))
+    class))
 
 (defun make-instances-obsolete (class)
   (let ((name (if (symbolp class) (class-name (find-class class)) (class-name class))))
@@ -169,13 +226,6 @@
              ((characterp object) 'character)
              ((elisp:stringp object) 'string)
              ((and (elisp:vectorp object) (packagep object)) 'package)
-             ((and (elisp:vectorp object) (= (length object) 2)
-                   (eq (aref object 0) 'sxcl-class)
-                   (symbolp (aref object 1))
-                   (eq object (find-class (aref object 1) nil)))
-              (cond ((elisp:get (aref object 1) 'sxcl-builtin) 'built-in-class)
-                    ((elisp:get (aref object 1) 'sxcl-structure) 'structure-class)
-                    (t 'standard-class)))
              ((sxcl--array-header object) (sxcl--array-class object))
              ((elisp:bit-vector-p object) 'bit-vector)
              ;; A GNU record tag may name a completely unrelated CL class.
@@ -312,14 +362,13 @@
           (push (funcall (cdr entry)) extra))))
     (append args (nreverse extra))))
 
-(defun sxcl--blank-instance (class)
-  (let* ((name (class-name class)) (layout (elisp:get name 'sxcl-layout)))
+(defun sxcl--blank-instance (class &optional args)
+  (let ((name (class-name class)))
     (when (elisp:get name 'sxcl-builtin) (error "Cannot instantiate built-in class %S" name))
-    (sxcl--allocate-instance
-     class (cons layout
-                 (mapcar (lambda (spec)
-                           (or (nth 3 spec) (cons (car spec) sxcl--unbound-slot)))
-                         (aref layout 0))))))
+    (if (memq 'standard-class (elisp:get name 'sxcl-cpl))
+        (sxcl--allocate-class (sxcl--variable (getf args :name))
+                              class (sxcl--new-storage name))
+      (sxcl--allocate-instance class (sxcl--new-storage name)))))
 
 (defun sxcl--new-local-slots (previous current)
   (let ((added nil))
@@ -331,6 +380,8 @@
   ;; First complete lazy redefinitions, then prepare the next layout off
   ;; to the side. Exchange both fields at once so all references see the
   ;; new class when the update method runs, including self-references.
+  (when (sxcl--class-symbol object)
+    (error "Cannot change a class object's metaclass"))
   (when (memq object sxcl--updating-instances)
     (error "Recursive class change during an instance update"))
   (let* ((old (sxcl--current-storage object))

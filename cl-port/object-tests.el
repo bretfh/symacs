@@ -585,7 +585,6 @@
                              '(42 9)) 'array-edit))
       (sxcl-inspector-close))))
 
-(princ "SXCL place, instance, method and inspector checks passed\n")
 
 ;; Keep report methods live as a class is redefined in a buffer.
 (sxcl-object-check
@@ -667,3 +666,56 @@
 (sxcl-object-check
  "(handler-case (apply #'car nil) (program-error () :arity))"
  '(:arity))
+
+;; A metaclass can supply state and allocation policy for an editor
+;; object. Redefining either level must retain both object identities.
+(dolist (compilep '(nil t))
+  (let ((class (car (sxcl-eval-string
+    "(defclass sxcl-window-kind (standard-class)
+       ((label :initarg :label :reader sxcl-window-label)
+        (created :initform 0 :accessor sxcl-window-count)))
+     (defmethod allocate-instance :after ((class sxcl-window-kind) &rest args)
+       (incf (sxcl-window-count class)))
+     (defmethod reinitialize-instance :after ((class sxcl-window-kind) &rest args)
+       (when (equal (sxcl-window-label class) '(:fail)) (error \"bad label\")))
+     (defclass sxcl-view-node ()
+       ((where :initarg :where :reader sxcl-node-buffer))
+       (:metaclass sxcl-window-kind) (:label :original))" compilep))))
+    (sxcl-check (eq (type-of class) 'sxcl-class) 'native-class)
+    (sxcl-eval-string
+     "(setf (sxcl-window-count (find-class 'sxcl-view-node)) 0)
+      (defparameter *sxcl-node* (make-instance 'sxcl-view-node :where (elisp:current-buffer)))
+      (defclass sxcl-view-node ()
+        ((where :initarg :where :reader sxcl-node-buffer)
+         (version :initform 2 :reader sxcl-node-version))
+        (:label :new))
+      (defclass sxcl-window-kind (standard-class)
+        ((created :initform 0 :accessor sxcl-window-count)
+         (label :initarg :label :reader sxcl-window-label)
+         (family :initform :editor :reader sxcl-window-family)))" compilep)
+    (garbage-collect)
+    (sxcl-check
+     (equal (sxcl-eval-string
+             "(let ((c (class-of *sxcl-node*)))
+                (values c (type-of c) (sxcl-window-count c) (sxcl-window-label c)
+                        (sxcl-window-family c) (sxcl-node-version *sxcl-node*)
+                        (eq (elisp:current-buffer) (sxcl-node-buffer *sxcl-node*))
+                        (typep c 'standard-class)))" compilep)
+            (list class 'sxcl-window-kind 1 '(:new) :editor 2 t t))
+     'metaclass-redefinition)
+    (dolist (bad '("(defclass sxcl-view-node () () (:label :fail))"
+                   "(defclass sxcl-view-node () () (:metaclass standard-class))"
+                   "(defclass sxcl-bad () () (:metaclass integer))"
+                   "(defclass sxcl-bad () () (:metaclass standard-class) (:metaclass standard-class))"
+                   "(defclass sxcl-bad () () (:unknown t))"))
+      (sxcl-check (condition-case nil (progn (sxcl-eval-string bad compilep) nil)
+                    (error t)) (list 'invalid-class bad)))
+    (sxcl-check
+     (equal (sxcl-eval-string
+             "(values (find-class 'sxcl-bad nil)
+                      (sxcl-window-label (class-of *sxcl-node*))
+                      (sxcl-node-version *sxcl-node*))" compilep)
+            '(nil (:new) 2))
+     'failed-metaclass-redefinition)))
+
+(princ "SXCL place, instance, method and inspector checks passed\n")
