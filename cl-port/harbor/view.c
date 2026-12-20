@@ -4,6 +4,9 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <string.h>
+#include <stdlib.h>
+#include <unistr.h>
+#include <xkbcommon/xkbcommon-compose.h>
 #include <sys/mman.h>
 #include <sys/select.h>
 #include <unistd.h>
@@ -39,6 +42,7 @@ static struct {
 	int pointer_x, pointer_y, inside;
 	struct xkb_context *context;
 	struct xkb_state *state;
+	struct xkb_compose_state *compose;
 	struct xdg_wm_base *wm;
 	struct xdg_surface *xdg;
 	struct xdg_toplevel *top;
@@ -74,11 +78,32 @@ static void emit(const char *type, int a, int b)
 	*event = (struct view_event){type, a, b};
 }
 
+/* The editor owns the process locale. Choose the user's Compose table
+   without changing it or the editor's numeric and reader conventions. */
+static void open_compose(void)
+{
+	const char *locale = getenv("LC_ALL");
+	if (!locale || !*locale) locale = getenv("LC_CTYPE");
+	if (!locale || !*locale) locale = getenv("LANG");
+	struct xkb_compose_table *table = xkb_compose_table_new_from_locale(
+		v.context, locale && *locale ? locale : "C", XKB_COMPOSE_COMPILE_NO_FLAGS);
+	if (table) {
+		v.compose = xkb_compose_state_new(table, XKB_COMPOSE_STATE_NO_FLAGS);
+		xkb_compose_table_unref(table);
+	}
+}
+
+static void reset_input(void)
+{
+	v.due = 0;
+	if (v.compose) xkb_compose_state_reset(v.compose);
+}
+
 #define UNUSED __attribute__((unused))
 static void keymap(void *p UNUSED, struct wl_keyboard *kb UNUSED,
 		   uint32_t format, int fd, uint32_t size)
 {
-	v.due = 0;
+	reset_input();
 	if (format == WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 && size > 0) {
 		char *text = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
 		if (text != MAP_FAILED) {
@@ -99,7 +124,7 @@ static void enter(void *p UNUSED, struct wl_keyboard *k UNUSED, uint32_t s,
 		  struct wl_surface *surf UNUSED, struct wl_array *keys UNUSED)
 { clipboard_serial(s); }
 static void leave(void *p UNUSED, struct wl_keyboard *k UNUSED, uint32_t s UNUSED,
-		  struct wl_surface *surf UNUSED) { v.due = 0; clipboard_serial(0); }
+		  struct wl_surface *surf UNUSED) { reset_input(); clipboard_serial(0); }
 
 static void repeat_info(void *p UNUSED, struct wl_keyboard *kb UNUSED,
 			int32_t rate, int32_t delay)
@@ -126,11 +151,57 @@ static int active(const char *mod)
 	return xkb_state_mod_name_is_active(v.state, mod, XKB_STATE_MODS_EFFECTIVE) > 0;
 }
 
-static void send_key(uint32_t code)
+/* Consume only modifiers used by this key's translation. A layout
+   using AltGr for text must not accidentally turn it into an M- command. */
+static int shortcut_mod(xkb_keycode_t key, const char *name)
 {
-	xkb_keysym_t sym = xkb_state_key_get_one_sym(v.state, code + 8);
-	int mods = active(XKB_MOD_NAME_CTRL) | (active(XKB_MOD_NAME_ALT) << 1)
-		| (active(XKB_MOD_NAME_LOGO) << 2);
+	if (!active(name)) return 0;
+	xkb_mod_index_t index = xkb_keymap_mod_get_index(xkb_state_get_keymap(v.state), name);
+	return xkb_state_mod_index_is_consumed2(v.state, key, index, XKB_CONSUMED_MODE_GTK) <= 0;
+}
+
+static int compose_key(xkb_keysym_t sym, int mods)
+{
+	if (!v.compose) return 0;
+	if (mods || sym == XKB_KEY_Escape || sym == XKB_KEY_BackSpace) {
+		xkb_compose_state_reset(v.compose);
+		return 0;
+	}
+	if (xkb_compose_state_feed(v.compose, sym) == XKB_COMPOSE_FEED_IGNORED)
+		return 0;
+	switch (xkb_compose_state_get_status(v.compose)) {
+	case XKB_COMPOSE_NOTHING: return 0;
+	case XKB_COMPOSE_COMPOSING: v.due = 0; return 1;
+	case XKB_COMPOSE_CANCELLED: reset_input(); return 1;
+	case XKB_COMPOSE_COMPOSED: {
+		/* XCompose entries can produce several Unicode scalars. */
+		int size = xkb_compose_state_get_utf8(v.compose, NULL, 0);
+		char *text = size > 0 ? malloc((size_t)size + 1) : NULL;
+		if (text && xkb_compose_state_get_utf8(v.compose, text, (size_t)size + 1) == size) {
+			for (int i = 0; i < size;) {
+				ucs4_t u;
+				int n = u8_mbtoucr(&u, (const uint8_t *)text + i, size - i);
+				if (n <= 0) break;
+				if (u >= 32) emit("key", u, 0);
+				i += n;
+			}
+		}
+		free(text);
+		reset_input();
+		return 1;
+	}
+	}
+	return 0;
+}
+
+/* Only repeat ordinary key presses, never a partial or completed sequence. */
+static int send_key(uint32_t code)
+{
+	xkb_keycode_t key = code + 8;
+	xkb_keysym_t sym = xkb_state_key_get_one_sym(v.state, key);
+	int mods = shortcut_mod(key, XKB_MOD_NAME_CTRL) | (shortcut_mod(key, XKB_MOD_NAME_ALT) << 1)
+		| (shortcut_mod(key, XKB_MOD_NAME_LOGO) << 2);
+	if (compose_key(sym, mods)) return 0;
 	int c;
 	switch (sym) {
 	case XKB_KEY_Return: case XKB_KEY_KP_Enter: c = -1; break;
@@ -150,11 +221,12 @@ static void send_key(uint32_t code)
 	case XKB_KEY_Insert: c = -15; break;
 	default:
 		c = xkb_keysym_to_utf32(sym);
-		if (c < 32) return;
+		if (c < 32) return 0;
 	}
 	if ((c < 0 || (mods == 1 && (c == 'v' || c == 'V'))) &&
 	    active(XKB_MOD_NAME_SHIFT)) mods |= 8;
 	emit("key", c, mods);
+	return 1;
 }
 
 static void key(void *p UNUSED, struct wl_keyboard *kb UNUSED, uint32_t serial,
@@ -166,8 +238,7 @@ static void key(void *p UNUSED, struct wl_keyboard *kb UNUSED, uint32_t serial,
 		return;
 	}
 	clipboard_serial(serial);
-	send_key(code);
-	if (v.rate > 0 && xkb_keymap_key_repeats(xkb_state_get_keymap(v.state), code + 8)) {
+	if (send_key(code) && v.rate > 0 && xkb_keymap_key_repeats(xkb_state_get_keymap(v.state), code + 8)) {
 		v.repeating = code;
 		v.due = now_us() + (int64_t)v.delay * 1000;
 	}
@@ -261,7 +332,7 @@ static void capabilities(void *p UNUSED, struct wl_seat *seat, uint32_t caps)
 	} else if (!(caps & WL_SEAT_CAPABILITY_KEYBOARD) && v.keyboard) {
 		wl_keyboard_destroy(v.keyboard);
 		v.keyboard = NULL;
-		v.due = 0;
+		reset_input();
 	}
 }
 static const struct wl_seat_listener seat_listener = { .capabilities = capabilities, .name = seat_name };
@@ -350,6 +421,7 @@ int view_open(void)
 		view_close();
 		return 0;
 	}
+	open_compose();
 	clipboard_open(v.seat);
 	v.surface = wl_compositor_create_surface(v.compositor);
 	v.xdg = xdg_wm_base_get_xdg_surface(v.wm, v.surface);
@@ -416,9 +488,9 @@ struct view_event view_poll(void)
 	   Don't replay a backlog after Lisp has been busy. */
 	if (v.due && !v.events.size && now_us() >= v.due) {
 		int64_t interval = v.rate > 1000 ? 1000 : 1000000 / v.rate;
-		send_key(v.repeating);
+		if (!send_key(v.repeating)) v.due = 0;
 		/* Preserve phase across late wakeups, skipping missed ticks. */
-		v.due += (1 + (now_us() - v.due) / interval) * interval;
+		if (v.due) v.due += (1 + (now_us() - v.due) / interval) * interval;
 	}
 	if (v.closed) return (struct view_event){"close", 0, 0};
 	if (v.events.size) {
@@ -509,6 +581,7 @@ void view_close(void)
 	clipboard_close();
 	if (v.seat) wl_seat_destroy(v.seat);
 	xkb_state_unref(v.state);
+	xkb_compose_state_unref(v.compose);
 	xkb_context_unref(v.context);
 	if (v.decoration) zxdg_toplevel_decoration_v1_destroy(v.decoration);
 	if (v.decorations) zxdg_decoration_manager_v1_destroy(v.decorations);

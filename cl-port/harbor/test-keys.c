@@ -122,7 +122,10 @@ int main(int argc, char **argv)
 	assert(manager);
 	keyboard = zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(manager, seat);
 	struct xkb_context *ctx = xkb_context_new(0);
-	struct xkb_rule_names layout = {.rules="evdev", .model="pc105", .layout="us", .variant="", .options=swap ? "ctrl:swapcaps" : ""};
+	int compose = !strcmp(argv[2], "compose");
+	struct xkb_rule_names layout = {.rules="evdev", .model="pc105",
+		.layout=compose ? "de" : "us", .variant="",
+		.options=compose ? "compose:menu" : swap ? "ctrl:swapcaps" : ""};
 	struct xkb_keymap *map = xkb_keymap_new_from_names(ctx, &layout, 0);
 	assert(map);
 	state = xkb_state_new(map);
@@ -135,7 +138,12 @@ int main(int argc, char **argv)
 	free(text);
 	wl_display_roundtrip(display);
 	usleep(350000);
-	if (!strcmp(argv[2], "minibuffer")) {
+	if (compose) {
+		tap(KEY_EQUAL); tap(KEY_E); /* dead acute, e */
+		tap(KEY_COMPOSE); tap(KEY_O); tap(KEY_E);
+		send_key(KEY_RIGHTALT, 1); tap(KEY_Q); send_key(KEY_RIGHTALT, 0);
+		tap(KEY_SPACE);
+	} else if (!strcmp(argv[2], "minibuffer")) {
 		/* Keep one keymap and seat for the whole latency test. */
 		int key;
 		while ((key = getchar()) != EOF) {

@@ -4240,12 +4240,28 @@ and no controlling terminal. With three panes, resizing from 900 by
 600 to 1270 by 799 changed the grid from 84 by 23 to 121 by 33 while
 the cells stayed 10 by 20 pixels.
 
+*** Keyboard layouts and composed text
+
+Harbor takes the keymap from the compositor. XKB resolves the shift
+level and consumed modifiers, then the locale's Compose table resolves
+dead keys and Multi_key sequences. Losing focus or replacing the keymap
+discards partial sequences. Control chords and Escape still reach the
+editor. Each resulting character enters the ordinary key lookup path.
+
+A keymap can bind =unicode-character= for plain text above Latin-1.
+An explicit character binding takes priority. The global map inserts
+the original character, isearch uses it to extend the search, and
+=suppress-keymap= disables the fallback with the other insertion keys.
+The private Wayland =--editing= test uses a German keyboard to type
+=éœ@= with a dead accent, Compose and AltGr. It saves, reopens and
+compares the UTF-8 bytes after visiting the file through Dired.
+
 *** What remains
 
 Harbor supports one graphical frame. Very tight splits may clip. The
 view still copies completed display rows on refresh. Direct glyph
 output and damage-driven painting are open. Primary selection, font
-fallback, Compose, AltGr, input methods, HiDPI and full
+fallback, input method protocols, HiDPI and full
 text shaping still need work or testing. File prompts use the editor
 minibuffer. There is no graphical file dialog or general adapter for
 arbitrary package menus yet.

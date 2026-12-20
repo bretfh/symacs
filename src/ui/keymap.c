@@ -182,6 +182,7 @@ static Lisp_Object Vglobal_tty_map, Vglobal_window_system_map;
 static Lisp_Object Vmouse_grabbed_buffer;
 
 /* Alist of minor mode variables and keymaps.  */
+static Lisp_Object Qunicode_character;
 static Lisp_Object Qremap, Qminor_mode_map_alist, Qemulation_mode_map_alists;
 
 static Lisp_Object Voverriding_local_map;
@@ -2393,6 +2394,14 @@ raw_lookup_key_mapper(Lisp_Object k, void *arg)
 	if (!meta_prefix_char_p(&(raw_keys[0]))) {
 		/* Normal case: every case except the meta-hack (see below). */
 		cmd = keymap_lookup_1(k, &(raw_keys[0]), accept_default);
+
+		/* A map may handle non-Latin-1 text without enumerating every
+		   character. Preserve the real event for commands and macros.
+		   Explicit bindings win and modified keys never take this path. */
+		if (NILP(cmd) && !raw_keys[0].modifiers &&
+		    CHARP(raw_keys[0].keysym) && XCHAR(raw_keys[0].keysym) > 255)
+			cmd = get_keyelt(keymap_lookup_directly(k, Qunicode_character, 0),
+					 accept_default);
 
 		if (remaining == 0)
 			/* Return whatever we found if we're out of keys */
@@ -4618,6 +4627,7 @@ void syms_of_keymap(void)
 	defsymbol(&Qminor_mode_map_alist, "minor-mode-map-alist");
 	DEFSYMBOL(Qemulation_mode_map_alists);
 	DEFSYMBOL(Qremap);
+	DEFSYMBOL(Qunicode_character);
 
 	defsymbol(&Qkeymapp, "keymapp");
 

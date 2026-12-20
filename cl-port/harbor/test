@@ -376,7 +376,8 @@ def editing_test():
     # comes through the headless compositor, never eval or the PTY.
     target = Path(os.environ['SXCL_EDITING'])
     original = 'first line\nneedle in a haystack\n'
-    edited = 'edited ' + original
+    prefix = 'edited ' if use_wtype else 'éœ@ '
+    edited = prefix + original
     target.write_text(original)
     def ctrl(*keys):
         return ['-M', 'ctrl', *(arg for key in keys for arg in ('-k', key)), '-m', 'ctrl']
@@ -386,7 +387,7 @@ def editing_test():
     visit()
     expect(lambda: type_keys('discard'), f'edit dirty {len(original)+7} 8')
     expect(lambda: chord('C-x u', *ctrl('x'), 'u'), 'undo', f'edit clean {len(original)} 1')
-    expect(lambda: type_keys('edited '), f'edit dirty {len(edited)} 8')
+    expect(lambda: chord('compose', prefix), f'edit dirty {len(edited)} {len(prefix)+1}')
     end = edited.index('needle') + len('needle') + 1
     expect(lambda: chord('C-s', *ctrl('s')), 'isearch-forward')
     expect(lambda: type_keys('needle', '-k', 'Return'),

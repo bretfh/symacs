@@ -4,6 +4,22 @@
 (defun sxcl-check-unicode (ok description)
   (unless ok (error "Unicode check failed %S" description)))
 
+;; One fallback per keymap. Keep modified keys free and let modes
+;; suppress or override either the whole class or individual characters.
+(dolist (code '(339 #x4e2d #x1f642))
+  (let* ((char (ucs-char code))
+         (key (vector (character-to-event (list char))))
+         (map (make-sparse-keymap)))
+    (sxcl-check-unicode (eq (key-binding key) 'self-insert-command) code)
+    (define-key map 'unicode-character 'ignore)
+    (sxcl-check-unicode (eq (lookup-key map key) 'ignore) 'fallback)
+    (sxcl-check-unicode (null (lookup-key map (vector (list 'meta char)))) 'meta)
+    (define-key map key 'forward-char)
+    (sxcl-check-unicode (eq (lookup-key map key) 'forward-char) 'override)
+    (let ((suppressed (make-sparse-keymap)))
+      (suppress-keymap suppressed)
+      (sxcl-check-unicode (eq (lookup-key suppressed key) 'undefined) 'suppressed))))
+
 ;; Check the first and last position of every bank, including transitions
 ;; at 64 columns and 4096 characters. Several codes share the low 18 bits.
 (let* ((codes '(#x10000 #x1003f #x10040 #x10fff #x11000 #x1f642

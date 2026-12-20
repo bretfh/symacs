@@ -100,6 +100,8 @@ The normal global definition of the character C-x indirects to this keymap.")
 	(define-key global-map n 'self-insert-command))
     (setq n (1+ n))))
 (define-key global-map " " 'self-insert-command)
+;; The keymap lookup retains the original character in last-command-event.
+(define-key global-map 'unicode-character 'self-insert-command)
 
 (define-key global-map "\C-a" 'beginning-of-line)
 (define-key global-map "\C-b" 'backward-char-command)

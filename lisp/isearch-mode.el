@@ -230,6 +230,7 @@ Default nil means edit the string from the search ring first."
   (let ((map (make-keymap)))
     (set-keymap-name map 'isearch-mode-map)
 
+    (define-key map 'unicode-character 'isearch-printing-char)
     ;; Bind all printing characters to `isearch-printing-char'.
     ;; This isn't normally necessary, but if a printing character were
     ;; bound to something other than self-insert-command in global-map,
