@@ -20,7 +20,14 @@
 ;; Version 12 gives CL string comparisons and MAKE-STRING their own cells.
 ;; Version 13 separates CL property and function access from editor metadata.
 ;; Version 14 links CL FBOUNDP and records closure names and lexical context.
-(defconst sxcl--file-version 14)
+;; Version 15 records the runtime ABI independently of the Git build label.
+;; Bump the format for incompatible VM instructions or closure conventions.
+(defconst sxcl--file-version 15)
+(defconst sxcl--vm-abi
+  (vector 'sxcl-vm emacs-major-version emacs-minor-version emacs-patch-level
+          emacs-beta-version most-positive-fixnum
+          (featurep 'mule) (featurep 'bignum) (featurep 'ratio)
+          (featurep 'bigfloat) (featurep 'fpfloat)))
 
 (defun sxcl--pathname-class-p (class)
   (and class (eq (aref class 1) (car (sxcl--exported sxcl--cl "pathname")))))
@@ -148,7 +155,7 @@ selected by EVAL-WHEN. Ordinary effects run at load time."
            file)
           (with-current-buffer sxcl--file-output
             (goto-char (point-min))
-            (prin1 (list 'sxcl-bytecode sxcl--file-version emacs-version file sxcl--unit-count)
+            (prin1 (list 'sxcl-bytecode sxcl--file-version sxcl--vm-abi file sxcl--unit-count)
                    (current-buffer))
             (insert "\n")
             (let ((coding-system-for-write (sxcl--file-coding)))
@@ -253,14 +260,17 @@ selected by EVAL-WHEN. Ordinary effects run at load time."
     (let ((coding-system-for-read (sxcl--file-coding))) (insert-file-contents file))
     (goto-char (point-min))
     (let ((header (read (current-buffer))) units)
-      (when (and (eq (car-safe header) 'sxcl-bytecode)
-                 (integerp (cadr header)) (< (cadr header) sxcl--file-version))
-        (error "Recompile %s from source for SXCL format %d" file sxcl--file-version))
       (unless (and (eq (car-safe header) 'sxcl-bytecode)
-                   (eq (cadr header) sxcl--file-version)
-                   (equal (nth 2 header) emacs-version)
-                   (stringp (nth 3 header)) (natnump (nth 4 header)))
-        (error "Invalid or incompatible SXCL bytecode in %s" file))
+                   (integerp (cadr header)) (stringp (nth 3 header))
+                   (natnump (nth 4 header)))
+        (error "Invalid SXCL bytecode header in %s" file))
+      ;; Format 14 has the same records, but lacks information about the
+      ;; VM. Keep its original exact build check when loading old libraries.
+      (unless (or (and (= (cadr header) sxcl--file-version)
+                       (equal (nth 2 header) sxcl--vm-abi))
+                  (and (= (cadr header) 14) (equal (nth 2 header) emacs-version)))
+        (error "Recompile %s from source for SXCL format %d and this VM"
+               file sxcl--file-version))
       (dotimes (i (nth 4 header))
         (let* ((unit (read (current-buffer))) (body (car-safe unit)))
           (unless (and (consp body) (natnump (car body)) (symbolp (cadr body))

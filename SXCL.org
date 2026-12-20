@@ -2327,10 +2327,17 @@ circular.
 
 ** Compiling an SXCL library
 
-Recompile older =.sxclc= files from source for format 14. Compiled calls
-to =fboundp= now use the CL function namespace. The format keeps names
-and lexical context flags on CL closures. System build keys include the
-format version.
+Format 15 lets the checkout and the Guix package load each other's
+=.sxclc= files. Both builds must agree on the bytecode format, numeric
+editor release, fixnum range, Mule and numeric features. The Git label
+can differ. Change the format when an instruction or the calling
+convention becomes incompatible. System build keys also retain the
+build label because macros can inspect the implementation version.
+
+Format 14 files still require the exact editor version that wrote them.
+Recompile them from source to move between builds. Format 14 routed
+=fboundp= through the CL function namespace and recorded function names
+and lexical context flags on CL closures.
 
 Format 13 separated
 CL property and function access from Elisp, and stored pathname constants
@@ -2419,7 +2426,7 @@ have run. Source locations still refer to the original file.
   trusted code. A runtime error can leave earlier definitions installed.
 - Bytecode version 12 adds CL string comparison and construction to
   the arithmetic, symbol, character and hash table adapters. The loader checks a format version
-  and the editor version. Recompile after changing the compiler, macros
+  and VM compatibility. Recompile after changing the compiler, macros
   or library sources. TTY and Wayland read the same
   =cl-port/.build/*.sxclc= files in source order. The Elisp bootstrap
   still loads from source. No automatic dependency rebuild happens on startup.

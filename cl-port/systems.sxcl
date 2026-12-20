@@ -154,7 +154,7 @@ Supply dependencies explicitly in any order. Return SXCL-BUILD-SYSTEM units."
 
 (defun sxcl--compiler-key ()
   (sxcl--input-key
-   (list elisp:emacs-version sxcl--file-version *features* *read-eval*
+   (list elisp:emacs-version sxcl--file-version sxcl--vm-abi *features* *read-eval*
          (mapcar (lambda (name) (sxcl--file-key (sxcl--library-file name nil))) sxcl-library)
          (mapcar #'sxcl--file-key
                  (elisp:directory-files sxcl-directory t "^sxcl.*\\.el\\'")))))

@@ -68,9 +68,25 @@
     (sxcl-file-check (equal (sxcl-compile-file plain) (concat plain "c")) 'default-name)
     (sxcl-file-check (equal (sxcl-load-file (sxcl-compile-file plain custom)) '(1 2))
                      'output-file)
+    (let ((emacs-version "SXEmacs: build without a Git checkout"))
+      (sxcl-file-check (equal (sxcl-load-file custom) '(1 2)) 'different-build-label))
+    (let ((sxcl--vm-abi (copy-sequence sxcl--vm-abi)))
+      (aset sxcl--vm-abi 5 32767)
+      (sxcl-file-check (condition-case err (progn (sxcl-load-file custom) nil)
+                         (error (string-match "Recompile" (error-message-string err))))
+                       'wrong-fixnum-range))
+    ;; Produce an actual legacy header, then read it with the current loader.
+    (let ((sxcl--file-version 14) (sxcl--vm-abi emacs-version))
+      (sxcl-compile-file plain custom))
+    (sxcl-file-check (equal (sxcl-load-file custom) '(1 2)) 'same-legacy-build)
+    (let ((emacs-version "SXEmacs: different legacy build"))
+      (sxcl-file-check (condition-case err (progn (sxcl-load-file custom) nil)
+                         (error (string-match "Recompile" (error-message-string err))))
+                       'wrong-legacy-build))
+    (sxcl-compile-file plain custom)
     ;; Use the same fixture file to check rejection before linking. The
     ;; actual payload is valid, but an old header must block execution.
-    (dolist (version '(3 4 5 6 7 8 9 10 11 12))
+    (dolist (version '(3 4 5 6 7 8 9 10 11 12 13 14 16))
       (with-temp-buffer
         (let ((coding-system-for-read (sxcl--file-coding))
               (coding-system-for-write (sxcl--file-coding)))
