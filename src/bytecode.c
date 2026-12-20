@@ -51,6 +51,7 @@ by Hallvard:
 #include "backtrace.h"
 #include "buffer.h"
 #include "bytecode.h"
+#include "elhash.h"
 #include "opaque.h"
 #include "syntax.h"
 #include "ent/ent.h"
@@ -2182,6 +2183,78 @@ This is only meaningful if I18N3 was enabled when emacs was compiled.
 	    : Qnil;
 }
 
+/* Link a freshly read unit after Lisp has resolved package names, SETF
+   names and literal labels. Do not walk the replacements: a label may
+   already denote a live instance with a circular object graph. */
+static Lisp_Object
+link_constant(Lisp_Object value, Lisp_Object links, Lisp_Object seen,
+	      Lisp_Object *pending)
+{
+	Lisp_Object result;
+	if (SYMBOLP(value))
+		return NILP(value) ? value : Fgethash(value, links, value);
+	if (!CONSP(value) && !VECTORP(value) && !COMPILED_FUNCTIONP(value))
+		return value;
+	result = Fgethash(value, seen, Qnil);
+	if (!NILP(result))
+		return result;
+
+	if (COMPILED_FUNCTIONP(value)) {
+		Lisp_Compiled_Function *fn = XCOMPILED_FUNCTION(value);
+		Lisp_Object args[6] = {Qnil, Qnil, Qnil, Qnil, Qnil, Qnil}, tail;
+		struct gcpro gcpro1;
+		/* Keep the ordinary bytecode constructor's argument validation.
+		   A NIL interactive spec differs from an omitted spec. */
+		args[0] = Fcopy_sequence(fn->arglist);
+		GCPROn(args, 6);
+		for (tail = args[0]; CONSP(tail); tail = XCDR(tail))
+			XCAR(tail) = Fgethash(XCAR(tail), links, XCAR(tail));
+		args[1] = compiled_function_instructions(fn);
+		args[2] = link_constant(fn->constants, links, seen, pending);
+		args[3] = make_int(fn->stack_depth);
+		args[4] = compiled_function_documentation(fn);
+		if (fn->flags.interactivep) args[5] = compiled_function_interactive(fn);
+		result = Fmake_byte_code(fn->flags.interactivep ? 6 : 5, args);
+		UNGCPRO;
+	} else {
+		/* Allocate the shell before following either edge. Both
+		   sharing and cycles then use the same identity table. */
+		*pending = Fcons(value, *pending);
+		result = CONSP(value) ? Fcons(Qnil, Qnil)
+			: make_vector(XVECTOR_LENGTH(value), Qnil);
+	}
+	Fputhash(value, result, seen);
+	return result;
+}
+
+DEFUN("sxcl--relocate-code", Fsxcl_relocate_code, 2, 2, 0, /*
+Copy a compiled UNIT, replacing its named constants from LINKS.
+Use an explicit work list for arbitrarily long lists and nested vectors.
+*/
+      (unit, links))
+{
+	Lisp_Object seen, pending = Qnil, result;
+	struct gcpro gcpro1, gcpro2;
+	CHECK_HASH_TABLE(links);
+	seen = make_lisp_hash_table(32, HASH_TABLE_NON_WEAK, HASH_TABLE_EQ);
+	GCPRO2(seen, pending);
+	result = link_constant(unit, links, seen, &pending);
+	while (CONSP(pending)) {
+		Lisp_Object src = XCAR(pending);
+		Lisp_Object dst = Fgethash(src, seen, Qnil);
+		pending = XCDR(pending);
+		if (CONSP(src)) {
+			XCAR(dst) = link_constant(XCAR(src), links, seen, &pending);
+			XCDR(dst) = link_constant(XCDR(src), links, seen, &pending);
+		} else {
+			for (EMACS_INT i = 0; i < XVECTOR_LENGTH(src); ++i)
+				XVECTOR_DATA(dst)[i] = link_constant(XVECTOR_DATA(src)[i],
+								    links, seen, &pending);
+		}
+	}
+	RETURN_UNGCPRO(result);
+}
+
 DEFUN("fetch-bytecode", Ffetch_bytecode, 1, 1, 0,	/*
 If the byte code for compiled function FUNCTION is lazy-loaded, fetch it now.
 */
@@ -2266,6 +2339,7 @@ void syms_of_bytecode(void)
 
 	DEFSUBR(Fbyte_code);
 	DEFSUBR(Ffetch_bytecode);
+	DEFSUBR(Fsxcl_relocate_code);
 	DEFSUBR(Foptimize_compiled_function);
 
 	DEFSUBR(Fcompiled_function_p);

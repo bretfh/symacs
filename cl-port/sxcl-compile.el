@@ -320,9 +320,7 @@ selected by EVAL-WHEN. Ordinary effects run at load time."
                    links)))
       (when (cdddr (car unit))
         (sxcl--join-constants (cdddr (car unit)) links))
-      (sxcl--map-symbols (list (caar unit) (nth 1 (car unit)) (nth 2 (car unit)))
-                         (lambda (s) (gethash s links s))
-                         (make-hash-table :test 'eq) 'sxcl--link-code))))
+      (sxcl--relocate-code (list (caar unit) (nth 1 (car unit)) (nth 2 (car unit))) links))))
 
 (defun sxcl--compiled-file-p (file)
   ;; :OUTPUT-FILE may have any suffix. Check the ASCII header first.

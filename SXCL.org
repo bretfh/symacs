@@ -2454,6 +2454,14 @@ read as numbers. The editor defaults to =*print-case*= of =:downcase=.
 
 *** Loading and inspecting code
 
+The [[file:cl-port/sxcl-compile.el::(defun sxcl--link-unit][unit loader]] resolves packages, SETF names and literal objects in Lisp.
+[[file:src/bytecode.c::Fsxcl_relocate_code][sxcl--relocate-code]] then copies the bytecode, argument lists and constants
+with an identity table and an explicit work list. The table ties cycles
+and preserves shared subexpressions. Resolved symbols can name live
+objects, so the copier stops at replacements. The ordinary bytecode
+constructor still checks the new functions before they run. The reader
+and MAKE-LOAD-FORM creation forms keep their Lisp walkers.
+
 =(require :sample "sample.lisp")= loads the file unless =*modules*=
 already contains "SAMPLE". The file registers itself with
 =(provide :sample)=. An explicit list loads files in order. Without
@@ -4343,6 +4351,17 @@ This also applies after loading the initial packages. Twelve eight-item
 Harbor popup layouts in a batch session caused 41 collections with the
 old threshold and two at 8 MiB. The threshold controls allocation between
 collections. It can be set in =init.sxcl=.
+
+Five fresh processes per build on this machine, with warm files and
+=./sxcl --compiled -Q --batch -eval '(prin1 (list gc-cons-threshold (consing-since-gc) (sxcl--allocation-counts)))'=.
+The table measures launch through exit. RSS is the highest child peak
+in the group. The counter measures cumulative Lisp allocation.
+
+| 2026-12-20                     | Median ms | Peak KiB | Lisp bytes | GCs |
+|--------------------------------+-----------+----------+------------+-----|
+| 500000 byte threshold          |     611.8 |    22108 |   77951432 | 146 |
+| 8 MiB before loading           |     382.9 |    29560 |   77941608 |  10 |
+| 8 MiB and native unit linking  |     233.3 |    30696 |   47899528 |   7 |
 
 *** Cancelling a completion
 
