@@ -325,20 +325,19 @@
       ;; Print before switching buffers so e.g. a buffer-local printer
       ;; observes the same context as the function being traced.
       (let ((line (with-output-to-string (out) (sxcl--trace-line out depth name event items))))
-        (with-current-buffer (get-buffer-create "*SXCL Trace*")
-          (let ((inhibit-read-only t))
-            (declare (special inhibit-read-only))
-            (goto-char (point-max))
-            (insert line)
-            (setq buffer-read-only t)
-            (set-buffer-modified-p nil)))))))
+        (sxcl--append-trace line (and (zerop depth) (eq event :call)))))))
+
+(defun sxcl-show-trace ()
+  "Show the trace history without changing the selected window."
+  (interactive)
+  (sxcl--display-trace (sxcl--trace-buffer)))
 
 (defun sxcl-trace-function (text)
   "Trace an SXCL function, including calls from Elisp, in *SXCL Trace*."
   (interactive "sTrace SXCL function: ")
   (let ((*read-eval* nil))
     (sxcl--set-traces (list (read-from-string text)) t))
-  (display-buffer (get-buffer-create "*SXCL Trace*")))
+  (sxcl-show-trace))
 
 (defun sxcl-untrace-function (text)
   "Stop tracing a function. An empty name stops all traces."

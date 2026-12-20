@@ -6,8 +6,9 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
 os.chdir(root)
-if set(sys.argv[1:]) - {'--inside', '--latency', '--compiled', '--wtype', '--clipboard', '--minibuffer', '--editing', '--geometry', '--completion', '--evil', '--org', '--transient', '--magit', '--project', '--review'}:
-    sys.exit('usage: cl-port/harbor/test [--compiled] [--wtype] [--clipboard] [--minibuffer] [--latency] [--editing] [--geometry] [--completion] [--evil] [--org] [--transient] [--magit] [--project] [--review]')
+if set(sys.argv[1:]) - {'--inside', '--latency', '--trace', '--compiled', '--wtype', '--clipboard', '--minibuffer', '--editing', '--geometry', '--completion', '--evil', '--org', '--transient', '--magit', '--project', '--review'}:
+    sys.exit('usage: cl-port/harbor/test [--compiled] [--wtype] [--clipboard] [--minibuffer] [--latency] [--trace] [--editing] [--geometry] [--completion] [--evil] [--org] [--transient] [--magit] [--project] [--review]')
+trace_only = '--trace' in sys.argv
 latency = '--latency' in sys.argv
 mini_only = '--minibuffer' in sys.argv
 clipboard_only = '--clipboard' in sys.argv
@@ -21,11 +22,11 @@ magit_only = '--magit' in sys.argv
 project_only = '--project' in sys.argv
 review_only = '--review' in sys.argv
 load_asd = review_only and bool(os.environ.get('SXCL_REVIEW_LIBRARY'))
-launcher = latency or review_only or project_only or magit_only or transient_only or org_only or evil_only or geometry_only or completion_only or ((editing_only or clipboard_only or mini_only) and os.environ.get('SXCL_TEST_LAUNCHER') in ('1', '2'))
-no_tty = latency or review_only or project_only or launcher and os.environ.get('SXCL_TEST_LAUNCHER') == '2'
+launcher = trace_only or latency or review_only or project_only or magit_only or transient_only or org_only or evil_only or geometry_only or completion_only or ((editing_only or clipboard_only or mini_only) and os.environ.get('SXCL_TEST_LAUNCHER') in ('1', '2'))
+no_tty = trace_only or latency or review_only or project_only or launcher and os.environ.get('SXCL_TEST_LAUNCHER') == '2'
 installed = launcher and os.environ.get('SXCL_TEST_EXECUTABLE')
 standalone = launcher or os.environ.get('SXCL_EXIT_ON_CLOSE') == '1'
-if sum((latency, mini_only, clipboard_only, editing_only, geometry_only, completion_only, evil_only, org_only, transient_only, magit_only, project_only, review_only)) > 1:
+if sum((trace_only, latency, mini_only, clipboard_only, editing_only, geometry_only, completion_only, evil_only, org_only, transient_only, magit_only, project_only, review_only)) > 1:
     sys.exit('Choose one scenario per run')
 compiled = '--compiled' in sys.argv
 use_wtype = '--wtype' in sys.argv
@@ -49,6 +50,8 @@ if '--inside' not in sys.argv:
                        __file__, '--inside', *sys.argv[1:]])
 
 profile = ('wtype' if use_wtype else 'us') + ('-compiled' if compiled else '')
+if trace_only:
+    profile += '-trace'
 if review_only:
     profile += '-review-asd' if load_asd else '-review'
 if project_only:
@@ -561,7 +564,7 @@ try:
             action = ['--project', str(example/'project.sxcl-project')] if project_only else ['-f', 'sxcl-scratch']
             if review_only:
                 action = ['-l', str(review), str(target)]
-            elif not (project_only or editing_only):
+            elif not (project_only or editing_only or trace_only):
                 action += ['-f', 'sxcl--insert-example']
             os.execv(command[0], [*command, *flags, *action, '-l', str(root/'cl-port/harbor/probe.el')])
         return pid, master
@@ -599,6 +602,23 @@ try:
                            for fd in Path(f'/proc/{pid}/fd').iterdir())
     else:
         assert seen('device tty tty tty tty'), 'expected a terminal mirror'
+    if trace_only:
+        type_keys('(defun countdown (n)', '-k', 'Return',
+                  '  (if (zerop n)', '-k', 'Return',
+                  '      (values 42 :ok)', '-k', 'Return',
+                  '      (countdown (1- n))))', '-k', 'Return', '-k', 'Return',
+                  "(compile 'countdown)", '-k', 'Return',
+                  '(trace countdown)', '-k', 'Return', '(countdown 2)')
+        expect(lambda: type_keys('-M', 'ctrl', '-k', 'c', '-k', 'k', '-m', 'ctrl'),
+               'windows (*SXCL* *SXCL Trace*)', 'selected *SXCL*', 'trace visible *SXCL Trace*')
+        shot('trace')
+        expect(lambda: chord('C-c C-e', '-M','ctrl','-k','c','-k','e','-m','ctrl'),
+               'windows (*SXCL* *SXCL Values*)', 'selected *SXCL*',
+               'values 42 :ok nil', 'trace visible *SXCL Values*')
+        shot('trace-values')
+        close_editor()
+        print('Wayland scratch trace and values passed', profile)
+        sys.exit(0)
     if review_only:
         if load_asd:
             expect(lambda: type_keys('-M', 'ctrl', '-k', 'u', '-m', 'ctrl',

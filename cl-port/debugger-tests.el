@@ -393,6 +393,23 @@
 (let ((noninteractive nil))
   (unwind-protect
       (save-window-excursion
+        ;; TRACE in the scratch buffer must work without M-x first.
+        (let ((source (selected-window)))
+          (sxcl-eval-string
+           "(trace sxcl-trace-cmd)
+            (let ((*trace-output* (make-string-output-stream))) (sxcl-trace-cmd))")
+          (sxcl-check (not (get-buffer "*SXCL Trace*")) 'trace-redirected)
+          (sxcl-eval-string "(sxcl-trace-cmd)")
+          (sxcl-check (and (eq source (selected-window))
+                           (get-buffer-window "*SXCL Trace*")) 'trace-shown)
+          (set-window-buffer (get-buffer-window "*SXCL Trace*") (current-buffer))
+          (sxcl-show-trace)
+          (sxcl-check (and (eq source (selected-window))
+                           (get-buffer-window "*SXCL Trace*")
+                           (with-current-buffer "*SXCL Trace*"
+                             (and buffer-read-only (eq (key-binding "q") 'quit-window)
+                                  (string-match "sxcl-trace-cmd => 42" (buffer-string)))))
+                      'trace-history))
         (sxcl-trace-function "sxcl-trace-cmd")
         (sxcl-trace-function "sxcl-trace-generic")
         (garbage-collect)

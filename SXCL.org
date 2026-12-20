@@ -325,7 +325,9 @@ when unwinding. It does not evaluate the caller's argument forms again.
 
 ** Follow a call from source to bytecode
 
-Evaluate these forms in =*SXCL*=. The last call returns two values.
+Paste these forms in an empty =*SXCL*= buffer and press =C-c C-k= to
+evaluate the whole buffer. With other code in the buffer, select the
+four forms and use =C-c C-r=. The last call returns two values.
 
 #+begin_src lisp
 (defun countdown (n)
@@ -335,7 +337,11 @@ Evaluate these forms in =*SXCL*=. The last call returns two values.
 (countdown 2)
 #+end_src
 
-Switch to =*SXCL Trace*= to see each call and its return values.
+The first traced call displays =*SXCL Trace*= and leaves point in the
+source. Use =M-x sxcl-show-trace= to revisit the history. With point
+after =(countdown 2)=, =C-x C-e= repeats the call. =C-c C-e= shows the
+two values and up to 16 lines of this evaluation's trace together in
+=*SXCL Values*=. The full trace stays in =*SXCL Trace*=.
 
 #+begin_example
 (countdown 2)

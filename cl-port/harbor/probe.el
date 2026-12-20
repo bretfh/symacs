@@ -118,6 +118,13 @@
     (unless (or (null leaves) (equal state sxcl-probe-last-state))
       (setq sxcl-probe-last-state state)
       (sxcl-probe-log (format "windows %s" names))
+      (dolist (name names)
+        (when (and (member name '("*SXCL Trace*" "*SXCL Values*"))
+                   (with-current-buffer name
+                     (save-excursion
+                       (goto-char (point-min))
+                       (search-forward "(countdown 2)\n  (countdown 1)\n    (countdown 0)\n    countdown => 42 :ok\n  countdown => 42 :ok\ncountdown => 42 :ok\n" nil t))))
+          (sxcl-probe-log (concat "trace visible " name))))
       (when (and sxcl-view-cell sxcl-view-hits (= rendered (length leaves))
                  (every (lambda (hit) (window-live-p (sxcl-leaf-window (sxcl-hit-leaf hit))))
                         sxcl-view-hits))

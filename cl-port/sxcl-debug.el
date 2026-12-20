@@ -228,6 +228,41 @@
       (sxcl--refresh-traces)
       names)))
 
+(defvar sxcl--values-trace nil)
+
+(defun sxcl--trace-buffer ()
+  (or (get-buffer "*SXCL Trace*")
+      (with-current-buffer (get-buffer-create "*SXCL Trace*")
+        (buffer-disable-undo)
+        (use-local-map (make-sparse-keymap))
+        (local-set-key "q" 'quit-window)
+        (setq major-mode 'sxcl-trace-mode mode-name "SXCL Trace" buffer-read-only t)
+        (when (boundp 'sxcl-modeline-format)
+          (setq modeline-format sxcl-modeline-format))
+        (current-buffer))))
+
+(defun sxcl--display-trace (buffer)
+  (let ((window (or (get-buffer-window buffer) (display-buffer buffer t))))
+    (when window (set-window-point window (1+ (buffer-size buffer))))))
+
+(defun sxcl--append-trace (line outer-call)
+  ;; C-c C-e owns the results window. Remember the first new line so it
+  ;; can show this evaluation's trace alongside the values.
+  (let* ((buffer (sxcl--trace-buffer))
+         (window (get-buffer-window buffer)))
+    (with-current-buffer buffer
+      (let ((inhibit-read-only t)
+            (follow (and window (= (window-point window) (point-max)))))
+        (save-excursion
+          (goto-char (point-max))
+          (when (eq sxcl--values-trace t)
+            (setq sxcl--values-trace (point-marker)))
+          (insert line))
+        (set-buffer-modified-p nil)
+        (when follow (set-window-point window (point-max)))))
+    (when (and outer-call (not window) (not sxcl--values-trace))
+      (sxcl--display-trace buffer))))
+
 (defun sxcl--trace-report (depth name event items)
   ;; A printer can itself be traced or fail while formatting an object.
   (let ((sxcl--trace-table nil))

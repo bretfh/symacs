@@ -181,7 +181,7 @@
           (sxcl--preview object))
       (error (format "#<printer failed: %s>" (error-message-string failure))))))
 
-(defun sxcl-values-render (source name line text package compiled results)
+(defun sxcl-values-render (source name line text package compiled results &optional trace)
   (unless (and (buffer-live-p sxcl-values-buffer)
                (eq (symbol-value-in-buffer 'major-mode sxcl-values-buffer) 'sxcl-values-mode))
     (setq sxcl-values-buffer (generate-new-buffer "*SXCL Values*"))
@@ -200,7 +200,7 @@
         (insert (propertize (format "%s  /  line %d" name line)
                             'face 'font-lock-function-name-face)
                 (if compiled "  /  compiled\n\n" "  /  interpreted\n\n")
-                text "\n\n")
+                text (if (markerp trace) "\n" "\n\n"))
         (setq start (point))
         (unless results (insert "(no values)\n"))
         (dolist (line lines)
@@ -210,6 +210,14 @@
             (put-text-property beg (point) 'sxcl-value-index index)
             (put-text-property beg (point) 'mouse-face 'highlight)
             (setq index (1+ index))))
+        (when (and (markerp trace) (marker-buffer trace))
+          (insert (propertize "Trace\n" 'face 'font-lock-keyword-face)
+                  (with-current-buffer (marker-buffer trace)
+                    (save-excursion
+                      (goto-char trace)
+                      (forward-line 16)
+                      (concat (buffer-substring-no-properties trace (point))
+                              (if (eobp) "" "… M-x sxcl-show-trace for the full trace\n"))))))
         (insert "\nC-c C-e in source updates this window\n"
                 "RET inspect   g repeat   d source   q close\n")
         (goto-char start)
@@ -225,11 +233,12 @@
          (line (line-number source))
          (text (buffer-substring-no-properties source (nth 2 entry)))
          (package *package*)
+         (sxcl--values-trace t)
          (result (sxcl--eval-entry entry compilep)))
-    (sxcl-values-render source name line text package compilep result)))
+    (sxcl-values-render source name line text package compilep result sxcl--values-trace)))
 
 (defun sxcl-eval-other-window (&optional compilep)
-  "Show the preceding form's live values. With a prefix, compile first."
+  "Show the preceding form's live values and trace. With a prefix, compile first."
   (interactive "P")
   (sxcl-values-run (sxcl--read-nearby nil) compilep))
 
