@@ -185,12 +185,32 @@
                                 (array-total-size object))))
   object)
 
+(defun sxcl--print-uninterned (object stream)
+  ;; Bare #: tokens fold to uppercase. Quote names that must preserve case,
+  ;; whitespace or reader syntax, including the empty name.
+  (let ((name (symbol-name object)))
+    (write-string "#:" stream)
+    (if (and (plusp (length name))
+             (every (lambda (c) (or (digit-char-p c) (upper-case-p c)
+                                    (find c "-_+*/$%&=<>!?"))) name))
+        (write-string name stream)
+      (progn
+        (write-char #\| stream)
+        (dotimes (i (length name))
+          (let ((c (char name i)))
+            (when (or (char= c #\|) (char= c #\\)) (write-char #\\ stream))
+            (write-char c stream)))
+        (write-char #\| stream)))))
+
 (defmethod print-object (object stream)
   (when (and *print-readably* (not (or (numberp object) (symbolp object)
                                         (characterp object))))
     (error 'print-not-readable :object object))
-  (write-string (if (or *print-escape* (packagep object)) (sxcl--print-editor-object object)
-                  (elisp:format "%s" object)) stream)
+  (cond ((and *print-escape* (symbolp object) (not (symbol-package object)))
+         (sxcl--print-uninterned object stream))
+        ((or *print-escape* (packagep object))
+         (write-string (sxcl--print-editor-object object) stream))
+        (t (write-string (elisp:format "%s" object) stream)))
   object)
 
 (defun sxcl--write-graph (object stream)

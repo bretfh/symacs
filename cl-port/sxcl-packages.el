@@ -60,7 +60,7 @@
 (defconst sxcl--elisp (sxcl--builtin-package "ELISP"))
 (defconst sxcl--editor (sxcl--builtin-package "SXCL" "EDITOR"))
 (defvar *package* sxcl--user)
-(dolist (name '(*package* *gensym-counter* *random-state*)) (put name 'sxcl-special t))
+(dolist (name '(*package* *random-state*)) (put name 'sxcl-special t))
 
 (defun sxcl--exported (package name)
   (gethash name (sxcl--namespace-exports (sxcl--namespace package))))
@@ -102,11 +102,11 @@
                *random-state* make-random-state random-state-p
                list listp cons consp car cdr caar cadr caddr cddr first second third
                rest nth append nconc
-               gensym *gensym-counter* make-symbol symbolp symbol-value boundp fboundp
+               make-symbol symbolp symbol-value boundp fboundp
                keywordp integerp characterp floatp vector
                < > <= >= 1+ 1- min max evenp oddp))
   (sxcl--export-as sxcl--cl (symbol-name sym) sym))
-(dolist (sym '(sxcl-asd-units sxcl-build-system sxcl-load-system sxcl-build-project sxcl-open-project
+(dolist (sym '(sxcl-asd-units sxcl-build-asd sxcl-load-asd sxcl-build-system sxcl-load-system sxcl-build-project sxcl-open-project
                sxcl-rebuild-project sxcl-save-and-rebuild-project sxcl-reload-project sxcl-project-status
                sxcl-project-error sxcl-project-find-definition sxcl-project-run-command
                sxcl-inspection-fields interactive while buffer marker extent with-current-buffer current-buffer buffer-name
@@ -122,7 +122,7 @@
 ;; EIEIO installs definitions and compatibility aliases in the global
 ;; Elisp obarray.  CLOS functions and macros need independent function
 ;; cells, including the SETF names linked into compiled files.
-(dolist (name '("eval" "compile" "compiled-function" "compiled-function-p" "compile-file-pathname"
+(dolist (name '("*gensym-counter*" "gensym" "eval" "compile" "compiled-function" "compiled-function-p" "compile-file-pathname"
                 "expt" "random" "random-state" "digit-char-p" "parse-integer"
                 "string-trim" "string-left-trim" "string-right-trim"
                 "char-code-limit" "char-int" "char-name" "name-char" "digit-char"

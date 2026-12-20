@@ -2120,15 +2120,17 @@ static inline Lisp_Object sxcl_reader_entry(Lisp_Object stream, Emchar c)
 
 /* read symbol-constituent stuff into `Vread_buffer_stream'. */
 static Bytecount
-read_atom_0(Lisp_Object readcharfun, Emchar firstchar, int *saw_a_backslash)
+read_atom_0(Lisp_Object readcharfun, Emchar firstchar, int *saw_a_backslash,
+            int cl_uninterned)
 {
 	/* This function can GC */
 	Emchar c = ((firstchar) >= 0 ? firstchar : readchar(readcharfun));
 	Lstream_rewind(XLSTREAM(Vread_buffer_stream));
 
+	int quoted = 0;
 	*saw_a_backslash = 0;
 
-	while (c > 040
+	while (quoted || (c > 040
 	       && !((c == ',' || c == '`') && sxcl_source_p(readcharfun))
 	       && !(c == '\"' || c == '\'' || c == ';' || c == '(' || c == ')'
 #ifndef HAVE_FPFLOAT
@@ -2136,8 +2138,11 @@ read_atom_0(Lisp_Object readcharfun, Emchar firstchar, int *saw_a_backslash)
 		       to allow <digits><dot><digits>.  */
 		    || c == '.'
 #endif				/* not HAVE_FPFLOAT */
-		    || c == '[' || c == ']' || c == '#')) {
-		Lisp_Object entry = sxcl_reader_entry(readcharfun, c);
+		    || c == '[' || c == ']' || c == '#'))) {
+		Lisp_Object entry;
+		if (c < 0)
+			signal_error(Qend_of_file, list1(readcharfun));
+		entry = quoted ? Qnil : sxcl_reader_entry(readcharfun, c);
 		if (CONSP(entry) && NILP(XCAR(entry)))
 			break;
 		if (c == '\\') {
@@ -2147,6 +2152,17 @@ read_atom_0(Lisp_Object readcharfun, Emchar firstchar, int *saw_a_backslash)
 					     list1(READCHARFUN_MAYBE
 						   (readcharfun)));
 			*saw_a_backslash = 1;
+		} else if (cl_uninterned) {
+			/* #: names never pass through package case folding. Keep
+			   escaped characters and fold only the ordinary ones. */
+			if (c == '|') {
+				quoted = !quoted;
+				QUIT;
+				c = readchar(readcharfun);
+				continue;
+			}
+			if (!quoted)
+				c = UPCASE(XBUFFER(readcharfun), c);
 		}
 		Lstream_put_emchar(XLSTREAM(Vread_buffer_stream), c);
 		QUIT;
@@ -2169,7 +2185,8 @@ read_atom(Lisp_Object readcharfun, Emchar firstchar, int uninterned_symbol)
 {
 	/* This function can GC */
 	int saw_a_backslash;
-	Bytecount len = read_atom_0(readcharfun, firstchar, &saw_a_backslash);
+	Bytecount len = read_atom_0(readcharfun, firstchar, &saw_a_backslash,
+				  uninterned_symbol == 1 && sxcl_source_p(readcharfun));
 	char *read_ptr = (char *)
 	    resizing_buffer_stream_ptr(XLSTREAM(Vread_buffer_stream));
 
@@ -2358,7 +2375,7 @@ read_integer(Lisp_Object readcharfun, int base)
 {
 	/* This function can GC */
 	int saw_a_backslash;
-	Bytecount len = read_atom_0(readcharfun, -1, &saw_a_backslash);
+	Bytecount len = read_atom_0(readcharfun, -1, &saw_a_backslash, 0);
 	return (parse_integer
 		(resizing_buffer_stream_ptr(XLSTREAM(Vread_buffer_stream)),
 		 ((saw_a_backslash)

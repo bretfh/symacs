@@ -12,6 +12,59 @@
             'suppressed-read-eval)
 (sxcl-check (not *read-eval*) 'read-eval-restored)
 
+;; Both clients share a library with observable top-level initialization.
+;; Syntax and dependency validation must precede any such effects.
+(let* ((root (expand-file-name "local-asd/" (getenv "SXCL_BUILD_ROOT")))
+       (sxcl-asd-cache-directory (expand-file-name "cache" root))
+       (sxcl--asd-files (make-hash-table :test 'equal))
+       (sxcl--asd-live (make-hash-table :test 'equal))
+       (lib (expand-file-name "src/shared.lisp" root))
+       (a (expand-file-name "first.asd" root))
+       (b (expand-file-name "second.asd" root))
+       (second (expand-file-name "second.sxcl" root))
+       (bad (expand-file-name "broken.asd" root))
+       (sxcl-asd-starts 0))
+  (make-directory (file-name-directory lib) t)
+  (sxcl--file-output (expand-file-name "shared.asd" root)
+    "(defsystem :shared :pathname \"src\"
+       :components ((:file \"absent\" :if-feature (:not :sxcl))
+                    (:file \"shared\" :if-feature (:and :sxcl (:or :unknown :unix)))))"
+    :supersede)
+  (sxcl--file-output lib "(incf elisp:sxcl-asd-starts) (defmacro shared-add (x) (list '+ 1 x))" :supersede)
+  (sxcl--file-output a "(defsystem :first :depends-on (:shared) :components ((:file \"first\")))"
+                     :supersede)
+  (sxcl--file-output (expand-file-name "first.lisp" root)
+                     "(defun asd-first () (shared-add 40))" :supersede)
+  (sxcl--file-output b
+    "(asdf:defsystem #:second :depends-on (#:shared)
+       :components ((:file \"client\" :pathname \"second.sxcl\")))" :supersede)
+  (sxcl--file-output second "(defun asd-second () (shared-add 41))" :supersede)
+  (dolist (spec '("(defsystem :broken :depends-on (:shared :unknown) :components ((:file \"x\")))"
+                  "(defsystem :broken :depends-on (:shared :broken) :components ((:file \"x\")))"
+                  "(defsystem :broken :components ((:file \"x\" :pathname \"../x.lisp\")))"))
+    (sxcl--file-output bad spec :supersede)
+    (sxcl-check (condition-case nil (progn (sxcl-load-asd bad) nil) (error t))
+                (list 'reject-graph spec)))
+  (sxcl-check (zerop sxcl-asd-starts) 'asd-validation-first)
+  (sxcl-load-asd a)
+  (let ((fn (symbol-function 'asd-first)))
+    (sxcl-load-asd b)
+    (sxcl-load-asd a)
+    (sxcl-check (and (eq fn (symbol-function 'asd-first)) (= 1 sxcl-asd-starts)
+                     (= 41 (asd-first)) (= 42 (asd-second))) 'shared-system-once))
+  (sxcl--file-output second "(defun asd-second (" :supersede)
+  (sxcl-check (condition-case nil (progn (sxcl-load-asd b) nil) (error t)) 'asd-bad-client)
+  (sxcl-check (and (= 42 (asd-second)) (= 1 sxcl-asd-starts)) 'asd-rollback)
+  (sxcl--file-output second "(defun asd-second () (shared-add 43))" :supersede)
+  (sxcl-load-asd b)
+  (sxcl-check (and (= 44 (asd-second)) (= 1 sxcl-asd-starts)) 'asd-retry)
+  (sxcl--file-output lib "(incf elisp:sxcl-asd-starts) (defmacro shared-add (x) (list '+ 2 x))" :supersede)
+  (sxcl-load-asd b)
+  (sxcl-load-asd a)
+  (sxcl-check (and (= 2 sxcl-asd-starts) (= 42 (asd-first)) (= 45 (asd-second)))
+              'asd-transitive-invalidation))
+(princ "Local ASDF lookup, shared dependency, retry and macro invalidation passed.\n")
+
 ;; Count expansion calls without changing the function's behavior.
 (sxcl-eval-string
  "(defvar *sxcl-expand-count* 0)
@@ -60,7 +113,7 @@
     (dolist (bad '("(defsystem \"x\" :components ((:file \"x\" :depends-on (\"y\"))))"
                    "(defsystem \"x\" :components ((:file \"x\" :depends-on (\"x\"))))"
                    "(defsystem \"x\" :components ((:file \"../x\")))"
-                   "(defsystem \"x\" :components ((:file \"x\" :if-feature :foo)))"
+                   "(defsystem \"x\" :components ((:file \"x\" :if-feature (:not :foo :bar))))"
                    "(defsystem \"x\" :components ((:file \"x\")) :perform (load-op ()))"
                    "(defsystem \"x\" :components ((:file #.(identity \"x\"))))"))
       (sxcl--file-output client-asd bad :supersede)

@@ -1,0 +1,128 @@
+;;;; asdf.sxcl --- Load local declarative systems into the running editor
+;;;; SPDX-License-Identifier: GPL-3.0-or-later
+
+(defpackage :asdf
+  (:use :cl)
+  (:export :*central-registry* :load-asd :load-system
+           :system-source-file :system-source-directory :system-relative-pathname))
+
+(defvar asdf:*central-registry* nil
+  "Directories containing trusted NAME.asd files, in lookup order.")
+(defvar sxcl--asd-files (make-hash-table :test 'equal))
+(defvar sxcl--asd-live (make-hash-table :test 'equal))
+(defvar sxcl-asd-cache-directory nil
+  "Optional directory for local system bytecode. Defaults to the XDG cache.")
+
+(defun asdf:load-asd (file)
+  "Register the leading declarative system in FILE without loading its components."
+  (let* ((path (elisp:file-truename (elisp:expand-file-name (namestring file))))
+         (name (sxcl--asd-name (second (sxcl--asd-definition path)))))
+    (puthash name path sxcl--asd-files)
+    name))
+
+(defun asdf:system-source-file (system)
+  (let* ((name (sxcl--asd-name system)) (file (concat name ".asd")))
+    (pathname
+     (or (gethash name sxcl--asd-files)
+         (dolist (base asdf:*central-registry*)
+           (let ((path (elisp:expand-file-name file (namestring base))))
+             (when (elisp:file-regular-p path) (return (elisp:file-truename path)))))
+         (error "No system %s in the local ASDF registry" name)))))
+
+(defun asdf:system-source-directory (system)
+  (pathname (directory-namestring (asdf:system-source-file system))))
+
+(defun asdf:system-relative-pathname (system path)
+  (pathname (elisp:expand-file-name (namestring path)
+                                    (namestring (asdf:system-source-directory system)))))
+
+(defun sxcl--asd-plan (name)
+  ;; Resolve every dependency and check the names before running any source.
+  (let ((seen (make-hash-table :test 'equal)) (definitions nil))
+    (labels ((visit (id)
+               (case (gethash id seen)
+                 (:visiting (error "Circular system dependency at %s" id))
+                 (:done nil)
+                 (otherwise
+                  (puthash id :visiting seen)
+                  (let* ((path (namestring (asdf:system-source-file id)))
+                         (form (sxcl--asd-definition path)))
+                    (unless (equal id (sxcl--asd-name (second form)))
+                      (error "Expected system %s in %s" id path))
+                    (dolist (dep (getf (cddr form) :depends-on)) (visit (sxcl--asd-name dep)))
+                    (push (cons path form) definitions)
+                    (puthash id :done seen))))))
+      (visit name))
+    (nreverse definitions)))
+
+(defun sxcl--asd-cache ()
+  (let ((base (elisp:getenv "XDG_CACHE_HOME")))
+    (elisp:expand-file-name
+     (or sxcl-asd-cache-directory
+         (elisp:expand-file-name "sxcl/systems"
+                                 (if (and base (elisp:file-name-absolute-p base))
+                                     base "~/.cache"))))))
+
+(defun sxcl--asd-load (name force)
+  (let* ((definitions (sxcl--asd-plan name))
+         (cache (sxcl--asd-cache)) (compiler (sxcl--compiler-key))
+         (outputs (make-hash-table :test 'equal)) (keys (make-hash-table :test 'equal))
+         (groups nil) (changed nil) (resident nil) (pending nil))
+    (multiple-value-bind (order members) (sxcl--asd-expand definitions)
+      (dolist (entry definitions)
+        (let* ((form (cdr entry)) (id (sxcl--asd-name (second form)))
+               (dir (elisp:expand-file-name id cache))
+               (files (remove-if-not (lambda (unit) (member (car unit) (gethash id members)
+                                                             :test #'equal)) order))
+               (deps (getf (cddr form) :depends-on))
+               (signature (sxcl--input-key
+                           (list compiler (car entry) files
+                                 (mapcar (lambda (unit) (sxcl--file-key (second unit))) files)
+                                 (mapcar (lambda (dep) (gethash (sxcl--asd-name dep) keys)) deps))))
+               (old (gethash dir sxcl--asd-live)))
+          (puthash id signature keys)
+          (if (and (not force) old (equal signature (car old)))
+              (setq resident (append (cdr old) resident))
+            (progn
+              (dolist (unit files) (puthash (car unit) dir outputs))
+              (push (cons dir files) groups)
+              (push (cons dir signature) pending)))))
+      (when groups
+        (let ((active (remove-if-not (lambda (unit) (gethash (car unit) outputs)) order)))
+          (setq changed (sxcl--build-graph active outputs (nreverse groups) force resident)))
+        ;; A failed load rolls back definitions. Only a committed generation
+        ;; may satisfy future requests for this system or its dependencies.
+        (dolist (item pending)
+          (puthash (car item) (cons (cdr item) (sxcl--system-records (car item))) sxcl--asd-live)))
+      changed)))
+
+(defun asdf:load-system (system &key force)
+  "Load a local declarative system and its dependencies. FORCE rebuilds the graph."
+  (let ((*package* (find-package :cl-user)))
+    (sxcl--asd-load (sxcl--asd-name system) force)
+    t))
+
+(defun sxcl--call-with-asd (file fn)
+  (let* ((name (asdf:load-asd file))
+         (asdf:*central-registry* (cons (asdf:system-source-directory name)
+                                        asdf:*central-registry*))
+         (*package* (find-package :cl-user)))
+    (funcall fn name)))
+
+(defun sxcl-build-asd (file directory &rest registry)
+  "Build a standalone system in DIRECTORY using additional REGISTRY directories."
+  (let ((asdf:*central-registry* (append registry asdf:*central-registry*)))
+    (sxcl--call-with-asd
+     file (lambda (name)
+            (sxcl-build-system (sxcl--asd-expand (sxcl--asd-plan name))
+                               (namestring directory))))))
+
+(defun sxcl-load-asd (file &optional read-eval)
+  "Load a trusted local system. With a prefix enable #. in component source."
+  (interactive "fLoad trusted system definition: \nP")
+  (let ((*read-eval* (or read-eval *read-eval*)))
+    (sxcl--call-with-asd
+     file (lambda (name)
+            (asdf:load-system name)
+            (message "Loaded %s" name)
+            name))))

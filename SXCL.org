@@ -1075,6 +1075,10 @@ cl-port/examples/review/build "$PWD/review-build" "$ELPACA" "$GOTO_CHG/goto-chg.
 - =review:replace-line= replaces the active line in one undo step.
   =review:drop= resolves one item. =review:clear= releases the whole queue.
 
+[[file:cl-port/examples/review/review.asd][review.asd]] declares the Alexandria dependency and the path to the
+extension. =sxcl-build-asd= compiles the complete load order into one
+directory. The installed loader needs neither checkout to restart.
+
 [[file:cl-port/install-elisp][install-elisp]] accepts a new directory, an Elpaca checkout and one or
 more trusted single-file packages. It leaves =activate.el= beside the
 private Elpaca installation. Keep the directory in place. This build
@@ -1548,6 +1552,53 @@ a fill pointer. Results are staged before writing through displaced
 views. =equal= follows string and bit-vector contents, including in
 compound hash keys. =equalp= compares array elements in row-major order.
 
+** Loading local Common Lisp systems
+
+Use =M-x sxcl-load-asd= on a trusted local system definition. The command
+searches beside that file and in =asdf:*central-registry*=. A prefix
+argument enables read-time evaluation for component sources. The system
+declaration itself is always read with =*read-eval*= disabled. Building
+and loading components executes Lisp in the current editor.
+
+The [[file:cl-port/asdf.sxcl][loader]] accepts directories containing =name.asd= files. Specify
+one directory for each checkout. Evaluate these forms in order, adjusting
+the paths to the two local sources. Alexandria uses =#.= in its sources.
+
+#+begin_src lisp
+(let ((asdf:*central-registry* '("alexandria/" "parse-float/"))
+      (*read-eval* t))
+  (asdf:load-system :parse-float))
+
+(parse-float:parse-float " -12.5e1x" :type 'number :junk-allowed t)
+#+end_src
+
+The result is =-125= and =8=. To register one definition explicitly,
+use =(asdf:load-asd "path/to/name.asd")=. Explicit registrations take
+precedence over directory lookup. =asdf:system-source-file=,
+=asdf:system-source-directory= and =asdf:system-relative-pathname=
+return CL pathnames.
+
+The editor checks the dependency graph before executing the first source
+file. Unchanged systems retain their live functions and data when another
+client loads them. A changed dependency invalidates the dependent builds.
+Force recompilation of the graph with =:force t=. Bytecode is cached
+under =$XDG_CACHE_HOME/sxcl/systems/= or =~/.cache/sxcl/systems/=.
+The [[file:cl-port/system-tests.el][regression tests]] load two clients of one macro library, break and
+repair a client and change the shared macro.
+
+The [[file:cl-port/systems.sxcl][component reader]] handles a declarative subset of ASDF. It reads the
+leading =defsystem= or =asdf:defsystem=, including nested modules,
+=:serial=, =:depends-on=, relative =:pathname= and =:if-feature=.
+Static files and test operations are skipped. Multiple definitions in
+one file, computed forms, custom operations and network installation
+remain outside this loader. =sxcl-asd-units= still accepts explicit paths
+for callers building a combined graph.
+
+Run =cl-port/check-binding-arrows /path/to/binding-arrows= with revision
+=46bcba8=. The [[file:cl-port/binding-arrows-tests.el][driver]] implements the three test forms used by this
+checkout. All 45 upstream tests pass in source and compiled modes,
+including macro expansion and mutation of generalized places.
+
 ** An editor command built with Alexandria
 
 Run =cl-port/check-alexandria /path/to/alexandria= with a trusted
@@ -1555,24 +1606,6 @@ checkout. Tested with =20240503-8514d8e=. The [[file:cl-port/alexandria-tests.el
 =defsystem= in =alexandria.asd= as data. It loads all 22 library files
 unchanged, plus an editor command. Two more processes run the
 [[*Upstream tests and a second library][upstream tests]].
-
-[[file:cl-port/systems.sxcl][editor:sxcl-asd-units]] reads the leading =defsystem= or =asdf:defsystem=
-in each file with read-time evaluation disabled. Pass paths in any order.
-It resolves =:depends-on= between systems and between siblings, nested
-modules, =:serial= and Lisp files. Static files are skipped. The ordinary
-incremental builder checks dependency order and caches each compilation.
-
-#+begin_src lisp
-(editor:sxcl-build-system
- (editor:sxcl-asd-units "parse-float/parse-float.asd"
-                        "alexandria/alexandria.asd")
- "compiled/")
-#+end_src
-
-Supply trusted local sources. The reader accepts a declarative subset
-of ASDF. It has no system registry, custom build operations or support
-for computed component lists. Unknown build options signal an error.
-The test operation is ignored. Loading and compiling execute Lisp code.
 
 | Fresh process | Client exercised | Units compiled |
 |---------------+------------------+----------------|
@@ -1971,7 +2004,11 @@ entry points apply the package resolver to forms already read by Elisp.
 Ordinary symbol names fold to lowercase internally. CL =symbol-name=
 and =string= expose uppercase names for interned symbols and omit the
 keyword colon. =elisp:symbol-name= keeps the editor spelling. Explicit
-=make-symbol= and =gensym= prefixes keep their case. In CL source =?=
+=make-symbol= and =gensym= prefixes keep their case. The CL counter
+is independent of temporary symbols created by Elisp. An uninterned
+token such as =#:var0= reads as =VAR0=, while =#:|var0|= preserves the
+lowercase name. Escapes in printed symbols survive a read/write cycle.
+In CL source =?=
 is a constituent, and comma and backquote terminate unescaped tokens.
 Escaped case, full CL
 dispatch and package renaming remain open. Strings still use SXEmacs
@@ -2239,7 +2276,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 347 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 350 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.

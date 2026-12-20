@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+port=$(cd "$(dirname "$0")" && pwd)
+if [[ $# != 1 || ! -f $1/binding-arrows.asd || ! -f $1/t/test.lisp ]]; then
+    echo 'usage: check-binding-arrows BINDING-ARROWS-DIRECTORY' >&2
+    exit 2
+fi
+export SXCL_ARROWS=$(realpath "$1")
+export XDG_CACHE_HOME=${SXCL_BUILD_ROOT:-$port/.build}/binding-arrows
+for mode in source compiled; do
+    SXCL_ARROWS_MODE=$mode "${SXCL_TEST_EXECUTABLE:-$port/../sxcl}" -Q --batch \
+        -l "$port/binding-arrows-tests.el" </dev/null
+done

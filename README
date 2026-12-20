@@ -24,6 +24,10 @@ defines the function at point. M-x sxcl-example opens a small example.
 C-c C-e shows the values in a second window. Switch to it with C-x o,
 press g to reevaluate, RET to inspect an object or d to visit source.
 
+M-x sxcl-load-asd builds a trusted local Common Lisp system in the
+running editor. See “Loading local Common Lisp systems” in SXCL.org
+for the supported ASDF subset and dependency search path.
+
 Try the shared runtime from the shell
 
     ./sxcl --eval '(let ((f (compile nil (lambda (x) (+ x 2))))) (values (funcall f 40) (compiled-function-p f)))'

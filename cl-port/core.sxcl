@@ -26,6 +26,21 @@
           `(if ,(car clause) (progn ,@(cdr clause)) (cond ,@(cdr clauses)))
         `(or ,(car clause) (cond ,@(cdr clauses)))))))
 
+;; Elisp expands its own macros during CL calls. Its temporary symbols
+;; must not consume numbers from a dynamically bound CL counter.
+(defvar *gensym-counter* 0)
+
+(defun gensym (&optional (prefix "G"))
+  (unless (if (integerp prefix) (>= prefix 0) (stringp prefix))
+    (error 'type-error :datum prefix :expected-type '(or string (integer 0 *))))
+  (if (integerp prefix)
+      (make-symbol (concat "G" (elisp:number-to-string prefix)))
+    (let ((n *gensym-counter*))
+      (unless (and (integerp n) (>= n 0))
+        (error 'type-error :datum n :expected-type '(integer 0 *)))
+      (setq *gensym-counter* (1+ n))
+      (make-symbol (concat prefix (elisp:number-to-string n))))))
+
 (defmacro destructuring-bind (pattern expression &body forms)
   `(let* ,(sxcl--destructure pattern expression) ,@forms))
 

@@ -34,7 +34,7 @@
 ;;;; the files, so a module can depend on a sibling that comes later.
 (defun sxcl--asd-name (value)
   (let ((name (cond ((stringp value) value)
-                    ((and value (symbolp value)) (elisp:downcase (elisp:symbol-name value))))))
+                    ((and value (symbolp value)) (elisp:downcase (sxcl--designator value))))))
     (unless (sxcl--unit-name-p name)
       (error "Unsupported system or component name %S" value))
     name))
@@ -44,7 +44,8 @@
     (while tail
       (let ((key (pop tail)))
         (unless tail (error "Missing value for %S" key))
-        (unless (or (eq key :depends-on)
+        (unless (or (memq key '(:depends-on :pathname))
+                    (and (not (eq kind :system)) (eq key :if-feature))
                     (and (not (eq kind :file)) (memq key '(:serial :components)))
                     (and (eq kind :system)
                          (or (memq key '(:name :license :licence :author :maintainer
@@ -52,7 +53,9 @@
                                          :bug-tracker :source-control))
                              (and (eq key :in-order-to)
                                   (every (lambda (spec)
-                                           (equal (sxcl--asd-name (car spec)) "test-op"))
+                                           (and (consp spec) (symbolp (car spec))
+                                                (member (elisp:symbol-name (car spec))
+                                                        '("test-op" "asdf:test-op") :test #'equal)))
                                          (car tail))))))
           (error "Unsupported %S option %S" kind key))
         (pop tail)))))
@@ -71,9 +74,19 @@
           (error "Expected a leading DEFSYSTEM in %s" path))
         form))))
 
-(defun sxcl-asd-units (&rest files)
-  "Read the first declarative DEFSYSTEM in each trusted .asd file.
-Supply dependencies explicitly in any order. Return SXCL-BUILD-SYSTEM units."
+(defun sxcl--asd-path (base name options filep)
+  ;; A pathname overrides the location, never the component's logical name.
+  (let ((relative (getf options :pathname name)))
+    (unless (and (stringp relative) (plusp (length relative))
+                 (not (elisp:string-match "\\`[/~]\\|\\(?:\\`\\|/\\)\\.\\.\\(?:/\\|\\'\\)" relative)))
+      (error "Expected a relative component path, got %S" relative))
+    (let ((path (elisp:expand-file-name relative base)))
+      (if (and filep (not (and (getf options :pathname) (elisp:file-name-extension relative))))
+          (concat path ".lisp")
+        path))))
+
+(defun sxcl--asd-expand (definitions)
+  ;; Each entry pairs the absolute pathname with its unevaluated definition.
   (let ((groups (make-hash-table :test 'equal)) (units nil))
     (labels
         ((collect (kind name path options inherited)
@@ -82,11 +95,12 @@ Supply dependencies explicitly in any order. Return SXCL-BUILD-SYSTEM units."
            (sxcl--asd-options kind options)
            (if (eq kind :file)
                (progn
-                 (push (list* name (concat path ".lisp") inherited) units)
+                 (push (list* name path inherited) units)
                  (puthash name (list name) groups))
              (let ((previous nil) (members nil) (prefix (concat name ".")))
                (dolist (child (getf options :components))
-                 (unless (eq (car child) :static-file)
+                 (unless (or (eq (car child) :static-file)
+                             (not (sxcl--feature-p (getf (cddr child) :if-feature '(:and)))))
                    (unless (memq (car child) '(:module :file))
                      (error "Unsupported component %S" child))
                    (let* ((part (sxcl--asd-name (second child)))
@@ -94,24 +108,36 @@ Supply dependencies explicitly in any order. Return SXCL-BUILD-SYSTEM units."
                           (needs (mapcar (lambda (dep) (concat prefix (sxcl--asd-name dep)))
                                          (getf (cddr child) :depends-on))))
                      (when (and previous (getf options :serial)) (push previous needs))
-                     (collect (car child) id (elisp:expand-file-name part path)
+                     (collect (car child) id
+                              (sxcl--asd-path path part (cddr child) (eq (car child) :file))
                               (cddr child) (append inherited needs))
                      (setq members (append members (gethash id groups)) previous id))))
                (unless members (error "Empty component group %s" name))
                (puthash name members groups))))
          (members-of (name)
            (copy-list (or (gethash name groups) (error "Missing dependency %s" name)))))
-      (dolist (file files)
-        (let* ((path (elisp:expand-file-name (namestring file)))
-               (form (sxcl--asd-definition path))
-               (options (cddr form)))
-          (collect :system (sxcl--asd-name (second form)) (elisp:file-name-directory path)
+      (dolist (entry definitions)
+        (let* ((form (cdr entry)) (options (cddr form))
+               (dir (elisp:file-name-directory (car entry))))
+          (collect :system (sxcl--asd-name (second form))
+                   (if (getf options :pathname) (sxcl--asd-path dir nil options nil) dir)
                    options (mapcar #'sxcl--asd-name (getf options :depends-on)))))
-      (sxcl--system-order
-       (mapcar (lambda (unit)
-                 (list* (car unit) (second unit)
-                        (remove-duplicates (mapcan #'members-of (cddr unit)) :test #'equal)))
-               (nreverse units))))))
+      (values
+       (sxcl--system-order
+        (mapcar (lambda (unit)
+                  (list* (car unit) (second unit)
+                         (remove-duplicates (mapcan #'members-of (cddr unit)) :test #'equal)))
+                (nreverse units)))
+       groups))))
+
+(defun sxcl-asd-units (&rest files)
+  "Read the first declarative DEFSYSTEM in each trusted .asd file.
+Supply dependencies explicitly in any order. Return SXCL-BUILD-SYSTEM units."
+  (values (sxcl--asd-expand
+           (mapcar (lambda (file)
+                     (let ((path (elisp:expand-file-name (namestring file))))
+                       (cons path (sxcl--asd-definition path))))
+                   files))))
 
 (defun sxcl--input-key (inputs)
   ;; A change detector for local build inputs. Only load trusted artifacts.
@@ -223,7 +249,7 @@ Supply dependencies explicitly in any order. Return SXCL-BUILD-SYSTEM units."
                        (concat (elisp:prin1-to-string (cons :sxcl-system-2 (nreverse entries))) "\n")
                        :supersede)))
 
-(defun sxcl--build-graph (order outputs groups force)
+(defun sxcl--build-graph (order outputs groups force &optional resident)
   ;; GROUPS pairs each output directory with its complete load order.
   (let ((keys (make-hash-table :test 'equal)) (previous (make-hash-table :test 'equal))
         (records (make-hash-table :test 'equal)) (targets (make-hash-table :test 'equal))
@@ -232,6 +258,12 @@ Supply dependencies explicitly in any order. Return SXCL-BUILD-SYSTEM units."
         (elisp:sxcl--provider-files (make-hash-table :test 'equal))
         (compiler (sxcl--compiler-key)) (pending (list nil)) (changed nil))
     (declare (special elisp:sxcl--provider-files))
+    ;; An already loaded prerequisite supplies the exact keys of its live
+    ;; definitions. Never retire or execute its top-level forms a second time.
+    (dolist (entry resident)
+      (puthash (getf entry :name) (getf entry :key) keys)
+      (puthash (getf entry :name) entry records)
+      (puthash (elisp:file-truename (getf entry :source)) (getf entry :name) sources))
     (dolist (unit order)
       (let* ((name (car unit)) (file (cadr unit)) (source (elisp:file-truename file))
              (target (elisp:expand-file-name (concat name ".sxclc") (gethash name outputs))))
