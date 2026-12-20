@@ -123,6 +123,8 @@
   (let ((*read-eval* (or read-eval *read-eval*)))
     (sxcl--call-with-asd
      file (lambda (name)
-            (asdf:load-system name)
+            ;; A warning opens the byte compiler's temporary display buffer.
+            ;; Keep its log available without splitting the user's window.
+            (save-window-excursion (asdf:load-system name))
             (message "Loaded %s" name)
             name))))

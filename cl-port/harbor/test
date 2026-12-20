@@ -19,6 +19,7 @@ transient_only = '--transient' in sys.argv
 magit_only = '--magit' in sys.argv
 project_only = '--project' in sys.argv
 review_only = '--review' in sys.argv
+load_asd = review_only and bool(os.environ.get('SXCL_REVIEW_LIBRARY'))
 launcher = review_only or project_only or magit_only or transient_only or org_only or evil_only or geometry_only or completion_only or ((editing_only or clipboard_only or mini_only) and os.environ.get('SXCL_TEST_LAUNCHER') in ('1', '2'))
 no_tty = review_only or project_only or launcher and os.environ.get('SXCL_TEST_LAUNCHER') == '2'
 installed = launcher and os.environ.get('SXCL_TEST_EXECUTABLE')
@@ -48,7 +49,7 @@ if '--inside' not in sys.argv:
 
 profile = ('wtype' if use_wtype else 'us') + ('-compiled' if compiled else '')
 if review_only:
-    profile += '-review'
+    profile += '-review-asd' if load_asd else '-review'
 if project_only:
     profile += '-project'
 if magit_only:
@@ -424,6 +425,16 @@ try:
         review = Path(os.environ['SXCL_REVIEW_EXTENSION']).resolve(strict=True)
         target = home / 'review.txt'
         target.write_text('title\nkeep\n')
+        if load_asd:
+            # Start with only the ordinary Elpaca autoloads. Use the same
+            # registry an interactive session can set in init.sxcl.
+            review = review.parent / 'packages' / 'activate.el'
+            init = home / '.config/sxcl/init.sxcl'
+            init.parent.mkdir(parents=True, exist_ok=True)
+            init.write_text('(push (elisp:getenv "SXCL_REVIEW_LIBRARY") asdf:*central-registry*)\n')
+            os.environ['XDG_CACHE_HOME'] = tempfile.mkdtemp(prefix='cache-', dir=home)
+            for name in ('review.asd', 'review.sxcl'):
+                shutil.copyfile(root/'cl-port/examples/review'/name, home/name)
     if project_only:
         os.environ['SXCL_PROBE_OUTLINE'] = '1'
         example = home / 'examples/outline'
@@ -526,6 +537,17 @@ try:
     else:
         assert seen('device tty tty tty tty'), 'expected a terminal mirror'
     if review_only:
+        if load_asd:
+            expect(lambda: type_keys('-M', 'ctrl', '-k', 'u', '-m', 'ctrl',
+                                     '-M', 'alt', '-k', 'x', '-m', 'alt'), 'minibuffer')
+            expect(lambda: type_keys('sxcl-load-asd', '-k', 'Return'), 'system prompt')
+            type_keys('review.asd', '-k', 'Return')
+            loaded = 'review message Loaded review'
+            wait_for(lambda: seen(loaded), 'loading review.asd', 60)
+            # Observe the first painted layout after the build, not the
+            # command hook that runs while the file prompt is still active.
+            wait_for(lambda: 'layout single' in probe.read_text().split(loaded, 1)[1],
+                     'restoring editor layout')
         type_keys('new ')
         execute_extended('review:pin', 'review note')
         try:

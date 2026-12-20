@@ -225,6 +225,7 @@
     (unless (equal prompt sxcl-probe-last-prompt)
       (setq sxcl-probe-last-prompt prompt)
       (sxcl-probe-log (cond ((not prompt) "prompt closed")
+                            ((string-match "^Load trusted system definition:" prompt) "system prompt")
                             ((string-match "^Review note:" prompt) "review note")
                             ((string-match "^Replacement line:" prompt) "review replacement")
                             ((string-match "^Inspect dispatch" prompt) "dispatch input")

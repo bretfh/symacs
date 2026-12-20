@@ -1078,6 +1078,11 @@ cl-port/examples/review/build "$PWD/review-build" "$ELPACA" "$GOTO_CHG/goto-chg.
 [[file:cl-port/examples/review/review.asd][review.asd]] declares the Alexandria dependency and the path to the
 extension. =sxcl-build-asd= compiles the complete load order into one
 directory. The installed loader needs neither checkout to restart.
+To exercise the source path, use =cl-port/check-review= with
+=--wayland-asd= instead of =--wayland=. That run starts with just the
+Elpaca autoloads, sets the local CL registry in an isolated init file
+and types =C-u M-x sxcl-load-asd= on a fresh cache. It verifies that
+compiler warnings leave the original window layout in place.
 
 [[file:cl-port/install-elisp][install-elisp]] accepts a new directory, an Elpaca checkout and one or
 more trusted single-file packages. It leaves =activate.el= beside the

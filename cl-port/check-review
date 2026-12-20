@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
 port=$(cd "$(dirname "$0")" && pwd)
-if [[ $# -lt 3 || $# -gt 4 || (${4:-} && $4 != --wayland) ]]; then
-    echo 'usage: check-review ELPACA-SOURCE GOTO-CHG.el ALEXANDRIA-SOURCE [--wayland]' >&2
+if [[ $# -lt 3 || $# -gt 4 || (${4:-} && $4 != --wayland && $4 != --wayland-asd) ]]; then
+    echo 'usage: check-review ELPACA-SOURCE GOTO-CHG.el ALEXANDRIA-SOURCE [--wayland|--wayland-asd]' >&2
     exit 2
 fi
 root=${SXCL_BUILD_ROOT:-$port/.build}
@@ -15,6 +15,9 @@ export HOME=$out XDG_CONFIG_HOME=$out/.config XDG_STATE_HOME=$out/.local/state
 export SXCL_REVIEW_EXTENSION=$out/extension/review.el
 "${SXCL_TEST_EXECUTABLE:-$port/../sxcl}" -Q --batch -l "$SXCL_REVIEW_EXTENSION" \
     -l "$port/examples/review/check.el" </dev/null
-if [[ ${4:-} == --wayland ]]; then
+if [[ ${4:-} == --wayland-asd ]]; then
+    export SXCL_REVIEW_LIBRARY=$(realpath "$3")
+fi
+if [[ $# == 4 ]]; then
     exec "$port/check" --wayland --review
 fi
