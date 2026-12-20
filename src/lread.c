@@ -3035,28 +3035,15 @@ retry:
 	case '.': {
 		if (sxcl_source_p(readcharfun))
 			return read_atom(readcharfun, '.', 0);
-#ifdef HAVE_FPFLOAT
-		/* A standalone dot separates a pair.  Lexical Elisp also
-		   allows variables such as .branch in cond-let bindings. */
+		/* Only a standalone dot separates a pair. Names such as
+		   .branch and ..branch also occur in dynamically bound
+		   Elisp and in command-line expressions. */
 		c = readchar(readcharfun);
-		if (c >= 0) unreadchar(readcharfun, c);
-		if (c < '0' || c > '9') {
-			Lisp_Object lexical = find_symbol_value(Qlexical_binding);
-			if (UNBOUNDP(lexical) || NILP(lexical) || c <= 040 ||
-			    (c < 128 && strchr("\"';()[]#,`", c)))
-				return noseeum_cons(Qunbound, make_char('.'));
-		}
-
-		/* Note that read_atom will loop
-		   at least once, assuring that we will not try to UNREAD
-		   two characters in a row.
-		   (I think this doesn't matter anymore because there should
-		   be no more danger in unreading multiple characters) */
+		if (c >= 0)
+			unreadchar(readcharfun, c);
+		if (c <= 040 || (c < 128 && strchr("\"';()[]#,`", c)))
+			return noseeum_cons(Qunbound, make_char('.'));
 		return read_atom(readcharfun, '.', 0);
-
-#else				/* ! HAVE_FPFLOAT */
-		return noseeum_cons(Qunbound, make_char('.'));
-#endif				/* ! HAVE_FPFLOAT */
 	}
 
 	case '#': {

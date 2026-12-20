@@ -5,6 +5,15 @@
 (require 'pcase)
 (require 'let-alist)
 
+(ert-deftest sxcl-dotted-elisp-names ()
+  (dolist (mode '(nil t))
+    (let ((lexical-binding mode))
+      (should (equal (read "(.a ..b .child.key .5 (x . y))")
+                     (list (intern ".a") (intern "..b") (intern ".child.key")
+                           0.5 (cons 'x 'y))))
+      (should (equal (eval (read "(let-alist '((child (key . 9))) .child.key)"))
+                     9)))))
+
 (ert-deftest sxcl-let-alist-nested ()
   (let ((calls 0))
     (should (equal (let-alist (progn (setq calls (1+ calls))
