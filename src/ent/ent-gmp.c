@@ -556,7 +556,8 @@ ent_quo_BIGZ_T_INT_T(Lisp_Object l, Lisp_Object r)
 	}
 
 	bigz_set_long(ent_scratch_bigz, rr);
-	return make_bigq_bz(XBIGZ_DATA(l), ent_scratch_bigz);
+	bigq_set_bigz_bigz(ent_scratch_bigq, XBIGZ_DATA(l), ent_scratch_bigz);
+	return ent_mpq_downgrade_maybe(ent_scratch_bigq);
 }
 static Lisp_Object
 ent_quo_INT_T_BIGZ_T(Lisp_Object l, Lisp_Object r)
@@ -572,7 +573,8 @@ ent_quo_INT_T_BIGZ_T(Lisp_Object l, Lisp_Object r)
 	}
 
 	bigz_set_long(ent_scratch_bigz, ent_int(l));
-	return make_bigq_bz(ent_scratch_bigz, XBIGZ_DATA(r));
+	bigq_set_bigz_bigz(ent_scratch_bigq, ent_scratch_bigz, XBIGZ_DATA(r));
+	return ent_mpq_downgrade_maybe(ent_scratch_bigq);
 }
 
 static Lisp_Object

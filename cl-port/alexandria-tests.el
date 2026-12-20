@@ -30,7 +30,10 @@
              ("(alexandria:flatten '(1 (2 3) 4))" ((1 2 3 4)))
              ("(alexandria:hash-table-alist (alexandria:alist-hash-table '((:x . 42))))" (((:x . 42))))
              ("(funcall (alexandria:compose #'1+ #'1+) 40)" (42))
-             ("(values (alexandria:make-keyword \"hello\"))" (:hello))
+             ;; Check identity in CL. Elisp :hello represents CL :HELLO.
+             ("(let ((key (alexandria:make-keyword \"hello\")))
+                 (values (eq key :|hello|) (eq key :hello) (symbol-name key)))"
+              (t nil "hello"))
              ("(alexandria-2:line-up-first 6 (+ 1) (* 6))" (42))
              ("(alexandria-2:row-major-index '(3 5) 2 1)" (11))
              ("(alexandria-2:rmajor-to-indices '(3 5) 11)" ((2 1)))
