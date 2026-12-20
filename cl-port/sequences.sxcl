@@ -33,7 +33,8 @@
   seq)
 
 (defun sxcl--cl-nreverse (seq)
-  (if (listp seq)
+  (if (or (listp seq)
+          (and (not (sxcl--array-header seq)) (not (elisp:stringp seq))))
       (elisp:nreverse seq)
     (let ((left 0) (right (1- (length seq))))
       (while (< left right)
@@ -44,8 +45,8 @@
       seq)))
 
 (defun sxcl--cl-reverse (seq)
-  (if (listp seq) (elisp:reverse seq)
-    (nreverse (copy-seq seq))))
+  (if (sxcl--array-header seq) (nreverse (copy-seq seq))
+    (elisp:reverse seq)))
 
 (defun sxcl--sequence-value (seq)
   (if (sxcl--array-header seq)

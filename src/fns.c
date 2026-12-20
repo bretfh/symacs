@@ -315,6 +315,56 @@ retry:
 #endif
 }
 
+/* Compare a bounded list prefix. A dotted tail ends the list and a
+   cycle exceeds any finite bound, even when the bound is very large. */
+static int
+compare_length(Lisp_Object sequence, Lisp_Object limit)
+{
+	EMACS_INT n, length = 0;
+	Lisp_Object slow = sequence;
+
+	CHECK_INT(limit);
+	n = XINT(limit);
+	if (CONSP(sequence) || NILP(sequence)) {
+		while (CONSP(sequence)) {
+			if (length >= n)
+				return 1;
+			sequence = XCDR(sequence);
+			if (++length % 2 == 0)
+				slow = XCDR(slow);
+			if (EQ(slow, sequence))
+				return 1;
+		}
+	} else {
+		length = XINT(Flength(sequence));
+	}
+	return (length > n) - (length < n);
+}
+
+DEFUN("length<", Flength_less, 2, 2, 0, /*
+Return t if SEQUENCE is shorter than LIMIT. Stop at LIMIT conses.
+*/
+      (sequence, limit))
+{
+	return compare_length(sequence, limit) < 0 ? Qt : Qnil;
+}
+
+DEFUN("length=", Flength_equal, 2, 2, 0, /*
+Return t if SEQUENCE has exactly LIMIT elements.
+*/
+      (sequence, limit))
+{
+	return compare_length(sequence, limit) == 0 ? Qt : Qnil;
+}
+
+DEFUN("length>", Flength_greater, 2, 2, 0, /*
+Return t if SEQUENCE is longer than LIMIT. Stop at LIMIT conses.
+*/
+      (sequence, limit))
+{
+	return compare_length(sequence, limit) > 0 ? Qt : Qnil;
+}
+
 DEFUN("safe-length", Fsafe_length, 1, 1, 0,	/*
 Return the length of a list, but avoid error or infinite loop.
 This function never gets an error.  If LIST is not really a list,
@@ -1838,15 +1888,50 @@ Lisp_Object remrassq_no_quit(Lisp_Object value, Lisp_Object alist)
 }
 
 DEFUN("nreverse", Fnreverse, 1, 1, 0,	/*
-Reverse LIST by destructively modifying cdr pointers.
-Return the beginning of the reversed list.
-Also see: `reverse'.
+Reverse SEQUENCE in place and return the result.
+For a list this reverses cdr pointers. For a string return a new string.
 */
-      (list))
+      (sequence))
 {
 	struct gcpro gcpro1, gcpro2;
 	REGISTER Lisp_Object prev = Qnil;
-	REGISTER Lisp_Object tail = list;
+	REGISTER Lisp_Object tail = sequence;
+
+	if (VECTORP(sequence)) {
+		EMACS_INT i, n = XVECTOR_LENGTH(sequence);
+		Lisp_Object *data = XVECTOR_DATA(sequence);
+		CHECK_LISP_WRITEABLE(sequence);
+		for (i = 0; i < n / 2; i++) {
+			Lisp_Object tmp = data[i];
+			data[i] = data[n - 1 - i];
+			data[n - 1 - i] = tmp;
+		}
+		return sequence;
+	}
+	if (BIT_VECTORP(sequence)) {
+		Lisp_Bit_Vector *bits = XBIT_VECTOR(sequence);
+		size_t i, n = bit_vector_length(bits);
+		CHECK_LISP_WRITEABLE(sequence);
+		for (i = 0; i < n / 2; i++) {
+			int bit = bit_vector_bit(bits, i);
+			set_bit_vector_bit(bits, i, bit_vector_bit(bits, n - 1 - i));
+			set_bit_vector_bit(bits, n - 1 - i, bit);
+		}
+		return sequence;
+	}
+	if (STRINGP(sequence)) {
+		Bytecount n = XSTRING_LENGTH(sequence);
+		Lisp_Object result = make_uninit_string(n);
+		Bufbyte *src = XSTRING_DATA(sequence), *end = src + n;
+		Bufbyte *dest = XSTRING_DATA(result) + n;
+		while (src < end) {
+			Bufbyte *start = src;
+			INC_CHARPTR(src);
+			dest -= src - start;
+			memcpy(dest, start, src - start);
+		}
+		return result;
+	}
 
 	/* We gcpro our args; see `nconc' */
 	GCPRO2(prev, tail);
@@ -1863,13 +1948,16 @@ Also see: `reverse'.
 }
 
 DEFUN("reverse", Freverse, 1, 1, 0,	/*
-Reverse LIST, copying.  Return the beginning of the reversed list.
-See also the function `nreverse', which is used more often.
+Return a reversed copy of SEQUENCE, leaving its elements shared.
 */
-      (list))
+      (sequence))
 {
 	Lisp_Object reversed_list = Qnil;
-	EXTERNAL_LIST_LOOP_2(elt, list) {
+	if (STRINGP(sequence))
+		return Fnreverse(sequence);
+	if (VECTORP(sequence) || BIT_VECTORP(sequence))
+		return Fnreverse(Fcopy_sequence(sequence));
+	EXTERNAL_LIST_LOOP_2(elt, sequence) {
 		reversed_list = Fcons(elt, reversed_list);
 	}
 	return reversed_list;
@@ -3926,6 +4014,9 @@ void syms_of_fns(void)
 	DEFSUBR(Frandomb);
 #endif
 	DEFSUBR(Flength);
+	DEFSUBR(Flength_less);
+	DEFSUBR(Flength_equal);
+	DEFSUBR(Flength_greater);
 	DEFSUBR(Fsafe_length);
 	DEFSUBR(Fstring_equal);
 	DEFSUBR(Fcompare_strings);

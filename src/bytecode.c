@@ -247,22 +247,6 @@ static void meter_code(Opcode prev_opcode, Opcode this_opcode)
 
 #endif				/* BYTE_CODE_METER */
 
-static Lisp_Object bytecode_nreverse(Lisp_Object list)
-{
-	REGISTER Lisp_Object prev = Qnil;
-	REGISTER Lisp_Object tail = list;
-
-	while (!NILP(tail)) {
-		REGISTER Lisp_Object next;
-		CHECK_CONS(tail);
-		next = XCDR(tail);
-		XCDR(tail) = prev;
-		prev = tail;
-		tail = next;
-	}
-	return prev;
-}
-
 /* Apply compiled-function object FUN to the NARGS evaluated arguments
    in ARGS, and return the result of evaluation. */
 Lisp_Object
@@ -1036,7 +1020,7 @@ execute_optimized_program(const Opbyte *program,
 		}
 
 		case Bnreverse:
-			TOP = bytecode_nreverse(TOP);
+			TOP = Fnreverse(TOP);
 			break;
 
 		case Bcar_safe:

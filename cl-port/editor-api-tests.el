@@ -43,6 +43,13 @@
 
 (defun sxcl-test-editor-api ()
   (sxcl-test-loading-primitives)
+  (let ((cycle (list t)) (vec (vector 1 2 3)))
+    (setcdr cycle cycle)
+    (prin1 (list (length= '(a . b) 1) (length< "abc" 4) (length= vec 3)
+                 (length> nil -1) (length> cycle 10) (length= cycle 2)
+                 (length< cycle 3) (length= (record 'item 1) 2)
+                 (reverse vec) (eq vec (nreverse vec)) vec
+                 (reverse "abx") (nreverse (copy-sequence "abc")))))
   (prin1 (list (ceiling 7 3) (ceiling 7 -3) (truncate -7 3)
                (round -5 2) (round 5 2) (round 7 2) (round -7 2)
                (round 18014398509481987 2)

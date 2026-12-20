@@ -1788,6 +1788,16 @@ integer and ratio conversions round halfway cases to even. CL =eql=
 and its hash tables compare numeric values, including complex parts,
 without changing Elisp's =eql=.
 
+[[file:cl-port/check-json][check-json]] compares GNU =json.el= in both editors with interpreted and
+compiled callers. Supply a trusted ST-JSON checkout to exercise both
+languages. CL writes the buffer, Elisp parses the JSON and edits an array,
+then CL reads the new text after a collection. This works with ST-JSON
+=4a0025b=. The two libraries keep their own object representations.
+
+#+begin_src sh
+cl-port/check-json /path/to/ST-JSON
+#+end_src
+
 Run =cl-port/check-binding-arrows /path/to/binding-arrows= with revision
 =46bcba8=. The [[file:cl-port/binding-arrows-tests.el][driver]] implements the three test forms used by this
 checkout. All 45 upstream tests pass in source and compiled modes,
@@ -4409,8 +4419,8 @@ Harbor supports one graphical frame. Very tight splits may clip. The
 view still copies completed display rows on refresh. Direct glyph
 output and damage-driven painting are open. Compositor input methods
 and cluster-aware editing still need work. File prompts use the editor
-minibuffer. There is no graphical file dialog or general adapter for
-arbitrary package menus yet.
+minibuffer. The menu bar accepts package keymaps and Easy Menu definitions.
+Graphical file dialogs are still open.
 
 Two ideas from the other local systems are worth testing later. Pine's
 derived regions suggest trying a live view attached to buffer extents.

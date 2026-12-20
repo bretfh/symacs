@@ -27,6 +27,10 @@
        (chars (mapcar 'ucs-char codes))
        (text (apply 'string chars))
        (table (make-char-table 'generic)))
+  (let ((mixed (concat "a" text "bc")))
+    (sxcl-check-unicode
+     (equal (reverse mixed) (concat "cb" (apply 'string (reverse chars)) "a")) 'reverse)
+    (sxcl-check-unicode (equal (nreverse (reverse mixed)) mixed) 'nreverse))
   (dolist (ch chars)
     (sxcl-check-unicode (eq ch (apply 'make-char (split-char ch))) (split-char ch))
     (put-char-table ch (char-ucs ch) table))
