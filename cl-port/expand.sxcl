@@ -7,8 +7,10 @@
 (defun sxcl--symbol-macro (name scope)
   ;; ASSQ stops at the nearest variable binding, including a lexical
   ;; binding that shadows an outer symbol macro. NIL is a valid expansion.
-  (let ((binding (cdr (assq name scope))))
-    (when (eq (car-safe binding) sxcl--symbol-expansion) binding)))
+  (let ((entry (assq name scope)))
+    (if entry
+        (when (eq (car-safe (cdr entry)) sxcl--symbol-expansion) (cdr entry))
+      (sxcl--global-symbol-macro name))))
 
 ;; Macro expanders are SXCL closures. Keep them off the Elisp function
 ;; cell so loading, for example, SXCL's WHEN does not change Elisp.
@@ -29,5 +31,6 @@
                 (or (setq expansion (and form (symbolp form) (sxcl--symbol-macro form scope)))
                     (setq macro (and (consp form) (sxcl--macro-function (car form) scope)))))
       (when (> (setq depth (1+ depth)) 100) (error "Recursive macro: %S" form))
-      (setq form (if expansion (cdr expansion) (sxcl--apply-expander macro form scope))))
+      (setq form (if expansion (sxcl--expand-symbol expansion form scope)
+                   (sxcl--run-macro-hook macro form scope))))
     (if report (cons form (> depth 0)) form)))

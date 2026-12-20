@@ -287,7 +287,7 @@ Advice can query a command before it has a definition."
                        (void-function nil)))
          (code (sxcl--function-code definition)))
     (cond ((and (fboundp 'oclosure-interactive-form)
-                (sxcl--closure-properties definition))
+                (oclosure-type definition))
            (condition-case nil
                (oclosure-interactive-form definition)
              (cl-no-applicable-method (function-interactive code))))

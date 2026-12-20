@@ -986,9 +986,15 @@ Lisp_Object sxcl_function_code(Lisp_Object fun)
    function. Ask the same question during completion and dispatch. */
 Lisp_Object sxcl_closure_interactive_form(Lisp_Object fun)
 {
-	if (SXCL_CLOSUREP(fun) && !NILP(XSXCL_CLOSURE(fun)->properties)
-	    && !NILP(Ffboundp(Qinteractive_form)))
-		return call1(Qinteractive_form, fun);
+	if (SXCL_CLOSUREP(fun)) {
+		Lisp_Object props = XSXCL_CLOSURE(fun)->properties;
+		/* Only typed Elisp closures use inherited interactive specs.
+		   CL lambda metadata has no type in the first slot. */
+		if (VECTORP(props) && XVECTOR_LENGTH(props) > 0
+		    && !NILP(XVECTOR_DATA(props)[0])
+		    && !NILP(Ffboundp(Qinteractive_form)))
+			return call1(Qinteractive_form, fun);
+	}
 	return Qnil;
 }
 

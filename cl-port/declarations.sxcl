@@ -19,6 +19,16 @@
 
 (deftype compiled-function () '(satisfies compiled-function-p))
 
+(defun function-lambda-expression (function)
+  "Return the retained lambda, possible lexical context and source name."
+  (unless (functionp function)
+    (error 'type-error :datum function :expected-type 'function))
+  (let ((info (sxcl--closure-properties function)))
+    (if (and (elisp:vectorp info) (= (length info) 5)
+             (null (aref info 0)) (eq (aref info 1) :sxcl-lambda))
+        (values (aref info 4) (aref info 3) (aref info 2))
+      (values nil t nil))))
+
 (defun compile-file-pathname (file &key output-file &allow-other-keys)
   (pathname (sxcl--compiled-path (namestring file) (when output-file (namestring output-file)))))
 
@@ -51,7 +61,7 @@
     (case kind
       (special
        (dolist (name args)
-         (put (sxcl--writable (sxcl--variable name)) 'sxcl-special t)))
+         (put (sxcl--check-special name) 'sxcl-special t)))
       ((inline notinline)
        (dolist (name args)
          (put (sxcl--function-name name) 'sxcl-inline-policy kind)))

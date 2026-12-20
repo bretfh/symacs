@@ -16,7 +16,13 @@
   (:documentation "Return the rows to show for OBJECT."))
 
 (defmethod sxcl-inspection-fields ((object t))
-  (list (list "Value" object)))
+  (if (functionp object)
+      (multiple-value-bind (expression lexical name) (function-lambda-expression object)
+        (append (when name (list (list "Name" name)))
+                (list (list "Compiled" (compiled-function-p object))
+                      (list "May close over bindings" lexical))
+                (when expression (list (list "Lambda" expression)))))
+    (list (list "Value" object))))
 
 (defmethod sxcl-inspection-fields ((object standard-object))
   (mapcar (lambda (spec)

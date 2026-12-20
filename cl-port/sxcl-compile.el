@@ -19,7 +19,8 @@
 ;; Version 11 links CL character conversions and numeric operations.
 ;; Version 12 gives CL string comparisons and MAKE-STRING their own cells.
 ;; Version 13 separates CL property and function access from editor metadata.
-(defconst sxcl--file-version 13)
+;; Version 14 links CL FBOUNDP and records closure names and lexical context.
+(defconst sxcl--file-version 14)
 
 (defun sxcl--pathname-class-p (class)
   (and class (eq (aref class 1) (car (sxcl--exported sxcl--cl "pathname")))))

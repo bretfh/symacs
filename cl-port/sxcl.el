@@ -143,7 +143,7 @@
   (call-with-dynamic-bindings names values body))
 
 (defun sxcl--define-constant (name value doc)
-  (when (or (get name 'sxcl-special)
+  (when (or (get name 'sxcl-special) (get name 'sxcl-symbol-macro)
             (and (boundp name)
                  (not (and (get name 'sxcl-constant) (eql (symbol-value name) value)))))
     (error "Conflicting definition of constant %S" name))
@@ -184,7 +184,7 @@
     (let ((depth 0) macro next)
       (while (and (consp form) (symbolp (car form))
                   (setq macro (sxcl--compiler-macro (car form) scope))
-                  (not (eq form (setq next (sxcl--apply-expander macro form scope)))))
+                  (not (eq form (setq next (sxcl--run-macro-hook macro form scope)))))
         (when (> (setq depth (1+ depth)) 100) (error "Recursive compiler macro"))
         (setq form (sxcl--expand next scope)))))
   form)
@@ -267,8 +267,23 @@
                 (t (push (list var (list lexical--access (list flags) init)) lowered)))))
       (if lowered (list (if sequential 'let* 'let) lowered code) code))))
 
+(defvar sxcl--retain-lambda-source nil)
+
+(defun sxcl--lambda-source (params body name)
+  ;; Recompiling the returned lambda must preserve RETURN-FROM. Leave
+  ;; declarations and interactive specifications outside the implicit block.
+  (if (null name) (cons 'lambda (cons params body))
+    (let (prefix)
+      (when (and (cdr body) (stringp (car body))) (push (pop body) prefix))
+      (when (eq (car-safe (car body)) 'interactive) (push (pop body) prefix))
+      (while (eq (car-safe (car body)) 'declare) (push (pop body) prefix))
+      (append (list 'lambda params) (nreverse prefix)
+              (list (cons 'block (cons name body)))))))
+
 (defun sxcl--lambda (params body scope &optional name global context)
-  (let* ((doc (and (cdr body) (stringp (car body)) (pop body)))
+  (let* ((source (and sxcl--retain-lambda-source (not context)
+                      (sxcl--lambda-source params body name)))
+         (doc (and (cdr body) (stringp (car body)) (pop body)))
          (spec (and (eq (car-safe (car body)) 'interactive) (pop body)))
          (env (make-symbol "sxcl-env"))
          (slot (make-symbol "sxcl-slot"))
@@ -286,9 +301,55 @@
                 (append (list 'lambda (cons env (cons slot args)))
                         (and doc (list doc)) (and spec (list spec)) (list code)))
           (cons 'vector (mapcar 'cdr (cddr boundary)))
-          (nth 2 parsed))))
+          (nth 2 parsed)
+          ;; Quoted metadata is shared by every instance of this lambda.
+          ;; Slot zero is reserved for typed Elisp closures. Do not put
+          ;; the environment, its values or any source markers here.
+          (list 'quote (vector nil :sxcl-lambda
+                               (if (and global (get global 'sxcl-accessor))
+                                   (list 'setf name) name)
+                               (and (or scope (cddr boundary)) t) source)))))
 
 (defconst sxcl--symbol-expansion (make-symbol "sxcl-symbol-expansion"))
+
+(defun sxcl--define-symbol-macro (name expansion)
+  (sxcl--writable (sxcl--variable name))
+  (when (get name 'sxcl-special)
+    (error "Cannot define a symbol macro for special variable %S" name))
+  ;; The wrapper gives NIL expansions an identity and carries the origin
+  ;; of this particular definition through reload and rollback.
+  (let ((binding (cons sxcl--symbol-expansion expansion)))
+    (sxcl--record-binding :symbol-macro name binding)
+    (sxcl--remember-definition binding nil)
+    (put name 'sxcl-symbol-macro binding))
+  name)
+
+(defun sxcl--global-symbol-macro (name)
+  (let ((binding (get name 'sxcl-symbol-macro)))
+    (if (and binding sxcl--observed-macros)
+        (sxcl--observe-expander name binding :symbol-macro)
+      binding)))
+
+(defun sxcl--check-special (name)
+  (when (get name 'sxcl-symbol-macro)
+    (error "Cannot proclaim symbol macro %S special" name))
+  (sxcl--writable (sxcl--variable name)))
+
+(defconst sxcl--default-macro-hook (car (sxcl--exported sxcl--cl "funcall")))
+(defvar *macroexpand-hook* sxcl--default-macro-hook)
+(put '*macroexpand-hook* 'sxcl-special t)
+
+(defun sxcl--run-macro-hook (macro form scope)
+  ;; Ordinary SETF and type expanders have their own calling protocols.
+  (if (eq *macroexpand-hook* sxcl--default-macro-hook)
+      (sxcl--apply-expander macro form scope)
+    (let ((sxcl--expansion-scope scope))
+      (funcall *macroexpand-hook* macro form scope))))
+
+(defun sxcl--expand-symbol (binding form scope)
+  (if (eq *macroexpand-hook* sxcl--default-macro-hook)
+      (cdr binding)
+    (sxcl--run-macro-hook (sxcl--symbol-expander (cdr binding)) form scope)))
 
 ;; The emitter needs macro lookup before it can compile CORE.
 (defun sxcl--global-macro (op)
@@ -431,15 +492,17 @@
       ;; over runtime variables of the program it is expanding.
       (let ((env nil))
         (dolist (entry outer)
-          (when (and (eq (car-safe (car entry)) 'function)
-                     (not (symbolp (cdr entry))))
+          (when (or (and (eq (car-safe (car entry)) 'function)
+                         (not (symbolp (cdr entry))))
+                    (and (eq (car-safe (cdr entry)) sxcl--symbol-expansion)
+                         (eq entry (assq (car entry) outer))))
             (push entry env)))
         (push (cons (cons 'function (car def))
                     (eval (lexical--finish (sxcl--macro-lambda def (nreverse env)))))
               scope)))
     scope))
 
-(defun sxcl--define-function (name function params &optional doc generic)
+(defun sxcl--define-function (name function params &optional doc generic existing)
   ;; A generic has a stable function cell. Its methods may belong to
   ;; different projects, so only roll back the cell on creation failure.
   (if generic
@@ -447,25 +510,39 @@
         (push (sxcl--binding-snapshot :function name) sxcl--generation-undo))
     (sxcl--record-binding :function name function))
   (put name 'sxcl-function-doc doc)
-  (sxcl--remember-definition function params)
+  (unless existing (sxcl--remember-definition function params))
   (put name 'sxcl-macro nil)
   (defalias name function)
-  (sxcl--publish-command name function)
+  (if (commandp function) (sxcl--publish-command name function)
+    (sxcl--withdraw-command name))
   name)
 
-(defun sxcl--define-macro (name function params &optional doc)
+(defun sxcl--unbind-function (name)
+  ;; A function snapshot includes the CL macro and documentation. Keep
+  ;; the old closure callable for anyone who already holds it.
+  (sxcl--record-binding :function name sxcl--absent)
+  (when (get name 'sxcl-compiler-macro)
+    (sxcl--record-binding :compiler-macro name nil)
+    (put name 'sxcl-compiler-macro nil))
+  (sxcl--withdraw-command name)
+  (put name 'sxcl-macro nil)
+  (put name 'sxcl-function-doc nil)
+  (fmakunbound name))
+
+(defun sxcl--define-macro (name function params &optional doc existing)
   (sxcl--record-binding :macro name function)
   (put name 'sxcl-function-doc doc)
-  (sxcl--remember-definition function params)
+  (unless existing (sxcl--remember-definition function params))
+  (sxcl--withdraw-command name)
   (put name 'sxcl-macro function)
   name)
 
 (defun sxcl--defvar (form scope)
-  (let ((name (sxcl--writable (sxcl--variable (cadr form)))))
+  (let ((name (sxcl--check-special (cadr form))))
     (when (or (> (length form) 4) (and (eq (car form) 'defparameter) (not (cddr form))))
       (error "Invalid variable definition: %S" form))
     (let ((quoted (list 'quote name)))
-      (list 'progn (list 'put quoted ''sxcl-special t)
+      (list 'progn (list 'put (list 'sxcl--check-special quoted) ''sxcl-special t)
             (when (nth 3 form)
               (list 'put quoted ''variable-documentation (nth 3 form)))
             (when (cddr form)
@@ -488,7 +565,7 @@
 (defun sxcl--cl-fdefinition (name)
   "Return the current global callable, including package and SETF bindings."
   (let ((op (sxcl--function-name name)))
-    (indirect-function (or (get op 'sxcl-adapter) op))))
+    (or (get op 'sxcl-macro) (indirect-function (or (get op 'sxcl-adapter) op)))))
 
 (defun sxcl--cl-functionp (object)
   "A symbol designates a function but is not itself a CL function."
@@ -662,6 +739,11 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
   (let ((sxcl--expansion-scope env))
     (declare (special sxcl--expansion-scope))
     (funcall expander form env)))
+
+(sxcl-defun sxcl--symbol-expander (expansion)
+  (lambda (form environment)
+    (declare (ignore form environment))
+    expansion))
 
 (sxcl-defun sxcl--cl-macro-function (name &optional env)
   (let ((expander (sxcl--macro-function name env)))

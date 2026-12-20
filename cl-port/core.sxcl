@@ -55,6 +55,15 @@
                    progn progv quote return-from setq symbol-macrolet tagbody
                    the throw unwind-protect)) t nil))
 
+(defun fboundp (name)
+  (let ((op (if (symbolp name) name (sxcl--function-name name))))
+    (if (or (elisp:fboundp op) (sxcl--global-macro op) (special-operator-p op)) t nil)))
+
+(defmacro define-symbol-macro (name expansion)
+  (sxcl--variable name)
+  `(eval-when (:compile-toplevel :load-toplevel :execute)
+     (sxcl--define-symbol-macro ',name ',expansion)))
+
 (defmacro defconstant (name value &optional doc)
   (sxcl--variable name)
   (unless (or (null doc) (stringp doc)) (error "Expected a documentation string"))
@@ -63,7 +72,8 @@
 
 (defun constantp (form &optional environment)
   ;; Recognize the portable minimum without running arbitrary code.
-  (declare (ignore environment))
+  (when (and (symbolp form) (sxcl--symbol-macro form environment))
+    (setq form (macroexpand form environment)))
   (cond ((symbolp form) (or (null form) (eq form t) (keywordp form)
                             (sxcl--note-constant form)))
         ((consp form) (and (eq (car form) 'quote) (consp (cdr form)) (null (cddr form))))

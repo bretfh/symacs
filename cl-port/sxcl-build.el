@@ -18,6 +18,7 @@
   (case kind
     (:constant (if (boundp name) (symbol-value name) sxcl--absent))
     (:macro (get name 'sxcl-macro))
+    (:symbol-macro (get name 'sxcl-symbol-macro))
     (:compiler-macro (get name 'sxcl-compiler-macro))
     (t (if (fboundp name) (symbol-function name) sxcl--absent))))
 
@@ -33,6 +34,7 @@
        (if (eq value sxcl--absent) (makunbound name) (set name value))
        (put name 'variable-documentation (nth 3 entry))
        (put name 'sxcl-constant (nth 4 entry)))
+      (:symbol-macro (put name 'sxcl-symbol-macro value))
       (:compiler-macro (put name 'sxcl-compiler-macro value))
       (t
        (unless (eq kind :macro)
@@ -69,7 +71,7 @@
                    sxcl--generation-bindings)
           (unless (eq kind :alias)
             (sxcl--index-definition kind label (and (eq kind :function) (commandp value) t)))
-          (when (and provider (memq kind '(:constant :function)))
+          (when (and provider (not (eq value sxcl--absent)) (memq kind '(:constant :function)))
             (puthash (if (eq kind :constant) name value)
                      (list nil provider (if (eq kind :constant) :constant :helper) label pos)
                      sxcl--generation-watch)))))))
@@ -82,7 +84,7 @@
       ;; C-M-x may have replaced the original closure from the same
       ;; source. Keep unrelated replacements made outside the project.
       (when (or (eq (car item) live)
-                (and (memq kind '(:macro :compiler-macro :function))
+                (and (memq kind '(:macro :symbol-macro :compiler-macro :function))
                      (not (symbolp live)) (equal file (nth 2 (sxcl-definition live)))))
         (push (sxcl--binding-snapshot kind name) sxcl--generation-undo)
         (sxcl--restore-binding before)))))

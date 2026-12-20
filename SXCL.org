@@ -1479,8 +1479,8 @@ The default SXCL installation has no dependency on that checkout.
 
 At =bd780c8= the [[file:cl-port/miser-surface.el][inventory]] reads the 978 external names in
 =src/kernel/common-lisp.lisp= as data and asks the running CL package
-which it exports. SXCL exports 869 of those names. The remaining
-109 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
+which it exports. SXCL exports 874 of those names. The remaining
+104 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
 options in an exported operation need independent behavioral tests.
 
 The [[file:cl-port/miser-tests.el][client]] loads the original files from Miser's =src/compiler/= directory.
@@ -1617,6 +1617,20 @@ directory, detects a PNG by extension and selects a text clause for HTML.
 The external =file= probe is conditional on ASDF 3, which SXCL does not
 advertise. Run =cl-port/check-trivial-mimes /path/to/trivial-mimes=.
 
+** Keeping a live editor marker in a Common Lisp global
+
+Run =cl-port/check-global-vars /path/to/global-vars= on a trusted
+checkout. The [[file:cl-port/check-global-vars][driver]] builds upstream =c749f32= and its test system through
+ASDF. Its portable definitions expand variables into =symbol-value=
+places. The reader accepts the library's =.value-key.= symbol and still
+distinguishes the dot in =(a . b)= and the number =.5=.
+
+Both the build process and a fresh editor loading just the two compiled
+systems pass all 17 upstream assertions. The latter also compiles an
+interactive CL command. Elisp calls it, inserts text before its marker
+and runs the collector. The marker obtained through the global variable
+is still the identical object and moves from position 3 to 4.
+
 ** Searching a live buffer with CL-PPCRE
 
 Run =cl-port/check-ppcre /path/to/cl-ppcre= on a trusted checkout.
@@ -1748,6 +1762,29 @@ The returned function and its siblings still share the captured cells.
 =compiled-function-p= distinguishes interpreted closures from compiled
 ones. =compile-file-pathname= uses the compiler's output naming rule.
 General warning and failure reporting remains open.
+
+=function-lambda-expression= returns the CL lambda when retained, a
+flag indicating a possible lexical environment, and the source name.
+The [[file:cl-port/inspector.sxcl][inspector]] exposes these fields on ordinary functions. Evaluating a
+form in the editor keeps the lambda even when compiled in memory.
+File compilation omits the body. A named function includes its implicit
+=block= so recompiling the lambda preserves =return-from=. A lambda
+alone cannot reconstruct captured cells. Pass the live function to
+=compile= to retain them.
+
+#+begin_src lisp
+(defun step-by-two (x) (return-from step-by-two (+ x 2)))
+(multiple-value-bind (form lexical name)
+    (function-lambda-expression #'step-by-two)
+  (values name lexical (funcall (compile nil form) 40)))
+;; STEP-BY-TWO, NIL, 42
+#+end_src
+
+=fboundp= recognizes CL macros, special operators and =(setf name)=
+bindings. Use =(setf (fdefinition name) fn)= to install a function and
+=fmakunbound= to remove it. Replacing an exported command with an
+ordinary function withdraws its qualified =M-x= entry. A caller holding
+the old closure can still call it.
 
 #+begin_src lisp
 (let* ((n 0)
@@ -2181,8 +2218,13 @@ circular.
 
 ** Compiling an SXCL library
 
-Recompile older =.sxclc= files from source for format 13. It separates
-CL property and function access from Elisp, and stores pathname constants
+Recompile older =.sxclc= files from source for format 14. Compiled calls
+to =fboundp= now use the CL function namespace. The format keeps names
+and lexical context flags on CL closures. System build keys include the
+format version.
+
+Format 13 separated
+CL property and function access from Elisp, and stored pathname constants
 by namestring. Both =#P= and pathnames computed using =#.= can be loaded
 in a fresh editor without evaluating the source again.
 
@@ -2330,8 +2372,12 @@ or several bytecode records. Each retains the original form's location.
   callable expander. Pass the environment explicitly to see a local
   macro or a shadowing function binding. SETF expanders use the same
   context. Ordinary function parameters still require variable names.
-- =symbol-macrolet= introduces a local expansion in the variable
-  namespace. A closer lexical binding shadows it. Assignment through
+- =define-symbol-macro= supplies a global expansion and =symbol-macrolet=
+  supplies a local one. A closer lexical binding shadows either one.
+  A global expansion can be =nil=. The compiler records the provider
+  only when its expansion wins lookup. Changing it rebuilds the caller.
+  A failed build restores the earlier expansion and caller.
+  =*macroexpand-hook*= receives the expander, form and environment. Assignment through
   =setq= uses the same place expansion as =setf=. A free =special= declaration in
   a function, =let= body or =locally= refers to the current dynamic
   binding even when an outer lexical binding has the same name.
@@ -2344,7 +2390,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 376 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 385 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.

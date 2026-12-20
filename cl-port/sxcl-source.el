@@ -34,6 +34,7 @@ A generated accessor points at the DEFCLASS form that created it."
       (or (gethash (or (get object 'sxcl-macro)
                        (and (fboundp object) (indirect-function object)))
                    sxcl--definitions)
+          (gethash (get object 'sxcl-symbol-macro) sxcl--definitions)
           (gethash (get object 'sxcl-class) sxcl--definitions))
     (gethash object sxcl--definitions)))
 
@@ -89,6 +90,7 @@ A generated accessor points at the DEFCLASS form that created it."
           '(nil))))
      (t
       (let* ((sxcl--compiling (not (eq sxcl-mode :eval)))
+             (sxcl--retain-lambda-source (or sxcl--debug-build (memq sxcl-mode '(:eval :bytecode))))
              (sxcl-code (lexical--finish (sxcl--collect sxcl-form sxcl-scope))))
         (cond ((eq sxcl-mode :eval) (eval sxcl-code))
               ((eq sxcl-mode :bytecode) (funcall (byte-compile (list 'lambda nil sxcl-code))))
@@ -591,7 +593,7 @@ Descend only through forms whose bodies are processed at top level."
               (sxcl--read-next)
               (unless (member op '("progn" "locally")) (sxcl--read-next))
               (setq positions (nconc (sxcl--source-definitions name) positions)))))
-         ((and *package* (member op '("defun" "defmacro" "defclass" "defstruct" "define-condition" "deftype" "defgeneric" "defmethod")))
+         ((and *package* (member op '("defun" "defmacro" "define-symbol-macro" "defclass" "defstruct" "define-condition" "deftype" "defgeneric" "defmethod")))
           (when (sxcl--source-defines-p
                  (if (and (equal op "defstruct") (consp (cadr form)))
                      (caadr form) (cadr form)) name)

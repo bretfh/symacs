@@ -14,7 +14,32 @@
   (dolist (entry '((*flag* . boolean) (*count* . fixnum)))
     (sxcl-check (eq (get (car entry) 'sxcl-declared-type)
                     (sxcl--read-symbol (cdr entry))) 'declared-type-identity)))
+(dolist (compilep '(nil t))
+  (sxcl-check
+   (equal (sxcl-eval-string
+           "(defun sxcl-reflect (x) (declare (ignorable x)) (return-from sxcl-reflect (1+ x)))
+            (multiple-value-bind (form lexical name) (function-lambda-expression #'sxcl-reflect)
+              (values (car form) lexical name (funcall (compile nil form) 41)
+                      (equal form (second (assoc \"Lambda\" (sxcl-inspection-fields #'sxcl-reflect)
+                                                 :test #'equal)))))" compilep)
+          '(lambda nil sxcl-reflect 42 t)) 'lambda-reflection)
+  (sxcl-check
+   (equal (sxcl-eval-string
+           "(let* ((x 40) (old (lambda () (incf x))) (new (compile nil old)))
+              (multiple-value-bind (form lexical name) (function-lambda-expression new)
+                (values (equal form '(lambda () (incf x))) lexical name
+                        (funcall old) (funcall new))))" compilep)
+          '(t t nil 41 42)) 'captured-lambda-reflection))
 (sxcl-source-error "(declaim (#:boolean *flag*))")
+(sxcl-source-error "'..")
+(sxcl-eval-string "(define-symbol-macro sxcl-empty nil)
+                   (defvar *sxcl-special-cell*)
+                   (defconstant +sxcl-static-cell+ 42)")
+(dolist (form '("(defvar sxcl-empty)" "(defparameter sxcl-empty nil)"
+                "(declaim (special sxcl-empty))" "(defconstant sxcl-empty 42)"
+                "(define-symbol-macro *sxcl-special-cell* 1)"
+                "(define-symbol-macro +sxcl-static-cell+ 2)"))
+  (sxcl-source-error form))
 
 (sxcl-eval-string
  "(defpackage :loc-a (:use :cl) (:export :f))
@@ -49,6 +74,14 @@
   (export 'live::visit :live)")
 (sxcl-check (and (commandp 'live:visit)
                  (eq (command-execute 'live:visit) (current-buffer))) 'late-command)
+(let ((saved (sxcl-eval-string "(fdefinition 'live:visit)")))
+  (sxcl-eval-string "(setf (fdefinition 'live:visit) (lambda () 11))")
+  (sxcl-check (not (fboundp 'live:visit)) 'ordinary-replacement)
+  (sxcl-eval-string "(defun live:visit () (interactive) (current-buffer))
+                     (fmakunbound 'live:visit)")
+  (sxcl-check (and (not (fboundp 'live:visit))
+                   (eq (funcall (car saved)) (current-buffer))) 'detached-command)
+  (sxcl-eval-string "(defun live:visit () (interactive) (current-buffer))"))
 (sxcl-eval-string "(unexport 'live:visit :live)")
 (sxcl-check (not (fboundp 'live:visit)) 'withdraw-command)
 (sxcl-source-error "live:visit")

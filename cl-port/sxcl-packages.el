@@ -80,8 +80,8 @@
 ;; This is the current language surface. Additional SXEmacs functions are
 ;; always accessible as elisp:name without importing the global obarray.
 (dolist (sym '(nil t &optional &rest &key &allow-other-keys &aux &body &whole &environment
-               *package* *readtable* *features* *read-suppress* *read-eval*
-               inline notinline ftype type optimize dynamic-extent declaration
+               *package* *readtable* *features* *read-suppress* *read-eval* *macroexpand-hook*
+               inline notinline ftype type optimize dynamic-extent declaration variable
                speed safety debug space compilation-speed maphash
                *load-pathname* *load-truename* *compile-file-pathname* *compile-file-truename*
                defpackage in-package defun defvar defparameter defmacro
@@ -104,7 +104,7 @@
                *random-state* make-random-state random-state-p
                list listp cons consp car cdr caar cadr caddr cddr first second third
                rest nth append nconc
-               make-symbol symbolp symbol-value boundp fboundp
+               make-symbol symbolp symbol-value boundp
                keywordp integerp characterp floatp vector
                < > <= >= 1+ 1- min max evenp oddp))
   (sxcl--export-as sxcl--cl (symbol-name sym) sym))
@@ -160,10 +160,10 @@
                 "union" "nunion" "intersection" "nintersection" "set-difference" "nset-difference"
                 "set-exclusive-or" "nset-exclusive-or" "subsetp" "tree-equal" "subst" "subst-if"
                 "subst-if-not" "nsubst" "nsubst-if" "nsubst-if-not" "sublis" "nsublis"
-                "get" "remprop" "symbol-plist" "symbol-function" "copy-symbol"
+                "get" "remprop" "symbol-plist" "symbol-function" "copy-symbol" "fboundp" "fmakunbound" "function-lambda-expression"
                 "get-properties"
                 "remf" "define-modify-macro" "fixnum" "pushnew" "list*" "defstruct" "copy-structure" "structure-object" "structure-class"
-                "defconstant" "constantp" "defclass" "defgeneric" "defmethod" "define-method-combination" "standard" "with-slots" "with-accessors"
+                "defconstant" "define-symbol-macro" "constantp" "defclass" "defgeneric" "defmethod" "define-method-combination" "standard" "with-slots" "with-accessors"
                 "restart" "restart-bind" "with-simple-restart" "abort" "continue" "cerror"
                 "warn" "muffle-warning" "assert" "control-error" "style-warning"
                 "ash" "lognot" "logcount" "boole-clr" "boole-set" "boole-1" "boole-2" "boole-c1"
@@ -667,6 +667,14 @@
     (let ((print-circle t) (print-gensym t))
       (prin1-to-string
        (sxcl--map-symbols object 'sxcl--print-symbol (make-hash-table :test 'eq))))))
+
+(defun sxcl--withdraw-command (name)
+  ;; Do not remove a command that another package has taken over.
+  (let* ((pkg (get name 'sxcl-home))
+         (alias (and pkg (intern-soft (sxcl--command-alias pkg name)))))
+    (when (and alias (fboundp alias) (eq (symbol-function alias) name))
+      (sxcl--record-binding :alias alias sxcl--absent)
+      (fmakunbound alias))))
 
 (defun sxcl--publish-command (name function)
   ;; M-x completes in the ordinary obarray. Give an exported command a

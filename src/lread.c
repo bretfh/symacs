@@ -2136,7 +2136,7 @@ read_atom_0(Lisp_Object readcharfun, Emchar firstchar, int *saw_a_backslash,
 #ifndef HAVE_FPFLOAT
 		    /* If we have floating-point support, then we need
 		       to allow <digits><dot><digits>.  */
-		    || c == '.'
+		    || (c == '.' && !sxcl_source_p(readcharfun))
 #endif				/* not HAVE_FPFLOAT */
 		    || c == '[' || c == ']' || c == '#'))) {
 		Lisp_Object entry;
@@ -2189,6 +2189,15 @@ read_atom(Lisp_Object readcharfun, Emchar firstchar, int uninterned_symbol)
 				  uninterned_symbol == 1 && sxcl_source_p(readcharfun));
 	char *read_ptr = (char *)
 	    resizing_buffer_stream_ptr(XLSTREAM(Vread_buffer_stream));
+
+	/* Only a complete, unescaped dot token separates a pair in CL.
+	   A leading dot may also start a number or an ordinary symbol. */
+	if (firstchar == '.' && sxcl_source_p(readcharfun) && !saw_a_backslash
+	    && (Bytecount)strspn(read_ptr, ".") == len) {
+		if (len == 1)
+			return noseeum_cons(Qunbound, make_char('.'));
+		signal_error(Qinvalid_read_syntax, list1(build_string(read_ptr)));
+	}
 
 	/* Is it an integer? */
 	if (!(saw_a_backslash || uninterned_symbol)) {
@@ -2919,6 +2928,8 @@ retry:
 		/* #### - huh? these don't do what they seem... */
 		return noseeum_cons(Qunbound, make_char(c));
 	case '.': {
+		if (sxcl_source_p(readcharfun))
+			return read_atom(readcharfun, '.', 0);
 #ifdef HAVE_FPFLOAT
 		/* A standalone dot separates a pair.  Lexical Elisp also
 		   allows variables such as .branch in cond-let bindings. */

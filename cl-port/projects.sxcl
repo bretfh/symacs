@@ -169,7 +169,8 @@ Return changed unit names and the root output directory."
             (sxcl--project-row
              (elisp:format "         %s %s    %s"
                            (case (second use)
-                             (:macro "macro") (:compiler-macro "compiler macro")
+                             (:macro "macro") (:symbol-macro "symbol macro")
+                             (:compiler-macro "compiler macro")
                              (:helper "compile-time call") (:constant "constant")
                              (:generic "generic") (:method "method") (:class "class"))
                            (third use) (car use))

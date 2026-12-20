@@ -100,6 +100,11 @@
                         (not (get (sxcl--read-symbol 'phases::matrix) 'sxcl-macro))
                         (= (sxcl (phases:answer)) 42)
                         (= (sxcl (phases:reader-answer)) 42)) 'load-trace)
+  ;; The definition is inside MACROLET. Its lexical environment is
+  ;; nonempty even though no runtime variable had to be captured.
+  (sxcl-file-check
+   (equal (sxcl-eval-string "(function-lambda-expression #'phases:answer)")
+          (list nil t (sxcl--read-symbol 'phases:answer))) 'compiled-lambda-name)
   ;; A broken last record must not even publish the first package.
   (let ((broken (concat sxcl-test-output ".partial")))
     (with-temp-buffer

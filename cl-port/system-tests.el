@@ -171,6 +171,27 @@
     (sxcl-check (null (sxcl-build-system graph out)) 'restored-source)))
 (princ "SXCL trusted reader, system rebuild, live macro client and recovery passed.\n")
 
+;; No explicit edges. Only the unshadowed read depends on the provider.
+(let* ((root (expand-file-name "systems/symbol-macros/" (getenv "SXCL_BUILD_ROOT")))
+       (out (expand-file-name "out" root))
+       (provider (expand-file-name "provider.sxcl" root))
+       (client (expand-file-name "client.sxcl" root))
+       (local (expand-file-name "local.sxcl" root))
+       (graph (list (list "provider" provider) (list "client" client) (list "local" local))))
+  (make-directory root t)
+  (sxcl--file-output provider "(define-symbol-macro sxcl-live-cell 20)" :supersede)
+  (sxcl--file-output client "(defun sxcl-read-cell () (+ sxcl-live-cell 1))" :supersede)
+  (sxcl--file-output local "(defun sxcl-id-cell (sxcl-live-cell) sxcl-live-cell)" :supersede)
+  (sxcl-build-system graph out :force t)
+  (sxcl-check (equal (sxcl-eval-string "(sxcl-read-cell)") '(21)) 'initial-cell)
+  (sxcl--file-output provider "(define-symbol-macro sxcl-live-cell 41)" :supersede)
+  (sxcl-check (equal (sxcl-build-system graph out) '("provider" "client")) 'symbol-macro-edge)
+  (sxcl--file-output provider "(define-symbol-macro sxcl-live-cell 0) (error \"failed\")" :supersede)
+  (sxcl-check (condition-case nil (progn (sxcl-build-system graph out) nil)
+                (error t)) 'symbol-macro-build-error)
+  (sxcl-check (equal (sxcl-eval-string "(values sxcl-live-cell (sxcl-read-cell) (sxcl-id-cell 9))")
+                     '(41 42 9)) 'symbol-macro-rollback))
+
 ;; Keep host aliases out of the status display. The syntax file and
 ;; compiler macro file are deliberately absent from the client's edges.
 (save-window-excursion
