@@ -122,7 +122,8 @@
 ;; EIEIO installs definitions and compatibility aliases in the global
 ;; Elisp obarray.  CLOS functions and macros need independent function
 ;; cells, including the SETF names linked into compiled files.
-(dolist (name '("eval" "compile" "expt" "random" "random-state" "digit-char-p" "parse-integer"
+(dolist (name '("eval" "compile" "compiled-function" "compiled-function-p" "compile-file-pathname"
+                "expt" "random" "random-state" "digit-char-p" "parse-integer"
                 "string-trim" "string-left-trim" "string-right-trim"
                 "char-code-limit" "char-int" "char-name" "name-char" "digit-char"
                 "upper-case-p" "lower-case-p" "both-case-p" "alpha-char-p" "alphanumericp" "graphic-char-p"

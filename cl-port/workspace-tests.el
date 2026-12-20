@@ -60,6 +60,51 @@
               'stop-at-incomplete-form))
 (sxcl-check (equal (sxcl-eval-string " ; just comments\n  ") nil) 'no-forms)
 
+;; SXCL can compile closures with a nonempty lexical environment.
+;; SBCL's interpreter rejects this case, so exercise it here separately.
+(sxcl-check
+ (equal (sxcl-eval-string
+         "(let* ((n 0) (counter (lambda (&optional (step 1)) (incf n step)))
+                 (compiled (compile nil counter)))
+            (elisp:garbage-collect)
+            (values (compiled-function-p counter) (compiled-function-p compiled)
+                    (funcall counter) (funcall compiled 41) (funcall counter)))")
+        '(nil t 1 42 43)) 'compile-shared-capture)
+(sxcl-check
+ (equal (sxcl-eval-string
+         "(let* ((n 0) (inc (lambda () (values (incf n 42) n)))
+                 (fn (compile nil inc)))
+            (multiple-value-call #'values (funcall fn) (values (eql n 42))))")
+        '(42 42 t)) 'compile-captured-multiple-values)
+
+(with-temp-buffer
+  (sxcl-mode)
+  (insert "(defun sxcl-live-compiled (n) \"Add one.\" (interactive \"p\") (1+ n))")
+  (sxcl-eval-buffer)
+  (let ((origin (sxcl-definition 'sxcl-live-compiled)))
+    (sxcl-check (and (not (sxcl--compiled-closure-p (symbol-function 'sxcl-live-compiled)))
+                     (equal (sxcl-eval-string "(compile 'sxcl-live-compiled)")
+                            '(sxcl-live-compiled nil nil))
+                     (sxcl--compiled-closure-p (symbol-function 'sxcl-live-compiled))
+                     (equal origin (sxcl-definition 'sxcl-live-compiled))
+                     (eq (marker-buffer (nth 1 origin)) (current-buffer))
+                     (commandp 'sxcl-live-compiled)
+                     (= (sxcl-live-compiled 41) 42)
+                     (equal (sxcl-eval-string "(documentation 'sxcl-live-compiled 'function)")
+                            '("Add one.")))
+                'compile-live-command))
+  (sxcl-check
+   (equal (sxcl-eval-string
+           "(defmacro sxcl-plus-one (x) (list '1+ x))
+            (compile 'sxcl-plus-one)
+            (sxcl-plus-one 41)") '(42)) 'compile-existing-macro)
+  (sxcl-check
+   (equal (sxcl-eval-string
+           "(list (file-namestring (compile-file-pathname \"unit.sxcl\"))
+                  (file-namestring (compile-file-pathname \"unit.lisp\"))
+                  (file-namestring (compile-file-pathname \"unit.lisp\" :output-file \"custom\")))")
+          '(("unit.sxclc" "unit.lisp.sxclc" "custom"))) 'compile-file-pathname))
+
 (save-window-excursion
   (let ((before (key-binding "\C-x\C-e")))
     (sxcl-scratch)

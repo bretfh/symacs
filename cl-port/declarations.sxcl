@@ -13,13 +13,36 @@
 (defun eval (form)
   (values-list (sxcl--top-level form nil :eval)))
 
-(defun compile (name &optional (definition (fdefinition name)))
-  (let ((fn (if (and (consp definition) (eq (car definition) 'lambda))
-                (car (sxcl--top-level (list 'function definition) nil :bytecode))
-              definition)))
-    (unless (functionp fn)
-      (error 'type-error :datum definition :expected-type 'function))
-    (when name (sxcl--define-function (sxcl--function-name name) fn nil))
+(defun compiled-function-p (object)
+  (or (elisp:subrp object) (elisp:compiled-function-p object)
+      (sxcl--compiled-closure-p object)))
+
+(deftype compiled-function () '(satisfies compiled-function-p))
+
+(defun compile-file-pathname (file &key output-file &allow-other-keys)
+  (pathname (sxcl--compiled-path (namestring file) (when output-file (namestring output-file)))))
+
+(defun compile (name &optional (definition nil supplied))
+  "Compile a lambda, live closure or existing global definition."
+  (let* ((op (and name (sxcl--function-name name)))
+         (macro (and op (not supplied) (get op 'sxcl-macro)))
+         (source (if supplied definition (or macro (fdefinition name))))
+         (info (sxcl-definition source))
+         (fn (cond ((compiled-function-p source) source)
+                   ((and (consp source) (eq (car source) 'lambda))
+                    (car (sxcl--top-level (list 'function source) nil :bytecode)))
+                   ((eq (elisp:type-of source) 'elisp:sxcl-closure)
+                    (sxcl--compile-closure source))
+                   (t (error 'type-error :datum source :expected-type '(or function list))))))
+    ;; Publish only after compilation succeeds. Preserve source navigation,
+    ;; including the live marker in an unsaved definition.
+    (when (and op (or supplied (not (eq source fn))))
+      (let ((doc (if supplied (elisp:documentation fn t) (get op 'sxcl-function-doc))))
+        (if macro (sxcl--define-macro op fn (car info) doc)
+          (sxcl--define-function op fn (car info) doc))))
+    (when info (elisp:puthash fn info sxcl--definitions))
+    (let ((generic (elisp:gethash source sxcl--generic-names)))
+      (when generic (elisp:puthash fn generic sxcl--generic-names)))
     (values (or name fn) nil nil)))
 
 (defun proclaim (spec)

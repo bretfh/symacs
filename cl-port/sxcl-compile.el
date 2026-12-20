@@ -66,7 +66,8 @@
     (cons (if nodes (sxcl--link-code fn 'identity names) fn) bindings)))
 
 (defun sxcl--write-unit (pos class fn)
-  (let ((print-readably t) (print-gensym '(t)) (print-gensym-alist nil)
+  ;; A user's display rounding must never alter constants saved in bytecode.
+  (let ((print-readably t) (float-output-format nil) (print-gensym '(t)) (print-gensym-alist nil)
         (print-escape-newlines t) (print-level nil) (print-length nil)
         (payload (if sxcl--graph-unit (sxcl--split-constants fn) (list fn)))
         bindings)
@@ -102,15 +103,18 @@
       (when (or (eq sxcl-mode :both) (memq sxcl-head '(defpackage in-package defmacro)))
         (funcall sxcl-fn)))))
 
+(defun sxcl--compiled-path (file &optional output)
+  (expand-file-name
+   (or output (if (string-match "\\.sxcl\\'" file)
+                  (concat file "c") (concat file ".sxclc")))))
+
 (defun sxcl-compile-file (file &optional output)
   "Compile trusted SXCL source FILE to OUTPUT, defaulting to a .sxclc file.
 Compilation runs package declarations, macro definitions and helpers
 selected by EVAL-WHEN. Ordinary effects run at load time."
   (interactive "fCompile SXCL file: ")
   (let* ((file (expand-file-name file))
-         (output (expand-file-name
-                  (or output (if (string-match "\\.sxcl\\'" file)
-                                 (concat file "c") (concat file ".sxclc")))))
+         (output (sxcl--compiled-path file output))
          (*package* *package*) (*readtable* *readtable*)
          (*compile-file-pathname* (sxcl--file-context file))
          (*compile-file-truename* (sxcl--file-context (file-truename file)))

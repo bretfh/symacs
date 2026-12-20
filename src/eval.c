@@ -1102,6 +1102,31 @@ Optional DOCUMENTATION is a string computed when the closure was built.
 	return result;
 }
 
+DEFUN("sxcl--compile-closure", Fsxcl_compile_closure, 1, 1, 0, /*
+Compile the body of FUNCTION without re-evaluating its lexical bindings.
+The result shares captured cells with FUNCTION and its sibling closures.
+*/
+      (function))
+{
+	struct sxcl_closure *c;
+	Lisp_Object code = Qnil, arity = Qnil;
+	struct gcpro gcpro1, gcpro2, gcpro3;
+
+	if (!SXCL_CLOSUREP(function))
+		return signal_invalid_function_error(function);
+	c = XSXCL_CLOSURE(function);
+	if (COMPILED_FUNCTIONP(c->code))
+		return function;
+
+	GCPRO3(function, code, arity);
+	code = call1(intern("byte-compile"), c->code);
+	if (!COMPILED_FUNCTIONP(code))
+		error("Could not compile lexical function");
+	arity = Fcons(c->min_args, c->max_args);
+	RETURN_UNGCPRO(Fsxcl_make_closure(code, c->env, arity, c->properties,
+					 c->documentation));
+}
+
 /* A caller asking for multiple values supplies its own destination.
    Adapted from Miser 0.1.0 src/vm/interp.c (VALUES and values_to_list).
    Copyright (c) 2026 Robert Smith. See cl-port/MISER-LICENSE.
@@ -5488,6 +5513,7 @@ void syms_of_eval(void)
 	DEFSUBR(Fsxcl_function_code);
 	DEFSUBR(Fsxcl_closure_properties);
 	DEFSUBR(Fsxcl_compiled_closure_p);
+	DEFSUBR(Fsxcl_compile_closure);
 	DEFSUBR(Fsxcl_invoke);
 	DEFSUBR(Fsxcl_values);
 	DEFSUBR(Fsxcl_capture);

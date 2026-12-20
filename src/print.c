@@ -935,9 +935,11 @@ void float_to_string(char *buf, fpfloat data, int maxlen)
 	if (NILP(Vfloat_output_format) || !STRINGP(Vfloat_output_format)) {
 	lose:
 #if fpfloat_double_p
-		sz = snprintf(buf, maxlen, "%.16g", data);
+		/* Readable output includes constants embedded in compiled code.
+		   A binary64 value can require 17 digits to round-trip. */
+		sz = snprintf(buf, maxlen, "%.*g", print_readably ? 17 : 16, data);
 #elif fpfloat_long_double_p
-		sz = snprintf(buf, maxlen, "%.16Lg", data);
+		sz = snprintf(buf, maxlen, "%.*Lg", print_readably ? LDBL_DIG + 3 : 16, data);
 #endif
 		assert(sz>=0 && sz<maxlen);
 	} else {			/* oink oink */
@@ -2005,7 +2007,7 @@ The precision in any of these cases is the number of digits following
 the decimal point.  With `f', a precision of 0 means to omit the
 decimal point.  0 is not allowed with `f' or `g'.
 
-A value of nil means to use `%.16g'.
+A value of nil uses `%.16g' for display and extra precision for readable output.
 
 Regardless of the value of `float-output-format', a floating point number
 will never be printed in such a way that it is ambiguous with an integer;
