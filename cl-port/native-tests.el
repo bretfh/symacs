@@ -11,6 +11,30 @@
   (let ((window-min-width 3))
     (sxcl-native-check (windowp (split-window-horizontally)) 'batch-horizontal-split)))
 
+(save-window-excursion
+  (call-interactively 'sxcl-room)
+  (sxcl-native-check (and buffer-read-only (eq (key-binding "g") 'sxcl-room)
+                          (eq (key-binding "q") 'quit-window)
+                          (looking-at "SXCL heap after GC, [1-9][0-9]+ bytes")
+                          (search-forward "sxcl-closure" nil t)) 'heap-report)
+  (call-interactively 'sxcl-room)
+  (sxcl-native-check (and (= (point) (point-min)) (not (buffer-modified-p))) 'heap-refresh))
+(dolist (compiled '(nil t))
+  (sxcl-native-check
+   (equal (sxcl-eval-string
+           "(let ((*trace-output* (make-string-output-stream))
+                  (before (elisp:sxcl--allocation-counts)))
+              (let ((result (multiple-value-list
+                             (time (progn (make-list 512) (elisp:garbage-collect)
+                                          (values 42 :ok)))))
+                    (after (elisp:sxcl--allocation-counts))
+                    (text (get-output-stream-string *trace-output*)))
+                (values result (> (- (car after) (car before)) 512)
+                        (> (cdr after) (cdr before))
+                        (and (search \"bytes allocated\" text) (search \"collections\" text) t))))"
+           compiled)
+          '((42 :ok) t t t)) 'time-across-gc))
+
 ;; All three input paths use the same UCS table, including after GC.
 (let* ((codes '(0 10 65 233 955 8212 20013 65535 128512 1114111))
        (text (apply 'string (mapcar 'ucs-char codes)))

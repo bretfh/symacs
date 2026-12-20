@@ -1572,8 +1572,8 @@ The default SXCL installation has no dependency on that checkout.
 
 At =bd780c8= the [[file:cl-port/miser-surface.el][inventory]] reads the 978 external names in
 =src/kernel/common-lisp.lisp= as data and asks the running CL package
-which it exports. SXCL exports 954 of those names. The remaining
-24 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
+which it exports. SXCL exports 955 of those names. The remaining
+23 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
 options in an exported operation need independent behavioral tests.
 
 The [[file:cl-port/miser-tests.el][client]] loads the original files from Miser's =src/compiler/= directory.
@@ -1857,6 +1857,10 @@ fixed and exponential controls used here, with limited scale parameters.
 global function or macro name. For an interpreted closure the [[file:src/eval.c::Fsxcl_compile_closure][VM]] compiles
 the code and retains the environment, arity, properties and documentation.
 The returned function and its siblings still share the captured cells.
+The [[file:cl-port/sxcl-compile.el::sxcl--compile-lowered][byte compiler entry point]] receives forms whose variable bindings SXCL
+already resolved. A lexical Elisp caller keeps its own binding mode.
+The [[file:cl-port/compilation-tests.el][tests]] exercise dynamic CL bindings in that setting through =compile=,
+=compile-file= and in-memory compilation.
 =compiled-function-p= distinguishes interpreted closures from compiled
 ones. =compile-file-pathname= uses the compiler's output naming rule.
 Both =compile= and =compile-file= return two more values. A CL style
@@ -2356,9 +2360,26 @@ paths, SXCL tries the name, then its lowercase spelling with =.sxcl=
 and =.lisp= in the current directory. Elisp keeps its own feature list.
 
 =load= and =compile-file= accept =:verbose= and =:print=. Use =time=
-around a form to print elapsed and CPU microseconds on =*trace-output*=
-and keep all the form's values. =formatter= parses a literal control
-string during macro expansion and returns a function for =format=.
+around a form to print elapsed and CPU microseconds, allocated bytes
+and collection count on =*trace-output*= and keep all the form's values.
+The [[file:src/alloc.c::Fsxcl_allocation_counts][allocation counter]] includes objects freed during the interval and
+continues across collections. It measures the whole editor, including
+measurement overhead and work done by other Lisp code during the form.
+
+=M-x sxcl-room= collects garbage and opens =*SXCL Heap*=. Press =g=
+for a fresh collection and =q= to leave. In CL, =(room nil)= reports
+storage in pools the collector counts. =(room)= adds object counts.
+=(room t)= lists the pools in descending size. Pool storage includes
+unused capacity. Process RSS also includes code and other native
+allocations, and only counts resident pages.
+
+#+begin_src lisp
+(time (values (length (make-list 10000)) :done))
+(with-output-to-string (*standard-output*) (room))
+#+end_src
+
+=formatter= parses a literal control string during macro expansion
+and returns a function for =format=.
 
 =apropos-list= searches accessible names in a package. =find-all-symbols=
 looks for an exact name across packages. =describe= calls the generic

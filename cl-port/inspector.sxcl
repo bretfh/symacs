@@ -251,6 +251,26 @@
     (or (when (>= index 0) (nth index (sxcl-inspection-rows sxcl-inspection-state)))
         (error "Move to a field first"))))
 
+(defun sxcl-room ()
+  "Collect and inspect the shared CL and Elisp heap. Press g to refresh."
+  (interactive)
+  (let ((text (with-output-to-string (out)
+                (let ((*standard-output* out)) (room t))))
+        (inhibit-read-only t))
+    (declare (special inhibit-read-only))
+    (switch-to-buffer (get-buffer-create "*SXCL Heap*"))
+    (unless (eq major-mode 'sxcl-heap-mode)
+      (let ((map (make-sparse-keymap)))
+        (define-key map "g" 'sxcl-room)
+        (define-key map "q" 'quit-window)
+        (use-local-map map))
+      (setq major-mode 'sxcl-heap-mode mode-name "SXCL Heap" buffer-read-only t)
+      (buffer-disable-undo))
+    (erase-buffer)
+    (insert text "\ng collect and refresh   q quit\n")
+    (goto-char (point-min))
+    (set-buffer-modified-p nil)))
+
 (defun sxcl--show-pretty (objects)
   ;; Run the printer in the source context. A method can depend on the
   ;; current package, buffer or point. Keep the old contents on failure.

@@ -224,7 +224,7 @@
                 "*compile-print*" "*compile-verbose*" "*load-print*" "*load-verbose*"
                 "*modules*" "provide" "require" "lisp-implementation-type" "lisp-implementation-version"
                 "machine-instance" "machine-type" "software-type" "get-internal-real-time"
-                "get-internal-run-time" "internal-time-units-per-second" "sleep" "time" "*trace-output*"
+                "get-internal-run-time" "internal-time-units-per-second" "sleep" "time" "room" "*trace-output*"
                 "encode-universal-time" "decode-universal-time" "get-decoded-time"
                 "ensure-directories-exist" "directory" "rename-file"
                 "merge-pathnames" "probe-file" "truename" "open" "file-stream"

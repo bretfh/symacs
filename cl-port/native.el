@@ -75,6 +75,7 @@
     ["Inspect Last Form" sxcl-inspect-last-sexp]
     ["Inspect Dispatch..." sxcl-inspect-dispatch]
     ["Inspect Buffer" sxcl-inspect-buffer]
+    ["Inspect Heap" sxcl-room]
     ["Debug Definition" sxcl-debug-defun]
     ["Debug Buffer" sxcl-debug-buffer]
     "---"

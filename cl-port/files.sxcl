@@ -522,12 +522,49 @@
   (elisp:sleep-for (float seconds))
   nil)
 
+(defun sxcl--report-time (before after wall cpu)
+  (format *trace-output* "~&~D us elapsed, ~D us CPU" wall cpu)
+  (when (and before after)
+    (format *trace-output* ", ~D bytes allocated, ~D collections"
+            (logand most-positive-fixnum (- (car after) (car before)))
+            (- (cdr after) (cdr before))))
+  (terpri *trace-output*))
+
 (defmacro time (expression)
-  (let ((wall (gensym)) (cpu (gensym)))
-    `(let ((,wall (get-internal-real-time)) (,cpu (get-internal-run-time)))
+  (let ((wall (gensym)) (cpu (gensym)) (start (gensym)))
+    `(let ((,wall (get-internal-real-time)) (,cpu (get-internal-run-time))
+           (,start (elisp:sxcl--allocation-counts)))
        (multiple-value-prog1 ,expression
-         (format *trace-output* "~&~D us elapsed, ~D us CPU~%"
-                 (- (get-internal-real-time) ,wall) (- (get-internal-run-time) ,cpu))))))
+         (sxcl--report-time ,start (elisp:sxcl--allocation-counts)
+                            (- (get-internal-real-time) ,wall)
+                            (- (get-internal-run-time) ,cpu))))))
+
+(defun room (&optional (detail :default))
+  "Collect and report storage on the shared Lisp heap. T lists each pool."
+  (let* ((stats (sixth (elisp:garbage-collect)))
+         (total 0) (pools nil))
+    ;; The GC returns Elisp symbols. Pool sizes include spare capacity.
+    (loop for (key bytes) on stats by #'cddr
+          do (let* ((name (elisp:symbol-name key)) (end (- (length name) 8)))
+               (when (and (plusp end) (string= name "-storage" :start1 end))
+                 (incf total bytes)
+                 (when (eq detail t) (push (cons (subseq name 0 end) bytes) pools)))))
+    (if stats
+        (format t "~&SXCL heap after GC, ~D bytes in reported pools~%" total)
+      (format t "~&Heap pool statistics unavailable~%"))
+    (when (and stats detail)
+      (format t "~D closures, ~D instances, ~D compiled functions~%"
+              (getf stats 'elisp:sxcl-closures-used 0)
+              (getf stats 'elisp:sxcl-instances-used 0)
+              (getf stats 'elisp:compiled-functions-used 0))
+      (format t "~D conses, ~D symbols, ~D markers, ~D buffers~%"
+              (getf stats 'elisp:conses-used 0) (getf stats 'elisp:symbols-used 0)
+              (getf stats 'elisp:markers-used 0) (getf stats 'elisp:buffers-used 0)))
+    (when pools
+      (format t "~%       Bytes  Pool~%")
+      (dolist (pool (sort pools #'> :key #'cdr))
+        (write-line (elisp:format "%12d  %s" (cdr pool) (car pool)))))
+    (values)))
 
 (defun file-author (path)
   (let ((attributes (elisp:file-attributes (namestring (merge-pathnames path)))))

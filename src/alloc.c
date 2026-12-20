@@ -140,6 +140,9 @@ dllist_t workers = NULL;
 #else  /* !BDWGC */
 
 EMACS_INT consing_since_gc;
+/* Preserve gross allocation across collections and explicit frees.
+   The hot allocation path still increments just consing_since_gc. */
+static EMACS_UINT sxcl_prior_consing;
 #define INCREMENT_CONS_COUNTER_1(size) (consing_since_gc += (size))
 #endif	/* BDWGC */
 
@@ -184,10 +187,11 @@ DECREMENT_CONS_COUNTER(size_t size)
 static inline void
 DECREMENT_CONS_COUNTER(size_t size)
 {
-	consing_since_gc -= (size);
-	if (consing_since_gc < 0) {
-		consing_since_gc = 0;
-	}
+#if !defined HAVE_BDWGC || !defined EF_USE_BDWGC
+	size_t released = size < (size_t)consing_since_gc ? size : (size_t)consing_since_gc;
+	sxcl_prior_consing += released;
+	consing_since_gc -= released;
+#endif
 }
 
 /* Number of bytes of consing since gc before another gc should be done. */
@@ -282,6 +286,8 @@ DOESNT_RETURN memory_full(void)
 	/* that's all we can do */
 	GC_gcollect();
 #else  /* !BDWGC */
+	/* Do not count the artificial pressure as an allocation. */
+	sxcl_prior_consing += consing_since_gc - (gc_cons_threshold + 1);
 	consing_since_gc = gc_cons_threshold + 1;
 	release_breathing_space();
 #endif	/* BDWGC */
@@ -4868,6 +4874,7 @@ void garbage_collect_1(void)
 
 	gc_sweep();
 
+	sxcl_prior_consing += consing_since_gc;
 	consing_since_gc = 0;
 #ifndef DEBUG_SXEMACS
 	/* Allow you to set it really fucking low if you really want ... */
@@ -5132,6 +5139,21 @@ Garbage collection happens automatically if you cons more than
 #undef HACK_O_MATIC
 
 /* grrrr ... lisp/itimer-autosave.el is using this, WTF? */
+DEFUN("sxcl--allocation-counts", Fsxcl_allocation_counts, 0, 0, 0, /*
+Return (ALLOCATED-BYTES . COLLECTIONS) without collecting.
+The byte counter wraps after most-positive-fixnum.  It counts allocations
+tracked by the Lisp collector, including objects subsequently freed.
+*/
+      ())
+{
+#if defined HAVE_BDWGC && defined EF_USE_BDWGC
+	return Qnil;
+#else
+	EMACS_UINT total = sxcl_prior_consing + consing_since_gc;
+	return Fcons(make_int(total & EMACS_INT_MAX), make_int(gc_generation_number[0]));
+#endif
+}
+
 DEFUN("consing-since-gc", Fconsing_since_gc, 0, 0, "",	/*
 Return the number of bytes consed since the last garbage collection.
 \"Consed\" is a misnomer in that this actually counts allocation
@@ -5436,6 +5458,7 @@ void reinit_alloc_once_early(void)
 	Dynarr_resize(staticpros_nodump, 100);
 
 	/* tuning the GCor */
+	sxcl_prior_consing = 0;
 	consing_since_gc = 0;
 	debug_string_purity = 0;
 #endif	/* !BDWGC */
@@ -5521,6 +5544,7 @@ void syms_of_alloc(void)
 	DEFSUBR(Fmake_marker);
 	DEFSUBR(Fpurecopy);
 	DEFSUBR(Fgarbage_collect);
+	DEFSUBR(Fsxcl_allocation_counts);
 	DEFSUBR(Fconsing_since_gc);
 }
 

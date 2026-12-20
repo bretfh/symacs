@@ -631,8 +631,10 @@ try:
         expect(lambda: type_keys('~/forward.sxcl', '-k', 'Return'), 'selected *SXCL Compilation*')
         assert (home / 'forward.sxclc').is_file()
         expect(lambda: type_keys('-k', 'Return'), 'selected forward.sxcl')
+        execute_extended('sxcl-room', 'selected *SXCL Heap*')
+        shot('heap')
         close_editor()
-        print('Wayland trace, values, CL input, history and compiler navigation passed', profile)
+        print('Wayland trace, values, CL input, history, compiler navigation and heap report passed', profile)
         sys.exit(0)
     if review_only:
         if load_asd:
