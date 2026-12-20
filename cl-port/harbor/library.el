@@ -62,22 +62,28 @@ A method selector includes its first specializer and optional qualifier."
   (sxcl--library-file (concat "harbor/" name) t))
 
 (defun sxcl-harbor-inputs ()
-  ;; An override can have older timestamps than a packaged image. Check
-  ;; absolute paths and content, including changes to the form selection.
-  (sxcl--input-key
-   (list sxcl--vm-abi sxcl--file-version
-         (sxcl--file-key (expand-file-name "library.el" sxcl-harbor-dir))
-         (sxcl--file-key (sxcl-harbor-generation))
-         (mapcar (lambda (entry)
-                   (let ((path (sxcl-harbor-path entry)))
-                     (list path (sxcl--file-key path))))
-                 sxcl-harbor-modules))))
+  ;; Check the sources, the form selection and the compiler generation.
+  ;; Record paths literally so Guix can relocate them during grafting.
+  (list sxcl-harbor-dir sxcl-harbor-source
+        (sxcl--input-key
+         (list sxcl--vm-abi sxcl--file-version
+               (sxcl--file-key (expand-file-name "library.el" sxcl-harbor-dir))
+               (sxcl--file-key (sxcl-harbor-generation))
+               (mapcar (lambda (entry) (sxcl--file-key (sxcl-harbor-path entry)))
+                       sxcl-harbor-modules)))))
+
+(defun sxcl-harbor-unit-key (entry)
+  ;; The header contains the absolute path used by source jumps. A graft
+  ;; rewrites that path in the unit and in the manifest, leaving the
+  ;; bytecode body untouched. Compare the header verbatim and hash the body.
+  (let* ((text (sxcl--file-input (sxcl-harbor-artifact (car entry))))
+         (end (string-match "\n" text)))
+    (and end (list (substring text 0 end) (md5 text end nil 'utf-8-unix)))))
 
 (defun sxcl-harbor-key ()
-  (sxcl--input-key
-   (cons (sxcl-harbor-inputs)
-         (mapcar (lambda (entry) (sxcl--file-key (sxcl-harbor-artifact (car entry))))
-                 sxcl-harbor-modules))))
+  (let ((print-length nil) (print-level nil) (print-escape-newlines t))
+    (prin1-to-string (cons (sxcl-harbor-inputs)
+                           (mapcar 'sxcl-harbor-unit-key sxcl-harbor-modules)))))
 
 (defun sxcl-harbor-manifest ()
   (expand-file-name "inputs" (file-name-directory (sxcl-harbor-artifact "pane"))))

@@ -4276,6 +4276,11 @@ Closing this development view leaves the terminal running. The
   and output files match. A different =SXCL_HARBOR= in a development
   checkout selects source. =cl-port/check-chain= compares all 50 units
   across builds and tests source navigation after changing checkouts.
+  The manifest keeps the source roots and unit headers as text so Guix
+  can rewrite their store paths during grafting. It checks the contents
+  of the sources and the bytecode bodies separately. The relocation
+  test changes the prefix in both places, then edits one body to verify
+  that the loader rejects the changed generation.
 - [[file:cl-port/harbor/pane.sxcl][The editor tree]] and its methods run on the editor heap. [[file:cl-port/harbor/paint.el][The paint code]]
   takes the edges, point and scroll position from each editor window.
   [[file:cl-port/harbor/module.c][The module]] copies its last completed display rows and modeline.
