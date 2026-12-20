@@ -209,8 +209,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
 				  (0x8E is free)
    Control			0x8F
    Dimension-2 Official		0x90 - 0x99
-				  (0x9A - 0x9D are free;
-				  0x9E and 0x9F are reserved)
+   Supplementary Unicode	0x9A - 0x9D
+   Private prefixes		0x9E - 0x9F
    Dimension-1 Private		0xA0 - 0xEF
    Dimension-2 Private		0xF0 - 0xFF
 
@@ -218,7 +218,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
    One is called "string encoding" and is an 8-bit encoding that
    is used for representing characters in a buffer or string.
    It uses 1 to 4 bytes per character.  The other is called
-   "character encoding" and is a 19-bit encoding that is used
+   "character encoding" and is a 21-bit encoding that is used
    for representing characters individually in a variable.
 
    (In the following descriptions, we'll ignore composite
@@ -242,6 +242,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
    Dimension-1 private		0x9E | LB         | PC1 + 0x80
    Dimension-2 official		LB   | PC1        | PC2 + 0x80
    Dimension-2 private		0x9F | LB         | PC1 + 0x80 | PC2 + 0x80
+   Supplementary Unicode	LB   | D1 + 0xC0  | D2 + 0xC0  | D3 + 0xC0
 
    The basic characteristic of this encoding is that the first byte
    of all characters is in the range 0x00 - 0x9F, and the second and
@@ -268,7 +269,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
 
    B. Internal Character Encoding
 
-   One 19-bit word represents a single character.  The word is
+   Traditional Mule characters occupy the low 19 bits.  The word is
    separated into three fields:
 
    Bit number:	18 17 16 15 14 13 12 11 10 09 08 07 06 05 04 03 02 01 00
@@ -297,24 +298,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
    described above.
 */
 
-/*
-   About Unicode support:
-
-   Adding Unicode support is very desirable.  Unicode will likely be a
-   very common representation in the future, and thus we should
-   represent Unicode characters using three bytes instead of four.
-   This means we need to find leading bytes for Unicode.  Given that
-   there are 65,536 characters in Unicode and we can attach 96x96 =
-   9,216 characters per leading byte, we need eight leading bytes for
-   Unicode.  We currently have four free (0x9A - 0x9D), and with a
-   little bit of rearranging we can get five: ASCII doesn't really
-   need to take up a leading byte. (We could just as well use 0x7F,
-   with a little change to the functions that assume that 0x80 is the
-   lowest leading byte.) This means we still need to dump three
-   leading bytes and move them into private space.  The CNS charsets
-   are good candidates since they are rarely used, and
-   JAPANESE_JISX0208_1978 is becoming less and less used and could
-   also be dumped. */
+/* Supplementary Unicode uses the contiguous Emchar range immediately
+   above the 19-bit Mule space. In strings, four leading bytes carry the
+   top two bits of (scalar - 0x10000), followed by three six-bit digits.
+   All continuations are >= 0xC0, preserving Mule character boundaries.
+   A logical row combines the first two digits for split-char and tables. */
+#define MIN_LEADING_BYTE_UCS 0x9A
+#define UCS_LEADING_BYTE_P(lb) ((unsigned)((lb) - MIN_LEADING_BYTE_UCS) < 4)
+#define UCS_SUPPLEMENTARY_BASE 0x80000
+#define UCS_SUPPLEMENTARY_P(c) ((unsigned)(c) - UCS_SUPPLEMENTARY_BASE < 0x100000U)
+#define UCS_TO_SUPPLEMENTARY(u) ((Emchar)((u) - 0x10000 + UCS_SUPPLEMENTARY_BASE))
+#define SUPPLEMENTARY_TO_UCS(c) ((c) - UCS_SUPPLEMENTARY_BASE + 0x10000)
+#define UCS_CHARSET_P(cs) UCS_LEADING_BYTE_P(XCHARSET_LEADING_BYTE(cs))
+#define UCS_ROWS 4096
+#define UCS_COLUMNS 64
 
 /************************************************************************/
 /*                    Definition of leading bytes                       */
@@ -364,9 +361,6 @@ enum LEADING_BYTE_OFFICIAL_2 {
 	LEADING_BYTE_CHINESE_BIG5_1,	/* 0x97 Big5 Level 1 */
 	LEADING_BYTE_CHINESE_BIG5_2	/* 0x98 Big5 Level 2 */
 	    /* 0x99 unused */
-	    /* 0x9A unused */
-	    /* 0x9B unused */
-	    /* 0x9C unused */
 };
 
 #define MIN_LEADING_BYTE_OFFICIAL_2	LEADING_BYTE_JAPANESE_JISX0208_1978
@@ -687,6 +681,8 @@ extern_inline Bufbyte CHAR_LEADING_BYTE(Emchar c)
 		return CHAR_FIELD2(c) + FIELD2_TO_OFFICIAL_LEADING_BYTE;
 	else if (c < MIN_CHAR_PRIVATE_TYPE9NX9N)
 		return CHAR_FIELD1(c) + FIELD1_TO_OFFICIAL_LEADING_BYTE;
+	else if (UCS_SUPPLEMENTARY_P(c))
+		return MIN_LEADING_BYTE_UCS + ((c - UCS_SUPPLEMENTARY_BASE) >> 18);
 	else if (c < MIN_CHAR_COMPOSITION)
 		return CHAR_FIELD1(c) + FIELD1_TO_PRIVATE_LEADING_BYTE;
 	else {
@@ -723,6 +719,10 @@ extern_inline Emchar MAKE_CHAR(Lisp_Object charset, int c1, int c2)
 	else if (XCHARSET_DIMENSION(charset) == 1)
 		return ((XCHARSET_LEADING_BYTE(charset) -
 			 FIELD2_TO_OFFICIAL_LEADING_BYTE) << 7) | (c1);
+	else if (UCS_CHARSET_P(charset))
+		return UCS_SUPPLEMENTARY_BASE +
+			((XCHARSET_LEADING_BYTE(charset) - MIN_LEADING_BYTE_UCS) << 18) +
+			((c1 - 32) << 6) + c2 - 32;
 	else if (!XCHARSET_PRIVATE_P(charset))
 		return ((XCHARSET_LEADING_BYTE(charset) -
 			 FIELD1_TO_OFFICIAL_LEADING_BYTE) << 14) | ((c1) << 7) |
@@ -743,7 +743,9 @@ extern_inline Emchar MAKE_CHAR(Lisp_Object charset, int c1, int c2)
    BREAKUP_CHAR also computes and stores the charset. */
 
 #define BREAKUP_CHAR_1_UNSAFE(c, charset, c1, c2)	\
-  XCHARSET_DIMENSION (charset) == 1			\
+  UCS_SUPPLEMENTARY_P(c)				\
+  ? ((c1) = 32 + (((c) >> 6) & 4095), (c2) = 32 + ((c) & 63)) \
+  : XCHARSET_DIMENSION (charset) == 1			\
   ? ((c1) = CHAR_FIELD3 (c), (c2) = 0)			\
   : ((c1) = CHAR_FIELD2 (c),				\
      (c2) = CHAR_FIELD3 (c))

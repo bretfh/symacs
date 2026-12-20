@@ -3704,10 +3704,9 @@ compile_extended_range(re_char ** p_ptr, re_char * pend,
 	if (range_start > range_end)
 		return syntax & RE_NO_EMPTY_RANGES ? REG_ERANGE : REG_NOERROR;
 
-	/* Can't have ranges spanning different charsets, except maybe for
-	   ranges entirely within the first 256 chars. */
-
+	/* All four supplementary banks share one contiguous scalar order. */
 	if ((range_start >= 0x100 || range_end >= 0x100)
+	    && !(UCS_SUPPLEMENTARY_P(range_start) && UCS_SUPPLEMENTARY_P(range_end))
 	    && CHAR_LEADING_BYTE(range_start) != CHAR_LEADING_BYTE(range_end))
 		return REG_ERANGESPAN;
 

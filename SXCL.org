@@ -1627,13 +1627,12 @@ Elisp. It also checks splitting, replacement, lookahead, case folding
 and a failed search.
 
 Add =--simple= to evaluate each of the 80 forms in upstream =test/simple=
-using the original test package and Latin-1 input. Test 72 makes several
-scanners enumerate the full character range. This exhausts the 8192
-supplementary slots in the inherited character representation. Run it
-in a disposable editor. The other 79 forms pass. With =--simple-bmp= the
-test process sets =ppcre:*regex-char-code-limit*= to 65536 before those
-forms run. All 80 pass within that range. The editor default is unchanged.
-Neither option runs the separate Perl or Unicode corpus.
+using the original test package and Latin-1 input. All 80 pass with the
+default character range. Test 72 builds scanners that enumerate the full
+range with five different character class optimizations. The driver also
+matches a supplementary character in a live buffer and checks its offsets.
+The optional =--simple-bmp= run restricts the library to 65536 character
+codes. Neither option runs the separate Perl or Unicode corpus.
 
 After building, evaluate in a buffer containing =edit foo42=.
 
@@ -2193,10 +2192,10 @@ compiled files can still refer to the Elisp character constructor. The
 loader rejects older bindings before running any top-level form.
 
 Format 9 moved source and compiled units to UTF-8, including strings of bytecode instructions.
-Mule assigns supplementary character slots in encounter order. Persisting
-a slot number could change a character after a restart. The [[file:cl-port/compiled-tests.el][reload test]]
-allocates a different character first and verifies both Unicode scalar
-values. It also checks the encoding of every C1 instruction byte.
+The [[file:cl-port/compiled-tests.el][reload test]] looks up a different supplementary character first
+and verifies both Unicode scalar values. It also checks the encoding of
+every C1 instruction byte. The internal character representation can
+change without invalidating these UTF-8 files.
 
 Format 8 added named structure literals to the constant graph. The file
 stores the class name, slot names and slot values. Linking allocates the
@@ -3438,8 +3437,8 @@ selection protocol or clipboard manager in SXCL.
 
 [[file:cl-port/unicode.el][The editor]] opts into a shared UCS mapping for the keyboard, clipboard
 and UTF-8 file decoder. Eight private 96 by 96 Mule character sets
-leave 8,192 slots for distinct supplementary characters after the
-basic multilingual plane. The mapping lives for the editor session.
+cover the basic multilingual plane. Supplementary scalars have a direct
+representation. Reading a new one no longer allocates a permanent slot.
 New buffers default to UTF-8 on Unix. An existing file can use a
 different coding system. The font can still lack a glyph for a
 character that copies and saves correctly.
@@ -3448,6 +3447,30 @@ Run =cl-port/harbor/test --clipboard= for the focused regression.
 It uses =wl-copy= and =wl-paste= on its own Sway seat and reopens
 the pasted file in a fresh editor. The normal Wayland tests include
 the same checks. The running editor talks to Wayland directly.
+
+** Unicode in strings and buffers
+
+[[file:src/mule/mule-charset.h][Emchar]] values below =0x80000= keep their traditional Mule layout.
+For a scalar from =U+10000= through =U+10FFFF=, subtract =0x10000=
+and add =0x80000= to obtain the editor character. The order is stable
+across sessions. Use =char-ucs= or CL =char-code= for the Unicode value.
+
+In [[file:src/mule/mule-charset.c][buffer text]], leading bytes =9A= through =9D= carry the top two bits
+of the offset. Three bytes from =C0= through =FF= carry six bits each.
+A continuation can never start a character. The editor can still step
+backward at most four bytes to find a boundary. External files use
+the selected coding system, normally UTF-8.
+
+Each bank has 4096 rows of 64 characters. =split-char= returns a logical
+row in 32 through 4127 and a column in 32 through 95. [[file:src/chartab.c][Character tables]]
+group 64 rows under one entry. A broad syntax range can set a whole bank
+or row at once. A single character override only expands its own branch.
+
+[[file:cl-port/unicode-tests.el][The batch tests]] exercise table copies, syntax, searches, conversion
+and editing across the four banks. Run =cl-port/check-unicode= to load
+all 1,112,064 Unicode scalar values into a single buffer, walk them with
+compiled CL after collection and compare the saved bytes with Python's
+UTF-8 encoding. Surrogates have no character representation.
 
 ** Building one editor
 

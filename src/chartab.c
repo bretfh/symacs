@@ -238,6 +238,23 @@ print_chartab_range(Emchar first, Emchar last, Lisp_Object val,
 
 #ifdef MULE
 
+/* The supplementary banks have 4096 logical rows, in groups of
+   64. Uniform groups and rows need no allocation. The existing
+   recursive entry mark, copy and equality paths work at any depth. */
+static Lisp_Object
+charset_row(Lisp_Char_Table_Entry *entry, Lisp_Object charset, int row)
+{
+	int index = row - 32;
+	if (UCS_CHARSET_P(charset)) {
+		Lisp_Object group = entry->level2[index >> 6];
+		if (!CHAR_TABLE_ENTRYP(group))
+			return group;
+		entry = XCHAR_TABLE_ENTRY(group);
+		index &= 63;
+	}
+	return entry->level2[index];
+}
+
 static void
 print_chartab_charset_row(Lisp_Object charset,
 			  int row,
@@ -247,7 +264,7 @@ print_chartab_charset_row(Lisp_Object charset,
 	Lisp_Object cat = Qunbound;
 	int first = -1;
 
-	for (i = 32; i < 128; i++) {
+	for (i = 32; i < (UCS_CHARSET_P(charset) ? 32 + UCS_COLUMNS : 128); i++) {
 		Lisp_Object pam = cte->level2[i - 32];
 
 		if (first == -1) {
@@ -293,8 +310,8 @@ print_chartab_two_byte_charset(Lisp_Object charset,
 {
 	int i;
 
-	for (i = 32; i < 128; i++) {
-		Lisp_Object jen = cte->level2[i - 32];
+	for (i = 32; i < (UCS_CHARSET_P(charset) ? 32 + UCS_ROWS : 128); i++) {
+		Lisp_Object jen = charset_row(cte, charset, i);
 
 		if (!CHAR_TABLE_ENTRYP(jen)) {
 			write_c_string(" [", printcharfun);
@@ -745,7 +762,8 @@ decode_char_table_range(Lisp_Object range, struct chartab_range *outrange)
 			check_int_range(outrange->row, 33, 126);
 			break;
 		case CHARSET_TYPE_96X96:
-			check_int_range(outrange->row, 32, 127);
+			check_int_range(XINT(elts[1]), 32,
+					UCS_CHARSET_P(outrange->charset) ? 31 + UCS_ROWS : 127);
 			break;
 		default:
 			abort();
@@ -775,7 +793,7 @@ get_non_ascii_char_table_value(Lisp_Char_Table * ct, int leading_byte, Emchar c)
 	val = ct->level1[leading_byte - MIN_LEADING_BYTE];
 	if (CHAR_TABLE_ENTRYP(val)) {
 		Lisp_Char_Table_Entry *cte = XCHAR_TABLE_ENTRY(val);
-		val = cte->level2[byte1 - 32];
+		val = charset_row(cte, charset, byte1);
 		if (CHAR_TABLE_ENTRYP(val)) {
 			cte = XCHAR_TABLE_ENTRY(val);
 			assert(byte2 >= 32);
@@ -792,36 +810,7 @@ get_non_ascii_char_table_value(Lisp_Char_Table * ct, int leading_byte, Emchar c)
 Lisp_Object get_char_table(Emchar ch, Lisp_Char_Table * ct)
 {
 #ifdef MULE
-	{
-		Lisp_Object charset;
-		int byte1, byte2;
-		Lisp_Object val;
-
-		BREAKUP_CHAR(ch, charset, byte1, byte2);
-
-		if (EQ(charset, Vcharset_ascii))
-			val = ct->ascii[byte1];
-		else if (EQ(charset, Vcharset_control_1))
-			val = ct->ascii[byte1 + 128];
-		else {
-			int lb =
-			    XCHARSET_LEADING_BYTE(charset) - MIN_LEADING_BYTE;
-			val = ct->level1[lb];
-			if (CHAR_TABLE_ENTRYP(val)) {
-				Lisp_Char_Table_Entry *cte =
-				    XCHAR_TABLE_ENTRY(val);
-				val = cte->level2[byte1 - 32];
-				if (CHAR_TABLE_ENTRYP(val)) {
-					cte = XCHAR_TABLE_ENTRY(val);
-					assert(byte2 >= 32);
-					val = cte->level2[byte2 - 32];
-					assert(!CHAR_TABLE_ENTRYP(val));
-				}
-			}
-		}
-
-		return val;
-	}
+	return CHAR_TABLE_VALUE_UNSAFE(ct, ch);
 #else				/* not MULE */
 	return ct->ascii[(unsigned char)ch];
 #endif				/* not MULE */
@@ -920,7 +909,7 @@ If there is more than one value, return MULTI (defaults to nil).
 				       MIN_LEADING_BYTE];
 			if (!CHAR_TABLE_ENTRYP(val))
 				return val;
-			val = XCHAR_TABLE_ENTRY(val)->level2[rainj.row - 32];
+			val = charset_row(XCHAR_TABLE_ENTRY(val), rainj.charset, rainj.row);
 			if (CHAR_TABLE_ENTRYP(val))
 				return multi;
 			return val;
@@ -1037,6 +1026,24 @@ Signal an error if VALUE is not a valid value for CHAR-TABLE-TYPE.
 
 /* Assign VAL to all characters in RANGE in char table CT. */
 
+#ifdef MULE
+static Lisp_Object *
+writable_row(Lisp_Char_Table *ct, Lisp_Object charset, int row)
+{
+	Lisp_Object *cell = &ct->level1[XCHARSET_LEADING_BYTE(charset) - MIN_LEADING_BYTE];
+	int index = row - 32;
+	if (!CHAR_TABLE_ENTRYP(*cell))
+		*cell = make_char_table_entry(*cell);
+	if (UCS_CHARSET_P(charset)) {
+		cell = &XCHAR_TABLE_ENTRY(*cell)->level2[index >> 6];
+		if (!CHAR_TABLE_ENTRYP(*cell))
+			*cell = make_char_table_entry(*cell);
+		index &= 63;
+	}
+	return &XCHAR_TABLE_ENTRY(*cell)->level2[index];
+}
+#endif
+
 static void
 put_char_table_entry(Lisp_Char_Table * ct, struct chartab_range *range,
 	       Lisp_Object val)
@@ -1067,19 +1074,7 @@ put_char_table_entry(Lisp_Char_Table * ct, struct chartab_range *range,
 		break;
 
 	case CHARTAB_RANGE_ROW:
-		{
-			Lisp_Char_Table_Entry *cte;
-			int lb =
-			    XCHARSET_LEADING_BYTE(range->charset) -
-			    MIN_LEADING_BYTE;
-			/* make sure that there is a separate entry for the
-			   row. */
-			if (!CHAR_TABLE_ENTRYP(ct->level1[lb]))
-				ct->level1[lb] =
-				    make_char_table_entry(ct->level1[lb]);
-			cte = XCHAR_TABLE_ENTRY(ct->level1[lb]);
-			cte->level2[range->row - 32] = val;
-		}
+		*writable_row(ct, range->charset, range->row) = val;
 		break;
 #endif				/* MULE */
 
@@ -1094,39 +1089,13 @@ put_char_table_entry(Lisp_Char_Table * ct, struct chartab_range *range,
 		else if (EQ(charset, Vcharset_control_1))
 			ct->ascii[byte1 + 128] = val;
 		else {
-			Lisp_Char_Table_Entry *cte;
-			int lb =
-				XCHARSET_LEADING_BYTE(charset) -
-				MIN_LEADING_BYTE;
-			/* make sure that there is a separate entry for the
-			   row. */
-			if (!CHAR_TABLE_ENTRYP(ct->level1[lb]))
-				ct->level1[lb] =
-					make_char_table_entry(ct->
-							      level1[lb]);
-			cte = XCHAR_TABLE_ENTRY(ct->level1[lb]);
-			/* now CTE is a char table entry for the charset;
-			   each entry is for a single row (or character of
-			   a one-octet charset). */
-			if (XCHARSET_DIMENSION(charset) == 1)
-				cte->level2[byte1 - 32] = val;
-			else {
-				/* assigning to one character in a two-octet
-				   charset. */
-				/* make sure that the charset row contains a
-				   separate entry for each character. */
-				if (!CHAR_TABLE_ENTRYP
-				    (cte->level2[byte1 - 32]))
-					cte->level2[byte1 - 32] =
-						make_char_table_entry(cte->
-								      level2
-								      [byte1
-								       -
-								       32]);
-				cte = XCHAR_TABLE_ENTRY(cte->
-							level2[byte1 - 32]);
-				cte->level2[byte2 - 32] = val;
+			Lisp_Object *cell = writable_row(ct, charset, byte1);
+			if (XCHARSET_DIMENSION(charset) == 2) {
+				if (!CHAR_TABLE_ENTRYP(*cell))
+					*cell = make_char_table_entry(*cell);
+				cell = &XCHAR_TABLE_ENTRY(*cell)->level2[byte2 - 32];
 			}
+			*cell = val;
 		}
 #else				/* not MULE */
 		ct->ascii[(unsigned char)(range->ch)] = val;
@@ -1166,9 +1135,7 @@ apply_unicode_range(struct chartab_range *range, Lisp_Object code, void *arg)
 	return 0;
 }
 
-/* Unicode fallback characters are assigned Mule slots on first use.
-   Keep broad syntax ranges sparse.  Expanding the XML name range, for
-   example, would consume all available supplementary slots. */
+/* BMP fallback characters are mapped lazily. */
 void apply_new_unicode_syntax(Emchar ch, unsigned long code)
 {
 	Lisp_Object table;
@@ -1193,7 +1160,9 @@ static EMACS_INT syntax_range_endpoint(Lisp_Object value)
 {
 #ifdef MULE
 	if (CHARP(value))
-		value = Fget_char_table(value, mule_to_ucs_table);
+		value = UCS_SUPPLEMENTARY_P(XCHAR(value))
+			? make_int(SUPPLEMENTARY_TO_UCS(XCHAR(value)))
+			: Fget_char_table(value, mule_to_ucs_table);
 #else
 	if (CHARP(value))
 		return XCHAR(value);
@@ -1212,9 +1181,30 @@ static void put_syntax_range(Lisp_Char_Table *ct, Lisp_Object range,
 #ifdef MULE
 	struct unicode_syntax_range bounds = { ct, first, last, value };
 	struct chartab_range all = { .type = CHARTAB_RANGE_ALL };
-	ct->syntax_ranges = Fcons(Fcons(make_int(first), Fcons(make_int(last), value)),
-				  ct->syntax_ranges);
-	map_char_table(XCHAR_TABLE(mule_to_ucs_table), &all, apply_unicode_range, &bounds);
+	if (first < 0x10000) {
+		ct->syntax_ranges = Fcons(Fcons(make_int(first), Fcons(make_int(last), value)),
+					  ct->syntax_ranges);
+		map_char_table(XCHAR_TABLE(mule_to_ucs_table), &all, apply_unicode_range, &bounds);
+	}
+	/* Cover whole banks and rows at once. Only partial rows require
+	   per-character entries, even for a range spanning all 16 planes. */
+	for (EMACS_INT code = first < 0x10000 ? 0x10000 : first; code <= last;) {
+		Emchar ch = UCS_TO_SUPPLEMENTARY(code);
+		struct chartab_range part = { .charset = CHAR_CHARSET(ch) };
+		if (!(ch & 0x3ffff) && last - code >= 0x3ffff) {
+			part.type = CHARTAB_RANGE_CHARSET;
+			code += 0x40000;
+		} else if (!(ch & 63) && last - code >= 63) {
+			part.type = CHARTAB_RANGE_ROW;
+			part.row = 32 + ((ch >> 6) & 4095);
+			code += UCS_COLUMNS;
+		} else {
+			part.type = CHARTAB_RANGE_CHAR;
+			part.ch = ch;
+			code++;
+		}
+		put_char_table_entry(ct, &part, value);
+	}
 #else
 	for (int i = first; i <= last && i < NUM_ASCII_CHARS; ++i)
 		ct->ascii[i] = value;
@@ -1316,7 +1306,7 @@ map_over_charset_row(Lisp_Char_Table_Entry * cte,
 		     int (*fn) (struct chartab_range * range,
 				Lisp_Object val, void *arg), void *arg)
 {
-	Lisp_Object val = cte->level2[row - 32];
+	Lisp_Object val = charset_row(cte, charset, row);
 
 	if (!CHAR_TABLE_ENTRYP(val)) {
 		struct chartab_range rainj;
@@ -1330,7 +1320,7 @@ map_over_charset_row(Lisp_Char_Table_Entry * cte,
 		int i, retval;
 		int charset94_p = (XCHARSET_CHARS(charset) == 94);
 		int start = charset94_p ? 33 : 32;
-		int stop = charset94_p ? 127 : 128;
+		int stop = UCS_CHARSET_P(charset) ? 32 + UCS_COLUMNS : (charset94_p ? 127 : 128);
 
 		cte = XCHAR_TABLE_ENTRY(val);
 
@@ -1368,7 +1358,7 @@ map_over_other_charset(Lisp_Char_Table * ct, int lb,
 		Lisp_Char_Table_Entry *cte = XCHAR_TABLE_ENTRY(val);
 		int charset94_p = (XCHARSET_CHARS(charset) == 94);
 		int start = charset94_p ? 33 : 32;
-		int stop = charset94_p ? 127 : 128;
+		int stop = UCS_CHARSET_P(charset) ? 32 + UCS_ROWS : (charset94_p ? 127 : 128);
 		int i, retval;
 
 		if (XCHARSET_DIMENSION(charset) == 1) {

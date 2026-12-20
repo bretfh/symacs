@@ -89,7 +89,7 @@
 
 (defun sxcl-test-load-library ()
   (sxcl-file-check sxcl-compiled-library 'compiled-startup)
-  ;; Give an unrelated character the first supplementary slot.
+  ;; The order of character lookup must not affect constants from disk.
   (ucs-char 128640)
   (sxcl-file-check
    (equal (sxcl-load-compiled-file (expand-file-name "unicode.sxclc" (getenv "SXCL_BUILD_ROOT")))

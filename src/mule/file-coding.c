@@ -78,7 +78,7 @@ static const struct struct_description fcd_description = {
 };
 
 Lisp_Object mule_to_ucs_table;
-static Lisp_Object ucs_pages, ucs_supplementary;
+static Lisp_Object ucs_pages;
 
 Lisp_Object Qcoding_systemp;
 
@@ -2692,6 +2692,8 @@ struct encoding_stream_s {
 	   this to store the first byte of a two-byte character. */
 	unsigned int ch;
 #ifdef MULE
+	/* Carry an incomplete four-byte supplementary character across writes. */
+	unsigned int supplementary;
 	/* Additional information used by the ISO2022 encoder. */
 	struct {
 		/* CHARSET holds the character sets currently assigned to the G0
@@ -2849,6 +2851,7 @@ static void
 reset_encoding_stream(encoding_stream_t str)
 {
 #ifdef MULE
+	str->supplementary = 0;
 	switch (CODING_SYSTEM_TYPE(str->codesys)) {
 	case CODESYS_ISO2022: {
 		int i;
@@ -3569,7 +3572,7 @@ Return T on success, NIL on failure.
 }
 
 DEFUN("install-ucs-fallback", Finstall_ucs_fallback, 1, 1, 0, /*
-Use eight reserved 96x96 Mule charsets in PAGES for unmapped Unicode.
+Use eight reserved 96x96 Mule charsets in PAGES for unmapped BMP characters.
 Existing UCS mappings take precedence. Install once per editor session.
 */
       (pages))
@@ -3585,7 +3588,6 @@ Existing UCS mappings take precedence. Install once per editor session.
 		for (int j = 0; j < i; j++)
 			if (EQ(cs, XVECTOR_DATA(pages)[j])) error("Duplicate Unicode page");
 	}
-	ucs_supplementary = make_lisp_hash_table(64, HASH_TABLE_NON_WEAK, HASH_TABLE_EQ);
 	ucs_pages = Fcopy_sequence(pages);
 	return Qt;
 }
@@ -3597,22 +3599,12 @@ static Lisp_Object ucs_to_char(unsigned long code)
 		return fcd->ucs_to_mule_table[code];
 	if (!NILP(ucs_pages) && code <= 0x10ffff &&
 	    !(code >= 0xd800 && code <= 0xdfff)) {
-		/* The BMP has a fixed slot per scalar. The remaining slots
-		   hold supplementary characters encountered in this session.
-		   Never call back into Lisp from the file decoder. */
-		unsigned long slot = code;
-		if (code >= 0x10000) {
-			Lisp_Object ch = Fgethash(make_int(code), ucs_supplementary, Qnil);
-			if (!NILP(ch)) return ch;
-			slot = 0x10000 + XINT(Fhash_table_count(ucs_supplementary));
-			if (slot >= 8 * 96 * 96)
-				error("No free supplementary Unicode slots");
-		}
-		Lisp_Object cs = XVECTOR_DATA(ucs_pages)[slot / (96 * 96)];
-		Lisp_Object ch = make_char(MAKE_CHAR(cs, 32 + slot / 96 % 96, 32 + slot % 96));
+		if (code >= 0x10000)
+			return make_char(UCS_TO_SUPPLEMENTARY(code));
+		Lisp_Object cs = XVECTOR_DATA(ucs_pages)[code / (96 * 96)];
+		Lisp_Object ch = make_char(MAKE_CHAR(cs, 32 + code / 96 % 96, 32 + code % 96));
 		Fput_char_table(ch, make_int(code), mule_to_ucs_table);
-		if (code >= 0x10000) Fputhash(make_int(code), ch, ucs_supplementary);
-		else fcd->ucs_to_mule_table[code] = ch;
+		fcd->ucs_to_mule_table[code] = ch;
 		apply_new_unicode_syntax(XCHAR(ch), code);
 		return ch;
 	}
@@ -3649,6 +3641,8 @@ Map Mule character CHARACTER to UCS code CODE (a positive integer).
 	   check code arg in a char_table method. */
 	CHECK_CHAR(character);
 	CHECK_NATNUM(code);
+	if (UCS_SUPPLEMENTARY_P(XCHAR(character)))
+		return XINT(code) == SUPPLEMENTARY_TO_UCS(XCHAR(character)) ? Qt : Qnil;
 	return Fput_char_table(character, code, mule_to_ucs_table);
 }
 
@@ -3657,6 +3651,9 @@ Return the UCS code (a positive integer) corresponding to CHARACTER.
 */
       (character))
 {
+	CHECK_CHAR_COERCE_INT(character);
+	if (UCS_SUPPLEMENTARY_P(XCHAR(character)))
+		return make_int(SUPPLEMENTARY_TO_UCS(XCHAR(character)));
 	return Fget_char_table(character, mule_to_ucs_table);
 }
 
@@ -3713,11 +3710,25 @@ mule_char_to_ucs4(Lisp_Object charset, unsigned char h, unsigned char l)
 	}
 }
 
-static void
-encode_ucs4(Lisp_Object charset,
-	    unsigned char h, unsigned char l, unsigned_char_dynarr * dst)
+/* Start with a sentinel followed by the bank number. After three
+   six-bit digits the sentinel has reached bit 20. */
+static unsigned int
+supplementary_digit(encoding_stream_t str, Bufbyte byte)
 {
-	unsigned long code = mule_char_to_ucs4(charset, h, l);
+	if (UCS_LEADING_BYTE_P(byte))
+		str->supplementary = 4 + byte - MIN_LEADING_BYTE_UCS;
+	else
+		str->supplementary = (str->supplementary << 6) | (byte & 63);
+	if (str->supplementary < 0x100000)
+		return 0;
+	unsigned int code = str->supplementary - 0x100000 + 0x10000;
+	str->supplementary = 0;
+	return code;
+}
+
+static void
+emit_ucs4(unsigned long code, unsigned_char_dynarr *dst)
+{
 	Dynarr_add(dst, code >> 24);
 	Dynarr_add(dst, (code >> 16) & 255);
 	Dynarr_add(dst, (code >> 8) & 255);
@@ -3782,6 +3793,13 @@ decode_coding_ucs4(lstream_t decoding, const Extbyte * src,
 }
 
 static void
+encode_ucs4(Lisp_Object charset, unsigned char h, unsigned char l,
+	    unsigned_char_dynarr *dst)
+{
+	emit_ucs4(mule_char_to_ucs4(charset, h, l), dst);
+}
+
+static void
 encode_coding_ucs4(lstream_t encoding, const Bufbyte * src,
 		   unsigned_char_dynarr * dst, Lstream_data_count n)
 {
@@ -3804,6 +3822,13 @@ encode_coding_ucs4(lstream_t encoding, const Bufbyte * src,
 	while (n--) {
 		unsigned char c = *src++;
 
+		if (str->supplementary || UCS_LEADING_BYTE_P(c)) {
+			unsigned int scalar = supplementary_digit(str, c);
+			char_boundary = scalar != 0;
+			if (scalar)
+				emit_ucs4(scalar, dst);
+			continue;
+		}
 		if (BYTE_ASCII_P(c)) {	/* Processing ASCII character */
 			ch = 0;
 			encode_ucs4(Vcharset_ascii, c, 0, dst);
@@ -4002,10 +4027,8 @@ decode_coding_utf8(lstream_t decoding, const Extbyte * src,
 }
 
 static void
-encode_utf8(Lisp_Object charset,
-	    unsigned char h, unsigned char l, unsigned_char_dynarr * dst)
+emit_utf8(unsigned long code, unsigned_char_dynarr *dst)
 {
-	unsigned long code = mule_char_to_ucs4(charset, h, l);
 	if (code <= 0x7f) {
 		Dynarr_add(dst, code);
 	} else if (code <= 0x7ff) {
@@ -4037,6 +4060,13 @@ encode_utf8(Lisp_Object charset,
 }
 
 static void
+encode_utf8(Lisp_Object charset, unsigned char h, unsigned char l,
+	    unsigned_char_dynarr *dst)
+{
+	emit_utf8(mule_char_to_ucs4(charset, h, l), dst);
+}
+
+static void
 encode_coding_utf8(lstream_t encoding, const Bufbyte * src,
 		   unsigned_char_dynarr * dst, Lstream_data_count n)
 {
@@ -4060,6 +4090,13 @@ encode_coding_utf8(lstream_t encoding, const Bufbyte * src,
 	while (n--) {
 		unsigned char c = *src++;
 
+		if (str->supplementary || UCS_LEADING_BYTE_P(c)) {
+			unsigned int scalar = supplementary_digit(str, c);
+			char_boundary = scalar != 0;
+			if (scalar)
+				emit_utf8(scalar, dst);
+			continue;
+		}
 		if (BYTE_ASCII_P(c)) {	/* Processing ASCII character */
 			ch = 0;
 			if (c == '\n') {
@@ -5376,6 +5413,13 @@ encode_coding_iso2022(lstream_t encoding, const Bufbyte * src,
 	while (n--) {
 		c = *src++;
 
+		if (str->supplementary || UCS_LEADING_BYTE_P(c)) {
+			if (!supplementary_digit(str, c)) {
+				char_boundary = 0;
+				continue;
+			}
+			c = '?'; /* No ISO-2022 designation for these planes. */
+		}
 		if (BYTE_ASCII_P(c)) {	/* Processing ASCII character */
 			ch = 0;
 
@@ -5983,7 +6027,6 @@ void complex_vars_of_file_coding(void)
 	staticpro(&mule_to_ucs_table);
 	mule_to_ucs_table = Fmake_char_table(Qgeneric, Qnil);
 	staticpro(&ucs_pages);
-	staticpro(&ucs_supplementary);
-	ucs_pages = ucs_supplementary = Qnil;
+	ucs_pages = Qnil;
 #endif				/* MULE */
 }

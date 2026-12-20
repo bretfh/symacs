@@ -106,10 +106,10 @@ const Bytecount rep_bytes_by_first_byte[0xA0] = {	/* 0x00 - 0x7f are for straigh
 	1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
 	/* 0x80 - 0x8f are for Dimension-1 official charsets */
 	2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
-	/* 0x90 - 0x9d are for Dimension-2 official charsets */
+	/* 0x90 - 0x99 are official. 0x9a - 0x9d hold supplementary Unicode. */
 	/* 0x9e is for Dimension-1 private charsets */
 	/* 0x9f is for Dimension-2 private charsets */
-	3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 4
+	3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 3, 4
 };
 
 Lisp_Object Qcharsetp;
@@ -192,6 +192,13 @@ Bytecount non_ascii_set_charptr_emchar(Bufbyte * str, Emchar c)
 	int c1, c2;
 	Lisp_Object charset;
 
+	if (UCS_SUPPLEMENTARY_P(c)) {
+		str[0] = CHAR_LEADING_BYTE(c);
+		str[1] = 0xc0 | ((c >> 12) & 63);
+		str[2] = 0xc0 | ((c >> 6) & 63);
+		str[3] = 0xc0 | (c & 63);
+		return 4;
+	}
 	p = str;
 	BREAKUP_CHAR(c, charset, c1, c2);
 	lb = CHAR_LEADING_BYTE(c);
@@ -216,6 +223,10 @@ Emchar non_ascii_charptr_emchar(const Bufbyte * str)
 	Bufbyte i0 = *str, i1, i2 = 0;
 	Lisp_Object charset;
 
+	if (UCS_LEADING_BYTE_P(i0))
+		return UCS_SUPPLEMENTARY_BASE + ((i0 - MIN_LEADING_BYTE_UCS) << 18)
+			+ ((str[1] & 63) << 12) + ((str[2] & 63) << 6) + (str[3] & 63);
+
 	if (i0 == LEADING_BYTE_CONTROL_1)
 		return (Emchar) (*++str - 0x20);
 
@@ -238,7 +249,9 @@ int non_ascii_valid_char_p(Emchar ch)
 {
 	int f1, f2, f3;
 
-	/* Must have only lowest 19 bits set */
+	if (UCS_SUPPLEMENTARY_P(ch))
+		return 1;
+	/* Traditional Mule characters have only the lowest 19 bits set. */
 	if (ch & ~0x7FFFF)
 		return 0;
 
@@ -1073,6 +1086,13 @@ character s with caron.
 	charset = Fget_charset(charset);
 	cs = XCHARSET(charset);
 
+	if (UCS_CHARSET_P(charset)) {
+		CHECK_INT(arg1);
+		CHECK_INT(arg2);
+		check_int_range(XINT(arg1), 32, 31 + UCS_ROWS);
+		check_int_range(XINT(arg2), 32, 31 + UCS_COLUMNS);
+		return make_char(MAKE_CHAR(charset, XINT(arg1), XINT(arg2)));
+	}
 	if (EQ(charset, Vcharset_ascii))
 		lowlim = 0, highlim = 127;
 	else if (EQ(charset, Vcharset_control_1))
@@ -1123,6 +1143,7 @@ Return the character set of CHARACTER.
 DEFUN("char-octet", Fchar_octet, 1, 2, 0,	/*
 Return the octet numbered N (should be 0 or 1) of CHARACTER.
 N defaults to 0 if omitted.
+For supplementary Unicode, position 0 is a logical row and can exceed 255.
 */
       (character, n))
 {
@@ -1143,6 +1164,7 @@ N defaults to 0 if omitted.
 
 DEFUN("split-char", Fsplit_char, 1, 1, 0,	/*
 Return list of charset and one or two position-codes of CHARACTER.
+Supplementary Unicode uses a row from 32 to 4127 and a column from 32 to 95.
 */
       (character))
 {
@@ -1366,6 +1388,18 @@ void complex_vars_of_mule_charset(void)
 			 build_string("Control characters"),
 			 build_string("Control characters 128-191"),
 			 build_string(""));
+	/* Four groups of four planes. No ISO-2022 designation. */
+	static const char *const names[] = {
+		"unicode-1-4", "unicode-5-8", "unicode-9-12", "unicode-13-16"
+	};
+	for (int bank = 0; bank < 4; bank++) {
+		Lisp_Object cs = make_charset(MIN_LEADING_BYTE_UCS + bank,
+			intern(names[bank]), 4, CHARSET_TYPE_96X96, 1, 1, 0,
+			CHARSET_LEFT_TO_RIGHT, build_string(names[bank]),
+			build_string(names[bank]), build_string("Supplementary Unicode"),
+			build_string(""));
+		XCHARSET_CHARS(cs) = UCS_COLUMNS;
+	}
 	staticpro(&Vcharset_latin_iso8859_1);
 	Vcharset_latin_iso8859_1 =
 	    make_charset(LEADING_BYTE_LATIN_ISO8859_1, Qlatin_iso8859_1, 2,

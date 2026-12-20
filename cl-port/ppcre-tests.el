@@ -58,6 +58,13 @@
         (insert "43"))
       (unless (equal (buffer-string) "edit foo43")
         (error "Edited the wrong capture"))))
+  (with-temp-buffer
+    ;; Capture offsets are character indices, even across four-byte text.
+    (insert (ucs-char #x10000) (ucs-char #x50000) (ucs-char #x90000) (ucs-char #xd0000))
+    (let ((offsets (sxcl-eval-string
+                    "(ppcre:scan (string (code-char #x90000)) (elisp:buffer-string))" t)))
+      (unless (equal offsets '(2 3 [] []))
+        (error "Unexpected supplementary match %S" offsets))))
   (princ (format "CL-PPCRE %s passed matching and buffer edits\n" stage))
   (let ((suite (getenv "SXCL_PPCRE_SUITE")))
     (when (and (equal stage "reload") (member suite '("--simple" "--simple-bmp")))

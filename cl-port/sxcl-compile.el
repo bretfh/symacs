@@ -14,7 +14,7 @@
 ;; Version 6 routes array access through CL rather than Elisp record slots.
 ;; Versions 7 and 8 added graph and structure literals.
 ;; Version 9 uses UTF-8 for all units and CL bindings for list operations.
-;; Mule's supplementary character slots are local to each editor process.
+;; Text constants use scalar values independently of Mule storage.
 ;; Version 10 separates CL strings and declaration bindings from Elisp.
 ;; Version 11 links CL character conversions and numeric operations.
 ;; Version 12 gives CL string comparisons and MAKE-STRING their own cells.

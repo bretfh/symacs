@@ -1379,6 +1379,12 @@ ccl_driver(struct ccl_program *ccl,
 					i = (*src++ & 0x7F);
 					reg[rrr] = ((i << 7) | (*src & 0x7F));
 					src++;
+				} else if (UCS_LEADING_BYTE_P(i)) {
+					if (src_end - src < 3)
+						goto ccl_read_multibyte_character_suspend;
+					reg[RRR] = i;
+					reg[rrr] = charptr_emchar(src - 1) & 0x3ffff;
+					src += 3;
 				} else if (i == PRE_LEADING_BYTE_PRIVATE_1) {
 					if ((src + 1) >= src_end)
 						goto ccl_read_multibyte_character_suspend;
@@ -1413,9 +1419,17 @@ ccl_driver(struct ccl_program *ccl,
 
 				/* charset */
 				i = reg[RRR];
+				if (i < MIN_LEADING_BYTE || i > 0xff)
+					CCL_INVALID_CMD;
 				tmp = CHARSET_BY_LEADING_BYTE(i);
-
-				if (i == LEADING_BYTE_ASCII) {
+				if (!CHARSETP(tmp))
+					CCL_INVALID_CMD;
+				if (UCS_LEADING_BYTE_P(i)) {
+					if ((unsigned)reg[rrr] > 0x3ffff)
+						CCL_INVALID_CMD;
+					i = UCS_SUPPLEMENTARY_BASE +
+						((i - MIN_LEADING_BYTE_UCS) << 18) + reg[rrr];
+				} else if (i == LEADING_BYTE_ASCII) {
 					i = reg[rrr] & 0xFF;
 				} else if (XCHARSET_DIMENSION(tmp) == 1) {
 					i = (((i -

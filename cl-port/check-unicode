@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Compare the editor with an independent UTF-8 encoder for every scalar.
+set -euo pipefail
+port=$(cd "$(dirname "$0")" && pwd)
+export SXCL_SCALARS=${SXCL_BUILD_ROOT:-$port/.build}/unicode
+mkdir -p "$SXCL_SCALARS"
+python3 - "$SXCL_SCALARS/scalars" <<'PY'
+import sys
+
+with open(sys.argv[1], "wb") as out:
+    for start in range(0, 0x110000, 0x800):
+        if start != 0xd800:
+            out.write("".join(map(chr, range(start, start + 0x800))).encode("utf-8"))
+PY
+"${SXCL_TEST_EXECUTABLE:-$port/../sxcl}" -Q --batch -eval '
+  (with-temp-buffer
+    (let ((coding-system-for-read (quote utf-8-unix))
+          (coding-system-for-write (quote utf-8-unix))
+          (dir (getenv "SXCL_SCALARS")))
+      (insert-file-contents (expand-file-name "scalars" dir))
+      (unless (= (buffer-size) (- #x110000 #x800))
+        (error "Unexpected scalar count %d" (buffer-size)))
+      (garbage-collect)
+      (goto-char (point-min))
+      (let ((result (sxcl-eval-string
+                     "(loop for code below #x110000
+                            for ch = (code-char code)
+                            unless (if (<= #xd800 code #xdfff)
+                                       (null ch)
+                                     (and ch (= code (char-code ch))
+                                          (eq ch (elisp:char-after))
+                                          (progn (elisp:forward-char 1) t)))
+                            return code)" t)))
+        (when (car result) (error "CL and UTF-8 disagree at %S" result)))
+      (unless (eobp) (error "Unexpected text after U+10FFFF"))
+      (write-region (point-min) (point-max) (expand-file-name "roundtrip" dir) nil (quote silent))))' </dev/null
+cmp "$SXCL_SCALARS/scalars" "$SXCL_SCALARS/roundtrip"
+echo 'All 1,112,064 scalar values agree across Python UTF-8, editor text and compiled CL.'
