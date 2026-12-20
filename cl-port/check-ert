@@ -9,7 +9,7 @@ mkdir -p "$out/home"
 export HOME=$out/home
 unset EMACSLOADPATH EMACSNATIVELOADPATH
 run_ert() {
-    "$editor" -Q --batch -l "$1" -f ert-run-tests-batch-and-exit </dev/null
+    "$editor" -Q --batch -l ert -l "$1" -f ert-run-tests-batch-and-exit </dev/null
 }
 run_ert "$port/ert-tests.el"
 
@@ -41,7 +41,7 @@ fi
 if [[ $# -gt 0 ]]; then
     source=$1
     shift
-    if [[ $# -eq 0 ]]; then set -- seq map cl-extra cl-seq cl-lib subr-x; fi
+    if [[ $# -eq 0 ]]; then set -- seq map cl-extra cl-seq cl-lib subr-x pcase backquote float-sup let-alist cl-preloaded; fi
     if [[ -d $source ]]; then
         suite=$source/test/lisp/emacs-lisp
     else

@@ -35,16 +35,12 @@
 (or (featurep 'lisp-float-type)
     (error "Floating point was disabled at compile time"))
 
-;; define pi and e via math-lib calls. (much less prone to killer typos.)
-(unless (featurep 'bigfr)
-  (defconst pi (* 4 (atan 1)) "The value of Pi (3.1415926...)")
-  (defconst e (exp 1) "The value of e (2.7182818...)"))
-
-;; Careful when editing this file ... typos here will be hard to spot.
-;; (defconst pi       3.14159265358979323846264338327
-;;  "The value of Pi (3.14159265358979323846264338327...)")
+(defconst float-pi (* 4 (atan 1)) "Pi as a floating-point number.")
+(defconst float-e (exp 1) "The base of the natural logarithm.")
 
 (unless (featurep 'bigfr)
+  (defconst pi float-pi "The value of pi.")
+  (defconst e float-e "The value of e.")
   (defconst degrees-to-radians (/ pi 180.0)
     "Degrees to radian conversion constant")
   (defconst radians-to-degrees (/ 180.0 pi)

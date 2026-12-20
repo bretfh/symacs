@@ -44,7 +44,76 @@
                (mapcar (lambda (arg) (if (eq arg '_) input arg)) (cdr function))))
         (t (append function (list input)))))
 
+(defconst pcase--predicate-kinds
+  '((functionp symbol cons compiled subr closure)
+    (compiled-function-p compiled) (subrp subr) (consp cons)
+    (listp cons nil) (null nil) (symbolp symbol nil) (keywordp symbol)
+    (symbol-with-pos-p symbol) (stringp string) (vectorp vector)
+    (integerp integer) (floatp float) (numberp integer float other-number)))
+
+(defun pcase--mutually-exclusive-p (a b)
+  "Return t only when A and B are known to accept disjoint inputs."
+  (let ((left (cdr (assq a pcase--predicate-kinds)))
+        (right (cdr (assq b pcase--predicate-kinds))))
+    (when (and left right)
+      (while (and left (not (memq (car left) right))) (setq left (cdr left)))
+      (null left))))
+
+(defun pcase--literal (pattern)
+  ;; Wrap a literal so nil remains distinguishable from a nonliteral pattern.
+  (cond ((eq (car-safe pattern) 'quote) (list (cadr pattern)))
+        ((or (null pattern) (keywordp pattern) (numberp pattern)
+             (characterp pattern) (stringp pattern)) (list pattern))))
+
+(defun pcase--literal-set (pattern)
+  (if (not (eq (car-safe pattern) 'or)) (pcase--literal pattern)
+    (let ((parts (cdr pattern)) literal values)
+      (while (and parts (setq literal (pcase--literal (car parts))))
+        (push (car literal) values)
+        (setq parts (cdr parts)))
+      (unless parts (nreverse values)))))
+
+(defun pcase--literal-test (values input)
+  ;; GNU characters are integers. Normalize native characters on both
+  ;; sides when a literal could match one.
+  (let ((op 'memq) constants codes)
+    (dolist (value values)
+      (when (characterp value) (setq value (char-int value)))
+      (when (integerp value) (setq codes t))
+      (cond ((numberp value) (when (eq op 'memq) (setq op 'memql)))
+            ((not (symbolp value)) (setq op 'member)))
+      (push value constants))
+    (when codes
+      (setq input (list 'if (list 'characterp input) (list 'char-int input) input)))
+    (if (cdr constants)
+        (list op input (list 'quote (nreverse constants)))
+      (list 'equal input (list 'quote (car constants))))))
+
 (defvar pcase--targets nil)
+
+(defun pcase--record-target (name)
+  (when (and pcase--targets (not (memq name (cdr pcase--targets))))
+    (setcdr pcase--targets (cons name (cdr pcase--targets)))))
+
+(defun pcase--alternatives (patterns input rest names success)
+  ;; A later guard may reject one alternative. Bind the other alternatives'
+  ;; variables to nil only on success, leaving outer bindings visible to
+  ;; the predicates. The same union is the set of stores for pcase-setq.
+  (let* ((done (make-symbol "alternative"))
+         (matched (list 'throw (list 'quote done) success))
+         branches exits targets)
+    (dolist (part patterns)
+      (let ((pcase--targets (list 'list)) (exit (list 'let nil matched)))
+        (push (pcase--compile (cons (cons part input) rest) names exit t) branches)
+        (push (cons exit (cdr pcase--targets)) exits)
+        (dolist (name (cdr pcase--targets))
+          (unless (memq name targets) (push name targets)))))
+    (dolist (name targets)
+      (pcase--record-target name)
+      (dolist (exit exits)
+        (unless (memq name (cdr exit))
+          (setcar (cdar exit) (cons name (cadar exit))))))
+    (cons 'catch (cons (list 'quote done) (nreverse branches)))))
 
 (defun pcase--compile (pending names success check)
   (if (null pending) success
@@ -52,24 +121,15 @@
            (input (cdar pending))
            (op (car-safe pattern))
            (rest (cdr pending))
-           bindings test)
+           bindings test literal)
       (cond
        ((memq pattern '(_ t)))
-       ;; A GNU character literal and its integer code denote the same
-       ;; pattern. SXEmacs keeps the two objects distinct.
-       ((or (characterp pattern) (integerp pattern))
-        (setq test (list 'equal (if (characterp pattern) (char-int pattern) pattern)
-                         (list 'if (list 'characterp input)
-                               (list 'char-int input) input))))
-       ((or (null pattern) (keywordp pattern) (stringp pattern) (numberp pattern)
-            (eq op 'quote))
-        (setq test (list 'equal input (if (eq op 'quote) pattern (list 'quote pattern)))))
+       ((setq literal (pcase--literal pattern))
+        (setq test (pcase--literal-test literal input)))
        ((symbolp pattern)
         (if (memq pattern names)
             (setq test (list 'equal pattern input))
-          (when pcase--targets
-            (unless (memq pattern (cdr pcase--targets))
-              (setcdr pcase--targets (cons pattern (cdr pcase--targets)))))
+          (pcase--record-target pattern)
           (push pattern names)
           (push (list pattern input) bindings)))
        ((memq op '(backquote \`))
@@ -107,24 +167,20 @@
             (push (list head (list (if check 'car 'car-safe) input)) bindings)
             (push (cons (cadr pattern) head) rest))))
        ((eq op 'and)
-        (dolist (part (reverse (cdr pattern)))
-          (push (cons part input) rest)))
+        (let (previous)
+          (dolist (part (reverse (cdr pattern)))
+            (let ((pred (and (eq (car-safe part) 'pred) (cadr part))))
+              (when (and check (pcase--mutually-exclusive-p pred previous))
+                (setq rest nil success nil))
+              (push (cons part input) rest)
+              (setq previous pred)))))
        ((eq op 'or)
-        ;; Try the remainder with each alternative's bindings.  A later
-        ;; guard can reject one binding and accept the next.  Use a
-        ;; private catch so a successful body may legitimately return nil,
-        ;; including in pcase-let where there is no enclosing clause tag.
-        (let* ((done (make-symbol "alternative"))
-               (matched (list 'throw (list 'quote done) success))
-               branches)
-          (dolist (part (cdr pattern))
-            (push (pcase--compile (cons (cons part input) rest)
-                                  names matched t)
-                  branches))
-          (setq success (cons 'catch (cons (list 'quote done)
-                                           (nreverse branches)))
-                rest nil)))
-       ((eq op 'guard) (setq test (cadr pattern)))
+        (let ((constants (pcase--literal-set pattern)))
+          (if constants
+              (setq test (pcase--literal-test constants input))
+            (setq success (pcase--alternatives (cdr pattern) input rest names success)
+                  rest nil))))
+       ((eq op 'guard) (setq test (or (cadr pattern) ''nil)))
        ((eq op 'let)
         ;; Unlike app, the expression is independent of the input. Earlier
         ;; pattern bindings are in scope and it must run only once.
@@ -151,12 +207,31 @@
 (defmacro pcase (expression &rest cases)
   "Evaluate EXPRESSION once and run the first matching clause in CASES.
 Supports literals, bindings, backquoted conses and vectors, and, or, guard, let, pred and app."
-  (let ((input (make-symbol "input")) (done (make-symbol "matched")) clauses)
-    (dolist (clause cases)
-      (push (pcase--compile (list (cons (car clause) input)) nil
-                            (list 'throw (list 'quote done)
-                                  (macroexp-progn (cdr clause))) t)
-            clauses))
+  (let ((input (make-symbol "input")) (done (make-symbol "matched"))
+        clauses covered all-cons)
+    (while cases
+      (let* ((clause (pop cases)) (pattern (car clause))
+             (constants (pcase--literal-set pattern))
+             (body (list 'throw (list 'quote done) (macroexp-progn (cdr clause)))))
+        (cond
+         (constants
+          (let (remaining)
+            (dolist (value constants)
+              (unless (or (member value covered) (and all-cons (consp value)))
+                (push value remaining)
+                (push value covered)))
+            (when remaining
+              (push (list 'if (pcase--literal-test (nreverse remaining) input) body)
+                    clauses))))
+         (t
+          (when (memq (car-safe pattern) '(backquote \`))
+            (setq pattern (pcase--template (cadr pattern))))
+          (push (pcase--compile (list (cons pattern input)) nil body t) clauses)
+          (cond ((symbolp pattern) (setq cases nil))
+                ((or (equal pattern '(pred consp))
+                     (equal pattern '(pcase--cons _ _))) (setq all-cons t))
+                ;; An arbitrary predicate could modify a mutable value.
+                (t (setq covered nil)))))))
     (list 'let (list (list input expression))
           (cons 'catch (cons (list 'quote done) (nreverse clauses))))))
 
@@ -192,12 +267,13 @@ Supports literals, bindings, backquoted conses and vectors, and, or, guard, let,
 ;;;###autoload
 (defmacro pcase-setq (&rest pairs)
   "Destructure and assign each PATTERN EXPRESSION pair in order."
-  (let (assignments)
-    (while pairs
-      (unless (cdr pairs) (error "Missing pcase-setq expression"))
-      (push (pcase--assignment (car pairs) (cadr pairs)) assignments)
-      (setq pairs (cddr pairs)))
-    (macroexp-progn (nreverse assignments))))
+  (if (not (zerop (logand (length pairs) 1)))
+      (list 'signal ''wrong-number-of-arguments (list 'list ''pcase-setq (length pairs)))
+    (let (assignments)
+      (while pairs
+        (push (pcase--assignment (car pairs) (cadr pairs)) assignments)
+        (setq pairs (cddr pairs)))
+      (macroexp-progn (nreverse assignments)))))
 
 ;;;###autoload
 (defmacro pcase-let* (bindings &rest body)

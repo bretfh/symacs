@@ -617,7 +617,7 @@ SXCL stores display properties on extents outside the text."
 
 (defun memql (item list)
   "Return the tail of LIST beginning with the first element eql to ITEM."
-  (if (floatp item)
+  (if (numberp item)
       (while (and list (not (eql item (car list))))
         (setq list (cdr list)))
     (setq list (memq item list)))

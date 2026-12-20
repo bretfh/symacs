@@ -163,8 +163,8 @@ printer proceeds to the next function on the list.")
 
 (defun eql (a b)    ; See compiler macro in cl-macs.el
   "Return t if the two args are the same Lisp object.
-Floating-point numbers of equal value are `eql', but they may not be `eq'."
-  (if (floatp a)
+Numbers of equal value and type can be `eql' without being `eq'."
+  (if (numberp a)
       (equal a b)
     (eq a b)))
 

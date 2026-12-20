@@ -259,21 +259,28 @@ Applies to lines after point."
 		       (progn (forward-line 1) (point)))))))
 
 (define-function 'how-many 'count-matches)
-(defun count-matches (regexp)
-  "Print number of matches for REGEXP following point."
+(defun count-matches (regexp &optional start end interactive)
+  "Return the number of non-overlapping matches for REGEXP.
+Search from START (default point) to END (default point-max).
+Interactively, use the active region if any and display the count.
+A non-nil INTERACTIVE requests this behavior from Lisp."
   (interactive (list (read-from-minibuffer
-		      "How many matches for (regexp): "
-		      nil nil nil 'regexp-history)))
-  (with-interactive-search-caps-disable-folding regexp t
-    (let ((count 0) opoint)
-      (save-excursion
-	(while (and (not (eobp))
-		    (progn (setq opoint (point))
-			   (re-search-forward regexp nil t)))
-	  (if (= opoint (point))
-	      (forward-char 1)
-	    (setq count (1+ count))))
-	(message "%d occurrences" count)))))
+                      "How many matches for (regexp): "
+                      nil nil nil 'regexp-history) nil nil t))
+  (when (and interactive (not start) (use-region-p))
+    (setq start (region-beginning) end (region-end)))
+  (let* ((from (or start (point))) (to (or end (point-max)))
+         (limit (max from to)) (count 0))
+    (save-excursion
+      (goto-char (min from to))
+      (with-search-caps-disable-folding regexp t
+        (while (and (< (point) limit) (re-search-forward regexp limit t))
+          (setq count (1+ count))
+          (when (and (= (match-beginning 0) (match-end 0)) (< (point) limit))
+            (forward-char 1)))))
+    (when interactive
+      (message (if (= count 1) "%d occurrence" "%d occurrences") count))
+    count))
 
 
 (defvar occur-mode-map ())

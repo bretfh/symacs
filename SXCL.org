@@ -1161,15 +1161,29 @@ bytecode. The Guix build runs it with the installed executable. It checks that
 a deliberately failing assertion prints its condition and exits with
 status 1. To run upstream files unchanged, give it a GNU Emacs source
 directory or the Guix source archive. With no suite names the upstream
-selection is =seq=, =map=, =cl-extra=, =cl-seq=, =cl-lib= and =subr-x=.
+selection is =seq=, =map=, =cl-extra=, =cl-seq=, =cl-lib=, =subr-x=,
+=pcase=, =backquote=, =float-sup=, =let-alist= and =cl-preloaded=.
 
 #+begin_src sh
 cl-port/check --ert /gnu/store/*-emacs-30.2.tar.zst
 #+end_src
 
-These six files define 230 tests in Emacs 30.2. ERT counts expected
-failures according to the upstream declarations. A clean run means
-zero unexpected results. It does not measure all of GNU Elisp.
+These eleven files define 254 tests in Emacs 30.2. GNU marks
+=cl-lib-nth-value-test-multiple-values= as an expected failure. GNU
+=cl-values= returns a list. CL =values= has its own multiple-value
+protocol. The =gv= and =cl-macs= test files require =edebug= before
+they can run here.
+
+[[file:lisp/pcase.el][pcase]] binds variables from unselected alternatives to nil. Literal
+alternatives compile to =memq=, =memql= or =member= depending on the
+comparison needed. [[file:lisp/let-alist.el][let-alist]] evaluates its input once. Inside a nested
+lookup a second dot selects an outer binding.
+
+#+begin_src emacs-lisp
+(require 'let-alist)
+(let-alist '((name . parent) (child (name . child)))
+  (let-alist .child (list ..name .name)))  ; (parent child)
+#+end_src
 
 [[file:src/eval.c][The evaluator]] enumerates frames directly and reports dynamic bindings.
 The debugger cannot recover unnamed lexical slots from bytecode.
@@ -1777,7 +1791,7 @@ and binds =*print-case*= to =:upcase= for the literal comparisons.
 The same command runs the [[file:cl-port/miser-library-tests.el][upstream harness]] from =tests/lisp/harness.lisp=.
 The only VM primitive it needs is =%exit=. Here that throws a status back
 to the batch driver. Test registration, assertions and reporting all run
-in SXCL. All 73 groups below pass from source and in a new process that
+in SXCL. All 77 groups below pass from source and in a new process that
 loads the compiled tests.
 
 | Upstream input | Groups | What runs here |
@@ -1785,7 +1799,7 @@ loads the compiled tests.
 | =lists.lisp= | 7 | The entire file, including destructive tree edits, modify macros and place evaluation order |
 | =sequences.lisp= | 7 | The entire file, including Unicode, type errors, mapping, sorting and coercion |
 | =strings.lisp= | 4 | Unchanged characters, character names, strings and string streams. The remaining groups exercise printer and formatting conventions |
-| =numbers.lisp= | 3 | Public numeric bindings, integer logic and byte field evaluation |
+| =numbers.lisp= | 7 | Public bindings, integer logic, byte fields, rounding, roots, type errors and reduced ratios |
 | =arrays.lisp= | 6 | Array limits, mixed characters, displaced arrays, subscript errors, bit operations and fill pointers |
 | =structures.lisp= | 8 | Named and sequence structures, inclusion, positional constructors, print methods, circular readback, late definitions and setf functions |
 | =types.lisp= | 9 | Array and class tests, late types, case keys, identity of shared and circular data, complex upgrading and unknown type names |
@@ -1834,6 +1848,13 @@ The Guix build stores binary64 values for all four float formats.
 =ldexp=. [[file:cl-port/numbers.sxcl][The CL layer]] computes the precision of subnormal values, handles
 signed zero and distinguishes exact =rational= conversion from
 =rationalize=. The latter adapts Miser's simplest fraction calculation.
+
+The native comparisons preserve the exact value of a mixed integer or
+ratio operand. For example, =(< 1/10 0.1d0)= is true because the nearest
+binary64 value is slightly larger than 1/10. Both languages use the
+same [[file:src/data.c::Fash][arithmetic shift]], =logcount= and =integer-length= primitives. Large
+operands go through GMP. CL =sqrt= returns exact roots of rational
+squares, including squares beyond the range of binary64.
 
 Complex components live in an editor record. =#C(2 -3)= round trips
 through the reader, printer and file compiler. Rational components stay
@@ -2990,7 +3011,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 503 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 515 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.
@@ -3444,8 +3465,15 @@ library has only been tested for a subset of inputs.
 =floor=, =ceiling=, =round= and =truncate= accept an optional divisor
 and return the quotient and remainder. =(round 5 2)= returns 2 and 1.
 The [[file:cl-port/arithmetic.sxcl][arithmetic module]] also implements =ffloor=, =fceiling=, =fround= and
-=ftruncate=. Only the quotient is coerced to a float. =mod= returns
+=ftruncate=. These coerce the quotient to a float. The remainder is
+floating point when either input is floating point. =mod= returns
 the remainder from =floor= and =rem= the one from =truncate=.
+
+SXCL divides the exact represented operands before rounding. This is
+an observable difference from the reference SBCL. For =(floor 1 0.1d0)=
+SXCL returns 9 and a remainder just under 0.1. SBCL returns 10 and
+0.0. [[file:cl-port/object-tests.el][The SXCL tests]] check the exact reconstruction separately from
+the cross-implementation comparisons.
 Use =elisp:round= for the editor's one-argument convention.
 
 #+begin_src lisp
@@ -3477,8 +3505,18 @@ writes until the inputs and values have been evaluated. =shiftf=,
 =rotatef=, =decf=, =push= and =pop= use the same protocol. Extend it with
 a =(defun (setf name) ...)=, short or long =defsetf= or a
 =define-setf-expander= with a macro lambda list. The same mechanism
-supports =getf=, =remf=, =the=, byte fields and =define-modify-macro=. Nested =values= places with multiple stores
-per subplace are still out of scope. Miser's =src/kernel/setf.lisp= and
+supports =getf=, =remf=, =the=, byte fields and =define-modify-macro=.
+Each subplace of =values= consumes one value. Additional stores in a
+nested subplace receive nil. For example, the following returns
+=(1 nil 2)=. A =the= place checks the tuple before executing any writer.
+
+#+begin_src lisp
+(let (a b c)
+  (setf (values (values a b) c) (values 1 2))
+  (list a b c))
+#+end_src
+
+Miser's =src/kernel/setf.lisp= and
 =src/clos/classes.lisp= informed the expansion and precedence algorithms.
 
 [[file:src/data.c::struct sxcl_instance][An instance]] holds a class and a pair of layout and slot bindings. Both
