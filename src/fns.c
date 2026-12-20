@@ -1110,6 +1110,60 @@ Lisp_Object safe_copy_tree(Lisp_Object arg, Lisp_Object vecp, int depth)
 	return arg;
 }
 
+DEFUN("sxcl--replace-string", Fsxcl_replace_string, 5, 5, 0, /*
+Copy COUNT characters from SOURCE at FROM into DEST at TO.
+Offsets and COUNT are in characters. Overlapping ranges are allowed.
+Keep the destination's text properties and return DEST.
+*/
+      (dest, to, source, from, count))
+{
+	CHECK_STRING(dest);
+	CHECK_STRING(source);
+	CHECK_NATNUM(to);
+	CHECK_NATNUM(from);
+	CHECK_NATNUM(count);
+	Charcount i = XINT(to), j = XINT(from), n = XINT(count);
+	if (i > XSTRING_CHAR_LENGTH(dest) || n > XSTRING_CHAR_LENGTH(dest) - i)
+		args_out_of_range(dest, to);
+	if (j > XSTRING_CHAR_LENGTH(source) || n > XSTRING_CHAR_LENGTH(source) - j)
+		args_out_of_range(source, from);
+	if (!n || (EQ(dest, source) && i == j)) return dest;
+	CHECK_LISP_WRITEABLE(dest);
+	Lisp_String *s = XSTRING(dest);
+	Bytecount start = charcount_to_bytecount(XSTRING_DATA(source), j);
+	Bytecount bytes = charcount_to_bytecount(XSTRING_DATA(source) + start, n);
+	Bytecount at = charcount_to_bytecount(string_data(s), i);
+	Bytecount old = charcount_to_bytecount(string_data(s) + at, n);
+
+	/* Text properties follow character boundaries. A single byte delta
+	   cannot relocate extents inside a run of mixed-width characters. */
+	if (CONSP(s->plist) && EXTENT_INFOP(XCAR(s->plist))) {
+		int backwards = EQ(dest, source) && i > j;
+		for (Charcount k = 0; k < n; ++k) {
+			Charcount pos = backwards ? n - 1 - k : k;
+			Faset(dest, make_int(i + pos), Faref(source, make_int(j + pos)));
+		}
+		return dest;
+	}
+#ifdef MULE
+	if (old != bytes) {
+		/* Resizing can move either data pointer. Preserve a self-copy
+		   before moving the tail, then reacquire both byte addresses. */
+		struct gcpro gcpro1;
+		if (EQ(dest, source)) {
+			source = make_string(XSTRING_DATA(source) + start, bytes);
+			start = 0;
+		}
+		GCPRO1(source);
+		resize_string(s, at, bytes - old);
+		UNGCPRO;
+	}
+#endif
+	memmove(string_data(s) + at, XSTRING_DATA(source) + start, bytes);
+	bump_string_modiff(dest);
+	return dest;
+}
+
 DEFUN("sxcl--file-line", Fsxcl_file_line, 3, 3, 0, /*
 Read a line at character START in an immutable file snapshot TEXT.
 HINT is the byte offset after the preceding newline, or nil after a
@@ -4031,6 +4085,7 @@ void syms_of_fns(void)
 	DEFSUBR(Fcopy_sequence);
 	DEFSUBR(Fcopy_alist);
 	DEFSUBR(Fcopy_tree);
+	DEFSUBR(Fsxcl_replace_string);
 	DEFSUBR(Fsxcl_file_line);
 	DEFSUBR(Fsubstring);
 	DEFSUBR(Fsubseq);

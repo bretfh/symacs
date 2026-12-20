@@ -194,7 +194,11 @@ Keywords supported:  :start :end"
 SEQ1 is destructively modified, then returned.
 Keywords supported:  :start1 :end1 :start2 :end2"
   (cl-parsing-keywords ((:start1 0) :end1 (:start2 0) :end2) ()
-    (if (and (eq cl-seq1 cl-seq2) (<= cl-start2 cl-start1))
+    (if (and (stringp cl-seq1) (stringp cl-seq2))
+        (sxcl--replace-string cl-seq1 cl-start1 cl-seq2 cl-start2
+                              (min (- (or cl-end1 (length cl-seq1)) cl-start1)
+                                   (- (or cl-end2 (length cl-seq2)) cl-start2)))
+      (if (and (eq cl-seq1 cl-seq2) (<= cl-start2 cl-start1))
 	(or (= cl-start1 cl-start2)
 	    (let* ((cl-len (length cl-seq1))
 		   (cl-n (min (- (or cl-end1 cl-len) cl-start1)
@@ -227,7 +231,7 @@ Keywords supported:  :start1 :end1 :start2 :end2"
 		(setq cl-p2 (cdr cl-p2) cl-start1 (1+ cl-start1))))
 	  (while (< cl-start1 cl-end1)
 	    (aset cl-seq1 cl-start1 (aref cl-seq2 cl-start2))
-	    (setq cl-start2 (1+ cl-start2) cl-start1 (1+ cl-start1))))))
+	    (setq cl-start2 (1+ cl-start2) cl-start1 (1+ cl-start1)))))))
     cl-seq1))
 
 (defun remove* (cl-item cl-seq &rest cl-keys)

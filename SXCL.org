@@ -1816,6 +1816,21 @@ Run =cl-port/check-binding-arrows /path/to/binding-arrows= with revision
 checkout. All 45 upstream tests pass in source and compiled modes,
 including macro expansion and mutation of generalized places.
 
+** Copying text through the shared runtime
+
+CL =replace= on strings and Elisp =store-substring= copy character ranges
+through =sxcl--replace-string= in [[file:src/fns.c][fns.c]]. Overlaps are allowed. If the
+encoded lengths differ, resizing keeps the tail intact. Annotated
+destinations use character stores to preserve text property boundaries.
+
+In one local run, draining a 32 KiB string stream with a 4096-character
+buffer took 1.35 s before this change and 3.1 ms after it. A child
+echoing that input while writing another 32 KiB on stderr went from
+4.13 s to 39 ms. These are individual timings, including process startup
+in the second case.
+
+** Running subprocesses from Common Lisp
+
 The [[file:cl-port/uiop.sxcl][UIOP subset]] is included in the runtime. Systems may declare
 =:depends-on (:uiop)=. It covers local namestrings, directory and file
 queries, relative paths, text input, environment variables and the

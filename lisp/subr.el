@@ -1220,11 +1220,9 @@ TYPE should be `list' or `vector'."
 			"Invalid argument (should be string or character): %s"
 			obj))))
 	 (string-len (length string))
-	 (len (length str))
-	 (i 0))
-    (while (and (< i len) (< idx string-len))
-      (aset string idx (aref str i))
-      (setq idx (1+ idx) i (1+ i)))
+	 (len (length str)))
+    (when (< idx string-len)
+      (sxcl--replace-string string idx str 0 (min len (- string-len idx))))
     string))
 
 (defun split-string-and-unquote (string &optional separator)

@@ -1,5 +1,16 @@
 ;;; sequence-tests.el --- CL sequence operations in a package with no Elisp imports
 ;; SPDX-License-Identifier: GPL-3.0-or-later
+(let ((s (copy-sequence "a東cde")))
+  (sxcl-check (eq s (store-substring s 1 "éZ")) 'store-place)
+  (sxcl-check (equal s "aéZde") 'store-characters)
+  (put-text-property 3 4 'sxcl-mark t s)
+  (replace s "東é" :start1 1)
+  (sxcl-check (and (equal s "a東éde") (get-text-property 3 'sxcl-mark s)
+                   (not (get-text-property 2 'sxcl-mark s))) 'replace-extent)
+  (dolist (args '((4 "ab" 0 2) (0 "ab" 1 2) (0 "ab" 0 -1)))
+    (sxcl-check (condition-case nil (progn (apply 'sxcl--replace-string s args) nil)
+                  (error (equal s "a東éde"))) 'replace-bounds)))
+
 (dolist (compiled '(nil t))
   (let ((*package* sxcl--user))
     (sxcl-eval-string "(defpackage :seq-tests (:use :cl)) (in-package :seq-tests)")
@@ -17,6 +28,13 @@
                ("(let ((bits (copy-seq #*10010)))
                    (values (coerce (reverse bits) 'list) (eq bits (nreverse bits))
                            (coerce bits 'list)))" ((0 1 0 0 1) t (0 1 0 0 1)))
+               ("(let ((s (copy-seq \"東bcde\")))
+                   (values (eq s (replace s s :start1 1)) (copy-seq s)
+                           (replace s s :start2 1)))" (t "東東bcd" "東bcdd"))
+               ("(let ((s (copy-seq \"aé東d\")))
+                   (values (copy-seq (replace s \"rs\" :start1 1))
+                           (replace s \"Z東éY\" :start1 1 :start2 1 :end2 3)))"
+                ("arsd" "a東éd"))
                ("(let ((v (vector 1 2 3 4 5)))
                    (values (eq v (replace v v :start1 1 :end2 4)) (copy-seq v)
                            (replace v v :start2 1)))" (t [1 1 2 3 4] [1 2 3 4 4]))
