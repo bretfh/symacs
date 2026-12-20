@@ -22,6 +22,16 @@
              (when (equal suite "harness") (sxcl-load-compiled-file unit)))
             ((equal mode "reload") (sxcl-load-compiled-file unit))
             (t (error "Unknown test mode %s" mode)))))
+  (let ((file (expand-file-name "pprint-tests.lisp" out))
+        (unit (expand-file-name "pprint-tests.sxclc" out)))
+    ;; The host fixture expects uppercase symbols in literal output.
+    (progv (list (car (sxcl--exported sxcl--cl "*print-case*"))) '(:upcase)
+      (cond ((equal mode "compile") (sxcl-compile-file file unit))
+            ((equal mode "reload") (sxcl-load-compiled-file unit))
+            (t (sxcl-load-file file))))
+    (unless (or (equal mode "compile")
+                (car (sxcl-eval-string "(plusp sxcl-pprint-tests::*checks*)")))
+      (error "Missing Miser pprint checks")))
   (unless (equal mode "compile")
     (let ((result (sxcl-eval-string
                    "(in-package :miser-internal/tests/lisp/harness)

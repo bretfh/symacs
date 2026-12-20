@@ -47,6 +47,16 @@ awk '
     take { print }
     END { if (helper != 1 || group != 1) exit 1 }
 ' "$MISER_SOURCE/tests/lisp/streams.lisp" > "$out/stream-tests.lisp"
+# Skip the host cross-compiler setup and call SXCL's public CL entry points.
+{
+    echo '(defpackage :sxcl-pprint-tests (:use :cl))'
+    echo '(in-package :sxcl-pprint-tests)'
+    sed -n '/^(defvar \*checks\*/,$ {
+        s/miser-internal\/pprint\/pprint:write-object/prin1/g
+        s/miser-internal\/pprint\/pprint://g
+        p
+    }' "$MISER_SOURCE/tests/pprint.lisp"
+} > "$out/pprint-tests.lisp"
 for mode in source compile reload; do
     SXCL_IR_MODE=$mode "${editor[@]}" -l "$port/miser-tests.el"
     SXCL_IR_MODE=$mode "${editor[@]}" -l "$port/miser-library-tests.el"

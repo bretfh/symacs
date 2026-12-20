@@ -10,6 +10,11 @@
 (defvar *print-length* nil)
 (defvar *print-level* nil)
 (defvar *print-circle* nil)
+(defvar *print-pretty* nil)
+(defvar *print-right-margin* nil)
+(defvar *print-miser-width* nil)
+(defvar *print-lines* nil)
+(defvar *print-pprint-dispatch* nil)
 (defvar sxcl--print-path nil)
 (defvar sxcl--print-stream nil)
 (defvar sxcl--print-visits nil)
@@ -22,6 +27,8 @@
          (*read-base* 10) (*print-base* 10) (*print-radix* nil)
          (*print-case* :upcase) (*print-array* t) (*print-gensym* t)
          (*read-suppress* nil) (*print-escape* t) (*print-readably* t)
+         (*print-pretty* nil) (*print-right-margin* nil) (*print-miser-width* nil)
+         (*print-lines* nil) (*print-pprint-dispatch* (copy-pprint-dispatch nil))
          (*print-circle* nil) (*print-level* nil) (*print-length* nil))
      ,@body))
 
@@ -112,6 +119,10 @@
              (write-string (elisp:format "#%d#" state) stream)
              t)))))
 
+(defun sxcl--print-body (object stream)
+  (if *print-pretty* (sxcl--pretty-object object stream)
+    (print-object object stream)))
+
 (defun sxcl--write-part (object stream)
   (let ((nested (or (consp object) (sxcl--instance-class object)
                     (and (arrayp object) (not (stringp object))))))
@@ -121,8 +132,8 @@
           ((memq object sxcl--print-path) (sxcl--print-cycle object stream))
           (nested
            (let ((sxcl--print-path (cons object sxcl--print-path)))
-             (print-object object stream)))
-          (t (print-object object stream))))
+             (sxcl--print-body object stream)))
+          (t (sxcl--print-body object stream))))
   object)
 
 (defmethod print-object ((object cons) stream)
@@ -268,7 +279,7 @@
         (t (write-string (elisp:format "%s" object) stream)))
   object)
 
-(defun sxcl--write-graph (object stream)
+(defun sxcl--write-graph (object stream &optional writer)
   ;; Visit through PRINT-OBJECT so extensions control which edges are
   ;; visible. A recursive write to the same stream shares this traversal.
   (let ((sxcl--print-visits (when *print-circle* (make-hash-table :test 'eq)))
@@ -277,17 +288,23 @@
     (when *print-circle*
       (with-open-stream (probe (make-string-output-stream))
         (let ((sxcl--print-stream probe) (sxcl--scanning t))
-          (sxcl--write-part object probe))))
-    (sxcl--write-part object stream)))
+          (if writer (funcall writer probe) (sxcl--write-part object probe)))))
+    (if writer (funcall writer stream) (sxcl--write-part object stream))))
 
 (defun write (object &key stream (escape *print-escape*) (readably *print-readably*)
                      (level *print-level*) (length *print-length*) (circle *print-circle*)
                      (base *print-base*) (radix *print-radix*) (case *print-case*)
-                     (array *print-array*) (gensym *print-gensym*))
+                     (array *print-array*) (gensym *print-gensym*)
+                     (pretty *print-pretty*) (right-margin *print-right-margin*)
+                     (lines *print-lines*) (miser-width *print-miser-width*)
+                     (pprint-dispatch *print-pprint-dispatch*))
   (check-type base (integer 2 36))
   (check-type case (member :upcase :downcase :capitalize))
   (let ((*print-base* base) (*print-radix* radix) (*print-case* case)
         (*print-array* array) (*print-gensym* gensym)
+        (*print-pretty* pretty) (*print-right-margin* right-margin)
+        (*print-lines* (unless readably lines)) (*print-miser-width* miser-width)
+        (*print-pprint-dispatch* pprint-dispatch)
         (*print-readably* readably) (*print-escape* (or readably escape))
         (*print-circle* circle) (*print-level* (unless readably level))
         (*print-length* (unless readably length)) (out (sxcl--output stream)))

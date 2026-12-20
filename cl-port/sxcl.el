@@ -825,9 +825,20 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
   (let* ((absent (list nil)) (value (elisp:gethash (sxcl--hash-key key table) table absent)))
     (if (eq value absent) (values default nil) (values value t))))
 
+(defun sxcl--advance-column (column text)
+  ;; Match only controls so ordinary writes take constant Lisp work.
+  (save-match-data
+    (let ((start 0) pos)
+      (while (setq pos (string-match "[\n\t\r\f]" text start))
+        (setq column (if (= (aref text pos) ?\t)
+                         (* 8 (1+ (/ (+ column (- pos start)) 8)))
+                       0)
+              start (1+ pos)))
+      (+ column (- (length text) start)))))
+
 (defconst sxcl-library
   '("core" "sequences" "places" "lambda" "expand" "emit" "control" "lists" "arithmetic" "recovery" "classes"
-    "methods" "class-syntax" "types" "subtype" "arrays" "conversions" "conditions" "bits" "packages" "declarations" "numbers" "strings" "structures" "streams" "files" "readtable" "printer" "restarts" "systems" "uiop" "asdf" "editor" "session" "workspace" "projects" "headings" "inspector" "debugger"))
+    "methods" "class-syntax" "types" "subtype" "arrays" "conversions" "conditions" "bits" "packages" "declarations" "numbers" "strings" "structures" "streams" "files" "readtable" "printer" "pprint" "restarts" "systems" "uiop" "asdf" "editor" "session" "workspace" "projects" "headings" "inspector" "debugger"))
 
 (defun sxcl--library-file (name compiled)
   (if compiled

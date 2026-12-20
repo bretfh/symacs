@@ -474,7 +474,7 @@
     (when (typep out 'broadcast-stream)
       (dolist (target (broadcast-stream-streams out)) (clear-output target)))
     (when (typep out 'sxcl-chunk-output)
-      (setf (sxcl--output-chunks out) nil (sxcl--fresh-line-p out) t)))
+      (setf (sxcl--output-chunks out) nil (sxcl--stream-column out) 0)))
   nil)
 
 ;; Keep the module registry independent of Elisp's feature symbols.

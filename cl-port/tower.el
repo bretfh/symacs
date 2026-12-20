@@ -60,6 +60,7 @@
      ("cl-port/arrays.sxcl" "make-array" "sxcl--array-access" "adjust-array")
      ("cl-port/streams.sxcl" "sxcl--read-stream" "format")
      ("cl-port/printer.sxcl" "write" "sxcl--write-part" "print-unreadable-object")
+     ("cl-port/pprint.sxcl" "pprint" "pprint-dispatch" "pprint-logical-block" "sxcl--pp-render-document")
      ("cl-port/restarts.sxcl" "restart-bind" "cerror")
      ("cl-port/inspector.sxcl" "sxcl-inspect-dispatch"))))
 

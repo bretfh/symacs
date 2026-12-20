@@ -8,7 +8,7 @@
   (when (featurep package) (error "Loaded %S before M-x" package)))
 (dolist (name '("evil-mode" "evil-local-mode" "vertico-mode" "sxcl-enable-orderless"
                 "sxcl-enable-completion" "sxcl-enable-evil" "dirvish" "dirvish-dwim"
-                "sxcl-disassemble" "sxcl-show-trace" "sxcl-trace-function" "sxcl-untrace-function"
+                "sxcl-disassemble" "sxcl-show-trace" "sxcl-pprint-last-sexp" "sxcl-trace-function" "sxcl-untrace-function"
                 "dirvish-override-dired-mode" "sxcl-tower" "sxcl-compiler-index" "sxcl-load-asd" "sxcl-load-system" "sxcl-inspect-dispatch" "sxcl-dispatch" "magit-status" "org-mode" "dired" "dired-jump"))
   (unless (member name (all-completions name obarray 'commandp))
     (error "Missing M-x %s" name)))

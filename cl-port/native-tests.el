@@ -211,4 +211,25 @@
   (setq tab-width 8)
   (insert "a\tb\nshort")
   (sxcl-native-check (= (sxcl-view-longest-line '([1] [3] [5])) 9) 'tabbed-width))
+(save-window-excursion
+  (sxcl-scratch)
+  (erase-buffer)
+  (insert "(defvar *pretty-calls* 0)\n(values (list (incf *pretty-calls*) 2 3) :done)")
+  (sxcl-eval-buffer)
+  (sxcl-pprint-last-sexp)
+  (with-current-buffer "*SXCL Pretty Print*"
+    (sxcl-native-check (and buffer-read-only (eq (key-binding "q") 'quit-window)
+                            (equal (buffer-string) "(2 2 3)\n:done\n"))
+                       'pretty-multiple-values))
+  (sxcl-eval-other-window)
+  (with-current-buffer sxcl-values-buffer
+    (setcar (car sxcl-values-objects) 42)
+    (funcall (key-binding "p")))
+  (with-current-buffer "*SXCL Pretty Print*"
+    (sxcl-native-check (equal (buffer-string) "(42 2 3)\n") 'pretty-live-value))
+  (sxcl-native-check (equal (sxcl-eval-string "*pretty-calls*") '(3)) 'pretty-no-replay)
+  (inspect (list 4 5 6))
+  (funcall (key-binding "p"))
+  (with-current-buffer "*SXCL Pretty Print*"
+    (sxcl-native-check (equal (buffer-string) "(4 5 6)\n") 'pretty-inspector)))
 (princ "Native SXCL font lock, commands, values, replay, inspector and display clicks passed\n")

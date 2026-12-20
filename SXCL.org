@@ -1545,8 +1545,8 @@ The default SXCL installation has no dependency on that checkout.
 
 At =bd780c8= the [[file:cl-port/miser-surface.el][inventory]] reads the 978 external names in
 =src/kernel/common-lisp.lisp= as data and asks the running CL package
-which it exports. SXCL exports 922 of those names. The remaining
-56 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
+which it exports. SXCL exports 941 of those names. The remaining
+37 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
 options in an exported operation need independent behavioral tests.
 
 The [[file:cl-port/miser-tests.el][client]] loads the original files from Miser's =src/compiler/= directory.
@@ -1568,6 +1568,11 @@ changing how SXCL allocates closure cells. Keep the existing checker
 independent of Miser's instruction set and register allocator.
 
 ** Running Miser's library tests
+
+The [[file:cl-port/check-miser][same driver]] runs 36 checks from Miser's =tests/pprint.lisp= against
+SXCL, once from source and again after compiling and restarting. It
+skips the cross-compiler setup, uses the public CL printer functions
+and binds =*print-case*= to =:upcase= for the literal comparisons.
 
 The same command runs the [[file:cl-port/miser-library-tests.el][upstream harness]] from =tests/lisp/harness.lisp=.
 The only VM primitive it needs is =%exit=. Here that throws a status back
@@ -2512,7 +2517,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 419 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 430 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.
@@ -2748,7 +2753,60 @@ off, ordinary output uses a marker for recursion.
 An empty axis can hide trailing nonzero dimensions. Readable output
 signals =print-not-readable= for such a shape. Array syntax describes
 contents and dimensions. Displacement, adjustability and specialized
-storage can be lost on a round trip. Pretty printing remains open.
+storage can be lost on a round trip.
+
+** Pretty-print a live object
+
+With point after the following quoted form, type =M-x sxcl-pprint-last-sexp=.
+The command evaluates the form once and displays all its values in
+=*SXCL Pretty Print*=. Here the quote returns the definition as data.
+
+#+begin_src lisp
+'(defun countdown (n) (if (zerop n) (values 42 :finished) (countdown (1- n))))
+#+end_src
+
+To print an existing value without repeating any side effects, press
+=p= on a row in =*SXCL Values*= or press =p= in the inspector for the
+current object. The view uses the caller's package, labels shared and
+cyclic objects, and defaults to a maximum of 72 columns, 12 levels and
+100 elements per sequence. Use =q= to bury it.
+
+The [[file:cl-port/pprint.sxcl][pretty printer]] adapts the logical block renderer from Miser
+=bd780c8=. Each block buffers text and layout events. The renderer
+measures what fits at the stream's current column, accounts for nested
+suffixes and decides where to take breaks. It never repeats the body
+to try a different layout. The usual =*print-circle*= discovery pass
+still applies. =*print-pretty*= defaults to nil. =pprint= forces it on
+and returns zero values. Interactive tracing uses pretty output too.
+
+#+begin_src lisp
+(write-to-string '(1 2 3 4) :pretty t :right-margin 7)
+;; "(1 2 3
+;;  4)"
+
+(let ((*print-pretty* t) (*print-right-margin* 8))
+  (with-output-to-string (out)
+    (pprint-logical-block (out '(10 20 30) :prefix "[" :suffix "]")
+      (loop
+        (pprint-exit-if-list-exhausted)
+        (write (pprint-pop) :stream out)
+        (pprint-exit-if-list-exhausted)
+        (write-char #\Space out)
+        (pprint-newline :linear out)))))
+#+end_src
+
+Use =copy-pprint-dispatch= and =set-pprint-dispatch= to specialize
+printing for a type. Bind =*print-pprint-dispatch*= locally or pass the
+table to =write= with =:pprint-dispatch=. The built-in table covers
+lists, calls, common binding forms, definitions, quotes and vectors.
+The printer also accepts =:lines= and =:miser-width=. The output
+designator =t= uses =*terminal-io*=, initially the editor output stream.
+Terminal input through that variable remains open.
+
+Inside a logical block =format= accepts =~W=, =~_=, =~I= and section tabs
+with =~:T=. Full =~<...~:>= format syntax remains open. Margins count
+characters with eight-column tab stops. Wide glyphs and combining
+characters can occupy different widths on screen.
 
 ** Arrays in the editor
 

@@ -616,6 +616,9 @@ try:
                'windows (*SXCL* *SXCL Values*)', 'selected *SXCL*',
                'values 42 :ok nil', 'trace visible *SXCL Values*')
         shot('trace-values')
+        type_keys('-k', 'Return', "'(defun countdown (n) (if (zerop n) (values 42 :finished) (countdown (1- n))))")
+        execute_extended('sxcl-pprint-last-sexp', 'windows (*SXCL* *SXCL Pretty Print*)')
+        shot('pretty')
         close_editor()
         print('Wayland scratch trace and values passed', profile)
         sys.exit(0)

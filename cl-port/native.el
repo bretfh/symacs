@@ -71,6 +71,7 @@
     ["Load File..." sxcl-load-file]
     "---"
     ["Expand %_Macro" sxcl-macroexpand-last-sexp]
+    ["Pretty Print Last Form" sxcl-pprint-last-sexp]
     ["Inspect Last Form" sxcl-inspect-last-sexp]
     ["Inspect Dispatch..." sxcl-inspect-dispatch]
     ["Inspect Buffer" sxcl-inspect-buffer]
@@ -104,6 +105,7 @@
     (define-key map "\r" 'sxcl-values-inspect)
     (define-key map [button2] 'sxcl-values-inspect-mouse)
     (define-key map "d" 'sxcl-values-visit)
+    (define-key map "p" 'sxcl-values-pprint)
     (define-key map "g" 'sxcl-values-repeat)
     (define-key map "q" 'sxcl-values-close)
     map))
@@ -119,12 +121,20 @@
   (dolist (name '(sxcl-values-source sxcl-values-objects sxcl-values-compiled *package*))
     (make-local-variable name)))
 
+(defun sxcl-value-at-point ()
+  (let ((slot (get-text-property (point) 'sxcl-value-index)))
+    (unless slot (error "Choose a value first"))
+    (nth slot sxcl-values-objects)))
+
 (defun sxcl-values-inspect ()
   "Inspect the live object on this row without evaluating again."
   (interactive)
-  (let ((slot (get-text-property (point) 'sxcl-value-index)))
-    (unless slot (error "Choose a value to inspect"))
-    (inspect (nth slot sxcl-values-objects))))
+  (inspect (sxcl-value-at-point)))
+
+(defun sxcl-values-pprint ()
+  "Pretty-print this value without evaluating its source again."
+  (interactive)
+  (sxcl--show-pretty (list (sxcl-value-at-point))))
 
 (defun sxcl-values-inspect-mouse (event)
   "Inspect the live value under the mouse."
@@ -219,7 +229,7 @@
                       (concat (buffer-substring-no-properties trace (point))
                               (if (eobp) "" "… M-x sxcl-show-trace for the full trace\n"))))))
         (insert "\nC-c C-e in source updates this window\n"
-                "RET inspect   g repeat   d source   q close\n")
+                "RET inspect  p print  g repeat  d source  q close\n")
         (goto-char start)
         (set-buffer-modified-p nil)))
     (sxcl-values-display sxcl-values-buffer start)

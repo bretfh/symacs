@@ -4,7 +4,7 @@
 (defclass stream ()
   ((open :initform t :accessor open-stream-p)
    (direction :initarg :direction :reader sxcl--stream-direction)
-   (fresh :initform t :accessor sxcl--fresh-line-p)))
+   (column :initform 0 :accessor sxcl--stream-column)))
 (defclass broadcast-stream (stream)
   ((outputs :initarg :outputs :reader broadcast-stream-streams)))
 
@@ -83,6 +83,7 @@
                                      :destination #'elisp:external-debugging-output))
 (defvar *standard-input* nil)
 (defvar *trace-output* *standard-output*)
+(defvar *terminal-io* *standard-output*)
 
 (defun streamp (object) (typep object 'stream))
 (defun input-stream-p (stream)
@@ -149,7 +150,7 @@
 (defun get-output-stream-string (stream)
   (check-type stream sxcl-string-output)
   (let ((chunks (sxcl--output-chunks stream)))
-    (setf (sxcl--output-chunks stream) nil (sxcl--fresh-line-p stream) t)
+    (setf (sxcl--output-chunks stream) nil (sxcl--stream-column stream) 0)
     (mapconcat #'identity (nreverse chunks) "")))
 
 (defmacro with-output-to-string ((name &optional string &key (element-type ''character)) &body body)
@@ -166,7 +167,7 @@
        (get-output-stream-string ,name))))
 
 (defun sxcl--output (stream)
-  (sxcl--require-stream (or stream *standard-output*) :output))
+  (sxcl--require-stream (if (eq stream t) *terminal-io* (or stream *standard-output*)) :output))
 
 (defun write-string (string &optional stream &key (start 0) end)
   (check-type string string)
@@ -185,7 +186,8 @@
                (let ((target (sxcl--output-string out)))
                  (dotimes (i (length piece)) (vector-push-extend (aref piece i) target))))
               (t (elisp:princ piece (sxcl--output-destination out))))
-        (setf (sxcl--fresh-line-p out) (char= (aref piece (1- (length piece))) #\Newline)))))
+        (setf (sxcl--stream-column out)
+              (sxcl--advance-column (sxcl--stream-column out) piece)))))
   string)
 
 (defun write-char (character &optional stream)
@@ -195,7 +197,7 @@
 (defun terpri (&optional stream) (write-char #\Newline stream) nil)
 
 (defun fresh-line (&optional stream)
-  (unless (sxcl--fresh-line-p (sxcl--output stream)) (terpri stream) t))
+  (unless (zerop (sxcl--stream-column (sxcl--output stream))) (terpri stream) t))
 
 (defun write-line (string &optional stream &key (start 0) end)
   (write-string string stream :start start :end end)
@@ -560,6 +562,16 @@
          ((string= code "%") (dotimes (i (or width 1)) (terpri stream)))
          ((string= code "&") (fresh-line stream))
          ((string= code "*") (setq args (nthcdr (or width 1) args)))
+         ((elisp:member code '("_" ":_" "@_" ":@_" "@:_"))
+          (pprint-newline (cond ((string= code "_") :linear)
+                                ((string= code ":_") :fill)
+                                ((string= code "@_") :miser)
+                                (t :mandatory)) stream))
+         ((elisp:member code '("i" ":i"))
+          (pprint-indent (if (string= code ":i") :current :block) (or width 0) stream))
+         ((elisp:member code '(":t" ":@t" "@:t"))
+          (pprint-tab (if (string= code ":t") :section :section-relative)
+                      (or width 1) (if (integerp pad) pad 1) stream))
          ((elisp:member code '("(" ":(" "@(" ":@(" "@:("))
           (let ((out (make-string-output-stream)))
             (setq args (sxcl--format-parts out body args))
@@ -599,6 +611,10 @@
          ((string= code "?")
           (unless (cdr args) (elisp:error "Expected FORMAT control and arguments"))
           (apply #'format stream (pop args) (pop args)))
+         ((elisp:member code '("w" ":w" "@w" ":@w" "@:w"))
+          (let ((unlimited (find #\@ code)))
+            (write (pop args) :stream stream :pretty (or *print-pretty* (and (find #\: code) t))
+                   :level (unless unlimited *print-level*) :length (unless unlimited *print-length*))))
          ;; Preserve the caller's stream for user PRINT-OBJECT methods.
          ((and (null width) (string= code "a")) (princ (pop args) stream))
          ((and (null width) (string= code "s")) (prin1 (pop args) stream))

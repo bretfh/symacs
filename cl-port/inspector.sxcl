@@ -236,8 +236,8 @@
                     (sxcl-prin1-to-string (class-name (class-of object)))
                     (sxcl--preview object)))
     (insert (if (or (typep object 'condition) (typep object 'restart))
-                "RET follow  R restart  b back  d source  g refresh  q close"
-              "RET follow  b back  c class  e edit  d source  g refresh  q close")
+                "RET follow  R restart  b back  d source  p print  g refresh  q close"
+              "RET follow  b back  c class  e edit  d source  p print  g refresh  q close")
             "\n\n")
     (dolist (entry fields)
       (insert (elisp:format "%s %-18s  %s\n" (if (nth 2 entry) "*" " ")
@@ -250,6 +250,51 @@
   (let ((index (- (line-number) 4)))
     (or (when (>= index 0) (nth index (sxcl-inspection-rows sxcl-inspection-state)))
         (error "Move to a field first"))))
+
+(defun sxcl--show-pretty (objects)
+  ;; Run the printer in the source context. A method can depend on the
+  ;; current package, buffer or point. Keep the old contents on failure.
+  (let* ((package *package*)
+         (buffer (get-buffer-create "*SXCL Pretty Print*"))
+         (window (or (elisp:get-buffer-window buffer) (display-buffer buffer t)))
+         (*print-right-margin* (or *print-right-margin*
+                                   (and window (max 10 (min 72 (1- (elisp:window-width window)))))
+                                   72))
+         (*print-pretty* t) (*print-circle* t)
+         (*print-level* (or *print-level* 12)) (*print-length* (or *print-length* 100))
+         (text (with-output-to-string (out)
+                 (unless objects (write-line "(no values)" out))
+                 (dolist (object objects) (prin1 object out) (terpri out)))))
+    (with-current-buffer buffer
+      (unless (eq major-mode 'sxcl-mode)
+        (sxcl-mode)
+        (let ((map (make-sparse-keymap)))
+          (elisp:set-keymap-parents map (list sxcl-mode-map))
+          (define-key map "q" 'quit-window)
+          (use-local-map map))
+        (buffer-disable-undo))
+      (let ((inhibit-read-only t))
+        (declare (special inhibit-read-only))
+        (make-local-variable '*package*)
+        (setq *package* package buffer-read-only t)
+        (erase-buffer)
+        (insert text)
+        (goto-char (point-min))
+        (set-buffer-modified-p nil)))
+    (when window
+      (elisp:set-window-start window 1)
+      (elisp:set-window-point window 1))
+    buffer))
+
+(defun sxcl-pprint-last-sexp ()
+  "Evaluate the preceding form once and pretty-print all its values."
+  (interactive)
+  (sxcl--show-pretty (sxcl--eval-nearby nil nil)))
+
+(defun sxcl-inspector-pprint ()
+  "Pretty-print the live object in the inspector."
+  (interactive)
+  (sxcl--show-pretty (list (sxcl-inspected-object sxcl-inspection-state))))
 
 (defun sxcl-inspector-follow ()
   "Inspect the value at point."
@@ -338,6 +383,7 @@
     (define-key map "b" 'sxcl-inspector-back)
     (define-key map "e" 'sxcl-inspector-edit)
     (define-key map "d" 'sxcl-inspector-definition)
+    (define-key map "p" 'sxcl-inspector-pprint)
     (define-key map "g" 'sxcl-inspector-refresh)
     (define-key map "R" 'sxcl-inspector-restart)
     (define-key map "q" 'sxcl-inspector-close)
