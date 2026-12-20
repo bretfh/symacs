@@ -19,7 +19,11 @@
     (dolist (pair (car cluster))
       (let ((type (car pair)))
         (when (or (and native (memq type (elisp:get (car native) 'error-conditions)))
-                  (typep condition type))
+                  ;; A native error symbol need not name a CL class.
+                  ;; A nonmatch must leave the original error intact.
+                  (and (not (and (symbolp type) (elisp:get type 'error-conditions)
+                                 (not (find-class type nil))))
+                       (typep condition type)))
           (funcall (cdr pair) condition))))))
 
 (defun sxcl--call-with-handlers (pairs thunk)

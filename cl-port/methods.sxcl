@@ -547,8 +547,9 @@
   method)
 
 (defun sxcl--register-method (name qualifier specs policy fn)
-  (dolist (spec specs)
-    (unless (consp spec) (find-class spec)))
+  (setq specs (mapcar (lambda (spec)
+                        (if (consp spec) spec (class-name (find-class spec))))
+                      specs))
   ;; Older units pass one symbol, with :PRIMARY for an empty list.
   (let* ((keys (cond ((listp qualifier) qualifier)
                      ((eq qualifier :primary) nil)
@@ -772,6 +773,8 @@
 (defmethod make-instance ((name symbol) &rest initargs)
   (apply #'make-instance (find-class name) initargs))
 (defmethod make-instance ((class standard-class) &rest initargs)
+  (when (elisp:get (class-name class) 'sxcl-incomplete)
+    (error "Cannot instantiate incomplete class %S" (class-name class)))
   (let* ((args (sxcl--default-initargs (class-name class) initargs))
          (object (apply #'allocate-instance class args)))
     (sxcl--check-initargs object args t

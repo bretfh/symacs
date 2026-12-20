@@ -416,6 +416,38 @@
  '(nil t))
 
 (sxcl-source-error "(deftype sxcl-cycle () 'sxcl-cycle) (subtypep 'sxcl-cycle t)")
+(sxcl-object-check
+ "(defclass sxcl-live-alias () ())
+  (let* ((name 'sxcl-live-alias) (class (find-class name)) (instance (make-instance class)))
+    (unwind-protect
+        (progn
+          (setf (find-class name) (find-class 'integer))
+          (values (eq (type-of instance) class) (typep instance class)
+                  (typep instance name) (typep 42 name)))
+      (setf (find-class name) class)))"
+ '(t t nil t))
+(sxcl-object-check
+ "(let* ((alias 'sxcl-alias-name) (class (find-class 'sxcl-live-alias)))
+    (setf (find-class alias) class)
+    (defclass sxcl-alias-child (sxcl-alias-name) ())
+    (defmethod sxcl-alias-action ((item sxcl-alias-name)) :original)
+    (setf (find-class alias) (find-class 'integer))
+    (let ((item (make-instance 'sxcl-alias-child)))
+      (values (typep item class) (typep item alias) (sxcl-alias-action item))))"
+ '(t nil :original))
+;; Use a fresh name in each run so the second pass also starts unresolved.
+(sxcl-object-check
+ "(let ((parent (gensym)) (child (gensym)) (root (gensym)))
+    (eval `(defclass ,child (,parent) ((a :initform 2))))
+    (let ((held (find-class parent)))
+      (eval `(defclass ,parent (,root) ((b :initform 10))))
+      (values (eq held (find-class parent))
+              (handler-case (make-instance child) (error () :pending))
+              (handler-case (eval `(defclass ,root (,child) ())) (error () :cycle))
+              (progn (eval `(defclass ,root () ((c :initform 30))))
+                     (let ((item (make-instance child)))
+                       (+ (slot-value item 'a) (slot-value item 'b) (slot-value item 'c)))))))"
+ '(t :pending :cycle 42))
 
 (sxcl-object-check
  "(defgeneric sxcl-action (x) (:method-combination append :most-specific-last))

@@ -8,10 +8,27 @@
 (defvar sxcl--method-tag (gensym))
 (defvar sxcl--generic-names (make-hash-table :test 'eq :weakness 'key))
 
-(defun find-class (name &optional (errorp t))
+(defun find-class (name &optional (errorp t) environment)
+  (declare (ignore environment))
   (when elisp:sxcl--build-watch (sxcl--note-class-use name))
-  (or (elisp:get name 'sxcl-class)
-      (when errorp (error "Unknown class %S" name))))
+  (let ((binding (elisp:get name 'sxcl-class-binding)))
+    (or (unless (eq binding :unbound) (or binding (elisp:get name 'sxcl-class)))
+        (when errorp (error "Unknown class %S" name)))))
+
+(defun (setf find-class) (class name &optional errorp environment)
+  "Bind a name without changing the class name, storage or methods."
+  (declare (ignore errorp environment))
+  (unless (symbolp name) (error 'type-error :datum name :expected-type 'symbol))
+  (unless (or (null class) (sxcl--class-symbol class))
+    (error 'type-error :datum class :expected-type '(or null class)))
+  (when (and (elisp:get name 'sxcl-builtin) (not (eq class (elisp:get name 'sxcl-class))))
+    (error "Cannot replace the binding of a built-in class: %S" name))
+  (when (and class (elisp:get name 'sxcl-type-expander))
+    (error "Already a defined type: %S" name))
+  (when elisp:sxcl--generation-files (sxcl--touch-clos :name name))
+  (put name 'sxcl-class-binding
+       (unless (eq class (elisp:get name 'sxcl-class)) (or class :unbound)))
+  class)
 
 (defun class-name (class)
   (or (sxcl--class-symbol class) (error "Expected a class")))
@@ -102,6 +119,8 @@
         (put name 'sxcl-layout new)))))
 
 (defun sxcl--new-storage (name)
+  (when (elisp:get name 'sxcl-incomplete)
+    (error "Class %S is waiting for superclass %S" name (elisp:get name 'sxcl-incomplete)))
   (let ((layout (elisp:get name 'sxcl-layout)))
     (cons layout
           (mapcar (lambda (spec)
@@ -134,7 +153,13 @@
 (defun sxcl--install-class (name parents slots builtin &optional structure metaclass options)
   (when (and (not structure) (elisp:get name 'sxcl-structure))
     (error "Cannot redefine structure %S as a class" name))
-  (let* ((old (find-class name nil)) (plans nil) (class nil)
+  ;; Resolve superclass aliases once. Later rebinding an alias must
+  ;; not silently change the precedence order of an existing class.
+  (setq parents (mapcar (lambda (parent)
+                          (let ((class (find-class parent nil)))
+                            (if class (class-name class) (sxcl--variable parent))))
+                        parents))
+  (let* ((old (elisp:get name 'sxcl-class)) (plans nil) (class nil) (pending nil)
          (meta (cond (structure 'structure-class)
                      ((and builtin (eq name 'structure-object)) 'structure-class)
                      ((and builtin (not (memq name '(standard-object class standard-class
@@ -156,7 +181,12 @@
     (dolist (parent parents)
       (when (memq parent (cdr (memq parent parents)))
         (error "Duplicate superclass %S" parent))
-      (find-class parent)
+      (unless (find-class parent nil)
+        (when (or (elisp:get parent 'sxcl-type-expander)
+                  (elisp:get parent 'sxcl-class)
+                  (not (eq meta 'standard-class)))
+          (error "Not a standard superclass: %S" parent))
+        (push parent pending))
       ;; Structures share native storage but have their own class hierarchy.
       (unless (or builtin (memq parent '(standard-object standard-class))
                   (and structure (or (eq parent 'structure-object) (elisp:get parent 'sxcl-structure)))
@@ -169,8 +199,15 @@
         (let ((old-cell (nth 3 (assq (car spec) (elisp:get name 'sxcl-slots)))))
           (setf (nth 3 spec) (or old-cell (cons (car spec) sxcl--unbound-slot))))))
     (dolist (child (sxcl--descendants name))
-      (let ((order (sxcl--precedence child name parents)))
-        (push (list child order (sxcl--compute-slots order name slots)) plans)))
+      (let* ((order (sxcl--precedence child name parents))
+             (missing (find-if (lambda (base)
+                                 (and (not (eq base name))
+                                      (or (memq base pending) (elisp:get base 'sxcl-forward))))
+                               order)))
+        ;; Never replace a working layout by one missing a superclass.
+        (when (and missing (elisp:get child 'sxcl-layout))
+          (error "Unresolved superclass %S for existing class %S" missing child))
+        (push (list child order (sxcl--compute-slots order name slots) missing) plans)))
     ;; Initialize new shared slots once, after validating the hierarchy
     ;; and before publishing any layout. Preserve even an unbound old cell.
     (dolist (spec slots)
@@ -191,6 +228,15 @@
       (dolist (parent (append parents (elisp:get name 'sxcl-parents)))
         (sxcl--touch-clos :name parent))
       (sxcl--index-definition (if structure :structure :class) (sxcl--build-label name)))
+    ;; A forward reference gets a stable class object. Its first real
+    ;; DEFCLASS reuses that object and publishes all waiting layouts.
+    (dolist (parent pending)
+      (put parent 'sxcl-class
+           (sxcl--allocate-class parent (find-class 'standard-class)
+                                 (list sxcl--empty-class-layout)))
+      (put parent 'sxcl-forward t)
+      (put parent 'sxcl-incomplete parent))
+    (put name 'sxcl-forward nil)
     (dolist (parent (elisp:get name 'sxcl-parents))
       (put parent 'sxcl-children (delq name (elisp:get parent 'sxcl-children))))
     (dolist (parent parents)
@@ -200,8 +246,12 @@
     (put name 'sxcl-slots slots)
     (dolist (plan plans)
       (let ((child (car plan)) (order (cadr plan)))
-        (sxcl--publish-layout child (nth 2 plan) (not (equal order (elisp:get child 'sxcl-cpl))))
+        (when elisp:sxcl--generation-files (sxcl--touch-clos :name child))
+        (put child 'sxcl-incomplete (fourth plan))
+        (unless (fourth plan)
+          (sxcl--publish-layout child (nth 2 plan) (not (equal order (elisp:get child 'sxcl-cpl)))))
         (put child 'sxcl-cpl order)))
+    (put name 'sxcl-class-binding nil)
     (put name 'sxcl-class class)
     (when elisp:sxcl--generation-files (sxcl--watch-clos :class name class))
     class))
@@ -251,7 +301,10 @@
 (defun sxcl-type-of (object)
   (cond ((characterp object) 'character)
         ((elisp:stringp object) 'string)
-        ((or (sxcl--instance-class object) (elisp:recordp object) (elisp:bit-vector-p object))
+        ((sxcl--instance-class object)
+         (let* ((class (class-of object)) (name (class-name class)))
+           (if (eq class (find-class name nil)) name class)))
+        ((or (elisp:recordp object) (elisp:bit-vector-p object))
          (class-name (class-of object)))
         ((or (elisp:vectorp object) (functionp object))
          (let ((name (class-name (class-of object))))
@@ -260,7 +313,7 @@
         (t (elisp:type-of object))))
 
 (defun sxcl--class-typep (object type)
-  (let ((name (if (symbolp type) type (class-name type))))
+  (let ((name (class-name (if (symbolp type) (find-class type) type))))
     (if (memq name (elisp:get (class-name (class-of object)) 'sxcl-cpl)) t nil)))
 
 (defvar sxcl--updating-instances nil)

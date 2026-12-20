@@ -122,7 +122,7 @@
                         (let ((value (get object key)))
                           (cons key (if (memq key '(sxcl-children sxcl-methods))
                                         (copy-sequence value) value))))
-                      '(sxcl-class sxcl-parents sxcl-children sxcl-cpl sxcl-builtin
+                      '(sxcl-class sxcl-class-binding sxcl-type-expander sxcl-forward sxcl-incomplete sxcl-parents sxcl-children sxcl-cpl sxcl-builtin
                         sxcl-slots sxcl-default-initargs sxcl-layout sxcl-accessors
                         sxcl-condition-report sxcl-structure sxcl-read-only
                         sxcl-structure-accessors sxcl-sequence-layout sxcl-keyword-constructor sxcl-type-doc

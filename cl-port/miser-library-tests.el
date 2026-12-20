@@ -14,7 +14,7 @@
       (out (getenv "SXCL_IR_OUTPUT")))
   (dolist (suite '("harness" "lists" "sequences" "loop" "integer-tests" "string-tests"
                    "stream-tests" "path-tests" "format-tests" "array-tests" "hash-tests"
-                   "condition-tests" "structure-tests"))
+                   "condition-tests" "structure-tests" "type-tests" "clos-tests"))
     (let ((file (expand-file-name (concat suite ".lisp")
                                   (if (string-match "-tests$" suite) out source)))
           (unit (expand-file-name (concat suite ".sxclc") out)))

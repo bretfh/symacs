@@ -1716,7 +1716,7 @@ and binds =*print-case*= to =:upcase= for the literal comparisons.
 The same command runs the [[file:cl-port/miser-library-tests.el][upstream harness]] from =tests/lisp/harness.lisp=.
 The only VM primitive it needs is =%exit=. Here that throws a status back
 to the batch driver. Test registration, assertions and reporting all run
-in SXCL. All 63 groups below pass from source and in a new process that
+in SXCL. All 73 groups below pass from source and in a new process that
 loads the compiled tests.
 
 | Upstream input | Groups | What runs here |
@@ -1727,6 +1727,8 @@ loads the compiled tests.
 | =numbers.lisp= | 3 | Public numeric bindings, integer logic and byte field evaluation |
 | =arrays.lisp= | 6 | Array limits, mixed characters, displaced arrays, subscript errors, bit operations and fill pointers |
 | =structures.lisp= | 8 | Named and sequence structures, inclusion, positional constructors, print methods, circular readback, late definitions and setf functions |
+| =types.lisp= | 9 | Array and class tests, late types, case keys, identity of shared and circular data, complex upgrading and unknown type names |
+| =clos.lisp= | 1 | Condition construction through make-instance by class and by name |
 | =hash-tables.lisp= | 3 | Growth, key comparison and iteration |
 | =conditions.lisp= | 4 | Condition classes, handlers, restarts and correctable errors |
 | =streams.lisp= | 6 | Composite streams, string positions and states, bounds, byte vectors and stream columns |
@@ -2875,7 +2877,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 479 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 489 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.
@@ -3494,6 +3496,12 @@ precedence list on every call, so redefining a superclass changes the
 answer even for a retained class object. Byte bounds are compared by
 width without allocating the largest integer in the range.
 
+For unions, intersections and complements of integer ranges the truth
+of each interval changes at its first integer and the successor of its
+last. Checking these boundaries and the region below them also covers
+gaps and unbounded ranges. Large Boolean expressions and byte widths
+above 1024 bits fall back to symbolic comparisons.
+
 A query involving =satisfies= never runs the predicate. SXCL returns
 =nil nil= for undecided cases, including some unions and intersections.
 The solver handles common compound and numeric types. General Boolean
@@ -3668,8 +3676,21 @@ layout. A compiled literal class resolves to the live definition on load.
 [[file:cl-port/object-tests.el][The tests]] redefine the class and metaclass, migrate both sets of
 slots, collect and reject a failed reinitialization. A redefinition
 can omit =:metaclass= to keep the existing metaclass. Changing it in
-place, custom slot definition classes, forward-referenced superclasses
-and the general MOP are still open.
+place, custom slot definition classes and the general MOP are still open.
+
+A new standard class can refer to a superclass that has yet to be
+defined. SXCL keeps the superclass object and delays instance allocation
+until all parents are present. The last definition computes layouts for
+the descendants. A cycle leaves the definitions waiting, so the next
+corrected form can finish the job. SXCL rejects an unresolved parent
+when replacing a working layout. The [[file:cl-port/image-tests.sxcl][image test]] defines a child before
+saving and supplies its parent after startup.
+
+=(setf (find-class name) class)= associates another name with a class.
+Method specializers and superclass lists keep the class selected at
+definition time. Rebinding the name changes later =typep= queries.
+If the original name no longer designates a class, =type-of= on one of
+its instances returns the class itself.
 
 ** How existing instances catch up
 

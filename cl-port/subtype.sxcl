@@ -5,7 +5,12 @@
 ;; of literal objects in MEMBER and EQL, including distinct equal lists.
 (defun sxcl--normalize-type (spec env seen)
   (let* ((form (if (consp spec) spec (list spec)))
-         (op (car form)) (args (cdr form))
+         (raw (car form))
+         (class (and (symbolp raw) (not (cdr form)) (find-class raw nil)))
+         (op (cond (class (class-name class))
+                   ((symbolp raw) raw)
+                   (t (class-name raw))))
+         (args (cdr form))
          (x (if args (car args) '*)) (y (if (cdr args) (cadr args) '*))
          (expander (and (symbolp op) (elisp:get op 'sxcl-type-expander))))
     (cond
@@ -13,7 +18,6 @@
       (when (or (elisp:member form seen) (> (length seen) 128))
         (error "Circular or excessively deep type expansion %S" form))
       (sxcl--normalize-type (sxcl--apply-expander expander form env) env (cons form seen)))
-     ((not (symbolp op)) (sxcl--normalize-type (class-name op) env seen))
      ((null op) nil)
      ((eq op 'null) '(member nil))
      ((eq op 'boolean) '(member nil t))
@@ -35,7 +39,7 @@
         (and a d (if (and (eq a t) (eq d t)) 'cons (list op a d)))))
      ((memq op '(array simple-array string simple-string simple-vector vector
                        bit-vector simple-bit-vector))
-      (sxcl--array-type form env))
+      (sxcl--array-type (cons op args) env))
      ((eq op 'complex)
       (sxcl--type-arity form 0 1)
       (let ((part (if (eq x '*) 'real (upgraded-complex-part-type x env))))
@@ -62,14 +66,18 @@
                        ((and (= a b) (integerp a) (memq op '(integer rational)))
                         (list 'member a))
                        (t (list op x y)))))))
+     ((and (symbolp raw) (not class) (not (find-class raw nil)))
+      (throw 'sxcl--undefined-type :undefined))
      (args (error "Unsupported compound type %S" spec))
-     (t (find-class op) op))))
+     (t op))))
 
 (defun sxcl--type-head (spec)
   (if (consp spec) (car spec) spec))
 
 (defun sxcl--class-includes (parent child)
-  (if (memq parent (elisp:get child 'sxcl-cpl)) :yes :no))
+  (cond ((memq parent (elisp:get child 'sxcl-cpl)) :yes)
+        ((or (elisp:get child 'sxcl-incomplete) (elisp:get parent 'sxcl-incomplete)) :unknown)
+        (t :no)))
 
 ;; Integer bounds are inclusive. A singleton list stands for the number
 ;; of value bits in a byte bound. Compare widths symbolically so even an
@@ -140,6 +148,55 @@
               ((eq test :no) (return :no))
               ((eq test :unknown) (setq answer :unknown)))))))
 
+;; On the integer line each primitive interval or singleton changes
+;; truth value only at its lower edge and the successor of its upper
+;; edge. Test these boundaries and one point below all of them. This
+;; covers arbitrary Boolean combinations without enumerating a range.
+(defun sxcl--integer-source-p (type)
+  (case (sxcl--type-head type)
+    ((integer signed-byte unsigned-byte) t)
+    (member (every #'integerp (cdr type)))
+    (and (some #'sxcl--integer-source-p (cdr type)))
+    (or (every #'sxcl--integer-source-p (cdr type)))
+    (otherwise (null type))))
+
+(defun sxcl--integer-cuts (type points)
+  (case (sxcl--type-head type)
+    ((and or not)
+     (dolist (child (cdr type))
+       (setq points (sxcl--integer-cuts child points))))
+    (integer
+     (when (consp type)
+       (unless (or (integerp (second type)) (eq (second type) '*)) (throw 'sxcl--skip-cuts nil))
+       (unless (or (integerp (third type)) (eq (third type) '*)) (throw 'sxcl--skip-cuts nil))
+       (when (integerp (second type)) (push (second type) points))
+       (when (integerp (third type)) (push (1+ (third type)) points))))
+    ((signed-byte unsigned-byte)
+     ;; Huge byte widths use the symbolic comparison in RANGE-SUBTYPE.
+     ;; Never allocate a bignum proportional to an arbitrary type argument.
+     (when (> (second type) 1024) (throw 'sxcl--skip-cuts nil))
+     (let* ((signed (eq (car type) 'signed-byte))
+            (end (expt 2 (- (second type) (if signed 1 0)))))
+       (push (if signed (- end) 0) points)
+       (push end points)))
+    (member
+     (dolist (value (cdr type))
+       (when (integerp value) (push value points) (push (1+ value) points))))
+    (otherwise
+     ;; Only class names have constant truth on integers. In particular
+     ;; SATISFIES must never be invoked by SUBTYPEP.
+     (unless (symbolp type) (throw 'sxcl--skip-cuts nil))))
+  points)
+
+(defun sxcl--integer-proof (a b)
+  (when (sxcl--integer-source-p a)
+    (catch 'sxcl--skip-cuts
+      (let ((points (sxcl--integer-cuts a (sxcl--integer-cuts b (list 0)))))
+        (when (<= (length points) 128)
+          (push (1- (reduce #'min points)) points)
+          (dolist (x points :yes)
+            (when (and (typep x a) (not (typep x b))) (return :no))))))))
+
 (defun sxcl--subtype (a b)
   (let ((from (sxcl--type-head a)) (to (sxcl--type-head b)))
     (cond
@@ -148,8 +205,24 @@
      ((eq to 'and) (sxcl--subtype-parts (cdr b) a nil :all))
      ((and (eq from 'member) (not (sxcl--predicate-type-p b)))
       (dolist (object (cdr a) :yes) (unless (typep object b) (return :no))))
-     ((eq from 'and) (sxcl--subtype-parts (cdr a) b t :any))
-     ((eq to 'or) (sxcl--subtype-parts (cdr b) a nil :any))
+     ((and (eq from 'cons) (consp a) (eq to 'or)
+           (eq (sxcl--type-head (second a)) 'or))
+      (sxcl--subtype-parts
+       (mapcar (lambda (x) (list 'cons x (third a))) (cdr (second a))) b t :all))
+     ((and (eq from 'cons) (consp a) (eq to 'or)
+           (eq (sxcl--type-head (third a)) 'or))
+      (sxcl--subtype-parts
+       (mapcar (lambda (x) (list 'cons (second a) x)) (cdr (third a))) b t :all))
+     ((and (eq from 'and) (memq 'list (cdr a)) (memq 'symbol (cdr a))
+           (not (sxcl--predicate-type-p a)))
+      ;; NIL is the only symbol which is also a list.
+      (if (typep nil a) (sxcl--subtype '(member nil) b) :yes))
+     ((eq from 'and)
+      (or (sxcl--integer-proof a b) (sxcl--subtype-parts (cdr a) b t :any)))
+     ((eq to 'or)
+      (or (sxcl--integer-proof a b) (sxcl--subtype-parts (cdr b) a nil :any)))
+     ((and (eq to 'not) (sxcl--integer-source-p a))
+      (or (sxcl--integer-proof a b) :unknown))
      ((and (eq from 'not) (eq to 'not)) (sxcl--subtype (cadr b) (cadr a)))
      ((or (memq from '(satisfies not member)) (memq to '(satisfies not))) :unknown)
      ((eq to 'member)
@@ -183,6 +256,9 @@
 
 (defun subtypep (type-1 type-2 &optional environment)
   "Return inclusion and certainty. Never execute a SATISFIES predicate."
-  (let ((answer (sxcl--subtype (sxcl--normalize-type type-1 environment nil)
-                               (sxcl--normalize-type type-2 environment nil))))
+  (let ((answer (catch 'sxcl--undefined-type
+                  (sxcl--subtype (sxcl--normalize-type type-1 environment nil)
+                                 (sxcl--normalize-type type-2 environment nil)))))
+    (when (eq answer :undefined)
+      (setq answer (if (or (eq type-1 type-2) (null type-1) (eq type-2 t)) :yes :unknown)))
     (values (eq answer :yes) (not (eq answer :unknown)))))

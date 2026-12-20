@@ -59,6 +59,39 @@ awk '
     !stop && /^\(deftest / { count++ }
     END { if (!stop || count != 4) exit 1 }
 ' "$MISER_SOURCE/tests/lisp/strings.lisp" > "$out/string-tests.lisp"
+# The condition instantiation group precedes the MOP-specific tests.
+awk '
+    BEGIN {
+        print "(defpackage :sxcl-clos-tests (:use :cl :miser-internal/tests/lisp/harness))"
+        print "(in-package :sxcl-clos-tests)"
+    }
+    /^\(define-condition %made-condition/ { take = 1 }
+    /^\(deftest unregistered-class-type-of/ { exit }
+    take { print }
+    take && /^\(deftest / { count++ }
+    END { if (count != 1) exit 1 }
+' "$MISER_SOURCE/tests/lisp/clos.lisp" > "$out/clos-tests.lisp"
+# Only public CL operations. The other groups use Miser's type expanders,
+# representation of float formats or private class descriptors.
+awk '
+    BEGIN {
+        print "(defpackage :sxcl-type-tests (:use :cl :miser-internal/tests/lisp/harness))"
+        print "(in-package :sxcl-type-tests)"
+    }
+    /^\(/ { take = 0 }
+    /^\(defstruct type-test-parent/ { take = 1 }
+    /^\(defun %signals-p/ { take = 1 }
+    /^\(deftest / {
+        take = ($2 == "typep-arrays-and-sequences" || $2 == "typep-class-binding" ||
+                $2 == "typep-late-deftype" || $2 == "case-keys" ||
+                $2 == "eql-member-identity-in-subtypep" || $2 == "builtin-class-metaobject-subtypep" ||
+                $2 == "complex-part-upgrading-and-typep" || $2 == "subtypep-of-undefined-types" ||
+                $2 == "shared-and-circular-cons-eql-subtypep")
+        count += take
+    }
+    take { print }
+    END { if (count != 9) exit 1 }
+' "$MISER_SOURCE/tests/lisp/types.lisp" > "$out/type-tests.lisp"
 # DEFSTRUCT and SETF assertions in the original package. Later layout
 # and tape cases inspect Miser's private storage and compiler protocols.
 awk '

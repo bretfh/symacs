@@ -16,7 +16,11 @@
 (defmacro deftype (name params &body forms)
   (sxcl--variable name)
   `(progn
-     (when (find-class ',name nil) (error "Already a class: %S" ',name))
+     (let ((prior (find-class ',name nil)))
+       (when (and prior (eq prior (elisp:get ',name 'sxcl-class)))
+         (error "Already a class: %S" ',name))
+       (when elisp:sxcl--generation-files (sxcl--touch-clos :name ',name))
+       (when prior (setf (find-class ',name) nil)))
      (put ',name 'sxcl-type-expander
           (sxcl--expander-lambda ,name ,(sxcl--type-parameters params) ,@forms))
      ',name))
@@ -107,9 +111,9 @@
      (t (sxcl--class-typep object op)))))
 
 (defun sxcl-typep (object type &optional environment)
-  (if (and (symbolp type) (find-class type nil))
-      (sxcl--class-typep object type)
-    (sxcl--test-type object type environment nil)))
+  (let ((class (and (symbolp type) (find-class type nil))))
+    (if class (sxcl--class-typep object class)
+      (sxcl--test-type object type environment nil))))
 
 (defun sxcl--typecase-form (key clauses exhaustive &optional retry)
   (let ((object (gensym)) (choices nil))
