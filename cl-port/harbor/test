@@ -6,8 +6,8 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
 os.chdir(root)
-if set(sys.argv[1:]) - {'--inside', '--compiled', '--wtype', '--clipboard', '--minibuffer', '--editing', '--geometry', '--completion', '--evil', '--org', '--transient', '--magit', '--project'}:
-    sys.exit('usage: cl-port/harbor/test [--compiled] [--wtype] [--clipboard] [--minibuffer] [--editing] [--geometry] [--completion] [--evil] [--org] [--transient] [--magit] [--project]')
+if set(sys.argv[1:]) - {'--inside', '--compiled', '--wtype', '--clipboard', '--minibuffer', '--editing', '--geometry', '--completion', '--evil', '--org', '--transient', '--magit', '--project', '--review'}:
+    sys.exit('usage: cl-port/harbor/test [--compiled] [--wtype] [--clipboard] [--minibuffer] [--editing] [--geometry] [--completion] [--evil] [--org] [--transient] [--magit] [--project] [--review]')
 mini_only = '--minibuffer' in sys.argv
 clipboard_only = '--clipboard' in sys.argv
 editing_only = '--editing' in sys.argv
@@ -18,11 +18,12 @@ org_only = '--org' in sys.argv
 transient_only = '--transient' in sys.argv
 magit_only = '--magit' in sys.argv
 project_only = '--project' in sys.argv
-launcher = project_only or magit_only or transient_only or org_only or evil_only or geometry_only or completion_only or ((editing_only or clipboard_only or mini_only) and os.environ.get('SXCL_TEST_LAUNCHER') in ('1', '2'))
-no_tty = project_only or launcher and os.environ.get('SXCL_TEST_LAUNCHER') == '2'
+review_only = '--review' in sys.argv
+launcher = review_only or project_only or magit_only or transient_only or org_only or evil_only or geometry_only or completion_only or ((editing_only or clipboard_only or mini_only) and os.environ.get('SXCL_TEST_LAUNCHER') in ('1', '2'))
+no_tty = review_only or project_only or launcher and os.environ.get('SXCL_TEST_LAUNCHER') == '2'
 installed = launcher and os.environ.get('SXCL_TEST_EXECUTABLE')
 standalone = launcher or os.environ.get('SXCL_EXIT_ON_CLOSE') == '1'
-if sum((mini_only, clipboard_only, editing_only, geometry_only, completion_only, evil_only, org_only, transient_only, magit_only, project_only)) > 1:
+if sum((mini_only, clipboard_only, editing_only, geometry_only, completion_only, evil_only, org_only, transient_only, magit_only, project_only, review_only)) > 1:
     sys.exit('Choose one scenario per run')
 compiled = '--compiled' in sys.argv
 use_wtype = '--wtype' in sys.argv
@@ -46,6 +47,8 @@ if '--inside' not in sys.argv:
                        __file__, '--inside', *sys.argv[1:]])
 
 profile = ('wtype' if use_wtype else 'us') + ('-compiled' if compiled else '')
+if review_only:
+    profile += '-review'
 if project_only:
     profile += '-project'
 if magit_only:
@@ -417,6 +420,10 @@ try:
     home.mkdir(exist_ok=True)
     os.environ.update(HOME=str(home), XDG_CONFIG_HOME=str(home/'.config'),
                       XDG_STATE_HOME=tempfile.mkdtemp(prefix='state-', dir=home))
+    if review_only:
+        review = Path(os.environ['SXCL_REVIEW_EXTENSION']).resolve(strict=True)
+        target = home / 'review.txt'
+        target.write_text('title\nkeep\n')
     if project_only:
         os.environ['SXCL_PROBE_OUTLINE'] = '1'
         example = home / 'examples/outline'
@@ -478,7 +485,9 @@ try:
                 os.environ.pop('SXCL_HARBOR', None)
             command = [installed or './sxcl'] if launcher else ['cl-port/run', '--wayland']
             action = ['--project', str(example/'project.sxcl-project')] if project_only else ['-f', 'sxcl-scratch']
-            if not (project_only or editing_only):
+            if review_only:
+                action = ['-l', str(review), str(target)]
+            elif not (project_only or editing_only):
                 action += ['-f', 'sxcl--insert-example']
             os.execv(command[0], [*command, *flags, *action, '-l', str(root/'cl-port/harbor/probe.el')])
         return pid, master
@@ -516,6 +525,27 @@ try:
                            for fd in Path(f'/proc/{pid}/fd').iterdir())
     else:
         assert seen('device tty tty tty tty'), 'expected a terminal mirror'
+    if review_only:
+        type_keys('new ')
+        execute_extended('review:pin', 'review note')
+        try:
+            expect(lambda: type_keys('title', '-k', 'Return'), 'review pinned')
+        except RuntimeError:
+            shot('pin-error')
+            raise
+        type_keys('-M','ctrl','-k','a','-m','ctrl', 'header', '-k','Return')
+        execute_extended('review:next', 'review position 12')
+        shot('pinned')
+        execute_extended('review:replace-line', 'review replacement')
+        expect(lambda: type_keys('corrected','-k','Return'), 'review corrected')
+        expect(lambda: chord('C-x u', '-M','ctrl','-k','x','-m','ctrl','u'),
+               'undo', 'review original')
+        execute_extended('review:clear', 'review released')
+        expect(lambda: chord('C-x C-s','-M','ctrl','-k','x','-k','s','-m','ctrl'), 'save-buffer')
+        assert target.read_text() == 'header\nnew title\nkeep\n'
+        close_editor()
+        print('Wayland passed compiled Elpaca + CL review, live markers, undo and save', profile)
+        sys.exit(0)
     snapshot('scratch')
     if project_only:
         outline_test(False)

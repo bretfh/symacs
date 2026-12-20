@@ -1,0 +1,46 @@
+;;; elpaca-build.el --- Build a set of single-file packages offline -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+(unless (and noninteractive (file-directory-p "local")
+             (file-equal-p default-directory (getenv "HOME")))
+  (error "Run this through install-elisp in a fresh directory"))
+(setq user-emacs-directory (file-name-as-directory default-directory))
+(require 'elpaca)
+;; This process runs SXCL. A dependency on a GNU version can't establish
+;; compatibility. Leave package-to-package requirements and versions intact.
+(setq elpaca-menu-functions nil elpaca-log-functions nil)
+(push 'emacs elpaca-ignored-dependencies)
+(let (orders)
+  (dolist (file (directory-files "local" t "\\.el\\'"))
+    (let ((id (intern (file-name-sans-extension (file-name-nondirectory file)))))
+      (elpaca-try `(,id :type file :inherit nil :main ,file
+                     :files (,(file-name-nondirectory file))))
+      (push (elpaca-get id) orders)))
+  (elpaca-process-queues)
+  (let ((tries 1800))
+    (while (and (> tries 0)
+                (some (lambda (order)
+                        (not (memq (elpaca--status order) '(finished failed))))
+                      orders)
+                (not (some (lambda (order) (eq (elpaca--status order) 'failed)) orders)))
+      (accept-process-output nil 0.05)
+      (setq tries (1- tries))))
+  (with-temp-buffer
+    (insert ";; Generated from the local Elpaca build.\n")
+    (dolist (order orders)
+      (unless (eq (elpaca--status order) 'finished)
+        (error "Elpaca %s %s: %S" (elpaca<-id order) (elpaca--status order)
+               (mapcar #'caddr (elpaca<-log order))))
+      (let* ((dir (elpaca<-build-dir order))
+             (name (symbol-name (elpaca<-id order)))
+             (autoloads (expand-file-name (concat name "-autoloads.el") dir)))
+        (unless (and (file-readable-p (expand-file-name (concat name ".elc") dir))
+                     (file-readable-p autoloads))
+          (error "Incomplete build of %s" name))
+        (insert (format "(add-to-list 'load-path %S)\n" dir))
+        (princ (format "Elpaca compiled %s\n" name))))
+    (dolist (order orders)
+      (insert (format "(load %S nil t t)\n"
+                      (expand-file-name (concat (symbol-name (elpaca<-id order)) "-autoloads.el")
+                                        (elpaca<-build-dir order)))))
+    (write-region (point-min) (point-max) "activate.el" nil 'silent)))

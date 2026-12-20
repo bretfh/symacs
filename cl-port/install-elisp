@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Build trusted local GNU packages with a private copy of upstream Elpaca.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+if (( $# < 3 )); then
+    echo 'usage: install-elisp NEW-DIRECTORY ELPACA-SOURCE PACKAGE.el ...' >&2
+    exit 2
+fi
+port=$(cd "$(dirname "$0")" && pwd)
+editor=$(realpath "${SXCL_TEST_EXECUTABLE:-$port/../sxcl}")
+source=$(realpath "$2")
+test -f "$source/elpaca.el"
+mkdir "$1"
+home=$(realpath "$1")
+shift 2
+src=$home/elpaca/sources/elpaca
+mkdir -p "$src" "$home/local"
+cp "$source"/elpaca*.el "$src/"
+for file in "$@"; do
+    name=${file##*/}
+    [[ $name =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*\.el$ && ! -e $home/local/$name ]] ||
+        { echo "Invalid or duplicate package name $name" >&2; exit 2; }
+    cp "$file" "$home/local/$name"
+done
+cd "$home"
+export HOME=$home XDG_CONFIG_HOME=$home/.config XDG_CACHE_HOME=$home/.cache
+timeout 120 "$editor" -Q --batch -L "$src" -l "$port/elpaca-build.el" </dev/null
