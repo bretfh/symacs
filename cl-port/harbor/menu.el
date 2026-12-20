@@ -42,6 +42,7 @@
 (defvar sxcl-menu-index nil)
 (defvar sxcl-menu-items nil)
 (defvar sxcl-menu-rows nil)
+(defvar sxcl-menu-layouts nil)
 (defvar sxcl-menu-left 0)
 (defvar sxcl-menu-width 0)
 (defvar sxcl-menu-bar nil)
@@ -55,7 +56,7 @@
 (defun sxcl-control-reset ()
   (sxcl-menu-close)
   (setq sxcl-view-drag nil sxcl-view-selection nil sxcl-control-down nil
-        sxcl-control-hover nil sxcl-menu-bar nil sxcl-tool-bar nil))
+        sxcl-control-hover nil sxcl-menu-bar nil sxcl-tool-bar nil sxcl-menu-layouts nil))
 
 (defun sxcl-menu-shortcut (key)
   (let ((text (key-description key)))
@@ -83,9 +84,18 @@
          (x (min (- (car sxcl-view-size) width) (cadr (assoc name sxcl-menu-bar))))
          (height (max 15 (min 26 (/ (- (cadr sxcl-view-size) 40)
                                     (max 1 (count-if 'identity items))))))
-         (rows (sxcl-harbor-popup
-                (mapcar (lambda (item) (if item (cons (car item) (cadr item)) :separator))
-                        items) (+ x 2) 30 (- width 4) height)))
+         ;; Keep one layout per title. Recheck predicates and key bindings
+         ;; on every open. Harbor's buttons call back by current row index.
+         (key (list items x width height))
+         (prior (assoc name sxcl-menu-layouts))
+         (rows (if (and prior (equal key (cadr prior))) (nth 2 prior)
+                 (let ((new (sxcl-harbor-popup
+                             (mapcar (lambda (item)
+                                       (if item (cons (car item) (cadr item)) :separator))
+                                     items) (+ x 2) 30 (- width 4) height)))
+                   (setq sxcl-menu-layouts (cons (list name key new)
+                                                 (delq prior sxcl-menu-layouts)))
+                   new))))
     (setq sxcl-menu-accelerating nil sxcl-menu-items items sxcl-menu-open name sxcl-menu-left x
           sxcl-menu-width width sxcl-menu-rows rows
           sxcl-menu-index (position-if 'cadr items))))

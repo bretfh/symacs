@@ -19,4 +19,21 @@
 (define-key vertico-map "\177" 'vertico-directory-delete-char)
 (define-key vertico-map [(meta backspace)] 'vertico-directory-delete-word)
 
+;; SXEmacs enters the recursive edit without a post-command hook.
+;; Let the prompt appear first. A key, cancel or nested prompt may
+;; supersede this request before the command loop gets back to it.
+(defun sxcl--vertico-first-frame (overlay)
+  (let ((window (active-minibuffer-window)))
+    (when (and window (eq window (selected-window))
+               (eq (window-buffer window) (current-buffer))
+               (eq overlay vertico--candidates-ov)
+               (eq vertico--input t))
+      (vertico--exhibit))))
+
+(defun sxcl--vertico-start ()
+  (when (and (eq vertico--input t) (overlayp vertico--candidates-ov))
+    (add-timeout 0.001 'sxcl--vertico-first-frame vertico--candidates-ov)))
+
+(add-hook 'minibuffer-setup-hook 'sxcl--vertico-start t)
+
 (provide 'sxcl-completion)

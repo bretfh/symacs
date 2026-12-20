@@ -3792,8 +3792,54 @@ Closing this development view leaves the terminal running. The
 - [[file:cl-port/harbor/view.c][The Wayland client]] handles xdg-shell, shared buffers, the pointer,
   XKB translation and repeat. [[file:cl-port/harbor/view.el][The driver]] gives the editor a duplicate
   display descriptor. The process filter lets libwayland read it and
-  queues input for the command loop. A 20 ms timer still handles
-  repeat, outgoing transfers, fallback polling and redisplay.
+  queues input for the command loop. Returning zero from a filter
+  that owns the descriptor ends a drain. The filter handles disconnect.
+  A repeat deadline uses the compositor rate and the monotonic clock.
+  Late callbacks skip missed ticks. A 50 ms fallback services outgoing
+  transfers on a quiet seat. Without a watch the fallback polls at 20 ms.
+- [[file:src/events/event-stream.c][The command loop]] runs =after-idle-redisplay-hook= after updating native
+  rows and before waiting for another event. Harbor reads the window
+  mirrors there. A new completion height moves the boundary between
+  the viewport and the echo area. Strip geometry survives until the
+  next resize. Menus recheck commands, key bindings and predicates on
+  every open and reuse the last matching layout per title.
+
+*** Input latency
+
+Run =cl-port/harbor/test --latency= with a rebuilt graphical editor.
+A persistent virtual keyboard drives a 1120 by 720 headless Sway seat.
+The observer records the submitted row text, menu title or prompt after
+=sxview-end=. Measurements include event delivery, command execution,
+redisplay, submission and about 1 ms of observation granularity.
+They exclude compositor presentation and monitor scanout.
+
+| Action | Samples | Before, median ms | After, median ms |
+|--------+---------+-------------------+------------------|
+| Insert a character | 12 | 40.5 | 3.2 |
+| Open File with F10 | 4 | 81.0 | 3.8 |
+| Switch to Edit | 4 | 71.8 | 3.8 |
+| Close the menu | 4 | 44.2 | 3.2 |
+| Show the M-x prompt | 4 | 27.9 | 3.2 |
+| Filter with Vertico and Orderless | 12 | 108.2 | 9.1 |
+| Cancel with C-g | 4 | 125.0 | 8.6 |
+
+These samples come from the development executable. The first open
+of File took 32.7 ms and Edit took 62.4 ms while building the widgets.
+With a 250 ms delay and 40 repeats per second, holding Z for 1.25 seconds
+inserted 41 characters including the initial press, up from 26. The
+test also releases the key and checks that insertion stops.
+
+Vertico now shows candidates before the first edit. The first ten M-x
+rows took a median of 13.3 ms from the shortcut. Filename completion
+checks =completion-regexp-list= before calling =stat=, including when
+listing all candidates. =cl-port/check-completion= compares that behavior
+with GNU Emacs.
+
+The standalone Wayland session starts with an 8 MiB =gc-cons-threshold=
+when the inherited 500000 byte default is in effect. Twelve eight-item
+Harbor popup layouts in a batch session caused 41 collections with the
+old threshold and two at 8 MiB. The threshold controls allocation between
+collections. It can be set in =init.sxcl=.
 
 *** Cancelling a completion
 
@@ -3829,7 +3875,9 @@ cl-port/check --wayland
 cl-port/check --wayland --compiled
 cl-port/check --wayland --wtype
 cl-port/check --wayland --geometry
+cl-port/check --wayland --latency
 SXCL_TEST_LAUNCHER=2 cl-port/check --wayland --geometry
+cl-port/check --wayland --latency
 SXCL_TEST_LAUNCHER=2 cl-port/check --wayland --clipboard
 SXCL_TEST_LAUNCHER=2 cl-port/check --wayland --minibuffer
 cl-port/harbor/test --minibuffer

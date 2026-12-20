@@ -153,6 +153,13 @@ int main(int argc, char **argv)
 			case 'b': tap(KEY_LEFT); break;
 			case 'd': tap(KEY_BACKSPACE); break;
 			case 'z': tap(KEY_Z); break;
+			case '+': send_key(KEY_Z, 1); break;
+			case '-': send_key(KEY_Z, 0); break;
+			case 't': tap(KEY_F10); break;
+			case '>': tap(KEY_RIGHT); break;
+			case 'v': tap(KEY_V); break;
+			case 'i': tap(KEY_I); break;
+			case 'l': tap(KEY_L); break;
 			case 'r': tap(KEY_ENTER); break;
 			default: return 2;
 			}
@@ -166,9 +173,9 @@ int main(int argc, char **argv)
 	} else if (!strcmp(argv[2], "C-M-x")) {
 		send_key(KEY_LEFTCTRL, 1); send_key(KEY_LEFTALT, 1); tap(KEY_X);
 		send_key(KEY_LEFTALT, 0); send_key(KEY_LEFTCTRL, 0);
-	} else if (!strcmp(argv[2], "C-End") || !strcmp(argv[2], "C-g")) {
+	} else if (!strcmp(argv[2], "C-End") || !strcmp(argv[2], "C-Home") || !strcmp(argv[2], "C-g")) {
 		send_key(KEY_LEFTCTRL, 1);
-		tap(!strcmp(argv[2], "C-g") ? KEY_G : KEY_END);
+		tap(!strcmp(argv[2], "C-g") ? KEY_G : !strcmp(argv[2], "C-Home") ? KEY_HOME : KEY_END);
 		send_key(KEY_LEFTCTRL, 0);
 	} else if (!strcmp(argv[2], "hold-left")) {
 		send_key(KEY_LEFT, 1);

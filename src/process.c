@@ -264,14 +264,12 @@ void set_process_selected_p(Lisp_Process * p, int selected_p)
 	p->selected = !!selected_p;
 }
 
-int connected_via_filedesc_p(Lisp_Process * p)
+int process_filter_owns_descriptor(Lisp_Process *p)
 {
-	/* In the bad old days of tooltalk this would return non-0 if
-	 * there was a tooltalk connection.  So that really means that
-	 * in 101 times out of 100 this would return 0 because nobody
-	 * ever used tooltalk.  It is possible that one day this might
-	 * need some d-bus love. */
-	return 0;
+	/* connect-file-descriptor uses a descriptor/name pair instead of
+	   a child pid. Ordinary pipes and sockets still report EOF on zero. */
+	return p->process_type == PROCESS_TYPE_PROC && CONSP(p->pid)
+		&& p->filter_does_read && !NILP(p->filter);
 }
 
 /* Descriptor-only processes have no child to signal or reap, including
@@ -1394,7 +1392,8 @@ The filter gets two arguments: the process and the string of output
 unless third FILTER-DOES-READ parameter is non-nil.  In that case
 output string is nil, and filter must perform reading by itself. It
 must return integer value of how much data was read, return 0 if there
-is nothing to be read.
+is nothing to be read.  A filter that reads a descriptor attached by
+`connect-file-descriptor' must call `delete-process' on disconnect.
 If the process has a filter, its buffer is not used for output.
 */
       (process, filter, filter_does_read))

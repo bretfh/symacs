@@ -1,10 +1,17 @@
 ;;; Live Harbor view of the selected SXEmacs frame. GPL-3.0-or-later
+;; A single Harbor menu layout can allocate more than the inherited
+;; 500 KB budget several times over. Set the graphical default before
+;; loading the widgets and before init.sxcl can customize it.
+(when (and (eq initial-window-system 'wayland) (= gc-cons-threshold 500000))
+  (setq gc-cons-threshold (* 8 1024 1024)))
+
 (load (expand-file-name "harbor/import.el" sxcl-directory) nil t)
 (load (expand-file-name "paint.el" sxcl-harbor-dir) nil t)
 (load (expand-file-name "menu.el" sxcl-harbor-dir) nil t)
 (sxcl-load-file (expand-file-name "pane.sxcl" sxcl-harbor-dir))
 
 (defvar sxcl-view-timer nil)
+(defvar sxcl-view-wakeup nil)
 (defvar sxcl-view-watch nil)
 (defvar sxcl-view-pending nil)
 (defvar sxcl-view-stamp nil)
@@ -63,7 +70,9 @@
     (sxcl-view-detach)))
 
 (defun sxcl-view-detach ()
-  (remove-hook 'pre-idle-hook 'sxcl-view-refresh-prompt)
+  (remove-hook 'after-idle-redisplay-hook 'sxcl-view-present)
+  (when sxcl-view-wakeup (disable-timeout sxcl-view-wakeup))
+  (setq sxcl-view-wakeup nil)
   (when sxcl-view-watch
     (delete-process sxcl-view-watch)
     (setq sxcl-view-watch nil))
@@ -116,8 +125,7 @@
                     (unless (= height sxcl-view-echo-height)
                       (setq sxcl-view-echo-height height
                             sxcl-view-extent
-                            (sxcl-harbor-resize sxcl-harbor-pane (car sxcl-view-size)
-                                                (cadr sxcl-view-size) height)))
+                            (sxcl-harbor-resize-echo sxcl-harbor-pane height)))
                     (sxcl-view-fit-frame)
                     (sxcl-view-snapshots)))
          (buffer (if (and mini (buffer-live-p sxcl-view-main))
@@ -134,13 +142,26 @@
                      (setq sxcl-view-stamp stamp))
             (sxview-end)))))))
 
-(defun sxcl-view-refresh-prompt ()
-  ;; The command has run. Paint before going back to sleep, including
-  ;; the first frame after leaving a recursive edit.
-  (when (and sxcl-view-size (not sxcl-view-running)
-             (or (> (minibuffer-depth) 0) (nth 3 sxcl-view-stamp)))
+(defun sxcl-view-present ()
+  ;; Wait for the native redisplay to update its rows and cursor together.
+  (when (and sxcl-view-size (not sxcl-view-running))
     (let ((sxcl-view-running t))
-      (save-match-data (sxcl-view-draw)))))
+      (condition-case problem
+          (save-match-data (sxcl-view-draw))
+        ;; Keep the presentation hook installed after a bad display form.
+        (error (message "Harbor redisplay: %s" (error-message-string problem)))))))
+
+(defun sxcl-view-wake (unused)
+  (setq sxcl-view-wakeup nil)
+  (sxcl-view-pump nil))
+
+(defun sxcl-view-arm-input ()
+  ;; Key releases and focus changes can cancel the old deadline. The
+  ;; native monotonic clock owns the repeat phase, even on late wakeups.
+  (let ((ms (if sxcl-view-pending 1 (sxview-wakeup-ms))))
+    (when sxcl-view-wakeup (disable-timeout sxcl-view-wakeup))
+    (setq sxcl-view-wakeup
+          (and ms (add-timeout (/ ms 1000.0) 'sxcl-view-wake nil)))))
 
 (defun sxcl-view-control-event (event)
   (cond ((eq (car event) 'request-close) (sxcl-harbor-request-close))
@@ -204,7 +225,7 @@
                        (when key (push key input))))))
             (when input
               (mapc #'enqueue-command-event (nreverse input)))
-            (when (and sxcl-view-size (not input)) (save-match-data (sxcl-view-draw))))
+            (when sxcl-harbor-pane (sxcl-view-arm-input)))
         (error (unless (eq initial-window-system 'wayland)
                  (sxcl-view-detach))
                (message "Harbor view: %s" (error-message-string problem)))))))
@@ -224,13 +245,17 @@
           (setq sxcl-harbor-pane (sxcl-harbor-new (current-buffer))
                 sxcl-view-cell (and (eq (frame-type) 'wayland)
                                     (sxview-cell-width sxcl-view-font-size))
-                sxcl-view-timer (add-timeout 0.02 'sxcl-view-pump nil 0.02))
+                sxcl-view-stamp nil)
           (let ((fd (sxview-watch-fd)))
             (when fd
               (setq sxcl-view-watch (connect-file-descriptor "sxcl-wayland" nil fd fd))
               (set-process-filter sxcl-view-watch 'sxcl-view-readable t)
               (process-kill-without-query sxcl-view-watch)))
-          (add-hook 'pre-idle-hook 'sxcl-view-refresh-prompt)
+          ;; The fallback services clipboard transfers and changes
+          ;; made outside the command loop, even on a quiet seat.
+          (let ((interval (if sxcl-view-watch 0.05 0.02)))
+            (setq sxcl-view-timer (add-timeout interval 'sxcl-view-pump nil interval)))
+          (add-hook 'after-idle-redisplay-hook 'sxcl-view-present)
           (sxcl-view-clipboard t)
           (add-hook 'kill-emacs-hook 'sxcl-view-detach))
       (error (sxcl-view-detach) (signal (car problem) (cdr problem))))))

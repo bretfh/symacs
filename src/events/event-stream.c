@@ -123,6 +123,7 @@ Lisp_Object Qhandle_pre_motion_command, Qhandle_post_motion_command;
 
 /* Hook run when SXEmacs is about to be idle. */
 Lisp_Object Qpre_idle_hook, Vpre_idle_hook;
+static Lisp_Object Qafter_idle_redisplay_hook, Vafter_idle_redisplay_hook;
 
 /* Control gratuitous keyboard focus throwing. */
 int focus_follows_mouse;
@@ -2104,7 +2105,7 @@ next_event_internal(Lisp_Object target_event, int allow_queued)
 }
 
 static void
-run_pre_idle_hook(void)
+idle_redisplay(void)
 {
 	if (!NILP(Vpre_idle_hook)
 	    && !detect_input_pending()) {
@@ -2112,7 +2113,13 @@ run_pre_idle_hook(void)
 		    ("Error in `pre-idle-hook' (setting hook to nil)",
 		     Qpre_idle_hook, 1);
 	}
-	return;
+	redisplay();
+	/* Present completed window mirrors only at command-loop wait points.
+	   In particular, never call Lisp from the device output methods. */
+	if (!NILP(Vafter_idle_redisplay_hook) && !detect_input_pending())
+		safe_run_hook_trapping_errors
+		    ("Error in `after-idle-redisplay-hook'",
+		     Qafter_idle_redisplay_hook, 1);
 }
 
 static void push_this_command_keys(Lisp_Object event);
@@ -2263,8 +2270,7 @@ start_over_and_avoid_hosage:
 			/* Otherwise, read a real event, possibly from the
 			 * command_event_queue, and update this-command-keys and
 			 * recent-keys. */
-			run_pre_idle_hook();
-			redisplay();
+			idle_redisplay();
 			next_event_internal(event, 1);
 			/* Read C-g as an event. */
 			Vquit_flag = Qnil;
@@ -2951,8 +2957,7 @@ event (either synchronous or asynchronous) it will return immediately.
 	/* Recursive call from a filter function or timeout handler. */
 	if (!NILP(recursive_sit_for)) {
 		if (!event_stream_event_pending_p(1) && NILP(nodisplay)) {
-			run_pre_idle_hook();
-			redisplay();
+			idle_redisplay();
 		}
 		return Qnil;
 	}
@@ -2985,8 +2990,7 @@ event (either synchronous or asynchronous) it will return immediately.
 		}
 		/* If there is no user input pending, then redisplay. */
 		if (!event_stream_event_pending_p(1) && NILP(nodisplay)) {
-			run_pre_idle_hook();
-			redisplay();
+			idle_redisplay();
 		}
 
 		/* If our timeout has arrived, we move along. */
@@ -3155,28 +3159,10 @@ execute_internal_event(Lisp_Object event)
 		} else if (readstatus == -1 && errno == EAGAIN) {
 			;
 #endif  /* EAGAIN */
-		} else if ((readstatus == 0 &&
-			    /* Note that we cannot distinguish between no
-			       input available now and a closed pipe.
-			       With luck, a closed pipe will be
-			       accompanied by subprocess termination and
-			       SIGCHLD.  */
-			    (!network_connection_p(p) ||
-			     /*
-			       When connected to ToolTalk (i.e.
-			       connected_via_filedesc_p()), it's not
-			       possible to reliably determine whether
-			       there is a message waiting for ToolTalk to
-			       receive.  ToolTalk expects to have
-			       tt_message_receive() called exactly once
-			       every time the file descriptor becomes
-			       active, so the filter function forces this
-			       by returning 0.  Emacs must not interpret
-			       this as a closed pipe.
-
-			       We don't do ToolTalk anymore, but come
-			       back and revisit this for D-Bus */
-			     connected_via_filedesc_p(XPROCESS(p))))
+		} else if (readstatus == 0 && process_filter_owns_descriptor(XPROCESS(p))) {
+			/* A filter that reads its own descriptor returns zero
+			   to stop draining. It handles disconnection itself. */
+		} else if ((readstatus == 0 && !network_connection_p(p))
 #ifdef HAVE_PTYS
 			   /* On some OSs with ptys, when the process on
 			      one end of a pty exits, the other end gets
@@ -4916,6 +4902,7 @@ void syms_of_event_stream(void)
 	defsymbol(&Qunread_command_events, "unread-command-events");
 	defsymbol(&Qunread_command_event, "unread-command-event");
 	defsymbol(&Qpre_idle_hook, "pre-idle-hook");
+	defsymbol(&Qafter_idle_redisplay_hook, "after-idle-redisplay-hook");
 	defsymbol(&Qhandle_pre_motion_command, "handle-pre-motion-command");
 	defsymbol(&Qhandle_post_motion_command, "handle-post-motion-command");
 	defsymbol(&Qretry_undefined_key_binding_unshifted,
@@ -5017,6 +5004,13 @@ or `x-get-selection'.
 Errors running the hook are caught and ignored.
 							 */ );
 	Vpre_idle_hook = Qnil;
+
+	DEFVAR_LISP("after-idle-redisplay-hook", &Vafter_idle_redisplay_hook /*
+Normal hook run after idle redisplay before waiting for more input.
+Display clients may now read the completed window rows.  The hook
+is skipped while input is pending.
+								 */ );
+	Vafter_idle_redisplay_hook = Qnil;
 
 	DEFVAR_BOOL("focus-follows-mouse", &focus_follows_mouse	/*
 *Variable to control SXEmacs behavior with respect to focus changing.

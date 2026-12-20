@@ -52,7 +52,7 @@ static struct {
 	size_t head;
 	uint32_t repeating;
 	int rate, delay;
-	int64_t due;
+	int64_t due; /* monotonic microseconds */
 } v;
 
 /* Wayland callbacks only queue data. Lisp runs in the editor command loop. */
@@ -109,11 +109,11 @@ static void repeat_info(void *p UNUSED, struct wl_keyboard *kb UNUSED,
 	v.due = 0;
 }
 
-static int64_t now_ms(void)
+static int64_t now_us(void)
 {
 	struct timespec t;
 	clock_gettime(CLOCK_MONOTONIC, &t);
-	return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+	return (int64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000;
 }
 static void modifiers(void *p UNUSED, struct wl_keyboard *k UNUSED, uint32_t s UNUSED,
 		      uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group)
@@ -169,7 +169,7 @@ static void key(void *p UNUSED, struct wl_keyboard *kb UNUSED, uint32_t serial,
 	send_key(code);
 	if (v.rate > 0 && xkb_keymap_key_repeats(xkb_state_get_keymap(v.state), code + 8)) {
 		v.repeating = code;
-		v.due = now_ms() + v.delay;
+		v.due = now_us() + (int64_t)v.delay * 1000;
 	}
 }
 
@@ -391,6 +391,16 @@ int view_paste(unsigned char **text, size_t *len)
 	return clipboard_read(v.display, text, len);
 }
 
+/* An event already decoded by libwayland may no longer have a readable
+   descriptor. Wake the command loop again after it dispatches a menu key. */
+int view_wakeup_ms(void)
+{
+	if (v.events.size) return 1;
+	if (!v.due) return 0;
+	int64_t left = v.due - now_us();
+	return left <= 0 ? 1 : (int)((left + 999) / 1000);
+}
+
 struct view_event view_poll(void)
 {
 	if (!v.display) return (struct view_event){0};
@@ -404,9 +414,11 @@ struct view_event view_poll(void)
 	clipboard_pump();
 	/* Process queued releases before synthesizing an additional press.
 	   Don't replay a backlog after Lisp has been busy. */
-	if (v.due && !v.events.size && now_ms() >= v.due) {
+	if (v.due && !v.events.size && now_us() >= v.due) {
+		int64_t interval = v.rate > 1000 ? 1000 : 1000000 / v.rate;
 		send_key(v.repeating);
-		v.due = now_ms() + (v.rate > 1000 ? 1 : 1000 / v.rate);
+		/* Preserve phase across late wakeups, skipping missed ticks. */
+		v.due += (1 + (now_us() - v.due) / interval) * interval;
 	}
 	if (v.closed) return (struct view_event){"close", 0, 0};
 	if (v.events.size) {

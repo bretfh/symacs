@@ -271,3 +271,25 @@
             (sxcl-probe-log (concat (if (car row) "current " "candidate ")
                                     (mapconcat 'cdr (cdr row) ""))))))))
   (add-timeout 0.05 'sxcl-probe-completion nil 0.05))
+
+;; Observe the submitted frame, not just the command or the buffer change.
+(when (getenv "SXCL_PROBE_LATENCY")
+  (remove-hook 'post-command-hook 'sxcl-probe-command)
+  (sxcl-enable-completion)
+  (goto-char (point-min))
+  (defalias 'sxcl-probe-submit (symbol-function 'sxview-end))
+  (defun sxview-end ()
+    (sxcl-probe-submit)
+    (unless (process-live-p sxcl-view-watch) (sxcl-probe-log "input watch lost"))
+    (let* ((leaf (car (nth 2 sxcl-view-stamp)))
+           (row (car (and leaf (sxcl-leaf-rows leaf))))
+           (prompt (nth 3 sxcl-view-stamp))
+           (menu (nth 5 sxcl-view-stamp)))
+      (cond (prompt
+             (sxcl-probe-log (format "submitted %s rows %d" prompt
+                                     (length (nth 2 (nth 9 sxcl-view-stamp))))))
+            (menu (sxcl-probe-log (concat "submitted menu " menu)))
+            (row
+             (let ((text (aref row 1)))
+               (sxcl-probe-log (format "submitted text %d"
+                                       (if (string-match "^z+" text) (match-end 0) 0)))))))))

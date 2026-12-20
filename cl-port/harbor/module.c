@@ -49,6 +49,15 @@ Return the current minibuffer prompt.
 	return STRINGP(Vminibuf_prompt) ? Vminibuf_prompt : Qnil;
 }
 
+DEFUN("sxview-wakeup-ms", Fsxview_wakeup_ms, 0, 0, 0, /*
+Return milliseconds until queued input or the next repeat, or nil.
+*/
+      ())
+{
+	int delay = view_wakeup_ms();
+	return delay ? make_int(delay) : Qnil;
+}
+
 DEFUN("sxview-event", Fsxview_event, 0, 0, 0, /*
 Read a pending view event without blocking the editor.
 */
@@ -373,6 +382,7 @@ void EMOD_PUBINIT(void)
 	DEFSUBR(Fsxview_copy);
 	DEFSUBR(Fsxview_close);
 	DEFSUBR(Fsxview_event);
+	DEFSUBR(Fsxview_wakeup_ms);
 	DEFSUBR(Fsxview_prompt);
 	DEFSUBR(Fsxview_begin);
 	DEFSUBR(Fsxview_clip);

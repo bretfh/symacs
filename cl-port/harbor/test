@@ -6,8 +6,9 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
 os.chdir(root)
-if set(sys.argv[1:]) - {'--inside', '--compiled', '--wtype', '--clipboard', '--minibuffer', '--editing', '--geometry', '--completion', '--evil', '--org', '--transient', '--magit', '--project', '--review'}:
-    sys.exit('usage: cl-port/harbor/test [--compiled] [--wtype] [--clipboard] [--minibuffer] [--editing] [--geometry] [--completion] [--evil] [--org] [--transient] [--magit] [--project] [--review]')
+if set(sys.argv[1:]) - {'--inside', '--latency', '--compiled', '--wtype', '--clipboard', '--minibuffer', '--editing', '--geometry', '--completion', '--evil', '--org', '--transient', '--magit', '--project', '--review'}:
+    sys.exit('usage: cl-port/harbor/test [--compiled] [--wtype] [--clipboard] [--minibuffer] [--latency] [--editing] [--geometry] [--completion] [--evil] [--org] [--transient] [--magit] [--project] [--review]')
+latency = '--latency' in sys.argv
 mini_only = '--minibuffer' in sys.argv
 clipboard_only = '--clipboard' in sys.argv
 editing_only = '--editing' in sys.argv
@@ -20,11 +21,11 @@ magit_only = '--magit' in sys.argv
 project_only = '--project' in sys.argv
 review_only = '--review' in sys.argv
 load_asd = review_only and bool(os.environ.get('SXCL_REVIEW_LIBRARY'))
-launcher = review_only or project_only or magit_only or transient_only or org_only or evil_only or geometry_only or completion_only or ((editing_only or clipboard_only or mini_only) and os.environ.get('SXCL_TEST_LAUNCHER') in ('1', '2'))
-no_tty = review_only or project_only or launcher and os.environ.get('SXCL_TEST_LAUNCHER') == '2'
+launcher = latency or review_only or project_only or magit_only or transient_only or org_only or evil_only or geometry_only or completion_only or ((editing_only or clipboard_only or mini_only) and os.environ.get('SXCL_TEST_LAUNCHER') in ('1', '2'))
+no_tty = latency or review_only or project_only or launcher and os.environ.get('SXCL_TEST_LAUNCHER') == '2'
 installed = launcher and os.environ.get('SXCL_TEST_EXECUTABLE')
 standalone = launcher or os.environ.get('SXCL_EXIT_ON_CLOSE') == '1'
-if sum((mini_only, clipboard_only, editing_only, geometry_only, completion_only, evil_only, org_only, transient_only, magit_only, project_only, review_only)) > 1:
+if sum((latency, mini_only, clipboard_only, editing_only, geometry_only, completion_only, evil_only, org_only, transient_only, magit_only, project_only, review_only)) > 1:
     sys.exit('Choose one scenario per run')
 compiled = '--compiled' in sys.argv
 use_wtype = '--wtype' in sys.argv
@@ -66,7 +67,9 @@ if geometry_only:
     profile += '-geometry' + ('-no-tty' if no_tty else '')
 if clipboard_only:
     profile += '-clipboard' + ('-native' if launcher else '')
-if mini_only:
+if latency:
+    profile += '-latency'
+elif mini_only:
     profile += '-minibuffer' + ('-native' if launcher else '')
 if editing_only:
     profile += '-editing'
@@ -96,6 +99,9 @@ for key in ['DISPLAY', 'WAYLAND_DISPLAY', 'WAYLAND_SOCKET', 'SWAYSOCK', 'I3SOCK'
     os.environ.pop(key, None)
 config = out / 'config'
 config.write_text('output HEADLESS-1 mode 1120x720\ndefault_border none\nseat seat0 fallback true\n')
+if latency:
+    with config.open('a') as config_file:
+        config_file.write('input * repeat_delay 250\ninput * repeat_rate 40\n')
 wm = subprocess.Popen(['sway','-c',config],stdout=(out/'sway.log').open('wb'),stderr=subprocess.STDOUT)
 def wait_for(test, label, timeout=8):
     until = time.monotonic()+timeout
@@ -204,6 +210,58 @@ def completion_test():
     expect(lambda: type_keys('~/rot'), 'current rotate.txt')
     shot('filename')
     expect(lambda: type_keys('-k', 'Return'), 'selected rotate.txt', 'rows closed')
+
+def latency_test():
+    """Measure through wl_surface_commit on a persistent virtual keyboard."""
+    import statistics
+    samples = {}
+    def send(stroke):
+        keys.stdin.write(stroke)
+        keys.stdin.flush()
+    def measure(label, stroke, frame):
+        offset = len(probe.read_text())
+        start = time.monotonic()
+        send(stroke)
+        while 'submitted ' + frame not in probe.read_text()[offset:]:
+            if time.monotonic() - start > 4:
+                raise RuntimeError(f'{label} missed {frame!r}, see {probe}')
+            time.sleep(.001)
+        samples.setdefault(label, []).append(round((time.monotonic() - start)*1000, 1))
+        if stroke == b'm':
+            while 'submitted M-x | rows 10' not in probe.read_text()[offset:]:
+                if time.monotonic() - start > 4:
+                    raise RuntimeError(f'No initial Vertico candidates, see {probe}')
+                time.sleep(.001)
+            samples.setdefault('first candidates', []).append(round((time.monotonic()-start)*1000, 1))
+    with input_device('minibuffer') as keys:
+        time.sleep(.55)
+        for n in range(1, 13):
+            measure('insert', b'z', f'text {n}\n')
+        for _ in range(4):
+            measure('open', b't', 'menu File')
+            measure('switch', b'>', 'menu Edit')
+            measure('close', b'e', 'text 12\n')
+            measure('Vertico M-x', b'm', 'M-x | rows')
+            measure('filter', b'v', 'M-x v| rows 10')
+            measure('filter', b'i', 'M-x vi| rows 10')
+            measure('filter', b'l', 'M-x vil| rows')
+            measure('cancel', b'g', 'text 12\n')
+        for label, values in samples.items():
+            print(label, 'median', round(statistics.median(values), 1), 'ms', values, flush=True)
+        # Initial key, 250ms delay and one second of repeat at 40 keys/s.
+        send(b'+')
+        time.sleep(1.25)
+        send(b'-')
+        def inserted():
+            return int([line.split()[-1] for line in probe.read_text().splitlines()
+                        if line.startswith('submitted text ')][-1]) - 12
+        time.sleep(.2)
+        count = inserted()
+        print('held key inserted', count, flush=True)
+        time.sleep(.12)
+        assert count == inserted(), 'repeat continued after release'
+        assert not seen('input watch lost'), 'Wayland descriptor was detached'
+        assert 34 <= count <= 46, count
 
 def minibuffer_test():
     keys = input_device('minibuffer')
@@ -477,7 +535,9 @@ try:
     probe = out / 'events'
     probe.write_text('')
     os.environ['SXCL_VIEW_PROBE'] = str(probe)
-    if mini_only:
+    if latency:
+        os.environ['SXCL_PROBE_LATENCY'] = '1'
+    elif mini_only:
         os.environ['SXCL_PROBE_MINI'] = '1'
     def start_editor():
         pid, master = (os.fork(), None) if no_tty else pty.fork()
@@ -758,6 +818,10 @@ try:
             wm.wait(timeout=5)
             expect_exit(1)
         print('Wayland clipboard passed', profile)
+        sys.exit(0)
+    if latency:
+        latency_test()
+        close_editor()
         sys.exit(0)
     if mini_only:
         minibuffer_test()

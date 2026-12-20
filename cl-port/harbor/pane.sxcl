@@ -4,7 +4,8 @@
    (windows :accessor sxcl-view-windows :initform nil)))
 
 (defclass sxcl-strip (harbor/ui:row)
-  ((kind :initarg :kind :reader sxcl-strip-kind)))
+  ((kind :initarg :kind :reader sxcl-strip-kind)
+   (controls :initform nil :accessor sxcl-strip-controls)))
 
 (defun sxcl-harbor-strip (kind height specs)
   (make-instance 'sxcl-strip :kind kind :spacing 0 :align :stretch
@@ -64,13 +65,31 @@
   (harbor/ui:with-pass
     (harbor/ui:lay (harbor/wayland:tree pane) sxcl-harbor-medium
                    0 0 (harbor/wayland:width pane) (harbor/wayland:height pane)))
+  ;; Button coordinates only change when the strips are laid out.
+  (let ((parts (harbor/ui:parts (harbor/wayland:tree pane))))
+    (dolist (strip (list (first parts) (second parts)))
+      (setf (sxcl-strip-controls strip) (sxcl-harbor-controls strip))))
   (setf (harbor/wayland:dirty pane) t)
   (let ((view (sxcl-harbor-view pane)))
     (list (harbor/ui:width view) (harbor/ui:height view))))
 
+(defun sxcl-harbor-resize-echo (pane height)
+  ;; A change to the number of completion rows only moves the boundary
+  ;; between the flexible viewport and the bottom-aligned echo area.
+  (let* ((parts (harbor/ui:parts (harbor/wayland:tree pane)))
+         (view (third parts)) (echo (fourth parts))
+         (width (harbor/wayland:width pane)) (top (harbor/ui:top view))
+         (span (max 1 (- (harbor/wayland:height pane) top height))))
+    (setf (harbor/ui:min-height echo) height)
+    (harbor/ui:with-pass
+      (harbor/ui:lay view sxcl-harbor-medium 0 top width span)
+      (harbor/ui:lay echo sxcl-harbor-medium 0 (+ top span) width height))
+    (setf (harbor/wayland:dirty pane) t)
+    (list width span)))
+
 (defmethod harbor/ui:paint ((w sxcl-strip) medium)
   (sxcl-paint-strip (sxcl-strip-kind w) (harbor/ui:width w)
-                    (sxcl-harbor-controls w)))
+                    (sxcl-strip-controls w)))
 
 (defmethod harbor/ui:paint ((w sxcl-viewport) medium)
   (sxcl-view-lines (sxcl-view-windows w) (harbor/ui:width w)

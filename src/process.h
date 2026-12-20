@@ -78,7 +78,7 @@ EXFUN(Fprocess_id, 1);
 Lisp_Object connect_to_file_descriptor(Lisp_Object name,
 				       Lisp_Object buffer,
 				       Lisp_Object infd, Lisp_Object outfd);
-int connected_via_filedesc_p(Lisp_Process * p);
+int process_filter_owns_descriptor(Lisp_Process *p);
 void kill_buffer_processes(Lisp_Object buffer);
 void close_process_descs(void);
 

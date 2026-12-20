@@ -960,6 +960,12 @@ file_name_completion(Lisp_Object file, Lisp_Object directory, int all_flag,
 					 file_name_length))
 				continue;
 
+			/* Regexp constraints apply even when ignored extensions
+			   are allowed. Reject unmatched names before stat and
+			   before adding the slash to a directory candidate. */
+			if (regexp_ignore_completion_p(d_name, Qnil, 0, len))
+				continue;
+
 			if (file_name_completion_stat(directory, dp, &st) < 0)
 				continue;
 
@@ -1006,11 +1012,6 @@ file_name_completion(Lisp_Object file, Lisp_Object directory, int all_flag,
 			/* If an ignored-extensions match was found,
 			   don't process this name as a completion.  */
 			if (!passcount && ignored_extension_p)
-				continue;
-
-			if (!passcount
-			    && regexp_ignore_completion_p(d_name, Qnil, 0,
-							  cclen))
 				continue;
 
 			/* Update computation of how much all possible completions match */

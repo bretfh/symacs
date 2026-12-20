@@ -18,6 +18,11 @@
                                  (substring input 4) pred))))
 
 (defun sxcl-test-completion ()
+  (let* ((dir (file-name-as-directory (getenv "SXCL_COMPLETION_DIR")))
+         (completion-regexp-list '("vertico" "^vertico\\.el$")))
+    (sxcl-test-print (file-name-all-completions "" dir))
+    (let ((completion-regexp-list '("vertico" "no-such-extension$")))
+      (sxcl-test-print (file-name-completion "vertico" dir))))
   (let ((completing-read-function #'list))
     (sxcl-test-print (completing-read "Prompt" '("abc") nil t nil 'history "abc" t)))
   (let ((minibuffer-setup-hook nil) events)

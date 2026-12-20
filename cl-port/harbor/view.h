@@ -4,6 +4,7 @@ int view_open(void);
 int view_watch_fd(void);
 void view_close(void);
 struct view_event view_poll(void);
+int view_wakeup_ms(void);
 int view_begin(void);
 int view_cell_width(int size);
 void view_clip(int x, int y, int width, int height);
