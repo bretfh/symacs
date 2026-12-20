@@ -534,7 +534,8 @@ try:
             shot('pin-error')
             raise
         type_keys('-M','ctrl','-k','a','-m','ctrl', 'header', '-k','Return')
-        execute_extended('review:next', 'review position 12')
+        execute_extended('review:next', 'review position 12',
+                         'review message 1  review.txt:2  title (1 in review)')
         shot('pinned')
         execute_extended('review:replace-line', 'review replacement')
         expect(lambda: type_keys('corrected','-k','Return'), 'review corrected')

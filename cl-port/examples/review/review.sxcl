@@ -6,12 +6,19 @@
 (in-package :review)
 
 (defclass edit ()
-  ((label :initarg :label :reader label)
+  ((number :initarg :number :reader edit-number)
+   (note :initarg :note :reader note)
    (anchor :initarg :anchor :reader anchor)
    (highlight :initarg :highlight :reader highlight)))
 
 (defvar *edits* nil)
 (defvar *serial* 0)
+
+(defun label (edit)
+  (let ((where (anchor edit)))
+    (with-current-buffer (marker-buffer where)
+      (format nil "~D  ~A:~D  ~A" (edit-number edit) (buffer-name)
+              (elisp:line-number (marker-position where)) (note edit)))))
 
 (defun release (edit)
   (elisp:delete-overlay (highlight edit))
@@ -32,7 +39,9 @@
     (switch-to-buffer (marker-buffer where))
     (goto-char where)
     (highlight-line edit)
-    (message "%s (%d in review)" (label edit) (length *edits*))
+    (let ((title (label edit)))
+      (elisp:overlay-put (highlight edit) 'elisp:help-echo title)
+      (message "%s (%d in review)" title (length *edits*)))
     (values (current-buffer) where)))
 
 (defun pin (note)
@@ -47,9 +56,9 @@
     (let* ((where (copy-marker (point) t))
            (overlay (elisp:make-overlay (elisp:line-beginning-position)
                                         (elisp:line-end-position) (current-buffer) t t))
-           (title (format nil "~D  ~A:~D  ~A" (incf *serial*) (buffer-name)
-                          (elisp:line-number) note))
-           (edit (make-instance 'edit :label title :anchor where :highlight overlay)))
+           (edit (make-instance 'edit :number (incf *serial*) :note note
+                                :anchor where :highlight overlay))
+           (title (label edit)))
       (elisp:overlay-put overlay 'elisp:face 'elisp:highlight)
       (elisp:overlay-put overlay 'elisp:help-echo title)
       (push edit *edits*)
