@@ -104,6 +104,15 @@
 (defvar sxcl--file-output nil)
 (defvar sxcl--unit-count 0)
 
+(defun sxcl--compile-lowered (code)
+  ;; SXCL has resolved lexical cells and dynamic bindings already. A
+  ;; lexical Elisp caller must not send these forms through a second
+  ;; source pass. Only change the binding around the backend invocation.
+  (let ((lexical-binding nil))
+    (if (eq (type-of code) 'sxcl-closure)
+        (sxcl--compile-closure code)
+      (byte-compile code))))
+
 (defun sxcl--compile-unit (sxcl-form sxcl-code sxcl-mode)
   (let ((sxcl-head (car-safe sxcl-form)))
     ;; Tell the Elisp compiler about specials without assigning a value
@@ -111,7 +120,7 @@
     (when (memq sxcl-head '(defvar defparameter))
       (put (cadr sxcl-form) 'sxcl-special t)
       (push (cadr sxcl-form) current-load-list))
-    (let ((sxcl-fn (byte-compile (list 'lambda nil sxcl-code))))
+    (let ((sxcl-fn (sxcl--compile-lowered (list 'lambda nil sxcl-code))))
       (with-current-buffer sxcl--file-output
         (sxcl--write-unit (nth 2 sxcl--origin) sxcl--class-source sxcl-fn))
       (setq sxcl--unit-count (1+ sxcl--unit-count))

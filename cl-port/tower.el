@@ -22,7 +22,7 @@
      ("cl-port/sxcl-lambda.el" "sxcl--parameters")
      ("cl-port/lambda.sxcl" "sxcl--parse-parameters")
      ("lisp/lexical.el" "lexical--finish")
-     ("cl-port/sxcl-compile.el" "sxcl--compile-unit" "sxcl--split-constants" "sxcl--join-constants" "sxcl--link-unit")
+     ("cl-port/sxcl-compile.el" "sxcl--compile-lowered" "sxcl--compile-unit" "sxcl--split-constants" "sxcl--join-constants" "sxcl--link-unit")
      ("cl-port/sxcl-build.el" "sxcl--compile-observing" "sxcl--record-binding" "sxcl--call-with-generation")
      ("cl-port/systems.sxcl" "sxcl-asd-units" "sxcl--system-order" "sxcl--build-key" "sxcl--build-graph" "sxcl-build-system" "sxcl-load-system")
      ("cl-port/uiop.sxcl" "subpathname" "directory-files" "read-file-string")

@@ -86,7 +86,7 @@
                    ((and (consp source) (eq (car source) 'lambda))
                     (car (sxcl--top-level (list 'function source) nil :bytecode)))
                    ((eq (elisp:type-of source) 'elisp:sxcl-closure)
-                    (sxcl--compile-closure source))
+                    (sxcl--compile-lowered source))
                    (t (error 'type-error :datum source :expected-type '(or function list))))))
     ;; Publish only after compilation succeeds. Preserve source navigation,
     ;; including the live marker in an unsaved definition.

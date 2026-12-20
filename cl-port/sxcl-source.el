@@ -94,7 +94,7 @@ A generated accessor points at the DEFCLASS form that created it."
              (sxcl--retain-lambda-source (or sxcl--debug-build (memq sxcl-mode '(:eval :bytecode))))
              (sxcl-code (lexical--finish (sxcl--collect sxcl-form sxcl-scope))))
         (cond ((eq sxcl-mode :eval) (eval sxcl-code))
-              ((eq sxcl-mode :bytecode) (funcall (byte-compile (list 'lambda nil sxcl-code))))
+              ((eq sxcl-mode :bytecode) (funcall (sxcl--compile-lowered (list 'lambda nil sxcl-code))))
               (t (sxcl--compile-unit sxcl-form sxcl-code sxcl-mode))))))))
 
 (defun sxcl-eval-values (sxcl-form &optional sxcl-compile sxcl--origin resolved-objects sxcl-history-p)

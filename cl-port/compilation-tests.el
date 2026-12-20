@@ -76,6 +76,22 @@
                                     (sxcl-local x))))
                 (values (compiled-function-p fn) warnings failure))" compiled)
             '(t nil nil)) 'declared-reference))
+  ;; A lexical Elisp extension invokes the CL compiler. The lexical
+  ;; pass has already decided that the binding in the callee is dynamic.
+  (let ((lexical-binding t))
+    (sxcl-eval-string
+     "(defvar *unit-binding* :outside)
+      (defun unit-binding () *unit-binding*)
+      (defun unit-live () (let ((*unit-binding* :live)) (unit-binding)))")
+    (sxcl--file-output "binding.lisp"
+      "(defun unit-disk () (let ((*unit-binding* :disk)) (unit-binding)))" :supersede)
+    (sxcl-check (equal (sxcl-eval-string
+                        "(compile 'unit-live)
+                         (load (compile-file \"binding.lisp\"))
+                         (values (let ((*unit-binding* :memory)) (unit-binding))
+                                 (unit-live) (unit-disk) (unit-binding))" t)
+                       '(:memory :live :disk :outside)) 'compile-from-lexical-elisp)
+    (sxcl-check lexical-binding 'caller-binding-restored))
   (save-window-excursion
     (sxcl-check (equal (sxcl--compile-for-editor "first.lisp" nil)
                        (expand-file-name "first.lisp.sxclc")) 'editor-output)
