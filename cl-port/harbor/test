@@ -6,8 +6,9 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
 os.chdir(root)
-if set(sys.argv[1:]) - {'--inside', '--ime', '--latency', '--trace', '--compiled', '--wtype', '--clipboard', '--minibuffer', '--editing', '--geometry', '--completion', '--evil', '--org', '--transient', '--magit', '--project', '--review'}:
-    sys.exit('usage: cl-port/harbor/test [--compiled] [--wtype] [--ime] [--clipboard] [--minibuffer] [--latency] [--trace] [--editing] [--geometry] [--completion] [--evil] [--org] [--transient] [--magit] [--project] [--review]')
+if set(sys.argv[1:]) - {'--inside', '--frames', '--ime', '--latency', '--trace', '--compiled', '--wtype', '--clipboard', '--minibuffer', '--editing', '--geometry', '--completion', '--evil', '--org', '--transient', '--magit', '--project', '--review'}:
+    sys.exit('usage: cl-port/harbor/test [--compiled] [--wtype] [--ime] [--frames] [--clipboard] [--minibuffer] [--latency] [--trace] [--editing] [--geometry] [--completion] [--evil] [--org] [--transient] [--magit] [--project] [--review]')
+frames_only = '--frames' in sys.argv
 trace_only = '--trace' in sys.argv
 latency = '--latency' in sys.argv
 mini_only = '--minibuffer' in sys.argv
@@ -23,11 +24,11 @@ magit_only = '--magit' in sys.argv
 project_only = '--project' in sys.argv
 review_only = '--review' in sys.argv
 load_asd = review_only and bool(os.environ.get('SXCL_REVIEW_LIBRARY'))
-launcher = ime or trace_only or latency or review_only or project_only or magit_only or transient_only or org_only or evil_only or geometry_only or completion_only or ((editing_only or clipboard_only or mini_only) and os.environ.get('SXCL_TEST_LAUNCHER') in ('1', '2'))
-no_tty = ime or trace_only or latency or review_only or project_only or launcher and os.environ.get('SXCL_TEST_LAUNCHER') == '2'
+launcher = frames_only or ime or trace_only or latency or review_only or project_only or magit_only or transient_only or org_only or evil_only or geometry_only or completion_only or ((editing_only or clipboard_only or mini_only) and os.environ.get('SXCL_TEST_LAUNCHER') in ('1', '2'))
+no_tty = frames_only or ime or trace_only or latency or review_only or project_only or launcher and os.environ.get('SXCL_TEST_LAUNCHER') == '2'
 installed = launcher and os.environ.get('SXCL_TEST_EXECUTABLE')
 standalone = launcher or os.environ.get('SXCL_EXIT_ON_CLOSE') == '1'
-if sum((trace_only, latency, mini_only, clipboard_only, editing_only, geometry_only, completion_only, evil_only, org_only, transient_only, magit_only, project_only, review_only)) > 1:
+if sum((frames_only, trace_only, latency, mini_only, clipboard_only, editing_only, geometry_only, completion_only, evil_only, org_only, transient_only, magit_only, project_only, review_only)) > 1:
     sys.exit('Choose one scenario per run')
 compiled = '--compiled' in sys.argv
 use_wtype = '--wtype' in sys.argv
@@ -56,6 +57,8 @@ if '--inside' not in sys.argv:
                        __file__, '--inside', *sys.argv[1:]])
 
 profile = ('wtype' if use_wtype else 'us') + ('-compiled' if compiled else '')
+if frames_only:
+    profile += '-frames'
 if trace_only:
     profile += '-trace'
 if review_only:
@@ -116,6 +119,10 @@ for key in ['DISPLAY', 'WAYLAND_DISPLAY', 'WAYLAND_SOCKET', 'SWAYSOCK', 'I3SOCK'
     os.environ.pop(key, None)
 config = out / 'config'
 config.write_text('output HEADLESS-1 mode 1120x720\ndefault_border none\nseat seat0 fallback true\n')
+if frames_only:
+    # Make the compositor's activation policy explicit in the private test.
+    with config.open('a') as config_file:
+        config_file.write('focus_on_window_activation focus\n')
 if latency:
     with config.open('a') as config_file:
         config_file.write('input * repeat_delay 250\ninput * repeat_rate 40\n')
@@ -642,6 +649,8 @@ try:
     probe = out / 'events'
     probe.write_text('')
     os.environ['SXCL_VIEW_PROBE'] = str(probe)
+    if frames_only:
+        os.environ['SXCL_PROBE_FRAMES'] = '1'
     if trace_only:
         os.environ['SXCL_PROBE_IDLE'] = '1'
     if latency:
@@ -670,7 +679,7 @@ try:
             action = ['--project', str(example/'project.sxcl-project')] if project_only else ['-f', 'sxcl-scratch']
             if review_only:
                 action = ['-l', str(review), str(target)]
-            elif not (project_only or editing_only or trace_only):
+            elif not (frames_only or project_only or editing_only or trace_only):
                 action += ['-f', 'sxcl--insert-example']
             os.execv(command[0], [*command, *flags, *action, '-l', str(root/'cl-port/harbor/probe.el')])
         return pid, master
@@ -708,6 +717,74 @@ try:
                            for fd in Path(f'/proc/{pid}/fd').iterdir())
     else:
         assert seen('device tty tty tty tty'), 'expected a terminal mirror'
+    if frames_only:
+        def frame_key(key):
+            type_keys('-M', 'ctrl', '-k', 'x', '-m', 'ctrl', '5' + key)
+        def tree():
+            def editors(node):
+                if node.get('app_id') == 'sxemacs-cl':
+                    yield node
+                for child in node.get('nodes', []) + node.get('floating_nodes', []):
+                    yield from editors(child)
+            return list(editors(json.loads(run('swaymsg', '-rt', 'get_tree'))))
+        type_keys(';; shared')
+        frame_key('2')
+        wait_for(lambda: len(tree()) == 2, 'second toplevel')
+        wait_for(lambda: seen('surfaces 2 active 2'), 'second frame focus')
+        type_keys('-M','ctrl','-k','e','-m','ctrl','-k','minus','two')
+        wait_for(lambda: seen('*SXCL* ;; shared-two'), 'edit in second frame')
+        shot('shared')
+        assert all('*SXCL*' in x['name'] for x in tree()), tree()
+        # The WM can also deny activation. Keep the same keyboard alive
+        # so no artificial keyboard.enter corrects the selection for us.
+        run('swaymsg', 'focus_on_window_activation none')
+        with input_device('minibuffer') as keys:
+            time.sleep(.25)
+            keys.stdin.write(b'o')
+            keys.stdin.flush()
+            wait_for(lambda: seen('surfaces 2 active 1 (560 720) *SXCL* ;; shared-two'), 'logical selection')
+            assert tree()[1]['focused']
+            keys.stdin.write(b'z')
+            keys.stdin.flush()
+            wait_for(lambda: seen('surfaces 2 active 2 (560 720) *SXCL* ;; shared-twoz'), 'focus denial')
+            keys.stdin.write(b'd')
+            keys.stdin.flush()
+            time.sleep(.25)
+        run('swaymsg', 'focus_on_window_activation focus')
+        frame_key('o')
+        wait_for(lambda: tree()[0]['focused'], 'C-x 5 o compositor activation')
+        wait_for(lambda: seen('surfaces 2 active 1 (560 720) *SXCL* ;; shared-two'), 'shared edit in first')
+        type_keys('-M','ctrl','-k','e','-m','ctrl','-k','minus','one')
+        shot('both')
+        run('swaymsg', 'focus right')
+        wait_for(lambda: seen('surfaces 2 active 2 (560 720) *SXCL* ;; shared-two-one'), 'shared edit in second')
+        frame_key('0')
+        wait_for(lambda: len(tree()) == 1, 'delete second frame')
+        wait_for(lambda: seen('surfaces 1 active 1 (1120 720) *SXCL* ;; shared-two-one'), 'first restored')
+        source = home / 'frame.sxcl'
+        body = (';; A command in the running editor\n\n'
+                '(defun visit (n)\n'
+                '  (values (+ n 2) :ok))\n\n'
+                '(visit 40)')
+        source.write_text(body)
+        frame_key('f')
+        type_keys('~/frame.sxcl', '-k', 'Return')
+        wait_for(lambda: seen('surfaces 2 active 3 (560 720) frame.sxcl'), 'visit in recreated frame')
+        wait_for(lambda: any('frame.sxcl' in x['name'] for x in tree()), 'file frame title')
+        type_keys('-M','alt','-k','greater','-m','alt', '-k','Return','(values 42 :ok)')
+        expect(lambda: chord('C-x C-s','-M','ctrl','-k','x','-k','s','-m','ctrl'), 'save-buffer')
+        assert source.read_text().rstrip() == body + '\n(values 42 :ok)'
+        expect(lambda: chord('C-c C-e', '-M','ctrl','-k','c','-k','e','-m','ctrl'),
+               'values 42 :ok nil')
+        shot('evaluate')
+        run('swaymsg', '[con_id=%d] kill' % next(x['id'] for x in tree() if x['focused']))
+        wait_for(lambda: len(tree()) == 1, 'close via compositor')
+        type_keys('-M','ctrl','-k','e','-m','ctrl','-k','minus','done')
+        wait_for(lambda: seen('surfaces 1 active 1 (1120 720) *SXCL* ;; shared-two-one-done'), 'edit after close')
+        shot('restored')
+        close_editor()
+        print('Wayland shared buffers, frame focus, deletion and recreate passed', profile)
+        sys.exit(0)
     if trace_only:
         wait_for(lambda: seen('idle 1'), 'initial idle period')
         time.sleep(.25)

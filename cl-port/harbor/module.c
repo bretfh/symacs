@@ -1,4 +1,4 @@
-/* SXEmacs primitives for a single Wayland view. SPDX-License-Identifier: GPL-3.0-or-later */
+/* SXEmacs primitives for native Wayland frames. SPDX-License-Identifier: GPL-3.0-or-later */
 #include "config.h"
 #include "sxemacs.h"
 #include "ui/faces.h"
@@ -18,7 +18,17 @@ Open the graphical view. Return nil if the display is unavailable.
 */
       ())
 {
-	return view_open() ? Qt : Qnil;
+	return view_ensure() ? Qt : Qnil;
+}
+
+DEFUN("sxview-frame", Fsxview_frame, 1, 1, 0, /*
+Select FRAME for drawing and return its stable Wayland event identity.
+*/
+      (frame))
+{
+	CHECK_LIVE_FRAME(frame);
+	int id = view_bind(XFRAME(frame));
+	return id ? make_int(id) : Qnil;
 }
 
 DEFUN("sxview-watch-fd", Fsxview_watch_fd, 0, 0, 0, /*
@@ -96,7 +106,7 @@ A target of zero disables text input until another field gains focus.
 }
 
 DEFUN("sxview-event", Fsxview_event, 0, 0, 0, /*
-Read a pending view event without blocking the editor.
+Read a pending (SURFACE-ID KIND ARGS...) event without blocking the editor.
 */
       ())
 {
@@ -114,9 +124,9 @@ Read a pending view event without blocking the editor.
 		Lisp_Object edit = list6(intern(e.type), make_int(e.target), commit, preedit,
 					 make_int(e.a), make_int(e.b));
 		UNGCPRO;
-		return unbind_to(depth, edit);
+		return unbind_to(depth, Fcons(make_int(e.id), edit));
 	}
-	return list3(intern(e.type), make_int(e.a), make_int(e.b));
+	return list4(make_int(e.id), intern(e.type), make_int(e.a), make_int(e.b));
 }
 
 DEFUN("sxview-clipboard-p", Fsxview_clipboard_p, 0, 0, 0, /*
@@ -143,11 +153,7 @@ With PRIMARY non-nil, fetch the current primary selection on every call.
 	return unbind_to(depth, view_string(raw, size));
 }
 
-DEFUN("sxview-copy", Fsxview_copy, 1, 2, 0, /*
-Offer STRING to other Wayland clients, keeping a private UTF-8 copy.
-With PRIMARY non-nil, offer it as the primary selection.
-*/
-      (string, primary))
+static Lisp_Object send_text(Lisp_Object string, Lisp_Object primary, int title)
 {
 	CHECK_STRING(string);
 	size_t size = XSTRING_LENGTH(string);
@@ -171,7 +177,31 @@ With PRIMARY non-nil, offer it as the primary selection.
 		if (n < 0) return unbind_to(depth, Qnil);
 		used += n;
 	}
+	if (title) {
+		/* Wayland limits the size of a single protocol message. */
+		if (used >= 2048) return unbind_to(depth, Qnil);
+		text[used] = 0;
+		view_title((const char *)text);
+		return unbind_to(depth, Qt);
+	}
 	return unbind_to(depth, clipboard_copy(text, used, !NILP(primary)) ? Qt : Qnil);
+}
+
+DEFUN("sxview-copy", Fsxview_copy, 1, 2, 0, /*
+Offer STRING to other Wayland clients, keeping a private UTF-8 copy.
+With PRIMARY non-nil, offer it as the primary selection.
+*/
+      (string, primary))
+{
+	return send_text(string, primary, 0);
+}
+
+DEFUN("sxview-title", Fsxview_title, 1, 1, 0, /*
+Update the compositor title of the current surface.
+*/
+      (string))
+{
+	return send_text(string, Qnil, 1);
 }
 
 DEFUN("sxview-pixel-size", Fsxview_pixel_size, 0, 0, 0, /*
@@ -377,12 +407,21 @@ static void wayland_init_device(struct device *d, Lisp_Object props)
 
 static void wayland_init_frame(struct frame *f, Lisp_Object props)
 {
-	if (!NILP(DEVICE_FRAME_LIST(XDEVICE(FRAME_DEVICE(f)))))
-		error("Harbor supports one Wayland frame");
+	if (!view_add(f)) error("Cannot create Wayland frame");
 	/* Initial grid until the first xdg_surface configure event. */
 	f->height = 24;
 	f->width = 80;
 	f->visible = 1;
+}
+
+static void wayland_delete_frame(struct frame *f)
+{
+	view_remove(f);
+}
+
+static void wayland_focus_frame(struct frame *f)
+{
+	view_focus(f);
 }
 
 static void register_wayland(void)
@@ -393,6 +432,9 @@ static void register_wayland(void)
 	wayland.image_conversion_list = Qnil;
 	wayland.init_device_method = wayland_init_device;
 	wayland.init_frame_1_method = wayland_init_frame;
+	wayland.delete_frame_method = wayland_delete_frame;
+	wayland.focus_on_frame_method = wayland_focus_frame;
+	wayland.raise_frame_method = wayland_focus_frame;
 
 	/* Reuse the editor's fixed cell metrics and charset selection.
 	   The stream's damage callbacks intentionally write nothing. Harbor
@@ -425,10 +467,12 @@ void EMOD_PUBINIT(void)
 	if (EQ(Vinitial_window_system, intern("wayland")) && !wayland.name)
 		register_wayland();
 	DEFSUBR(Fsxview_open);
+	DEFSUBR(Fsxview_frame);
 	DEFSUBR(Fsxview_watch_fd);
 	DEFSUBR(Fsxview_clipboard_p);
 	DEFSUBR(Fsxview_paste);
 	DEFSUBR(Fsxview_copy);
+	DEFSUBR(Fsxview_title);
 	DEFSUBR(Fsxview_close);
 	DEFSUBR(Fsxview_event);
 	DEFSUBR(Fsxview_caret);

@@ -187,7 +187,21 @@
                                   (cadr sxcl-values-objects)
                                   (eq (nth 2 sxcl-values-objects) (get-buffer "*SXCL*")))))))))
 (defvar sxcl-review-message nil)
+(defvar sxcl-probe-frame-state nil)
+(defun sxcl-probe-frames ()
+  (let ((state (list (length (frame-list)) (car (sxcl-view-selected)) sxcl-view-size
+                     (buffer-name (window-buffer (selected-window)))
+                     (with-current-buffer (window-buffer (selected-window))
+                       (buffer-substring (point-min) (min (point-max) (+ (point-min) 40))))
+                     (current-message))))
+    (unless (equal state sxcl-probe-frame-state)
+      (setq sxcl-probe-frame-state state)
+      (sxcl-probe-log (format "surfaces %d active %d %S %s %s"
+                             (nth 0 state) (nth 1 state) (nth 2 state) (nth 3 state) (nth 4 state)))
+      (when (nth 5 state) (sxcl-probe-log (format "message %s" (nth 5 state)))))))
+
 (defun sxcl-probe-state (unused)
+  (when (getenv "SXCL_PROBE_FRAMES") (sxcl-probe-frames))
   (when (and (getenv "SXCL_REVIEW_EXTENSION") (not (equal (current-message) sxcl-review-message)))
     (setq sxcl-review-message (current-message))
     (sxcl-probe-log (format "review message %s" sxcl-review-message)))

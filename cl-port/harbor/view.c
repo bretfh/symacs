@@ -1,8 +1,9 @@
-/* One xdg toplevel for SXCL's Harbor view. SPDX-License-Identifier: GPL-3.0-or-later */
+/* One Wayland connection with a toplevel for each editor frame. SPDX-License-Identifier: GPL-3.0-or-later */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <limits.h>
 #include <string.h>
 #include <stdlib.h>
 #include <unistr.h>
@@ -17,6 +18,7 @@
 #include <wayland-cursor.h>
 #include <xkbcommon/xkbcommon.h>
 #include "xdg.h"
+#include "activation.h"
 #include "decoration.h"
 #include "viewporter.h"
 #include "fractional.h"
@@ -32,38 +34,53 @@ struct image {
 	unsigned char dirty[MAX_BANDS];
 };
 
+struct pane {
+	struct pane *next;
+	void *owner; /* identity only, never dereferenced */
+	int id;
+	struct draw_history *history;
+	struct wl_surface *surface;
+	struct wp_viewport *viewport;
+	struct wp_fractional_scale_v1 *fractional;
+	int scale, last_width, last_height;
+	struct xdg_surface *xdg;
+	struct xdg_toplevel *top;
+	struct zxdg_toplevel_decoration_v1 *decoration;
+	uint32_t pending_mode, decoration_mode;
+	int width, height, configured, activated, pending_active;
+	struct image images[2], *drawing;
+	cairo_t *cr;
+	int target, cx, cy, cw, ch;
+};
+
 static struct {
+	struct pane *panes, *paint, *keys, *mouse, *ime;
+	int next_id;
 	struct wl_display *display;
 	struct wl_registry *registry;
 	struct wl_compositor *compositor;
-	struct wl_surface *surface;
 	struct wp_viewporter *viewporter;
-	struct wp_viewport *viewport;
 	struct wp_fractional_scale_manager_v1 *scale_manager;
-	struct wp_fractional_scale_v1 *fractional;
-	int scale, last_width, last_height;
 	struct wl_shm *shm;
 	struct wl_seat *seat;
 	struct wl_keyboard *keyboard;
 	struct wl_pointer *pointer;
 	struct wl_cursor_theme *cursors;
 	struct wl_surface *cursor_surface;
-	int pointer_x, pointer_y, inside;
+	int pointer_x, pointer_y;
 	struct xkb_context *context;
 	struct xkb_state *state;
 	struct xkb_compose_state *compose;
 	struct xdg_wm_base *wm;
-	struct xdg_surface *xdg;
-	struct xdg_toplevel *top;
+	struct xdg_activation_v1 *activation;
+	struct xdg_activation_token_v1 *token;
+	struct pane *requested;
+	uint32_t serial;
 	struct zxdg_decoration_manager_v1 *decorations;
-	struct zxdg_toplevel_decoration_v1 *decoration;
-	uint32_t pending_mode, decoration_mode;
-	int width, height, closed, configured;
-	struct image images[2], *drawing;
-	cairo_t *cr;
+	int closed;
 	struct zwp_text_input_manager_v3 *inputs;
 	struct zwp_text_input_v3 *input;
-	int focused, target, composing, cx, cy, cw, ch;
+	int composing;
 	struct view_event edit;
 	struct wl_array events;
 	size_t head;
@@ -73,14 +90,15 @@ static struct {
 } v;
 
 /* Wayland callbacks only queue data. Lisp runs in the editor command loop. */
-static void emit(const char *type, int a, int b)
+static void emit(struct pane *pane, const char *type, int a, int b)
 {
+	if (!pane) return;
 	/* Do not let a fast pointer queue hundreds of stale drag positions.
 	   Never coalesce across a key or button transition. */
 	if (v.events.size && !strcmp(type, "motion")) {
 		struct view_event *last = (struct view_event *)v.events.data
 			+ v.events.size / sizeof(*last) - 1;
-		if (!strcmp(last->type, type)) {
+		if (last->id == pane->id && !strcmp(last->type, type)) {
 			last->a = a;
 			last->b = b;
 			return;
@@ -88,7 +106,7 @@ static void emit(const char *type, int a, int b)
 	}
 	struct view_event *event = wl_array_add(&v.events, sizeof(*event));
 	if (!event) { v.closed = 1; return; }
-	*event = (struct view_event){.type = type, .a = a, .b = b};
+	*event = (struct view_event){.id = pane->id, .type = type, .a = a, .b = b};
 }
 
 /* The editor owns the process locale. Choose the user's Compose table
@@ -131,7 +149,8 @@ static void queue_input(void)
 	v.composing = v.edit.preedit != NULL;
 	struct view_event *event = wl_array_add(&v.events, sizeof(*event));
 	if (!event) { discard_input(); v.closed = 1; return; }
-	v.edit.target = v.target;
+	v.edit.id = v.ime->id;
+	v.edit.target = v.ime->target;
 	*event = v.edit;
 	v.edit.commit = v.edit.preedit = NULL;
 	discard_input();
@@ -139,41 +158,50 @@ static void queue_input(void)
 
 static void input_enable(void)
 {
-	if (!v.target) return;
+	if (!v.ime || !v.ime->target) return;
 	zwp_text_input_v3_enable(v.input);
 	zwp_text_input_v3_set_content_type(v.input, ZWP_TEXT_INPUT_V3_CONTENT_HINT_NONE,
 					  ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_NORMAL);
-	zwp_text_input_v3_set_cursor_rectangle(v.input, v.cx, v.cy, v.cw, v.ch);
+	zwp_text_input_v3_set_cursor_rectangle(v.input, v.ime->cx, v.ime->cy, v.ime->cw, v.ime->ch);
 	zwp_text_input_v3_commit(v.input);
 }
 
 void view_caret(int target, int x, int y, int w, int h)
 {
-	if (!v.input) return;
-	int changed = target != v.target;
-	if (!changed && v.cx == x && v.cy == y && v.cw == w && v.ch == h) return;
-	v.cx = x; v.cy = y; v.cw = w; v.ch = h;
-	if (changed) {
+	struct pane *pane = v.paint;
+	if (!v.input || !pane) return;
+	int old = pane->target;
+	if (target == old && pane->cx == x && pane->cy == y && pane->cw == w && pane->ch == h) return;
+	pane->cx = x; pane->cy = y; pane->cw = w; pane->ch = h;
+	pane->target = target;
+	if (v.ime != pane) return;
+	if (target != old) {
 		discard_input();
-		if (v.focused && v.target) {
+		if (old) {
 			zwp_text_input_v3_disable(v.input);
 			zwp_text_input_v3_commit(v.input);
 		}
-		v.target = target;
 		v.composing = 0;
-		if (v.focused) input_enable();
-	} else if (v.focused && target) {
+		input_enable();
+	} else if (target) {
 		zwp_text_input_v3_set_cursor_rectangle(v.input, x, y, w, h);
 		zwp_text_input_v3_commit(v.input);
 	}
 }
 
+static struct pane *find_surface(struct wl_surface *surface)
+{
+	for (struct pane *pane = v.panes; pane; pane = pane->next)
+		if (pane->surface == surface) return pane;
+	return NULL;
+}
+
 static void input_enter(void *data UNUSED, struct zwp_text_input_v3 *input UNUSED,
 			struct wl_surface *surface)
 {
-	if (surface != v.surface) return;
+	v.ime = find_surface(surface);
 	discard_input();
-	v.focused = 1;
+	v.composing = 0;
 	input_enable();
 }
 
@@ -181,8 +209,8 @@ static void input_leave(void *data UNUSED, struct zwp_text_input_v3 *input UNUSE
 			struct wl_surface *surface UNUSED)
 {
 	discard_input();
-	if (v.focused && v.target) queue_input();
-	v.focused = 0;
+	if (v.ime && v.ime->target) queue_input();
+	v.ime = NULL;
 }
 
 static void replace_input(char **dst, const char *text)
@@ -223,7 +251,7 @@ static void input_done(void *data UNUSED, struct zwp_text_input_v3 *input UNUSED
 		       uint32_t serial UNUSED)
 {
 	/* A stale serial still delivers text. No surrounding state is echoed. */
-	if (v.focused && v.target) queue_input();
+	if (v.ime && v.ime->target) queue_input();
 	else discard_input();
 }
 
@@ -254,9 +282,13 @@ static void keymap(void *p UNUSED, struct wl_keyboard *kb UNUSED,
 
 static void enter(void *p UNUSED, struct wl_keyboard *k UNUSED, uint32_t s,
 		  struct wl_surface *surf UNUSED, struct wl_array *keys UNUSED)
-{ clipboard_serial(s); }
+{
+	v.keys = find_surface(surf);
+	clipboard_serial(s);
+	if (v.panes && v.panes->next) emit(v.keys, "focus", 0, 0);
+}
 static void leave(void *p UNUSED, struct wl_keyboard *k UNUSED, uint32_t s UNUSED,
-		  struct wl_surface *surf UNUSED) { reset_input(); clipboard_serial(0); }
+		  struct wl_surface *surf UNUSED) { v.keys = NULL; reset_input(); clipboard_serial(0); }
 
 static void repeat_info(void *p UNUSED, struct wl_keyboard *kb UNUSED,
 			int32_t rate, int32_t delay)
@@ -314,7 +346,7 @@ static int compose_key(xkb_keysym_t sym, int mods)
 				ucs4_t u;
 				int n = u8_mbtoucr(&u, (const uint8_t *)text + i, size - i);
 				if (n <= 0) break;
-				if (u >= 32) emit("key", u, 0);
+				if (u >= 32) emit(v.keys, "key", u, 0);
 				i += n;
 			}
 		}
@@ -357,7 +389,7 @@ static int send_key(uint32_t code)
 	}
 	if ((c < 0 || (mods == 1 && (c == 'v' || c == 'V'))) &&
 	    active(XKB_MOD_NAME_SHIFT)) mods |= 8;
-	emit("key", c, mods);
+	emit(v.keys, "key", c, mods);
 	return 1;
 }
 
@@ -369,6 +401,7 @@ static void key(void *p UNUSED, struct wl_keyboard *kb UNUSED, uint32_t serial,
 		if (code == v.repeating) v.due = 0;
 		return;
 	}
+	v.serial = serial;
 	clipboard_serial(serial);
 	if (send_key(code) && v.rate > 0 && xkb_keymap_key_repeats(xkb_state_get_keymap(v.state), code + 8)) {
 		v.repeating = code;
@@ -388,14 +421,14 @@ static void pointer_motion(void *p UNUSED, struct wl_pointer *ptr UNUSED,
 {
 	v.pointer_x = wl_fixed_to_int(x);
 	v.pointer_y = wl_fixed_to_int(y);
-	if (v.inside) emit("motion", v.pointer_x, v.pointer_y);
+	if (v.mouse) emit(v.mouse, "motion", v.pointer_x, v.pointer_y);
 }
 
 static void pointer_enter(void *p, struct wl_pointer *ptr, uint32_t serial,
 			  struct wl_surface *surface, wl_fixed_t x, wl_fixed_t y)
 {
-	v.inside = surface == v.surface;
-	if (!v.inside) return;
+	v.mouse = find_surface(surface);
+	if (!v.mouse) return;
 	pointer_motion(p, ptr, 0, x, y);
 	if (!v.cursors) v.cursors = wl_cursor_theme_load(NULL, 24, v.shm);
 	if (!v.cursors) return;
@@ -417,31 +450,34 @@ static void pointer_enter(void *p, struct wl_pointer *ptr, uint32_t serial,
 static void pointer_leave(void *p UNUSED, struct wl_pointer *ptr UNUSED,
 			  uint32_t serial UNUSED, struct wl_surface *surface UNUSED)
 {
-	v.inside = 0;
-	emit("motion", -1, -1);
+	emit(v.mouse, "motion", -1, -1);
+	v.mouse = NULL;
 }
 
 static void pointer_button(void *p UNUSED, struct wl_pointer *ptr UNUSED,
 			   uint32_t serial, uint32_t time UNUSED,
 			   uint32_t button, uint32_t state)
 {
-	if (v.inside && state == WL_POINTER_BUTTON_STATE_PRESSED) clipboard_serial(serial);
-	if (v.inside && button == BTN_MIDDLE && state == WL_POINTER_BUTTON_STATE_PRESSED)
-		emit("middle", v.pointer_x, v.pointer_y);
-	if (v.inside && button == BTN_LEFT)
-		emit(state == WL_POINTER_BUTTON_STATE_PRESSED ? "press" : "release",
+	if (v.mouse && state == WL_POINTER_BUTTON_STATE_PRESSED) {
+		v.serial = serial;
+		clipboard_serial(serial);
+	}
+	if (v.mouse && button == BTN_MIDDLE && state == WL_POINTER_BUTTON_STATE_PRESSED)
+		emit(v.mouse, "middle", v.pointer_x, v.pointer_y);
+	if (v.mouse && button == BTN_LEFT)
+		emit(v.mouse, state == WL_POINTER_BUTTON_STATE_PRESSED ? "press" : "release",
 		     v.pointer_x, v.pointer_y);
 }
 
 static void pointer_axis(void *p UNUSED, struct wl_pointer *ptr UNUSED,
 			 uint32_t time UNUSED, uint32_t axis, wl_fixed_t value)
 {
-	if (!v.inside || !value) return;
+	if (!v.mouse || !value) return;
 	if (axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL ||
 	    (v.state && active(XKB_MOD_NAME_SHIFT)))
-		emit(value > 0 ? "wheel-right" : "wheel-left", v.pointer_x, v.pointer_y);
+		emit(v.mouse, value > 0 ? "wheel-right" : "wheel-left", v.pointer_x, v.pointer_y);
 	else if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL)
-		emit(value > 0 ? "wheel-down" : "wheel-up", v.pointer_x, v.pointer_y);
+		emit(v.mouse, value > 0 ? "wheel-down" : "wheel-up", v.pointer_x, v.pointer_y);
 }
 
 /* The seat is bound at version 4, before pointer frames were introduced. */
@@ -458,7 +494,7 @@ static void capabilities(void *p UNUSED, struct wl_seat *seat, uint32_t caps)
 	} else if (!(caps & WL_SEAT_CAPABILITY_POINTER) && v.pointer) {
 		wl_pointer_destroy(v.pointer);
 		v.pointer = NULL;
-		v.inside = 0;
+		v.mouse = NULL;
 	}
 	if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !v.keyboard) {
 		v.keyboard = wl_seat_get_keyboard(seat);
@@ -466,6 +502,7 @@ static void capabilities(void *p UNUSED, struct wl_seat *seat, uint32_t caps)
 	} else if (!(caps & WL_SEAT_CAPABILITY_KEYBOARD) && v.keyboard) {
 		wl_keyboard_destroy(v.keyboard);
 		v.keyboard = NULL;
+		v.keys = NULL;
 		reset_input();
 	}
 }
@@ -482,6 +519,8 @@ static void global(void *p UNUSED, struct wl_registry *r, uint32_t id,
 {
 	if (!strcmp(interface, "zwp_text_input_manager_v3"))
 		v.inputs = wl_registry_bind(r, id, &zwp_text_input_manager_v3_interface, 1);
+	if (!strcmp(interface, "xdg_activation_v1") && !v.activation)
+		v.activation = wl_registry_bind(r, id, &xdg_activation_v1_interface, 1);
 	if (!strcmp(interface, "wl_data_device_manager")) clipboard_bind(r, id);
 	if (!strcmp(interface, "zwp_primary_selection_device_manager_v1")) primary_bind(r, id);
 	if (!strcmp(interface, "wl_compositor") && !v.compositor)
@@ -509,23 +548,23 @@ static const struct wl_registry_listener registry_listener = {global, removed};
 
 /* Keep editor geometry, hits and pointer events in surface coordinates.
    Only the two shm images and Cairo need to know the raster scale. */
-static void scale_to(uint32_t scale)
+static void scale_to(struct pane *pane, uint32_t scale)
 {
-	if (!scale || scale > 8 * 120 || scale == (uint32_t)v.scale) return;
-	v.scale = scale;
-	if (v.configured) emit("size", v.width, v.height);
+	if (!scale || scale > 8 * 120 || scale == (uint32_t)pane->scale) return;
+	pane->scale = scale;
+	if (pane->configured) emit(pane, "size", pane->width, pane->height);
 }
 static void preferred_scale(void *p UNUSED, struct wp_fractional_scale_v1 *s UNUSED,
 			    uint32_t scale)
 {
-	scale_to(scale);
+	scale_to(p, scale);
 }
 static const struct wp_fractional_scale_v1_listener scale_events = {
 	.preferred_scale = preferred_scale
 };
 static void buffer_scale(void *p UNUSED, struct wl_surface *s UNUSED, int32_t scale)
 {
-	if (!v.fractional && scale > 0 && scale <= 8) scale_to(120 * scale);
+	if (!((struct pane *)p)->fractional && scale > 0 && scale <= 8) scale_to(p, 120 * scale);
 }
 static void output_change(void *p UNUSED, struct wl_surface *s UNUSED, struct wl_output *o UNUSED) {}
 static void transform(void *p UNUSED, struct wl_surface *s UNUSED, uint32_t t UNUSED) {}
@@ -538,8 +577,9 @@ static void decoration_configure(void *p UNUSED,
 				 struct zxdg_toplevel_decoration_v1 *it UNUSED,
 				 uint32_t mode)
 {
+	struct pane *pane = p;
 	/* A decoration change belongs to the next xdg_surface.configure. */
-	v.pending_mode = mode;
+	pane->pending_mode = mode;
 }
 static const struct zxdg_toplevel_decoration_v1_listener decoration_listener = {
 	.configure = decoration_configure
@@ -547,29 +587,41 @@ static const struct zxdg_toplevel_decoration_v1_listener decoration_listener = {
 
 static void configure(void *p UNUSED, struct xdg_surface *xdg, uint32_t serial)
 {
+	struct pane *pane = p;
 	xdg_surface_ack_configure(xdg, serial);
-	if (v.pending_mode != v.decoration_mode) {
-		v.decoration_mode = v.pending_mode;
-		emit("decoration", v.decoration_mode ==
+	if (pane->pending_mode != pane->decoration_mode) {
+		pane->decoration_mode = pane->pending_mode;
+		emit(pane, "decoration", pane->decoration_mode ==
 		     ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE, 0);
 	}
-	v.configured = 1;
-	emit("size", v.width, v.height);
+	/* A compositor can activate a toplevel with no keyboard attached.
+	   When there is a keyboard, wl_keyboard.enter owns input focus. */
+	if (!v.keyboard && !pane->activated && pane->pending_active && v.panes->next)
+		emit(pane, "focus", 0, 0);
+	pane->activated = pane->pending_active;
+	pane->configured = 1;
+	emit(pane, "size", pane->width, pane->height);
 }
 static const struct xdg_surface_listener surface_listener = {configure};
 
 static void resize(void *p UNUSED, struct xdg_toplevel *top UNUSED,
 		   int32_t w, int32_t h, struct wl_array *states UNUSED)
 {
-	if (w > 0) v.width = w;
-	if (h > 0) v.height = h;
+	struct pane *pane = p;
+	uint32_t *state;
+	pane->pending_active = 0;
+	wl_array_for_each(state, states)
+		if (*state == XDG_TOPLEVEL_STATE_ACTIVATED) pane->pending_active = 1;
+	if (w > 0) pane->width = w;
+	if (h > 0) pane->height = h;
 }
 static void closed(void *p UNUSED, struct xdg_toplevel *top UNUSED)
 {
+	struct pane *pane = p;
 	/* Keep the connection usable for the editor's save/cancel prompts.
 	   Only an actual disconnect forces the view to shut down. */
-	v.due = 0;
-	emit("request-close", 0, 0);
+	if (v.keys == pane) v.due = 0;
+	emit(pane, "request-close", 0, 0);
 }
 static const struct xdg_toplevel_listener top_listener = {.configure = resize, .close = closed};
 
@@ -577,8 +629,6 @@ int view_open(void)
 {
 	if (v.display) return !v.closed;
 	wl_array_init(&v.events);
-	v.width = 960;
-	v.height = 600;
 	v.display = wl_display_connect(NULL);
 	if (!v.display) return 0;
 	v.context = xkb_context_new(0);
@@ -595,34 +645,110 @@ int view_open(void)
 		v.input = zwp_text_input_manager_v3_get_text_input(v.inputs, v.seat);
 		zwp_text_input_v3_add_listener(v.input, &input_events, NULL);
 	}
-	v.scale = 120;
-	v.surface = wl_compositor_create_surface(v.compositor);
-	wl_surface_add_listener(v.surface, &buffer_events, NULL);
+	return 1;
+}
+
+/* Queue stable integer identities, never editor objects. Late events from
+   a destroyed surface cannot select a newly allocated editor frame. */
+int view_add(void *owner)
+{
+	if (!v.display || v.closed || v.next_id == INT_MAX) return 0;
+	struct pane *pane = calloc(1, sizeof(*pane));
+	if (!pane) return 0;
+	pane->owner = owner;
+	pane->id = ++v.next_id;
+	pane->next = v.panes;
+	v.panes = pane;
+	if (!v.paint) v.paint = pane;
+	pane->width = 960;
+	pane->height = 600;
+	pane->scale = 120;
+	pane->surface = wl_compositor_create_surface(v.compositor);
+	wl_surface_add_listener(pane->surface, &buffer_events, pane);
 	if (v.viewporter && v.scale_manager) {
-		v.viewport = wp_viewporter_get_viewport(v.viewporter, v.surface);
-		v.fractional = wp_fractional_scale_manager_v1_get_fractional_scale(v.scale_manager, v.surface);
-		wp_fractional_scale_v1_add_listener(v.fractional, &scale_events, NULL);
+		pane->viewport = wp_viewporter_get_viewport(v.viewporter, pane->surface);
+		pane->fractional = wp_fractional_scale_manager_v1_get_fractional_scale(v.scale_manager, pane->surface);
+		wp_fractional_scale_v1_add_listener(pane->fractional, &scale_events, pane);
 	}
-	v.xdg = xdg_wm_base_get_xdg_surface(v.wm, v.surface);
-	xdg_surface_add_listener(v.xdg, &surface_listener, NULL);
-	v.top = xdg_surface_get_toplevel(v.xdg);
-	xdg_toplevel_add_listener(v.top, &top_listener, NULL);
-	xdg_toplevel_set_title(v.top, "SXCL");
-	xdg_toplevel_set_app_id(v.top, "sxemacs-cl");
-	xdg_toplevel_set_min_size(v.top, 420, 230);
+	pane->xdg = xdg_wm_base_get_xdg_surface(v.wm, pane->surface);
+	xdg_surface_add_listener(pane->xdg, &surface_listener, pane);
+	pane->top = xdg_surface_get_toplevel(pane->xdg);
+	xdg_toplevel_add_listener(pane->top, &top_listener, pane);
+	xdg_toplevel_set_title(pane->top, "SXCL");
+	xdg_toplevel_set_app_id(pane->top, "sxemacs-cl");
+	xdg_toplevel_set_min_size(pane->top, 420, 230);
 	/* Match Harbor's %open-window. Without negotiation River treats
 	   this surface as a client that supplies its own title bar. */
 	if (v.decorations) {
-		v.decoration = zxdg_decoration_manager_v1_get_toplevel_decoration(
-			v.decorations, v.top);
-		zxdg_toplevel_decoration_v1_add_listener(v.decoration,
-			&decoration_listener, NULL);
-		zxdg_toplevel_decoration_v1_set_mode(v.decoration,
+		pane->decoration = zxdg_decoration_manager_v1_get_toplevel_decoration(
+			v.decorations, pane->top);
+		zxdg_toplevel_decoration_v1_add_listener(pane->decoration,
+			&decoration_listener, pane);
+		zxdg_toplevel_decoration_v1_set_mode(pane->decoration,
 			ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
 	}
-	wl_surface_commit(v.surface);
+	wl_surface_commit(pane->surface);
 	wl_display_flush(v.display);
-	return 1;
+	return pane->id;
+}
+
+int view_bind(void *owner)
+{
+	for (struct pane *pane = v.panes; pane; pane = pane->next)
+		if (pane->owner == owner || !pane->owner) {
+			v.paint = pane;
+			return pane->id;
+		}
+	return 0;
+}
+
+static void cancel_focus(void)
+{
+	if (v.token) xdg_activation_token_v1_destroy(v.token);
+	v.token = NULL;
+	v.requested = NULL;
+}
+
+static void token_done(void *data UNUSED, struct xdg_activation_token_v1 *token,
+		       const char *value)
+{
+	if (token != v.token) return;
+	xdg_activation_v1_activate(v.activation, value, v.requested->surface);
+	cancel_focus();
+}
+
+static const struct xdg_activation_token_v1_listener activation_listener = {token_done};
+
+void view_focus(void *owner)
+{
+	/* Activation is a compositor decision. Do not assume a grant until
+	   the corresponding keyboard enter or toplevel configure arrives. */
+	if (!v.activation || !v.seat || !v.serial) return;
+	for (struct pane *pane = v.panes; pane; pane = pane->next) {
+		if (pane->owner != owner) continue;
+		if (v.requested == pane) return;
+		cancel_focus();
+		if (pane == v.keys) return;
+		v.requested = pane;
+		v.token = xdg_activation_v1_get_activation_token(v.activation);
+		xdg_activation_token_v1_add_listener(v.token, &activation_listener, NULL);
+		xdg_activation_token_v1_set_serial(v.token, v.serial, v.seat);
+		if (v.keys) xdg_activation_token_v1_set_surface(v.token, v.keys->surface);
+		xdg_activation_token_v1_set_app_id(v.token, "sxemacs-cl");
+		xdg_activation_token_v1_commit(v.token);
+		wl_display_flush(v.display);
+		return;
+	}
+}
+
+void view_title(const char *text)
+{
+	if (v.paint) xdg_toplevel_set_title(v.paint->top, text);
+}
+
+int view_ensure(void)
+{
+	return view_open() && (v.panes || view_add(NULL));
 }
 
 /* The editor owns this handle. Only libwayland may read the socket. */
@@ -695,9 +821,10 @@ static void discard(struct image *i)
 
 static int prepare(struct image *i)
 {
+	struct pane *pane = v.paint;
 	/* The fractional scale protocol specifies nearest-integer rounding. */
-	if (v.width > 16384 || v.height > 16384) return 0;
-	int w = (v.width * v.scale + 60) / 120, h = (v.height * v.scale + 60) / 120;
+	if (pane->width > 16384 || pane->height > 16384) return 0;
+	int w = (pane->width * pane->scale + 60) / 120, h = (pane->height * pane->scale + 60) / 120;
 	if (i->w == w && i->h == h && i->buffer) return 1;
 	if (!w || !h || w > 16384 || h > 16384 || (size_t)w * h > 32u * 1024 * 1024) return 0;
 	discard(i);
@@ -723,73 +850,100 @@ static int prepare(struct image *i)
 
 int view_begin(void)
 {
-	if (!v.configured || v.closed || v.cr) return 0;
-	struct image *i = v.images[0].busy ? &v.images[1] : &v.images[0];
+	struct pane *pane = v.paint;
+	if (!pane || !pane->configured || v.closed || pane->cr) return 0;
+	struct image *i = pane->images[0].busy ? &pane->images[1] : &pane->images[0];
 	if (i->busy) return 0;
 	if (!prepare(i)) { v.closed = 1; return 0; }
 	cairo_surface_t *s = cairo_image_surface_create_for_data(i->data,
 		CAIRO_FORMAT_ARGB32, i->w, i->h, 4 * i->w);
-	cairo_surface_set_device_scale(s, (double)i->w / v.width, (double)i->h / v.height);
-	v.cr = cairo_create(s);
+	cairo_surface_set_device_scale(s, (double)i->w / pane->width, (double)i->h / pane->height);
+	pane->cr = cairo_create(s);
 	cairo_surface_destroy(s);
-	v.drawing = i;
-	draw_begin(v.width, v.height, i->w, i->h);
+	pane->drawing = i;
+	draw_begin(&pane->history, pane->width, pane->height, i->w, i->h);
 	return 1;
 }
 
-cairo_t *view_context(void) { return v.cr; }
+cairo_t *view_context(void) { return v.paint ? v.paint->cr : NULL; }
 int view_end(void)
 {
-	if (!v.cr) return 0;
-	struct image *i = v.drawing;
-	struct image *other = i == v.images ? &v.images[1] : &v.images[0];
+	struct pane *pane = v.paint;
+	if (!pane || !pane->cr) return 0;
+	struct image *i = pane->drawing;
+	struct image *other = i == pane->images ? &pane->images[1] : &pane->images[0];
 	unsigned char damage[MAX_BANDS];
-	int rows = draw_finish(v.cr, i->dirty, other->dirty, damage,
+	int rows = draw_finish(pane->cr, i->dirty, other->dirty, damage,
 			       getenv("SXCL_VERIFY_DAMAGE") != NULL);
-	cairo_destroy(v.cr);
-	v.cr = NULL;
-	v.drawing = NULL;
+	cairo_destroy(pane->cr);
+	pane->cr = NULL;
+	pane->drawing = NULL;
 	i->busy = 1;
-	if (v.viewport) wp_viewport_set_destination(v.viewport, v.width, v.height);
-	else if (wl_surface_get_version(v.surface) >= WL_SURFACE_SET_BUFFER_SCALE_SINCE_VERSION)
-		wl_surface_set_buffer_scale(v.surface, v.scale / 120);
-	wl_surface_attach(v.surface, i->buffer, 0, 0);
+	if (pane->viewport) wp_viewport_set_destination(pane->viewport, pane->width, pane->height);
+	else if (wl_surface_get_version(pane->surface) >= WL_SURFACE_SET_BUFFER_SCALE_SINCE_VERSION)
+		wl_surface_set_buffer_scale(pane->surface, pane->scale / 120);
+	wl_surface_attach(pane->surface, i->buffer, 0, 0);
 	/* Advertise only differences from the previous commit. The image
 	   we just brought up to date may have needed more work than that. */
-	int count = (v.height + BAND_HEIGHT - 1) / BAND_HEIGHT;
+	int count = (pane->height + BAND_HEIGHT - 1) / BAND_HEIGHT;
 	for (int b = 0; b < count; ) {
 		if (!damage[b]) { ++b; continue; }
 		int y = b * BAND_HEIGHT;
 		while (b < count && damage[b]) ++b;
-		int bottom = b == count ? v.height : b * BAND_HEIGHT;
-		if (wl_surface_get_version(v.surface) >= WL_SURFACE_DAMAGE_BUFFER_SINCE_VERSION) {
-			int top_px = y * i->h / v.height;
-			wl_surface_damage_buffer(v.surface, 0, top_px, i->w,
-						 bottom * i->h / v.height - top_px);
+		int bottom = b == count ? pane->height : b * BAND_HEIGHT;
+		if (wl_surface_get_version(pane->surface) >= WL_SURFACE_DAMAGE_BUFFER_SINCE_VERSION) {
+			int top_px = y * i->h / pane->height;
+			wl_surface_damage_buffer(pane->surface, 0, top_px, i->w,
+						 bottom * i->h / pane->height - top_px);
 		} else {
-			wl_surface_damage(v.surface, 0, y, v.width, bottom - y);
+			wl_surface_damage(pane->surface, 0, y, pane->width, bottom - y);
 		}
 	}
-	v.last_width = i->w;
-	v.last_height = i->h;
-	wl_surface_commit(v.surface);
+	pane->last_width = i->w;
+	pane->last_height = i->h;
+	wl_surface_commit(pane->surface);
 	wl_display_flush(v.display);
 	return rows;
 }
 
 void view_pixels(int *w, int *h)
 {
-	*w = v.last_width;
-	*h = v.last_height;
+	struct pane *pane = v.paint;
+	*w = pane ? pane->last_width : 0;
+	*h = pane ? pane->last_height : 0;
+}
+
+void view_remove(void *owner)
+{
+	struct pane **link = &v.panes;
+	while (*link && (*link)->owner != owner) link = &(*link)->next;
+	struct pane *pane = *link;
+	if (!pane) return;
+	*link = pane->next;
+	if (v.requested == pane) cancel_focus();
+	if (v.paint == pane) v.paint = v.panes;
+	if (v.keys == pane) { v.keys = NULL; reset_input(); }
+	if (v.mouse == pane) v.mouse = NULL;
+	if (v.ime == pane) { v.ime = NULL; discard_input(); v.composing = 0; }
+	if (pane->cr) cairo_destroy(pane->cr);
+	draw_release(pane->history);
+	discard(&pane->images[0]);
+	discard(&pane->images[1]);
+	if (pane->decoration) zxdg_toplevel_decoration_v1_destroy(pane->decoration);
+	if (pane->top) xdg_toplevel_destroy(pane->top);
+	if (pane->xdg) xdg_surface_destroy(pane->xdg);
+	if (pane->fractional) wp_fractional_scale_v1_destroy(pane->fractional);
+	if (pane->viewport) wp_viewport_destroy(pane->viewport);
+	if (pane->surface) wl_surface_destroy(pane->surface);
+	free(pane);
+	wl_display_flush(v.display);
 }
 
 void view_close(void)
 {
 	if (!v.display) return;
-	if (v.cr) cairo_destroy(v.cr);
+	while (v.panes) view_remove(v.panes->owner);
 	draw_close();
-	discard(&v.images[0]);
-	discard(&v.images[1]);
 	if (v.pointer) wl_pointer_destroy(v.pointer);
 	if (v.cursor_surface) wl_surface_destroy(v.cursor_surface);
 	if (v.cursors) wl_cursor_theme_destroy(v.cursors);
@@ -807,15 +961,10 @@ void view_close(void)
 	xkb_state_unref(v.state);
 	xkb_compose_state_unref(v.compose);
 	xkb_context_unref(v.context);
-	if (v.decoration) zxdg_toplevel_decoration_v1_destroy(v.decoration);
 	if (v.decorations) zxdg_decoration_manager_v1_destroy(v.decorations);
-	if (v.top) xdg_toplevel_destroy(v.top);
-	if (v.xdg) xdg_surface_destroy(v.xdg);
-	if (v.fractional) wp_fractional_scale_v1_destroy(v.fractional);
 	if (v.scale_manager) wp_fractional_scale_manager_v1_destroy(v.scale_manager);
-	if (v.viewport) wp_viewport_destroy(v.viewport);
 	if (v.viewporter) wp_viewporter_destroy(v.viewporter);
-	if (v.surface) wl_surface_destroy(v.surface);
+	if (v.activation) xdg_activation_v1_destroy(v.activation);
 	if (v.wm) xdg_wm_base_destroy(v.wm);
 	if (v.shm) wl_shm_destroy(v.shm);
 	if (v.compositor) wl_compositor_destroy(v.compositor);

@@ -23,6 +23,9 @@ flock 9
 LC_ALL=C awk -f "$src/icons.awk" etc/toolbar/*-up.xpm > "$out/icons.h"
 protocols=$(pkg-config --variable=pkgdatadir wayland-protocols)
 xdg=$protocols/stable/xdg-shell/xdg-shell.xml
+activation=$protocols/staging/xdg-activation/xdg-activation-v1.xml
+wayland-scanner client-header "$activation" "$out/activation.h"
+wayland-scanner private-code "$activation" "$out/activation.c"
 input=$protocols/unstable/text-input/text-input-unstable-v3.xml
 wayland-scanner client-header "$input" "$out/text-input.h"
 wayland-scanner private-code "$input" "$out/text-input.c"
@@ -48,6 +51,6 @@ upper=$(realpath "$fonts/unifont_upper.otf")
 gcc -std=gnu17 -O2 -Wall -Wextra -fPIC -shared -I"$out" \
   -DSXCL_UNIFONT="\"$unifont\"" -DSXCL_UNIFONT_UPPER="\"$upper\"" -o "$out/sxview.so.tmp" \
   "$out/module.o" "$out/text-input.c" "$src/draw.c" "$src/view.c" "$src/clipboard.c" "$out/primary.c" "$out/xdg.c" "$out/decoration.c" \
-  "$out/fractional.c" "$out/viewporter.c" \
+  "$out/fractional.c" "$out/viewporter.c" "$out/activation.c" \
   -lunistring $(pkg-config --cflags --libs wayland-client wayland-cursor xkbcommon cairo pangocairo fontconfig)
 mv -f "$out/sxview.so.tmp" "$out/sxview.so"

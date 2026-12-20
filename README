@@ -44,6 +44,10 @@ and consult-ripgrep from a Git checkout. Return visits the previewed
 match. C-g returns to the original location. The Wayland menu bar
 follows the current mode. Try Org > Show/Hide in an .org file.
 
+C-x 5 2 creates a Wayland frame. C-x 5 f visits a file in another
+frame and C-x 5 0 deletes the current frame. C-x 5 o asks the
+compositor to focus the next one. Both frames use the same buffers.
+
 M-x sxcl-load-asd builds a trusted local Common Lisp system in the
 running editor. See “Loading local Common Lisp systems” in SXCL.org
 for the supported ASDF subset and dependency search path. For systems

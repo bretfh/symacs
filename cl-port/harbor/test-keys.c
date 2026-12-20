@@ -156,6 +156,10 @@ int main(int argc, char **argv)
 			case 'm':
 				send_key(KEY_LEFTALT, 1); tap(KEY_X); send_key(KEY_LEFTALT, 0);
 				break;
+			case 'o':
+				send_key(KEY_LEFTCTRL, 1); tap(KEY_X); send_key(KEY_LEFTCTRL, 0);
+				tap(KEY_5); tap(KEY_O);
+				break;
 			case 'f':
 				send_key(KEY_LEFTCTRL, 1); tap(KEY_X); tap(KEY_F); send_key(KEY_LEFTCTRL, 0);
 				break;

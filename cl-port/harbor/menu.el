@@ -14,7 +14,9 @@
      ["%_Replace..." query-replace])
     ("View" 47 ["%_Other Window" other-window] ["Split %_Vertically" split-window-vertically]
      ["Split %_Horizontally" split-window-horizontally] ["%_Delete Other Windows" delete-other-windows]
-     "---" ["%_Inspect Harbor Pane" sxcl-harbor-inspect])
+     "---" ["New %_Frame" make-frame :active (eq (frame-type) 'wayland)]
+     ["%_Next Frame" other-frame :active (cdr (frame-list))]
+     ["%_Inspect Harbor Pane" sxcl-harbor-inspect])
     ("Cmds" 52 ["%_Execute Command..." execute-extended-command]
      ["Go to %_Line..." goto-line] ["%_Evaluate Expression..." eval-expression]
      ["%_Shell Command..." shell-command])

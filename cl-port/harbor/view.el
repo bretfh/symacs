@@ -1,4 +1,4 @@
-;;; Live Harbor view of the selected SXEmacs frame. GPL-3.0-or-later
+;;; Harbor views of live SXEmacs frames. GPL-3.0-or-later
 (require 'timer)
 
 (load (expand-file-name "harbor/import.el" sxcl-directory) nil t)
@@ -26,6 +26,7 @@
 (defvar sxcl-view-exit-query nil
   "Minibuffer depth before a standalone close request, or nil when idle.")
 (defvar sxcl-view-main nil)
+(defvar sxcl-view-title nil)
 (defconst sxcl-view-keys
   [nil return backspace tab escape left right up down home end delete prior next f10 insert])
 
@@ -75,6 +76,8 @@
 
 (defun sxcl-view-detach ()
   (remove-hook 'after-idle-redisplay-hook 'sxcl-view-present)
+  (remove-hook 'create-frame-hook 'sxcl-view-register)
+  (setq sxcl-view-current nil sxcl-view-frame nil sxcl-view-frames nil)
   (when sxcl-view-idle-gc
     (cancel-timer sxcl-view-idle-gc)
     (setq sxcl-view-idle-gc nil))
@@ -94,18 +97,23 @@
   (when (fboundp 'sxview-close) (sxview-close)))
 
 (defun sxcl-harbor-request-close ()
-  "Request editor exit in standalone mode, otherwise detach only this view."
+  "Close one native frame, prompting to save on exit from the last frame."
   (interactive)
   (if (not (or (eq initial-window-system 'wayland)
                (equal (getenv "SXCL_EXIT_ON_CLOSE") "1")))
       (sxcl-harbor-close)
-    (unless sxcl-view-exit-query
-      (sxcl-control-reset)
-      (let ((sxcl-view-exit-query (minibuffer-depth))
-            (enable-recursive-minibuffers t))
-        ;; Run as a command, never inside the Wayland input filter.
-        ;; The active view must still dispatch keys and paint prompts.
-        (save-buffers-kill-emacs)))))
+    (if (and (eq initial-window-system 'wayland)
+             (find-if (lambda (entry) (and (frame-live-p (cadr entry))
+                                           (not (eq (selected-frame) (cadr entry)))))
+                      sxcl-view-frames))
+        (delete-frame)
+      (unless sxcl-view-exit-query
+        (sxcl-control-reset)
+        (let ((sxcl-view-exit-query (minibuffer-depth))
+              (enable-recursive-minibuffers t))
+          ;; Run as a command, never inside the Wayland input filter.
+          ;; The active view must still dispatch keys and paint prompts.
+          (save-buffers-kill-emacs))))))
 
 (defun sxcl-view-prompt-text ()
   "Honor display strings on the prompt, separate from editable input."
@@ -129,8 +137,53 @@
 (defvar sxcl-view-field nil)
 (defvar sxcl-view-target 0)
 
+(defvar sxcl-view-frames nil "Entries of the form (surface-id frame . state).")
+(defvar sxcl-view-current nil)
+(defconst sxcl-view-locals
+  '(sxcl-harbor-pane sxcl-view-size sxcl-view-decoration sxcl-view-main sxcl-view-title
+    sxcl-view-stamp sxcl-view-extent sxcl-view-layout sxcl-view-x-edges sxcl-view-y-edges
+    sxcl-view-hits sxcl-view-drag sxcl-view-selection sxcl-view-echo-height
+    sxcl-view-field sxcl-view-target sxcl-view-preedit
+    sxcl-menu-open sxcl-menu-stack sxcl-menu-source sxcl-menu-maps sxcl-menu-groups
+    sxcl-menu-titles sxcl-menu-revision sxcl-menu-index sxcl-menu-items sxcl-menu-rows
+    sxcl-menu-layouts sxcl-menu-left sxcl-menu-width sxcl-menu-bar sxcl-tool-bar
+    sxcl-control-hover sxcl-control-down))
+(defvar sxcl-view-defaults nil)
+
+(defun sxcl-view-use (entry)
+  ;; The common single-frame path never copies or rebinds any state.
+  (unless (eq entry sxcl-view-current)
+    (let ((old (and sxcl-view-current (cddr sxcl-view-current)))
+          (new (cddr entry)) (i 0))
+      (sxview-frame (cadr entry))
+      (dolist (var sxcl-view-locals)
+        (when old (aset old i (symbol-value var)))
+        (set var (aref new i))
+        (setq i (1+ i)))
+      (setq sxcl-view-current entry sxcl-view-frame (cadr entry)))))
+
+(defun sxcl-view-register (frame)
+  (let ((id (sxview-frame frame)))
+    (when id
+      (let* ((values (copy-sequence sxcl-view-defaults))
+             (entry (cons id (cons frame values))))
+        (aset values 0 (sxcl-harbor-new (window-buffer (selected-window frame))))
+        (push entry sxcl-view-frames)
+        (if (and sxcl-view-current (frame-live-p sxcl-view-frame))
+            (sxview-frame sxcl-view-frame)
+          (sxcl-view-use entry))))))
+
+(defun sxcl-view-selected ()
+  (if (and (eq sxcl-view-frame (selected-frame)) sxcl-view-current)
+      sxcl-view-current
+    (find-if (lambda (entry) (eq (cadr entry) (selected-frame))) sxcl-view-frames)))
+
+(defun sxcl-view-restore ()
+  (let ((entry (sxcl-view-selected)))
+    (when entry (sxcl-view-use entry))))
+
 (defun sxcl-view-text-field ()
-  (let ((window (selected-window)))
+  (let ((window (selected-window sxcl-view-frame)))
     (and (not sxcl-menu-open) (not sxcl-view-exit-query)
          (not (buffer-local-value 'buffer-read-only (window-buffer window)))
          (list window (window-buffer window) (minibuffer-depth)))))
@@ -148,8 +201,9 @@
       (setq sxcl-view-preedit (nthcdr 3 event)))))
 
 (defun sxcl-view-draw ()
-  (let* ((active (selected-window))
-         (mini (eq active (minibuffer-window)))
+  (let* ((active (selected-window sxcl-view-frame))
+         (foreground (eq sxcl-view-frame (selected-frame)))
+         (mini (and foreground (eq active (minibuffer-window))))
          (field (sxcl-view-text-field))
          (sxcl-view-caret nil)
          (sxcl-view-prompt-start nil)
@@ -165,7 +219,7 @@
          (sxcl-view-echo (or (and sxcl-view-exit-query (current-message))
                              (and sxcl-menu-open "RET  Choose     Arrows  Navigate     ESC  Cancel")
                              (nth 3 (assoc sxcl-control-hover sxcl-tool-specs))
-                             (let ((msg (current-message)))
+                             (let ((msg (and foreground (current-message))))
                                (unless (and msg (string-match "^Loading " msg)) msg))))
          (sxcl-view-mini
           (when sxcl-view-prompt
@@ -187,12 +241,15 @@
             sxcl-view-target (1+ sxcl-view-target)))
     (setq sxcl-view-main buffer)
     (with-current-buffer buffer
+      (unless (equal sxcl-view-title (buffer-name))
+        (setq sxcl-view-title (buffer-name))
+        (sxview-title (concat "SXCL — " sxcl-view-title)))
       (unless mini (sxcl-menu-sync))
       (let ((stamp (list sxcl-view-size active windows
                          sxcl-view-prompt sxcl-view-echo sxcl-menu-open
                          sxcl-menu-index sxcl-control-down sxcl-control-hover
                          sxcl-view-mini sxcl-menu-titles sxcl-menu-revision
-                         sxcl-view-target sxcl-view-preedit)))
+                         sxcl-view-target sxcl-view-preedit foreground)))
         (when (and (not (equal sxcl-view-stamp stamp)) (sxview-begin))
           (unwind-protect
               (progn (sxcl-harbor-paint sxcl-harbor-pane buffer windows)
@@ -204,12 +261,20 @@
 
 (defun sxcl-view-present ()
   ;; Wait for the native redisplay to update its rows and cursor together.
-  (when (and sxcl-view-size (not sxcl-view-running))
+  (when (and sxcl-view-frames (not sxcl-view-running))
     (let ((sxcl-view-running t))
-      (condition-case problem
-          (save-match-data (sxcl-view-draw))
-        ;; Keep the presentation hook installed after a bad display form.
-        (error (message "Harbor redisplay: %s" (error-message-string problem)))))))
+      (unwind-protect
+          (dolist (entry sxcl-view-frames)
+            ;; A delete hook can still veto deletion. Forget a frame only
+            ;; after the native frame has actually been destroyed.
+            (if (not (frame-live-p (cadr entry)))
+                (setq sxcl-view-frames (delq entry sxcl-view-frames))
+              (condition-case problem
+                  (save-match-data
+                    (sxcl-view-use entry)
+                    (when sxcl-view-size (sxcl-view-draw)))
+                (error (message "Harbor redisplay: %s" (error-message-string problem))))))
+        (sxcl-view-restore)))))
 
 (defun sxcl-view-wake (unused)
   (setq sxcl-view-wakeup nil)
@@ -223,10 +288,34 @@
     (setq sxcl-view-wakeup
           (and ms (add-timeout (/ ms 1000.0) 'sxcl-view-wake nil)))))
 
-(defun sxcl-view-control-event (event)
-  (cond ((eq (car event) 'request-close) (sxcl-harbor-request-close))
-        ((eq (car event) 'key) (apply 'sxcl-menu-key (cdr event)))
-        (t (sxcl-control-pointer event))))
+(defun sxcl-view-control-event (packet)
+  ;; Perform focus changes on the command loop, never in the fd filter.
+  (let ((entry (assq (car packet) sxcl-view-frames)) (event (cdr packet)))
+    (when (and entry (frame-live-p (cadr entry)))
+      (cond
+       ((eq (car event) 'request-close)
+        (if (eq (selected-frame) (cadr entry))
+            (sxcl-harbor-request-close)
+          (delete-frame (cadr entry))))
+       ((or (eq (selected-frame) (cadr entry)) (zerop (minibuffer-depth)))
+        (unless (eq (selected-frame) (cadr entry))
+          (sxcl-control-reset)
+          (select-frame (cadr entry)))
+        (sxcl-view-use entry)
+        (cond ((eq (car event) 'focus) nil)
+              ((eq (car event) 'composition) (sxcl-view-composition event))
+              ((eq (car event) 'key) (apply 'sxcl-menu-key (cdr event)))
+              (t (sxcl-control-pointer event))))))))
+
+(defun sxcl-view-next ()
+  (let (packet entry)
+    (while (and (setq packet (or sxcl-view-pending (sxview-event)))
+                (progn
+                  (setq sxcl-view-pending nil entry (assq (car packet) sxcl-view-frames))
+                  (not (or (eq (cadr packet) 'close)
+                           (and entry (frame-live-p (cadr entry))))))))
+    (when (and packet entry) (sxcl-view-use entry))
+    packet))
 
 (defun sxcl-view-readable (process unused)
   ;; FILTER-DOES-READ. Return zero to stop after this dispatch.
@@ -237,12 +326,12 @@
   ;; Both callbacks run on the command loop. Never enter a second event
   ;; loop or interpret a key inside a native callback.
   (when (and sxcl-harbor-pane (not sxcl-view-running))
-    (let ((sxcl-view-running t) (budget 128) event input)
+    (let ((sxcl-view-running t) (budget 128) packet event input)
       (condition-case problem
           (progn
             (while (and sxcl-harbor-pane (> budget 0)
-                        (setq event (or sxcl-view-pending (sxview-event))))
-              (setq sxcl-view-pending nil)
+                        (setq packet (sxcl-view-next)))
+              (setq event (cdr packet))
               (setq budget (1- budget))
               (cond ((eq (car event) 'close)
                      ;; The compositor has gone away. A standalone session
@@ -252,10 +341,17 @@
                        (kill-emacs 1)))
                     ((and sxcl-view-exit-query (not (memq (car event) '(key size decoration))))
                      nil)
-                    ((eq (car event) 'composition)
-                     (setq budget 0)
+                    ((and (eq (car event) 'focus) (eq sxcl-view-frame (selected-frame))) nil)
+                    ((and (eq (car event) 'key) (not sxcl-view-exit-query)
+                          (zerop (minibuffer-depth))
+                          (not (eq sxcl-view-frame (selected-frame))))
+                     ;; A compositor can decline a focus-frame request.
+                     ;; Reconcile selection at a command boundary, then
+                     ;; translate the physical key in its own frame.
+                     (setq sxcl-view-pending packet budget 0)
                      (push (make-event 'misc-user
-                                       (list 'function 'sxcl-view-composition 'object event))
+                                       (list 'function 'sxcl-view-control-event
+                                             'object (list (car packet) 'focus)))
                            input))
                     ((eq (car event) 'decoration)
                      (setq sxcl-view-decoration (if (= (cadr event) 1) 'server 'client)))
@@ -270,7 +366,7 @@
                     ((and (eq (car event) 'motion) (not sxcl-view-drag)
                           (not sxcl-view-selection))
                      (apply 'sxcl-control-move (cdr event)))
-                    ((or (memq (car event) '(request-close press release middle motion wheel-down wheel-up
+                    ((or (memq (car event) '(focus composition request-close press release middle motion wheel-down wheel-up
                                               wheel-left wheel-right))
                          (and (eq (car event) 'key) (not sxcl-view-exit-query)
                               (zerop (minibuffer-depth))
@@ -280,18 +376,20 @@
                      (setq budget 0)
                      (push (make-event 'misc-user
                                        (list 'function 'sxcl-view-control-event
-                                             'object event)) input))
+                                             'object packet)) input))
                     ((and input (eq (car event) 'key) (= (cadr event) -4))
                      ;; An earlier key in this batch might open or close
                      ;; the minibuffer. Resolve Escape after it runs.
-                     (setq sxcl-view-pending event budget 0))
+                     (setq sxcl-view-pending packet budget 0))
                     ((eq (car event) 'key)
                      (let ((key (apply 'sxcl-view-event (cdr event))))
                        (when key (push key input))))))
+            (sxcl-view-restore)
             (when input
               (mapc #'enqueue-command-event (nreverse input)))
             (when sxcl-harbor-pane (sxcl-view-arm-input)))
-        (error (unless (eq initial-window-system 'wayland)
+        (error (sxcl-view-restore)
+               (unless (eq initial-window-system 'wayland)
                  (sxcl-view-detach))
                (message "Harbor view: %s" (error-message-string problem)))))))
 
@@ -307,8 +405,14 @@
     (unless (sxview-open) (error "Cannot open the graphical view"))
     (condition-case problem
         (progn
-          (setq sxcl-harbor-pane (sxcl-harbor-new (current-buffer))
-                sxcl-view-cell (and (eq (frame-type) 'wayland)
+          (unless sxcl-view-defaults
+            (setq sxcl-view-defaults (vconcat (mapcar 'symbol-value sxcl-view-locals))))
+          (sxcl-view-register (selected-frame))
+          (when (eq initial-window-system 'wayland)
+            (dolist (frame (frame-list))
+              (unless (eq frame (selected-frame)) (sxcl-view-register frame)))
+            (add-hook 'create-frame-hook 'sxcl-view-register))
+          (setq sxcl-view-cell (and (eq (frame-type) 'wayland)
                                     (sxview-cell-width sxcl-view-font-size))
                 sxcl-view-stamp nil)
           (let ((fd (sxview-watch-fd)))

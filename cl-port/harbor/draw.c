@@ -31,11 +31,18 @@ struct frame {
 	int width, height, pixels_w, pixels_h;
 };
 
-static struct frame current, previous;
+/* The recorder is single-threaded. Only the last committed commands
+   and the two dirty maps belong to a particular surface. */
+struct draw_history { struct frame last; };
+static struct frame current;
+static struct draw_history *history;
+#define previous (history->last)
 static cairo_rectangle_int_t clip;
 
-void draw_begin(int width, int height, int pixels_w, int pixels_h)
+void draw_begin(struct draw_history **slot, int width, int height, int pixels_w, int pixels_h)
 {
+	if (!*slot) *slot = g_new0(struct draw_history, 1);
+	history = *slot;
 	if (!current.commands) {
 		current.commands = g_array_new(FALSE, FALSE, sizeof(struct command));
 		current.text = g_string_new(NULL);
@@ -59,7 +66,14 @@ static void release_frame(struct frame *f)
 void draw_close(void)
 {
 	release_frame(&current);
-	release_frame(&previous);
+}
+
+void draw_release(struct draw_history *item)
+{
+	if (!item) return;
+	if (item == history) history = NULL;
+	release_frame(&item->last);
+	g_free(item);
 }
 
 static void record(struct command cmd, int64_t top, int64_t bottom,

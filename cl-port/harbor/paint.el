@@ -198,8 +198,21 @@ An empty prompt can have both a count and a candidate overlay at point."
                     mode-name (buffer-modified-p) buffer-read-only (mark) (window-margins window))
        :rows (and rows (equal (aref (car rows) 0) start) rows)))))
 
+(defvar sxcl-view-frame nil)
+
+(defun sxcl-view-leaves ()
+  ;; Traverse the frame being painted without selecting it. Selecting
+  ;; background frames during redisplay changes point and buffer order.
+  (let* ((first (selected-window sxcl-view-frame))
+         (window first) leaves)
+    (while window
+      (unless (window-minibuffer-p window) (push window leaves))
+      (setq window (next-window window t sxcl-view-frame))
+      (when (eq window first) (setq window nil)))
+    leaves))
+
 (defun sxcl-view-snapshots ()
-  (sort (mapcar 'sxcl-view-snapshot (remove-if 'window-minibuffer-p (window-list)))
+  (sort (mapcar 'sxcl-view-snapshot (sxcl-view-leaves))
         (lambda (a b)
           (let ((l (sxcl-leaf-edges a)) (r (sxcl-leaf-edges b)))
             (if (= (cadr l) (cadr r)) (< (car l) (car r)) (< (cadr l) (cadr r)))))))
@@ -370,7 +383,7 @@ small child when resizing its parent."
             steps)))
 
 (defun sxcl-view-window-edges ()
-  (mapcar 'window-pixel-edges (remove-if 'window-minibuffer-p (window-list))))
+  (mapcar 'window-pixel-edges (sxcl-view-leaves)))
 
 (defun sxcl-view-fit-frame ()
   "Make standalone redisplay wrap, page and split on the graphical grid."
@@ -386,11 +399,11 @@ small child when resizing its parent."
                                          x-extra window-min-width))
                ;; The viewport already excludes the echo pane. A completion
                ;; client can enlarge the native minibuffer above one row.
-               (rows (+ (max 1 (window-height (minibuffer-window)))
+               (rows (+ (max 1 (window-height (minibuffer-window sxcl-view-frame)))
                         (sxcl-view-fit-axis edges 1 height sxcl-view-line-pitch
                                             y-extra window-min-height))))
-          (unless (and (= cols (frame-width)) (= rows (frame-height)))
-            (set-frame-size (selected-frame) cols rows)
+          (unless (and (= cols (frame-width sxcl-view-frame)) (= rows (frame-height sxcl-view-frame)))
+            (set-frame-size sxcl-view-frame cols rows)
             (setq edges (sxcl-view-window-edges)))
           (setq sxcl-view-x-edges (sxcl-view-place-axis edges 0 width x-extra)
                 sxcl-view-y-edges (sxcl-view-place-axis edges 1 height y-extra)

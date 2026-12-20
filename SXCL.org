@@ -4417,6 +4417,30 @@ The device shares fixed-cell metrics and charset selection with the
 TTY code. Its output callbacks leave the completed rows for Harbor
 to paint. The process runs without a terminal, a PTY or =TERM=.
 
+*** Multiple Wayland frames
+
+=C-x 5 2= creates another editor frame. =C-x 5 f= visits a file in
+a new frame. =C-x 5 0= deletes the selected frame. Each frame has
+its own selected window and point. A change to a buffer is visible
+in every frame showing it. Closing the last toplevel runs the usual
+save prompts. The View menu includes New Frame and Next Frame.
+
+[[file:cl-port/harbor/module.c::wayland_init_frame][Frame creation]] allocates an xdg toplevel. A [[file:cl-port/harbor/view.c::struct pane][surface]] owns its scale,
+decoration, size, two shared memory buffers and paint history. All
+surfaces share one connection, keyboard, pointer, clipboard and input
+method. Events carry a numeric identity so queued input from a deleted
+frame cannot arrive in its replacement. [[file:cl-port/harbor/view.el::(defun sxcl-view-present][Redisplay]] walks every live
+frame without selecting background windows. Each has its own Harbor
+pane, menu, scrollbars, hit rectangles and composition target.
+
+=C-x 5 o= requests activation using the input serial. A compositor
+can decline this request. SXCL then takes the next key in the frame
+that actually received it. While a minibuffer prompt is active, input
+remains with the prompt. =cl-port/check --wayland --frames= exercises
+both activation policies on a private Sway seat, edits the same buffer
+from both frames, creates a file frame, saves and evaluates a form
+there and closes it from the compositor. The first frame stays live.
+
 *** The development mirror
 
 Run =cl-port/run --wayland= from a terminal. The [[file:cl-port/harbor/import.el][loader]] evaluates
@@ -4679,7 +4703,7 @@ particular desktop input method.
 
 *** What remains
 
-Harbor supports one graphical frame. Very tight splits may clip. The
+Very tight splits may clip. The
 view still copies completed display rows on refresh. Direct glyph
 output and cluster-aware editing still need work. File prompts use the editor
 minibuffer. The menu bar accepts package keymaps and Easy Menu definitions.
