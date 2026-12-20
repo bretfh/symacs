@@ -22,7 +22,9 @@ build_stage() {
         (let ((process-environment
                (cons (concat "SXCL_BUILD_ROOT=" (getenv "SXCL_OUTPUT")) process-environment)))
           (sxcl-compile-library))
-        (dolist (module sxcl-library) (princ module) (terpri)))' </dev/null |
+        (dolist (module sxcl-library) (princ module) (terpri))
+        (dolist (entry sxcl-harbor-modules)
+          (princ (concat "harbor/" (car entry))) (terpri)))' </dev/null |
         sed '/^$/d' >"$out/$2.list"
     test -s "$out/$2.list"
 }
@@ -45,4 +47,5 @@ while read -r module; do
 done <"$out/c.list"
 SXCL_BUILD_ROOT=$out/c "${editor[@]}" -l "$port/check.el" -l "$port/semantics.el" \
     -l "$port/workspace-tests.el" -l "$port/package-tests.el" -l "$port/object-tests.el" </dev/null
+SXCL_BUILD_ROOT=$out/c "${editor[@]}" -l "$port/harbor/import.el" -l "$port/harbor/library-tests.el" </dev/null
 echo "All $(wc -l < "$out/c.list") units match the seed modulo gensym suffixes and match byte for byte across fresh SXCL builds."

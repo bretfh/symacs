@@ -47,7 +47,8 @@ mkdir -p "$home"
         (unless sxcl-compiled-library (error "Stale installed library"))
         (require (quote timer))
         (dolist (file (list "native.el" "harbor/import.el"))
-          (load (expand-file-name file sxcl-directory) nil t)))' --tower -eval '
+          (load (expand-file-name file sxcl-directory) nil t))
+        (unless sxcl-harbor-compiled (error "Expected installed Harbor bytecode")))' --tower -eval '
       (progn
         (goto-char (point-min))
         (search-forward "(defmethod tower-name ((note")
@@ -69,6 +70,7 @@ mkdir -p "$home"
 SXCL_TEST_EXECUTABLE=$pkg/bin/sxcl cl-port/check-org
 SXCL_TEST_EXECUTABLE=$pkg/bin/sxcl cl-port/check-magit
 SXCL_TEST_EXECUTABLE=$pkg/bin/sxcl cl-port/check-consult
+SXCL_TEST_EXECUTABLE=$pkg/bin/sxcl cl-port/check-json
 if [[ ${1:-} == --wayland ]]; then
     export SXCL_TEST_EXECUTABLE=$pkg/bin/sxcl SXCL_TEST_LAUNCHER=2
     export XDG_CONFIG_HOME=$home/.config

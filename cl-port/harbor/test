@@ -251,7 +251,7 @@ def latency_test():
             time.sleep(.001)
         samples.setdefault(label, []).append(round((time.monotonic() - start)*1000, 1))
         if label == 'insert':
-            rows, height = [line.split()[1:] for line in probe.read_text()[offset:].splitlines()
+            rows, height = [line.split()[1:3] for line in probe.read_text()[offset:].splitlines()
                             if line.startswith('repaint ')][-1]
             painted.append(int(rows) / int(height))
         if stroke == b'm':
@@ -616,7 +616,7 @@ try:
                 # The optional mirror shares the terminal. Standalone SXCL
                 # must take its grid from the surface even on a tiny terminal.
                 termios.tcsetwinsize(0, (14, 57) if geometry_only else (32, 112))
-            flags = ['--compiled', '-eval', '(unless sxcl-compiled-library (error "Expected bytecode"))'] if compiled else []
+            flags = ['--compiled', '-eval', '(unless (and sxcl-compiled-library sxcl-harbor-compiled) (error "Expected core and Harbor bytecode"))'] if compiled else []
             if installed:
                 os.environ.pop('SXCL_BUILD_ROOT', None)
                 os.environ.pop('SXCL_HARBOR', None)

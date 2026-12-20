@@ -1,24 +1,28 @@
 ;;; Live Harbor view of the selected SXEmacs frame. GPL-3.0-or-later
-;; A single Harbor menu layout can allocate more than the inherited
-;; 500 KB budget several times over. Set the graphical default before
-;; loading the widgets and before init.sxcl can customize it.
-(when (and (eq initial-window-system 'wayland) (= gc-cons-threshold 500000))
-  (setq gc-cons-threshold (* 8 1024 1024)))
+(require 'timer)
 
 (load (expand-file-name "harbor/import.el" sxcl-directory) nil t)
 (load (expand-file-name "paint.el" sxcl-harbor-dir) nil t)
 (load (expand-file-name "menu.el" sxcl-harbor-dir) nil t)
-(sxcl-load-file (expand-file-name "pane.sxcl" sxcl-harbor-dir))
 
 (defvar sxcl-view-timer nil)
 (defvar sxcl-view-wakeup nil)
-(defvar sxcl-view-watch nil)
+(defvar sxcl-view-idle-gc nil)
+(defvar sxcl-view-running nil)
 (defvar sxcl-view-pending nil)
+
+(defun sxcl-view-collect ()
+  ;; A key repeat deadline is input too. Collect at most once per pause
+  ;; and leave quiet frames alone when there is ample allocation space.
+  (when (and sxcl-view-timer (not sxcl-view-running) (not sxcl-view-pending)
+             (not (sxview-wakeup-ms)) (not (input-pending-p))
+             (> (consing-since-gc) (/ gc-cons-threshold 2)))
+    (let ((gc-message nil)) (garbage-collect))))
+(defvar sxcl-view-watch nil)
 (defvar sxcl-view-stamp nil)
 (defvar sxcl-view-size nil)
 (defvar sxcl-view-decoration nil
   "Negotiated Wayland decoration mode, or nil when unsupported.")
-(defvar sxcl-view-running nil)
 (defvar sxcl-view-exit-query nil
   "Minibuffer depth before a standalone close request, or nil when idle.")
 (defvar sxcl-view-main nil)
@@ -71,6 +75,9 @@
 
 (defun sxcl-view-detach ()
   (remove-hook 'after-idle-redisplay-hook 'sxcl-view-present)
+  (when sxcl-view-idle-gc
+    (cancel-timer sxcl-view-idle-gc)
+    (setq sxcl-view-idle-gc nil))
   (when sxcl-view-wakeup (disable-timeout sxcl-view-wakeup))
   (setq sxcl-view-wakeup nil)
   (when sxcl-view-watch
@@ -276,6 +283,8 @@
           (let ((interval (if sxcl-view-watch 0.05 0.02)))
             (setq sxcl-view-timer (add-timeout interval 'sxcl-view-pump nil interval)))
           (add-hook 'after-idle-redisplay-hook 'sxcl-view-present)
+          (when (eq initial-window-system 'wayland)
+            (setq sxcl-view-idle-gc (run-with-idle-timer 0.35 t 'sxcl-view-collect)))
           (sxcl-view-clipboard t)
           (add-hook 'kill-emacs-hook 'sxcl-view-detach))
       (error (sxcl-view-detach) (signal (car problem) (cdr problem))))))

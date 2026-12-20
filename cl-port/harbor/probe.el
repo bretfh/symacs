@@ -350,7 +350,10 @@
   (defalias 'sxcl-probe-submit (symbol-function 'sxview-end))
   (defun sxview-end ()
     (let ((rows (sxcl-probe-submit)))
-      (sxcl-probe-log (format "repaint %d %d" rows (cadr (sxview-pixel-size)))))
+      (let ((counts (sxcl--allocation-counts)))
+        (sxcl-probe-log (format "repaint %d %d bytes %d gc %d pending %d"
+                                rows (cadr (sxview-pixel-size)) (car counts) (cdr counts)
+                                (consing-since-gc)))))
     (unless (process-live-p sxcl-view-watch) (sxcl-probe-log "input watch lost"))
     (let* ((leaf (car (nth 2 sxcl-view-stamp)))
            (row (car (and leaf (sxcl-leaf-rows leaf))))

@@ -4237,13 +4237,20 @@ Closing this development view leaves the terminal running. The
 
 *** What runs where
 
-- [[file:cl-port/harbor/import.el][The loader]] selects the pane class and sizing function from
+- [[file:cl-port/harbor/library.el][The Harbor build]] selects the pane class and sizing function from
   [[file:cl-port/vendor/harbor/src/wayland/pane.lisp][Harbor's pane code]], classes from [[file:cl-port/vendor/harbor/src/ui/widget.lisp][widget.lisp]] and the relevant measure,
   lay and paint definitions from [[file:cl-port/vendor/harbor/src/ui/layout.lisp][layout.lisp]]. SXCL now handles inline
   =defgeneric= methods and =ignore= declarations. The [[file:cl-port/harbor/compat.sxcl][package declarations]]
   inherit =loop=, =ecase= and =prog1= from CL. This selection leaves out
   Harbor's graph, theme system, WM, and Wayflan display pump. The native
   surface and shell slots of the Harbor pane are unused.
+- A batch =sxcl-compile-library= builds seven Harbor modules after the
+  43 core modules. The selected forms keep their character positions
+  in the original files. [[file:cl-port/harbor/import.el][Startup]] loads the complete set of Harbor
+  bytecode only when the compiler generation, source paths, contents
+  and output files match. A different =SXCL_HARBOR= in a development
+  checkout selects source. =cl-port/check-chain= compares all 50 units
+  across builds and tests source navigation after changing checkouts.
 - [[file:cl-port/harbor/pane.sxcl][The editor tree]] and its methods run on the editor heap. [[file:cl-port/harbor/paint.el][The paint code]]
   takes the edges, point and scroll position from each editor window.
   [[file:cl-port/harbor/module.c][The module]] copies its last completed display rows and modeline.
@@ -4328,8 +4335,11 @@ checks =completion-regexp-list= before calling =stat=, including when
 listing all candidates. =cl-port/check-completion= compares that behavior
 with GNU Emacs.
 
-The standalone Wayland session starts with an 8 MiB =gc-cons-threshold=
-when the inherited 500000 byte default is in effect. Twelve eight-item
+SXCL sets an 8 MiB =gc-cons-threshold= before loading the runtime
+when the inherited 500000 byte default is in effect. The graphical editor
+uses a 350 ms idle timer to collect once during a pause if more than
+half that allocation budget is used and no input or repeat is pending.
+This also applies after loading the initial packages. Twelve eight-item
 Harbor popup layouts in a batch session caused 41 collections with the
 old threshold and two at 8 MiB. The threshold controls allocation between
 collections. It can be set in =init.sxcl=.

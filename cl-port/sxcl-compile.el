@@ -181,7 +181,8 @@ selected by EVAL-WHEN. Ordinary effects run at load time."
       (sxcl--compile-for-editor file output)
     (sxcl--compile-file-1 file output)))
 
-(defun sxcl--compile-file-1 (file output)
+(defun sxcl--compile-file-1 (file output &optional source)
+  "Compile FILE or a selected SOURCE snapshot with FILE's original offsets."
   (let* ((file (expand-file-name file))
          (output (sxcl--compiled-path file output))
          (*package* *package*) (*readtable* *readtable*)
@@ -200,7 +201,7 @@ selected by EVAL-WHEN. Ordinary effects run at load time."
                                 (nthcdr 10 (file-attributes output)))))
             (error "Refusing to overwrite SXCL source %s" file))
           (sxcl--map-source
-           (sxcl--file-input file)
+           (or source (sxcl--file-input file))
            (lambda (entry)
              (let ((sxcl--origin (list nil file (car entry))) (sxcl--class-source nil))
                (sxcl--build-at file (car entry) :compile)

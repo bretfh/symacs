@@ -1,6 +1,11 @@
 ;;; sxcl.el --- Lexical functions and multiple values on the SXEmacs heap
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;; Give the bootstrap the same allocation budget as an interactive
+;; session. Respect a threshold chosen by an embedding editor.
+(when (= gc-cons-threshold 500000)
+  (setq gc-cons-threshold (* 8 1024 1024)))
+
 (require 'lexical)
 (defconst sxcl-directory (file-name-directory load-file-name))
 (load (expand-file-name "sxcl-packages.el" sxcl-directory) nil t)
@@ -874,12 +879,23 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
                             (expand-file-name ".build" sxcl-directory)))
     (expand-file-name (concat name ".sxcl") sxcl-directory)))
 
+(defun sxcl-harbor-generation ()
+  (expand-file-name "library.inputs" (file-name-directory (sxcl--library-file "emit" t))))
+
 (defun sxcl-compile-library ()
   "Compile the editor's SXCL library for the next run with --compiled."
   (interactive)
   (dolist (module sxcl-library)
     (sxcl-compile-file (sxcl--library-file module nil) (sxcl--library-file module t)))
-  (message "Compiled %d SXCL modules" (length sxcl-library)))
+  ;; Record the precise compiler inputs once. Starting the editor does
+  ;; not need to read all the compiler sources to validate a UI cache.
+  (sxcl--file-output (sxcl-harbor-generation) (sxcl--compiler-key) :supersede)
+  (message "Compiled %d SXCL modules" (length sxcl-library))
+  ;; A fresh build process can install the UI classes as it compiles.
+  ;; Never replace the active editor's pane during an interactive build.
+  (when (and noninteractive (not (boundp 'sxcl-harbor-pane)))
+    (load (expand-file-name "harbor/library.el" sxcl-directory) nil t)
+    (sxcl-harbor-build)))
 
 (defun sxcl--library-current-p ()
   "Use a single generation of all modules, including macro dependencies."
