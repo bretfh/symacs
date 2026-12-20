@@ -2965,6 +2965,7 @@ signal_wrong_number_of_arguments_error(Lisp_Object function, int nargs)
 /* Only the project compiler binds this EQ table. Mark preallocated
    entries without calling Lisp or allocating in the bytecode loop. */
 Lisp_Object Vsxcl_build_watch;
+static Lisp_Object Vsxcl_trace_table;
 
 void sxcl_note_build_use(Lisp_Object key)
 {
@@ -2986,6 +2987,24 @@ funcall_sxcl_closure(Lisp_Object fun, Lisp_Object slot, int nargs, Lisp_Object *
 	if (nargs < XINT(c->min_args) ||
 	    (!NILP(c->max_args) && nargs > XINT(c->max_args)))
 		return signal_wrong_number_of_arguments_error(fun, nargs);
+
+	/* Observe the actual closure, including calls through saved function
+	   objects and editor commands. Never replace the function cell. */
+	if (HASH_TABLEP(Vsxcl_trace_table)) {
+		Lisp_Object name = Fgethash(fun, Vsxcl_trace_table, Qnil);
+		if (!NILP(name)) {
+			Lisp_Object traced[nargs + 5];
+			traced[0] = intern("sxcl--trace-call");
+			traced[1] = name;
+			traced[2] = c->code;
+			traced[3] = c->env;
+			traced[4] = slot;
+			if (nargs)
+				memcpy(traced + 5, args, nargs * sizeof(*args));
+			GCPROn(traced, nargs + 5);
+			RETURN_UNGCPRO(Ffuncall(nargs + 5, traced));
+		}
+	}
 
 	Lisp_Object frame[nargs + 3];
 	frame[0] = c->code;
@@ -5624,6 +5643,10 @@ Private EQ table of compile-time helper functions and constants.
 */
 	    );
 	Vsxcl_build_watch = Qnil;
+	DEFVAR_LISP("sxcl--trace-table", &Vsxcl_trace_table /*
+Active SXCL traces indexed by closure identity, or nil when disabled.
+*/ );
+	Vsxcl_trace_table = Qnil;
 
 	DEFVAR_LISP("inhibit-quit", &Vinhibit_quit	/*
 Non-nil inhibits C-g quitting from happening immediately.

@@ -244,13 +244,35 @@
 (defun sxcl--debug-error (condition)
   (sxcl--debug-stop condition nil))
 
-(defun sxcl-break (&optional (text "Paused in SXCL"))
-  "Pause at this point in an instrumented function until you continue."
-  (unless (and sxcl--debug-stack (not sxcl--debug-frames)
-               (or sxcl--debug-driver (not noninteractive)))
-    (error "BREAK needs an interactive SXCL debug definition"))
-  (sxcl--debug-stop (list 'error text) t)
+(defun sxcl--enter-debugger (condition paused)
+  ;; Direct calls outside instrumented code still have the signalling
+  ;; buffer, package, condition and restarts, but no captured locals.
+  (if sxcl--debug-stack (sxcl--debug-stop condition paused)
+    (sxcl--debug-call (if paused 'break 'invoke-debugger) nil *package* nil nil
+                      (lambda () (sxcl--debug-stop condition paused)))))
+
+(defun invoke-debugger (condition)
+  (check-type condition condition)
+  (sxcl--call-debugger-hook condition)
+  (let ((*debugger-hook* nil) (*break-on-signals* nil))
+    (sxcl--enter-debugger condition nil)
+    (elisp:error "%s" (sxcl--condition-message condition))))
+
+(defun sxcl--pause-condition (condition)
+  (let ((*debugger-hook* nil) (*break-on-signals* nil))
+    (unless (and (not sxcl--debug-frames) (or sxcl--debug-driver (not noninteractive)))
+      (error "BREAK needs an interactive SXCL session"))
+    (restart-case (sxcl--enter-debugger condition t)
+      (continue () :report "Continue execution" nil)))
   nil)
+
+(defun sxcl-break (&optional (control "Paused in SXCL") &rest arguments)
+  "Stop before unwinding and let the debugger resume this call."
+  (sxcl--pause-condition
+   (make-condition 'simple-condition :format-control control :format-arguments arguments)))
+
+(defmacro step (form)
+  `(sxcl--step ,form))
 
 (defun sxcl--workspace-error (condition)
   (if sxcl--debug-stack (sxcl--debug-error condition) (sxcl-choose-restart condition)))
@@ -274,3 +296,90 @@
   "Run an interactive command with the SXCL debugger available."
   (interactive "CCommand to debug: ")
   (handler-bind ((error #'sxcl--debug-error)) (call-interactively command)))
+
+(defmacro trace (&rest names)
+  `(sxcl--set-traces ',names t))
+
+(defmacro untrace (&rest names)
+  `(sxcl--set-traces ',names nil))
+
+(defun sxcl--trace-line (out depth name event items)
+  (write-string (elisp:make-string (* 2 depth) #\Space) out)
+  (case event
+    (:call (prin1 (cons name items) out))
+    (:return
+     (prin1 name out)
+     (write-string " =>" out)
+     (if items
+         (dolist (value items) (write-char #\Space out) (prin1 value out))
+       (write-string " (no values)" out)))
+    (:exit (prin1 name out) (write-string " exited nonlocally" out)))
+  (terpri out))
+
+(defvar sxcl--initial-trace-output *trace-output*)
+
+(defun sxcl--write-trace (depth name event items)
+  (let ((*print-readably* nil) (*print-circle* t) (*print-level* 4) (*print-length* 12))
+    (if (or noninteractive (not (eq *trace-output* sxcl--initial-trace-output)))
+        (sxcl--trace-line *trace-output* depth name event items)
+      ;; Print before switching buffers so e.g. a buffer-local printer
+      ;; observes the same context as the function being traced.
+      (let ((line (with-output-to-string (out) (sxcl--trace-line out depth name event items))))
+        (with-current-buffer (get-buffer-create "*SXCL Trace*")
+          (let ((inhibit-read-only t))
+            (declare (special inhibit-read-only))
+            (goto-char (point-max))
+            (insert line)
+            (setq buffer-read-only t)
+            (set-buffer-modified-p nil)))))))
+
+(defun sxcl-trace-function (text)
+  "Trace an SXCL function, including calls from Elisp, in *SXCL Trace*."
+  (interactive "sTrace SXCL function: ")
+  (let ((*read-eval* nil))
+    (sxcl--set-traces (list (read-from-string text)) t))
+  (display-buffer (get-buffer-create "*SXCL Trace*")))
+
+(defun sxcl-untrace-function (text)
+  "Stop tracing a function. An empty name stops all traces."
+  (interactive "sUntrace SXCL function (empty for all): ")
+  (let ((*read-eval* nil))
+    (sxcl--set-traces (unless (zerop (length text)) (list (read-from-string text))) nil)))
+
+(defun disassemble (designator)
+  "Print the VM instructions without installing or executing a new definition."
+  (let* ((fn (cond ((functionp designator) designator)
+                   ((and (consp designator) (eq (car designator) 'lambda))
+                    (compile nil designator))
+                   (t (fdefinition designator))))
+         (generic (elisp:gethash fn sxcl--generic-names))
+         (code (sxcl--function-code fn)))
+    (multiple-value-bind (lambda-form lexical name) (function-lambda-expression fn)
+      (declare (ignore lexical))
+      (format t "~&SXCL ~S~%" (or generic name (if (functionp designator) :anonymous designator)))
+      (when lambda-form (format t "Lambda list ~S~%" (second lambda-form)))
+      (if (elisp:subrp code)
+          (format t "Native primitive ~S~%" code)
+        (write-string (sxcl--disassembly code))))
+    (when generic
+      (dolist (method (elisp:get generic 'sxcl-methods))
+        (format t "~&Method ~S ~S ~S~%" generic (method-qualifiers method) (aref method 1))
+        (write-string (sxcl--disassembly (sxcl--function-code (aref method 2))))))
+    nil))
+
+(defun sxcl-disassemble (text)
+  "Show the bytecode of a named SXCL function in a separate buffer."
+  (interactive "sDisassemble SXCL function: ")
+  (let* ((*read-eval* nil)
+         (name (read-from-string text))
+         (listing (with-output-to-string (*standard-output*) (disassemble name)))
+         (buffer (get-buffer-create "*SXCL Disassembly*")))
+    (with-current-buffer buffer
+      (let ((inhibit-read-only t))
+        (declare (special inhibit-read-only))
+        (erase-buffer)
+        (insert listing)
+        (goto-char (point-min))
+        (setq buffer-read-only t)
+        (set-buffer-modified-p nil)))
+    (display-buffer buffer)))

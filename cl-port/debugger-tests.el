@@ -309,4 +309,101 @@
                 (error (equal (cadr err) "command"))) 'original-error)
   (sxcl-check (not (get-buffer "*SXCL Debugger*")) 'error-cleanup))
 
+(dolist (compiled '(nil t))
+  (let ((stops 0)
+        (sxcl--debug-driver
+         (lambda ()
+           (setq stops (1+ stops))
+           (if (= stops 1)
+               (progn
+                 (sxcl-check (equal (sxcl--debug-values "(incf amount)") '(41)) 'step-binding)
+                 (sxcl-debug-step))
+             (sxcl-check (equal (car (aref (sxcl--selected-frame) 7)) "(1+ amount)") 'step-site)))))
+    (sxcl-check (equal (sxcl-eval-string
+                        "(let ((amount 40)) (step (values (1+ amount) amount)))" compiled)
+                       '(42 41)) 'step-returns)
+    (sxcl-check (= stops 2) 'step-count))
+  (let ((stops 0)
+        (sxcl--debug-driver
+         (lambda ()
+           (setq stops (1+ stops))
+           (sxcl-check (car (sxcl-eval-string "(find-restart 'continue)")) 'break-restart)
+           (sxcl-eval-string "(continue)"))))
+    (sxcl-check
+     (equal (sxcl-eval-string
+             "(let ((*break-on-signals* 'simple-warning)
+                    (*debugger-hook* (lambda (&rest args) (error \"recursive hook\"))))
+                (break \"paused ~D\" 1)
+                (handler-case (signal 'simple-warning :format-control \"test\")
+                  (warning () 42)))" compiled) '(42)) 'signal-break)
+    (sxcl-check (= stops 2) 'signal-break-count))
+  (sxcl-check
+   (equal (sxcl-eval-string
+           "(let* ((problem (make-condition 'simple-error :format-control \"test\"))
+                   (hook (lambda (c old) (throw 'done (list (eq c problem)
+                                                    (null *debugger-hook*) (functionp old)))))
+                   (*debugger-hook* hook))
+              (values (catch 'done (invoke-debugger problem))
+                      (catch 'done (error problem))
+                      (catch 'done (handler-bind ((error #'identity)) (error problem)))
+                      (catch 'done (handler-case (error problem) (error () :handled)))
+                      (eq *debugger-hook* hook)))" compiled)
+          '((t t t) (t t t) (t t t) :handled t)) 'debugger-hook)
+
+  (sxcl-eval-string
+   "(defun sxcl-traced (n)
+      (case n (0 (values 42 :ok)) (-1 (values)) (-2 (throw 'leave 17))
+              (t (sxcl-traced (1- n)))))" compiled)
+  (let ((saved (symbol-function 'sxcl-traced)))
+    (unwind-protect
+        (let ((result
+               (sxcl-eval-string
+                "(let ((*trace-output* (make-string-output-stream)))
+                   (trace sxcl-traced)
+                   (values (multiple-value-list (sxcl-traced 1))
+                           (multiple-value-list (sxcl-traced -1))
+                           (catch 'leave (sxcl-traced -2))
+                           (get-output-stream-string *trace-output*)))" compiled)))
+          (sxcl-check (and (eq saved (symbol-function 'sxcl-traced))
+                           (equal (subseq result 0 3) '((42 :ok) nil 17))
+                           (string-match "^  (sxcl-traced 0)" (nth 3 result))
+                           (string-match "=> 42 :ok" (nth 3 result))
+                           (string-match "(no values)" (nth 3 result))
+                           (string-match "exited nonlocally" (nth 3 result))
+                           (= sxcl--trace-depth 0)) (list 'trace result))
+          (sxcl-eval-string "(defun sxcl-traced () 55)" compiled)
+          (sxcl-check (and (not (gethash saved sxcl--trace-table))
+                           (gethash (symbol-function 'sxcl-traced) sxcl--trace-table))
+                      'trace-redefinition))
+      (sxcl-eval-string "(untrace sxcl-traced)" compiled))
+    (sxcl-check (null sxcl--trace-table) 'untraced))
+  (let ((saved (symbol-function 'sxcl-traced)))
+    (sxcl-disassemble "sxcl-traced")
+    (unwind-protect
+        (with-current-buffer "*SXCL Disassembly*"
+          (sxcl-check (and buffer-read-only (eq saved (symbol-function 'sxcl-traced))
+                           (search-forward "byte code" nil t)
+                           (search-forward "return" nil t)) 'disassembly))
+      (kill-buffer "*SXCL Disassembly*"))))
+
+(sxcl-eval-string
+ "(defgeneric sxcl-trace-generic (x))
+  (defmethod sxcl-trace-generic ((x integer)) (+ 2 x))
+  (defun sxcl-trace-cmd () (interactive) (sxcl-trace-generic 40))" t)
+(let ((noninteractive nil))
+  (unwind-protect
+      (save-window-excursion
+        (sxcl-trace-function "sxcl-trace-cmd")
+        (sxcl-trace-function "sxcl-trace-generic")
+        (garbage-collect)
+        (sxcl-check (= (call-interactively 'sxcl-trace-cmd) 42) 'trace-interactive)
+        (with-current-buffer "*SXCL Trace*"
+          (sxcl-check (string-match "  sxcl-trace-generic => 42" (buffer-string)) 'trace-generic))
+        (sxcl-disassemble "sxcl-trace-generic")
+        (with-current-buffer "*SXCL Disassembly*"
+          (sxcl-check (search-forward "Method sxcl-trace-generic" nil t) 'method-disassembly)))
+    (sxcl-untrace-function "")
+    (dolist (name '("*SXCL Trace*" "*SXCL Disassembly*"))
+      (when (get-buffer name) (kill-buffer name)))))
+
 (princ "SXCL lexical debugger and restart checks passed\n")

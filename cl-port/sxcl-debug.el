@@ -30,6 +30,27 @@
        seen))
     sites))
 
+(defun sxcl--step-sites (form sites)
+  ;; Only source expressions are stepping sites. Avoid cycles in quoted
+  ;; data and shared reader structures.
+  (when (and (consp form) (not (gethash form sites)))
+    (puthash form (cons (prin1-to-string form) nil) sites)
+    (unless (eq (car form) 'quote)
+      (dolist (part form)
+        (when (consp part) (sxcl--step-sites part sites))))))
+
+(defun sxcl--emit-step (form slot scope)
+  ;; Lower the form in its original lexical environment. A fresh frame
+  ;; lets the UI inspect captures even when the caller was built normally.
+  (let ((sxcl--debug-build t)
+        (sxcl--debug-sites (if sxcl--debug-sites (copy-hash-table sxcl--debug-sites)
+                             (make-hash-table :test 'eq)))
+        (print-circle t) (print-level 3) (print-length 6))
+    (sxcl--step-sites form sxcl--debug-sites)
+    (list 'let '((sxcl--step-state
+                  (list (and (or sxcl--debug-driver (not noninteractive)) '(:into)))))
+          (sxcl--emit (list (list 'lambda nil form)) slot scope))))
+
 (defun sxcl--at-site (site)
   (let ((frame (copy-sequence (car sxcl--debug-stack))))
     (aset frame 7 site)
@@ -113,7 +134,7 @@
 (defvar sxcl--retry-target nil)
 
 (defun sxcl--debug-call (sxcl-name sxcl-global sxcl-package sxcl-args sxcl-slot sxcl-thunk)
-  (let* ((sxcl--step-state (if sxcl--debug-stack sxcl--step-state (list nil)))
+  (let* ((sxcl--step-state (or sxcl--step-state (list nil)))
          (sxcl-tag (make-symbol "sxcl-frame"))
          (sxcl-exit (if (and sxcl-global (eq sxcl-global (car sxcl--retry-target)))
                         (cdr sxcl--retry-target) sxcl-tag))
@@ -175,5 +196,66 @@
           (kill-buffer sxcl-inspector-buffer))
         (when (buffer-live-p sxcl--debug-buffer)
           (kill-buffer sxcl--debug-buffer))))))
+
+(defvar sxcl--traces nil)
+(defvar sxcl--trace-depth 0)
+
+(defun sxcl--refresh-traces ()
+  ;; Index the active definitions without wrapping function cells. A saved
+  ;; closure ceases to be traced when its name is rebound to a replacement.
+  (setq sxcl--trace-table
+        (when sxcl--traces
+          (let ((index (make-hash-table :test 'eq)))
+            (dolist (entry sxcl--traces)
+              (let ((op (car entry)))
+                (when (and (fboundp op) (not (get op 'sxcl-macro)))
+                  (puthash (indirect-function op) (cdr entry) index))))
+            index))))
+
+(defun sxcl--set-traces (names enable)
+  (if (and enable (null names))
+      (mapcar 'cdr sxcl--traces)
+    (let ((updated (and (or enable names) sxcl--traces)))
+      (dolist (name names)
+        (let* ((op (sxcl--function-name name)) (old (assq op updated)))
+          (cond (enable
+                 (unless (and (fboundp op) (not (get op 'sxcl-macro))
+                              (eq (type-of (indirect-function op)) 'sxcl-closure))
+                   (error "TRACE expects an SXCL function: %S" name))
+                 (unless old (push (cons op name) updated)))
+                (old (setq updated (remq old updated))))))
+      (setq sxcl--traces updated)
+      (sxcl--refresh-traces)
+      names)))
+
+(defun sxcl--trace-report (depth name event items)
+  ;; A printer can itself be traced or fail while formatting an object.
+  (let ((sxcl--trace-table nil))
+    (condition-case nil
+        (sxcl--write-trace depth name event items)
+      (error nil))))
+
+(defun sxcl--trace-call (sxcl-name sxcl-code sxcl-env sxcl-slot &rest sxcl-args)
+  (let ((sxcl-trace-depth sxcl--trace-depth)
+        (sxcl--trace-depth (1+ sxcl--trace-depth))
+        (sxcl-trace-result-slot (or sxcl-slot (cons nil nil)))
+        sxcl-trace-normal)
+    (sxcl--trace-report sxcl-trace-depth sxcl-name :call sxcl-args)
+    (unwind-protect
+        (let ((sxcl-trace-primary (apply sxcl-code sxcl-env sxcl-trace-result-slot sxcl-args)))
+          (setq sxcl-trace-normal t)
+          (sxcl--trace-report
+           sxcl-trace-depth sxcl-name :return
+           (unless (car sxcl-trace-result-slot)
+             (cons sxcl-trace-primary (append (cdr sxcl-trace-result-slot) nil))))
+          sxcl-trace-primary)
+      (unless sxcl-trace-normal (sxcl--trace-report sxcl-trace-depth sxcl-name :exit nil)))))
+
+(defun sxcl--disassembly (code)
+  (require 'disass)
+  (with-temp-buffer
+    (let ((print-circle t) (print-length 12) (print-level 5))
+      (disassemble code (current-buffer)))
+    (buffer-string)))
 
 (provide 'sxcl-debug)

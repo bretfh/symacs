@@ -43,7 +43,8 @@
          (if (eq value sxcl--absent) (fmakunbound name) (fset name value)))
        (unless (eq kind :alias)
          (put name 'sxcl-function-doc (nth 3 entry))
-         (put name 'sxcl-macro (nth 4 entry)))))))
+         (put name 'sxcl-macro (nth 4 entry))
+         (when (assq name sxcl--traces) (sxcl--refresh-traces)))))))
 
 (defun sxcl--build-label (name)
   (let ((pkg (get name 'sxcl-home)) (reader (get name 'sxcl-accessor)))

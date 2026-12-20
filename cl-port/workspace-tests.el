@@ -201,7 +201,10 @@
       (sxcl-check (looking-at "(defun count-up ") 'source-marker)
       (let ((old (symbol-function 'count-up)))
         (sxcl-eval-string "(defun count-up (a b) (+ a b))")
-        (sxcl-check (equal (car (sxcl-definition old)) '(&optional (step 1))) 'old-info)
+        ;; STEP is inherited from COMMON-LISP even when used as a parameter.
+        (sxcl-check (equal (car (sxcl-definition old))
+                           (sxcl--resolve-form '(&optional (step 1))))
+                    'old-info)
         (sxcl-check (equal (function-arglist 'count-up) "(count-up a b)") 'new-info)
         (fset 'count-up (lambda (x) x))
         (sxcl-check (null (sxcl-definition 'count-up)) 'elisp-replaced)

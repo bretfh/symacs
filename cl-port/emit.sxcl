@@ -60,6 +60,7 @@
     ((symbolp form) (lexical--emit form scope))
     ((atom form) form)
     ((eq (car form) 'quote) form)
+    ((eq (car form) 'sxcl--step) (sxcl--emit-step (cadr form) slot scope))
     ((eq (car form) 'load-time-value) (sxcl--load-value form))
     ((eq (car form) 'the)
      (unless (= (length form) 3) (error "Invalid THE form"))

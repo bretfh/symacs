@@ -7,6 +7,12 @@
 ;; here also enforces it when handlers cross between the two languages.
 (defvar *sxcl-handler-clusters* nil)
 (defvar *sxcl-signalled-error* nil)
+(defvar *debugger-hook* nil)
+
+(defun sxcl--call-debugger-hook (condition)
+  (when *debugger-hook*
+    (let ((hook *debugger-hook*) (*debugger-hook* nil))
+      (funcall hook condition hook))))
 
 (defun sxcl--run-cluster (cluster condition native)
   (let ((*sxcl-handler-clusters* (cdr cluster)))
@@ -24,12 +30,16 @@
        ;; A CL handler can signal back into Elisp without unwinding.
        (when (and (memq pairs *sxcl-handler-clusters*)
                   (memq 'elisp:error (elisp:get (car native) 'error-conditions)))
-         (sxcl--run-cluster
-          cluster (if (and *sxcl-signalled-error*
-                           (eq (cdr native) (car *sxcl-signalled-error*)))
-                      (cdr *sxcl-signalled-error*)
-                    (sxcl--native-condition native))
-          native)))
+         (let* ((original (and *sxcl-signalled-error*
+                               (eq (cdr native) (car *sxcl-signalled-error*))))
+                (condition (if original (cdr *sxcl-signalled-error*)
+                             (sxcl--native-condition native))))
+           (sxcl--run-cluster cluster condition native)
+           ;; Only a declining outermost handler gets here. A handler
+           ;; that transferred control already unwound this callback.
+           (when (and original (null (cdr cluster)) *debugger-hook*)
+             (let ((*sxcl-handler-clusters* nil))
+               (sxcl--call-debugger-hook condition))))))
      thunk)))
 
 ;; A handler always receives one condition. A handler-case clause can

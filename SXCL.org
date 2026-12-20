@@ -323,6 +323,66 @@ A retry uses the supplied arguments, including the original keyword
 arguments. It repeats the function's effects and runs cleanup forms
 when unwinding. It does not evaluate the caller's argument forms again.
 
+** Follow a call from source to bytecode
+
+Evaluate these forms in =*SXCL*=. The last call returns two values.
+
+#+begin_src lisp
+(defun countdown (n)
+  (if (zerop n) (values 42 :ok) (countdown (1- n))))
+(compile 'countdown)
+(trace countdown)
+(countdown 2)
+#+end_src
+
+Switch to =*SXCL Trace*= to see each call and its return values.
+
+#+begin_example
+(countdown 2)
+  (countdown 1)
+    (countdown 0)
+    countdown => 42 :ok
+  countdown => 42 :ok
+countdown => 42 :ok
+#+end_example
+
+Use =(trace)= to list traced names, =(untrace countdown)= to remove one
+or =(untrace)= to stop all tracing. The editor commands are
+=M-x sxcl-trace-function= and =M-x sxcl-untrace-function=. An empty
+name in the latter stops all traces. Batch calls and explicit bindings
+of =*trace-output*= send the transcript to that stream.
+
+The VM checks closure identity on entry. A saved function and a command
+called from Elisp both reach the same trace. Redefining the function in
+SXCL moves the trace to its new definition. Aliases of one closure share
+one entry. Tracing covers SXCL functions and generic functions.
+
+Run =M-x sxcl-disassemble= and enter =countdown= to see the instructions
+in =*SXCL Disassembly*=. In CL, =(disassemble 'countdown)= prints to
+=*standard-output*=. It also accepts a closure or a lambda expression.
+Generic functions include their method bodies. For a C primitive the
+listing identifies the primitive.
+
+** Step through a single expression
+
+Evaluate this form with =M-:= in an SXCL buffer.
+
+#+begin_src lisp
+(let ((amount 40)) (step (values (1+ amount) amount)))
+#+end_src
+
+At the first stop, press =e= and enter =(incf amount)=. Press =s= to
+reach =(1+ amount)= and =c= to finish. The result is 42 and 41. The
+debugger edits the same lexical binding the expression reads. In batch
+mode without a debugger driver the expression runs without pausing.
+
+=(break "Checking ~D" amount)= offers a =continue= restart even in an
+ordinary interactive definition. Install a debug definition with
+=C-c C-d= to see its locals. Bind =*break-on-signals*= to a condition
+type to pause before CL handlers run. =invoke-debugger= and unhandled CL
+errors call =*debugger-hook*= with the condition and the hook itself.
+The hook runs with its own binding disabled. Explicit breaks bypass it.
+
 ** Inspect an object and change it while the editor runs
 
 For a quick tour, type =M-x sxcl-inspect-buffer=. Move to Point and
@@ -1479,8 +1539,8 @@ The default SXCL installation has no dependency on that checkout.
 
 At =bd780c8= the [[file:cl-port/miser-surface.el][inventory]] reads the 978 external names in
 =src/kernel/common-lisp.lisp= as data and asks the running CL package
-which it exports. SXCL exports 915 of those names. The remaining
-63 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
+which it exports. SXCL exports 922 of those names. The remaining
+56 are listed in =cl-port/.build/miser-ir/missing.txt=. Bugs and missing
 options in an exported operation need independent behavioral tests.
 
 The [[file:cl-port/miser-tests.el][client]] loads the original files from Miser's =src/compiler/= directory.
@@ -2439,7 +2499,7 @@ or several bytecode records. Each retains the original form's location.
   Follow =sxcl--emit-tagbody= and =sxcl--emit-go= in [[file:cl-port/tower.el][the source tour]].
   [[file:cl-port/control.sxcl][Control forms]] include =do=, =do*=, =prog=, =prog*=, =psetq=, =nth-value=
   and =multiple-value-setq=. =dolist= and =dotimes= allow implicit tags.
-  [[file:cl-port/check-conformance][The control and object tests]] compare 415 cases in interpreted and compiled SBCL
+  [[file:cl-port/check-conformance][The control and object tests]] compare 419 cases in interpreted and compiled SBCL
   with source, in-memory bytecode and freshly loaded bytecode in SXCL.
   Run them with =cl-port/check --reference=. The emitter tests also
   reject malformed transfers and catch jumps to expired targets.

@@ -131,9 +131,18 @@
         ((fboundp 'sxcl--printed-string) (princ-to-string object))
         (t (sxcl--default-report object))))
 
+(defvar *break-on-signals* nil)
+
+(defun sxcl--break-on-signal (condition)
+  (when *break-on-signals*
+    (let ((type *break-on-signals*) (*break-on-signals* nil))
+      (when (typep condition type)
+        (sxcl--pause-condition condition)))))
+
 (defun signal (datum &rest arguments)
   (let ((condition (sxcl--coerce-condition datum arguments 'simple-condition))
         (clusters *sxcl-handler-clusters*))
+    (when *break-on-signals* (sxcl--break-on-signal condition))
     (while clusters
       (sxcl--run-cluster clusters condition nil)
       (pop clusters)))
@@ -145,6 +154,9 @@
   (let* ((condition (sxcl--coerce-condition datum arguments 'simple-error))
          (data (list (sxcl--error-description condition)))
          (*sxcl-signalled-error* (cons data condition)))
+    (when *break-on-signals* (sxcl--break-on-signal condition))
+    (when (and *debugger-hook* (null *sxcl-handler-clusters*))
+      (sxcl--call-debugger-hook condition))
     (elisp:signal 'elisp:error data)))
 
 (defmacro ignore-errors (&body forms)

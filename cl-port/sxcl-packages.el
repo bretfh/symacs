@@ -161,6 +161,8 @@
                 "set-exclusive-or" "nset-exclusive-or" "subsetp" "tree-equal" "subst" "subst-if"
                 "subst-if-not" "nsubst" "nsubst-if" "nsubst-if-not" "sublis" "nsublis"
                 "get" "remprop" "symbol-plist" "symbol-function" "copy-symbol" "fboundp" "fmakunbound" "function-lambda-expression"
+                "trace" "untrace" "disassemble" "step"
+                "*debugger-hook*" "*break-on-signals*" "invoke-debugger"
                 "get-properties"
                 "remf" "define-modify-macro" "fixnum" "pushnew" "list*" "defstruct" "copy-structure" "structure-object" "structure-class"
                 "defconstant" "define-symbol-macro" "constantp" "defclass" "defgeneric" "defmethod" "define-method-combination" "method-combination"

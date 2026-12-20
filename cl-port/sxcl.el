@@ -513,6 +513,7 @@
   (unless existing (sxcl--remember-definition function params))
   (put name 'sxcl-macro nil)
   (defalias name function)
+  (when (assq name sxcl--traces) (sxcl--refresh-traces))
   (if (commandp function) (sxcl--publish-command name function)
     (sxcl--withdraw-command name))
   name)
@@ -527,7 +528,8 @@
   (sxcl--withdraw-command name)
   (put name 'sxcl-macro nil)
   (put name 'sxcl-function-doc nil)
-  (fmakunbound name))
+  (fmakunbound name)
+  (when (assq name sxcl--traces) (sxcl--refresh-traces)))
 
 (defun sxcl--define-macro (name function params &optional doc existing)
   (sxcl--record-binding :macro name function)
@@ -535,6 +537,7 @@
   (unless existing (sxcl--remember-definition function params))
   (sxcl--withdraw-command name)
   (put name 'sxcl-macro function)
+  (when (assq name sxcl--traces) (sxcl--refresh-traces))
   name)
 
 (defun sxcl--defvar (form scope)
