@@ -1991,8 +1991,14 @@
     (Assert (zerop (random 1)))
     (Assert (zerop (random (bigz 1)))))
 
-  ;; expect at least one bigz random number in 1000 trials
-  (Assert (let ((some nil))
+  ;; A GMP integer can still fit in a tagged word past the C int range.
+  (Assert (eq (canonicalize-number (bigz most-positive-fixnum)) most-positive-fixnum))
+  (Assert (eq (canonicalize-number (bigz most-negative-fixnum)) most-negative-fixnum))
+
+  ;; 20! fits in a fixnum on a 64-bit editor. Choose a limit that
+  ;; actually requires bignums and verify that we crossed the boundary.
+  (Assert (let ((limit (* 4 (1+ most-positive-fixnum))) (some nil))
 	    (dotimes (i 1000 some)
-	      (setq some
-		    (or some (bigzp (random (factorial 20)))))))))
+	      (unless some
+		(let ((n (random limit)))
+		  (setq some (and (bigzp n) (> n most-positive-fixnum) (< n limit)))))))))
