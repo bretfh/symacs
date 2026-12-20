@@ -2931,9 +2931,11 @@ have run. Source locations still refer to the original file.
   and initializers run at load time unless selected for compilation by
   =eval-when=. Only compile and load
   trusted code. A runtime error can leave earlier definitions installed.
-- Bytecode version 12 adds CL string comparison and construction to
-  the arithmetic, symbol, character and hash table adapters. The loader checks a format version
-  and VM compatibility. Recompile after changing the compiler, macros
+- Bytecode version 17 gives CL =float= its own symbol for both the class
+  and the conversion function. Versions 14 through 16 used one symbol for
+  CL and Elisp. The loader resolves that shared symbol as CL =float=.
+  Recompile older source that needs explicit =elisp:float= references.
+  The loader checks the format and VM compatibility. Recompile after changing the compiler, macros
   or library sources. TTY and Wayland read the same
   =cl-port/.build/*.sxclc= files in source order. The Elisp bootstrap
   still loads from source. No automatic dependency rebuild happens on startup.

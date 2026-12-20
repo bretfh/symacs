@@ -117,10 +117,22 @@
       (sxcl-file-check (condition-case err (progn (sxcl-load-file custom) nil)
                          (error (string-match "Recompile" (error-message-string err))))
                        'wrong-legacy-build))
+    ;; ELISP:FLOAT emits the old interned constant. Legacy files used
+    ;; it for the CL class, while current files keep the two distinct.
+    (with-temp-buffer
+      (insert "(let ((x 1.0)) (values (eq (type-of x) 'elisp:float)"
+              " (eq (class-of x) (find-class 'elisp:float nil))"
+              " (eq (class-of x) (find-class 'float))))")
+      (write-region (point-min) (point-max) plain nil 'silent))
+    (dolist (version '(15 16))
+      (let ((sxcl--file-version version)) (sxcl-compile-file plain custom))
+      (sxcl-file-check (equal (sxcl-load-file custom) '(t t t))
+                       (list 'legacy-float version)))
     (sxcl-compile-file plain custom)
+    (sxcl-file-check (equal (sxcl-load-file custom) '(nil nil t)) 'float-package)
     ;; Use the same fixture file to check rejection before linking. The
     ;; actual payload is valid, but an old header must block execution.
-    (dolist (version '(3 4 5 6 7 8 9 10 11 12 13 14 17))
+    (dolist (version (cons (1+ sxcl--file-version) '(3 4 5 6 7 8 9 10 11 12 13 14)))
       (with-temp-buffer
         (let ((coding-system-for-read (sxcl--file-coding))
               (coding-system-for-write (sxcl--file-coding)))

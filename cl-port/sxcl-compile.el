@@ -24,7 +24,8 @@
 ;; Bump the format for incompatible VM instructions or closure conventions.
 ;; Version 16 adds compiled creation and initialization forms and references
 ;; to literals defined by earlier records of this file.
-(defconst sxcl--file-version 16)
+;; Version 17 distinguishes the CL FLOAT symbol from the editor primitive.
+(defconst sxcl--file-version 17)
 (defconst sxcl--vm-abi
   (vector 'sxcl-vm emacs-major-version emacs-minor-version emacs-patch-level
           emacs-beta-version most-positive-fixnum
@@ -361,7 +362,7 @@ selected by EVAL-WHEN. Ordinary effects run at load time."
         (error "Invalid SXCL bytecode header in %s" file))
       ;; Format 14 has the same records, but lacks information about the
       ;; VM. Keep its original exact build check when loading old libraries.
-      (unless (or (and (memq (cadr header) (list 15 sxcl--file-version))
+      (unless (or (and (memq (cadr header) (list 15 16 sxcl--file-version))
                        (equal (nth 2 header) sxcl--vm-abi))
                   (and (= (cadr header) 14) (equal (nth 2 header) emacs-version)))
         (error "Recompile %s from source for SXCL format %d and this VM"
@@ -395,6 +396,13 @@ selected by EVAL-WHEN. Ordinary effects run at load time."
                 (unless (gethash (+ literal-count j) ids)
                   (error "Missing SXCL literal definition in %s" file)))
               (setq literal-count (+ literal-count (hash-table-count ids)))))
+          ;; Until format 17 the native FLOAT symbol also denoted the CL
+          ;; class. Give it a package link so quoted types and nested
+          ;; closures follow the current class after loading old code.
+          (when (< (cadr header) 17)
+            (setq unit (list body (cons (list 'float (sxcl-package-name sxcl--cl)
+                                              "float" nil)
+                                        (cadr unit)))))
           (push unit units)))
       (skip-chars-forward " \t\r\n")
       (unless (eobp) (error "Trailing data in %s" file))
