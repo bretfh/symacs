@@ -335,4 +335,9 @@
     (rt:do-tests :compile (equal (elisp:getenv "SXCL_ANSI_COMPILE") "1"))
     (let ((passed (length rt:*passed-tests*)) (failed (length rt:*failed-tests*)))
       (unless (= count (+ passed failed)) (error "Incomplete ANSI-TEST run"))
+      ;; Use RT's recorded successes for the checklist. Ordinary progress
+      ;; output can contain case names in compiler warnings and diagnostics.
+      (when (elisp:getenv "SXCL_ANSI_REPORT_PASSES")
+        (dolist (test rt:*passed-tests*)
+          (format t "~&SXCL-PASS ~A~%" test)))
       (format t "~&ANSI-TEST ~A ~D passed ~D failed ~D total~%" group passed failed count))))

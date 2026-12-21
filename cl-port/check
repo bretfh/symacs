@@ -116,6 +116,7 @@ case ${1:-} in
         diff -u "$out/edits-gnu.txt" "$out/edits-sxcl.txt"
         echo "GNU Emacs, SXEmacs Elisp and both SXCL execution paths agree on editing results."
         exit ;;
+    --symbols) shift; exec "$port/check-symbols" "$@" ;;
     --ansi) shift; exec "$port/check-ansi" "$@" ;;
     --reference)
         "$port/check-conformance"
@@ -144,7 +145,7 @@ case ${1:-} in
         echo "SXCL and SBCL agree on the reader, destructuring and EVAL-WHEN at compile time, compiled load and source load."
         exit ;;
     ""|--all) ;;
-    *) echo "usage: cl-port/check [--wayland|--all|--ert|--ansi|--compat|--packages|--reference|--editor-api|--editing|--face|--menu-keys|--identity-hash|--struct-slots|--timer|--cl-lib|--lexical|--lexical-cl-lib|--alist|--lexical-alist|--fundoc|--libraries|--properties]" >&2; exit 2 ;;
+    *) echo "usage: cl-port/check [--wayland|--all|--ert|--ansi|--symbols|--compat|--packages|--reference|--editor-api|--editing|--face|--menu-keys|--identity-hash|--struct-slots|--timer|--cl-lib|--lexical|--lexical-cl-lib|--alist|--lexical-alist|--fundoc|--libraries|--properties]" >&2; exit 2 ;;
 esac
 mkdir -p "$out/home"
 export HOME="$out/home"

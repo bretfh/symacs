@@ -1,0 +1,346 @@
+#!/usr/bin/env python3
+"""Check or refresh SYMBOLS.org from the two live language environments."""
+# SPDX-License-Identifier: GPL-3.0-or-later
+import argparse
+from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+from textwrap import fill
+
+PORT = Path(__file__).resolve().parent
+ROOT = PORT.parent
+DOC = ROOT / 'SYMBOLS.org'
+BUILD = Path(os.environ.get('SXCL_BUILD_ROOT', PORT / '.build')).resolve()
+ANSI = BUILD / 'symbols' / 'ansi'
+ERT = BUILD / 'ert'
+EDITOR = os.environ.get('SXCL_TEST_EXECUTABLE', str(ROOT / 'sxcl'))
+GNU = os.environ.get('GNU_EMACS', 'emacs')
+REV = '941290a6151b1c0e5ede819739fe5f46d4b3d6b6'
+LIBS = """cl-lib cl-seq cl-extra cl-generic cl-macs seq map ring thunk subr-x pcase gv macroexp rx nadvice derived syntax let-alist ert bindat cl-print generator hierarchy range tabulated-list regexp-opt benchmark text-property-search oclosure warnings unsafep"""
+# Known limitations take precedence over a successful test. Use the reference
+# name (case sensitive), never a spelling obtained by interning in SXCL.
+GAPS = {
+    'CL:DEFGENERIC': 'Generic function subclasses cannot add slots. Method classes are restricted.',
+    'CL:DEFCLASS': 'Generic function subclasses cannot add slots.',
+    'CL:ENSURE-GENERIC-FUNCTION': 'Only standard methods and slotless generic subclasses are supported.',
+    'CL:SUBTYPEP': 'Some complex lambda lists and VALUES result types remain undecided.',
+    'ELISP:display-warning': 'test-display-warning/warning-minimum-level requires an interactive session.',
+    'ELISP:cl-loop': 'Three GNU cl-macs loop cases still have expected failures.',
+    'ELISP:cl-nth-value': 'See cl-lib-nth-value-test-multiple-values.',
+    'ELISP:called-interactively-p': 'Around and filter-args advice still have expected failures.',
+    'ELISP:gv-define-expander': 'The two gv expander cases still have expected failures.',
+}
+for kind in ('SHORT', 'SINGLE', 'DOUBLE', 'LONG'):
+    GAPS['CL:' + kind + '-FLOAT'] = 'All four float names share one representation.'
+
+
+def require(ok, message):
+    if not ok:
+        raise SystemExit(message)
+
+
+def output(*cmd, **env):
+    return subprocess.check_output(cmd, cwd=ROOT, env={**os.environ, **env},
+                                   stdin=subprocess.DEVNULL, text=True)
+
+
+def evidence():
+    claims = {}
+    for line in (PORT / 'symbol-tests').read_text().splitlines():
+        if not line or line.startswith('#'):
+            continue
+        lang, name, group, *cases = line.split()
+        key = lang + ':' + name
+        require(lang in ('CL', 'ELISP') and cases and key not in claims, 'Bad evidence row: ' + line)
+        require(key not in GAPS, 'Resolve the documented limitation first: ' + key)
+        claims[key] = (group, cases)
+    return claims
+
+
+def run_tests(claims, suite, gnu_source, jobs):
+    groups = defaultdict(set)
+    for key, (group, _) in claims.items():
+        groups[key.split(':')[0]].add(group)
+
+    def run_cl(task):
+        group, flags = task
+        subprocess.run([PORT / 'check-ansi', suite, *flags, group], cwd=ROOT, check=True,
+                       env={**os.environ, 'SXCL_ANSI_OUTPUT': str(ANSI),
+                            'SXCL_ANSI_REPORT_PASSES': '1'})
+
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        list(pool.map(run_cl, [(g, flags) for g in sorted(groups['CL'])
+                               for flags in ([], ['--compile'])]))
+    subprocess.run([PORT / 'check-ert', gnu_source, *sorted(groups['ELISP'])],
+                   cwd=ROOT, check=True)
+
+
+@lru_cache(None)
+def passed(lang, group):
+    if lang == 'ELISP':
+        text = (ERT / (group + '.log')).read_text(errors='replace')
+        summary = re.search(r'^Ran (\d+) tests, (\d+) results as expected, 0 unexpected \(', text, re.M)
+        cases = set(re.findall(r'^ +passed +\d+/\d+ +(\S+) ', text, re.M))
+        # Expected failures count towards the suite total but cannot
+        # serve as evidence for a completed symbol.
+        failed = set(re.findall(r'^ +failed +\d+/\d+ +(\S+) ', text, re.M))
+        expected = re.search(r'^(\d+) expected failures?$', text, re.M)
+        require(summary and int(summary[1]) == int(summary[2]) == len(cases | failed)
+                and not (cases & failed) and len(failed) == (int(expected[1]) if expected else 0),
+                'Incomplete ERT evidence for ' + group)
+        return cases
+    cases = []
+    for base in (ANSI, ANSI / 'compiled'):
+        log = base / (group + '.log')
+        text = log.read_text(errors='replace')
+        summary = re.search(r'^ANSI-TEST ' + group + r' ([1-9]\d*) passed 0 failed \1 total$', text, re.M)
+        require(summary and 'Cannot compile test function for entry' not in text,
+                'Incomplete ANSI evidence in ' + str(log))
+        passed_cases = set(re.findall(r'^SXCL-PASS (.+)$', text, re.M))
+        require(len(passed_cases) == int(summary[1]), 'Missing RT pass records in ' + str(log))
+        cases.append(passed_cases)
+    return cases[0] & cases[1]
+
+
+def cl_symbols(suite):
+    manifest = suite / 'cl-symbol-names.lsp'
+    expected = re.findall(r'^#:([^\s)]+)', manifest.read_text(), re.M)
+    expected = {name.upper() for name in expected}
+    require(len(expected) == 978, 'Expected the ANSI-TEST manifest of 978 symbols')
+    text = output(EDITOR, '-Q', '--batch', '--sxcl-eval',
+                  '(load "cl-port/symbol-inventory.sxcl")', SXCL_CL_MANIFEST=str(manifest))
+    rows = {}
+    for line in text.splitlines():
+        if not line.startswith('CL\t'):
+            continue
+        _, name, export, binding, *roles = line.split('\t')
+        require(name not in rows and roles, 'Duplicate or unclassified CL symbol: ' + name)
+        states = dict(r.split('=') for r in roles)
+        missing = [r for r, status in states.items() if status == 'absent']
+        state = 'VERIFY'
+        if export != 'external' or len(missing) == len(states):
+            state = 'TODO'
+        elif missing:
+            state = 'PARTIAL'
+        detail = ', '.join(states) + '  /  ' + (binding if export == 'external' else 'not exported')
+        if missing:
+            detail += '  /  missing ' + ', '.join(missing)
+        rows[name] = state, detail
+    require(set(rows) == expected, 'CL inventory differs from the independent manifest')
+    return rows
+
+
+def elisp_symbols(editor):
+    # Use the same feature request in each editor. No global init files,
+    # test definitions or interned names from the other runtime.
+    # Freeze the obarray before the reader interns the probe's own locals.
+    form = ("(progn (mapc #'require '(" + LIBS + "))"
+            " (setq sxcl--inventory nil)"
+            " (mapatoms (lambda (sym) (unless (eq sym 'sxcl--inventory)"
+            "   (setq sxcl--inventory (cons sym sxcl--inventory))))))")
+    text = output(editor, '-Q', '--batch', '-eval', form, '-l', PORT / 'symbol-inventory.el')
+    if editor == GNU:
+        require('VERSION\t30.2\n' in text, 'Use GNU Emacs 30.2 for this snapshot')
+    rows = {}
+    for line in text.splitlines():
+        if not line.startswith('EL\t'):
+            continue
+        _, raw, *roles = line.split('\t')
+        name = (''.join(chr(int(n)) for n in raw[1:].split(','))
+                if raw.startswith('#') else json.loads(raw))
+        require(len(roles) == 4 and name not in rows, 'Invalid symbol record: ' + repr(name))
+        rows[name] = tuple(role for role in roles if role != '-')
+    require(len(rows) > 10000, 'Incomplete Elisp namespace')
+    return rows
+
+
+def compare_elisp():
+    ref, sx = elisp_symbols(GNU), elisp_symbols(EDITOR)
+    # Keywords are syntax. A clean session need never have interned them.
+    # Check them in a separate process so the two namespace dumps stay clean.
+    keywords = sorted(name for name in ref if ref[name] == ('keyword',))
+    form = ("(mapc (lambda (name) (let ((key (intern name)))"
+            " (unless (and (keywordp key) (eq key (eval key))) (error \"Invalid keyword %s\" name))))"
+            " '(" + " ".join(map(json.dumps, keywords)) + "))")
+    output(EDITOR, '-Q', '--batch', '-eval', form)
+    rows = {}
+    for name, roles in ref.items():
+        actual = ('keyword',) if roles == ('keyword',) else sx.get(name, ())
+        if not roles:
+            rows[name] = 'NAME', ''
+            continue
+        want = {r.removeprefix('lazy-') for r in roles}
+        have = {r.removeprefix('lazy-') for r in actual}
+        if 'variable' in have:
+            have.add('declared')
+        state = 'VERIFY' if want <= have else 'PARTIAL' if actual else 'TODO'
+        detail = ', '.join(roles)
+        if roles != actual:
+            detail += '  /  SXCL ' + (', '.join(actual) or 'no binding seen')
+        rows[name] = state, detail
+    return rows
+
+
+def display(name):
+    if not name or name.strip() != name or not name.isprintable():
+        return json.dumps(name)
+    return name
+
+
+def render(cl, el, claims):
+    states = ['DONE', 'PARTIAL', 'VERIFY', 'TODO', 'NAME']
+    sections, totals, seen = [], [], set()
+    subsets = {tag: Counter() for tag in ('cl_prefix', 'cl_internal', 'autoload')}
+    for lang, title, rows in [('CL', 'Common Lisp', cl), ('ELISP', 'GNU Elisp', el)]:
+        counts = Counter()
+        buckets = defaultdict(list)
+        for name in sorted(rows, key=lambda x: (x.upper(), x)):
+            state, detail = rows[name]
+            key = lang + ':' + name
+            if key in GAPS:
+                if state != 'TODO':
+                    state = 'PARTIAL'
+                detail += '  /  ' + GAPS[key]
+            if key in claims:
+                group, cases = claims[key]
+                require(state == 'VERIFY', 'Incomplete binding for ' + key + '  ' + detail)
+                for case in cases:
+                    require(case in passed(lang, group),
+                            'Missing passing case for ' + key + ' in ' + group + ' ' + case)
+                state = 'DONE'
+                detail += '  /  ' + group + '  ' + ', '.join(cases)
+            counts[state] += 1
+            seen.add(key)
+            initial = name[:1].upper()
+            bucket = initial if re.fullmatch('[A-Z]', initial) else 'Other'
+            prefix = '' if state == 'NAME' else state + ' '
+            heading = '*** ' + prefix + lang + ':' + display(name)
+            if lang == 'ELISP' and state != 'NAME':
+                tags = []
+                if name.startswith('cl-'):
+                    tags.append('cl_internal' if name.startswith('cl--') else 'cl_prefix')
+                if detail.startswith('lazy-'):
+                    tags.append('autoload')
+                for tag in tags:
+                    subsets[tag][state] += 1
+                if tags:
+                    heading += '  :' + ':'.join(tags) + ':'
+            buckets[bucket].append(heading + ('\n' + detail if detail else ''))
+        totals.append('| ' + title + ' | ' + ' | '.join(str(counts[k]) for k in states)
+                      + ' | ' + str(len(rows)) + ' |')
+        sections.append('* ' + title)
+        for initial in sorted(buckets):
+            section = buckets[initial]
+            sections.append('** ' + initial + ' (' + str(len(section)) + ')')
+            sections.extend(section)
+    require(not (claims.keys() - seen), 'Unknown claims: ' + str(claims.keys() - seen))
+    require(not (GAPS.keys() - seen), 'Unknown gap: ' + str(GAPS.keys() - seen))
+    breakdown = []
+    for tag, counts in subsets.items():
+        breakdown.append('| ' + tag + ' | ' + ' | '.join(str(counts[k]) for k in states[:-1])
+                         + ' | ' + str(sum(counts.values())) + ' |')
+    header = """#+title: SXCL symbol checklist
+#+startup: overview
+#+options: toc:1 num:nil
+#+todo: TODO(t) VERIFY(v) PARTIAL(p) | DONE(d)
+
+* How to read this list
+
+Search for a qualified name such as =CL:CAR= or =ELISP:cl-position=.
+Use =C-c / t= for open work or =C-c / T= to select a state.
+The counts are per name. A name can have several roles.
+
+| Language | DONE | PARTIAL | VERIFY | TODO | NAME | Total |
+|----------+------+---------+--------+------+------+-------|
+""" + '\n'.join(totals) + """
+
+- DONE requires a reviewed entry in [[file:cl-port/symbol-tests][symbol-tests]], a matching binding and a
+  passing named case in its passing upstream suite. CL requires both
+  source and compiled runs. Expected failures never count as passes.
+  This records the tested contract. Other uses may still expose bugs.
+- PARTIAL marks a known gap or a mismatch in the observed roles.
+- VERIFY means the binding or contextual syntax needs behavioral review.
+- TODO means the required binding was absent in this session. A library
+  outside this snapshot might supply it.
+- NAME counts plain headings with no task state. These names are interned
+  without an observed callable, variable, keyword or condition role.
+
+Use =C-c / m= with =cl_prefix=, =cl_internal= or =autoload= to narrow the
+Elisp list. The first two tags split =cl-= names from =cl--= internals by
+spelling. The autoload tag can overlap either group. These are subsets
+of the task counts above.
+
+| Tag | DONE | PARTIAL | VERIFY | TODO | Total |
+|-----+------+---------+--------+------+-------|
+""" + '\n'.join(breakdown) + """
+
+The CL reference is all 978 external symbols in ANSI-TEST at
+=""" + REV + """=. Each entry lists its roles and
+the symbol spelling on the shared heap. Local operators, declarations,
+type constructors and place writers can require contextual checks.
+
+The Elisp reference is the whole GNU Emacs 30.2 batch obarray after
+=-Q= and the following library loads in both editors. Extra packages,
+other builds and names created later can change the set. A lazy binding
+is an autoload. Elisp entries show the GNU role first and any difference
+in SXCL. Keywords are checked for self-evaluation in a separate process.
+Names containing control characters use quoted string notation.
+
+#+begin_example
+""" + fill(LIBS, width=72, break_on_hyphens=False) + """
+#+end_example
+
+* Updating this file
+
+Keep changes in [[file:cl-port/symbol-tests][symbol-tests]] and [[file:cl-port/check-symbols][check-symbols]]. Add a named passing
+case after reviewing the implementation and any remaining gaps.
+For accessors, cover reading and writing. A missing test, regression or
+binding mismatch stops the refresh. To reopen a task, remove its row
+from =symbol-tests= and record known limitations in =GAPS=. This Org
+file is generated and direct edits will be overwritten.
+
+From the repository root, run the following with the trusted upstream
+checkout described in [[file:SXCL.org::*Running ANSI-TEST][the test plan]]. Omit =--write= to check for drift.
+
+#+begin_src sh
+cl-port/check --symbols cl-port/.build/ansi-test /gnu/store/*-emacs-30.2.tar.zst --write
+#+end_src
+
+"""
+    return header + '\n'.join(sections) + '\n'
+
+
+def main():
+    for var in ('EMACSLOADPATH', 'EMACSNATIVELOADPATH'):
+        os.environ.pop(var, None)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('suite', type=Path, help='trusted ANSI-TEST checkout')
+    parser.add_argument('gnu_source', type=Path, help='GNU Emacs 30.2 source or archive')
+    parser.add_argument('--write', action='store_true')
+    parser.add_argument('--reuse-logs', action='store_true', help='check only, using local test logs')
+    parser.add_argument('-j', type=int, default=4)
+    args = parser.parse_args()
+    suite = args.suite.resolve()
+    require(output('git', '-C', suite, 'rev-parse', 'HEAD').strip() == REV,
+            'Use the ANSI-TEST revision pinned in SXCL.org')
+    claims = evidence()
+    require(args.j > 0, 'Expected a positive job count')
+    require(not (args.reuse_logs and args.write), 'Regenerating the checklist requires fresh tests')
+    if not args.reuse_logs:
+        run_tests(claims, suite, args.gnu_source.resolve(), args.j)
+    result = render(cl_symbols(suite), compare_elisp(), claims)
+    if args.write:
+        DOC.write_text(result)
+    else:
+        require(result == DOC.read_text(), 'Symbol inventory changed. Review and regenerate SYMBOLS.org')
+    print('\n'.join(line for line in result.splitlines()
+                    if line.startswith(('| Common Lisp |', '| GNU Elisp |'))))
+
+
+if __name__ == '__main__':
+    main()

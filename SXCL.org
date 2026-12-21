@@ -10,6 +10,10 @@ environment. A mode written in Elisp can pass a buffer, marker or
 extent to a CL function, get the same object back and keep using it
 after the function has been redefined.
 
+[[file:SYMBOLS.org][The symbol checklist]] tracks ANSI Common Lisp and GNU Elisp by name.
+Each =DONE= heading names its upstream tests. The [[file:SYMBOLS.org::*Updating this file][refresh command]]
+checks those tests and compares the live bindings before updating the list.
+
 The fork starts at [[https://www.sxemacs.org/][SXEmacs]] commit =b4fd747=. The directory name
 =cl-port/= dates to the first integration commit, =a68e891=. It
 contains SXCL's compiler, libraries, editor commands and bootstrap
