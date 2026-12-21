@@ -54,7 +54,7 @@ Return changed unit names and the root output directory."
   (let ((map (make-sparse-keymap)))
     (set-keymap-name map 'sxcl-compilation-map)
     (define-key map #E"\r" 'sxcl-project-visit)
-    (define-key map [return] 'sxcl-project-visit)
+    (define-key map #(elisp:return) 'sxcl-project-visit)
     (define-key map "q" 'quit-window)
     (define-key map #E"\e," 'sxcl-pop-definition)
     map))

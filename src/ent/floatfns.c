@@ -1207,7 +1207,7 @@ If optional argument PRECISION is non-nil, its value
 	if (FLOATP(number)) {
 		fpfloat d = XFLOAT_DATA(number);
 #ifdef HAVE_INVERSE_HYPERBOLIC
-		d = acosh(d);
+		d = asinh(d);
 #else
 		d = log(d + sqrt(d * d + 1.0));
 #endif

@@ -109,12 +109,12 @@
                setf psetf rotatef shiftf defsetf define-setf-expander get-setf-expansion
                clrhash hash-table-count hash-table-size
                hash-table-rehash-size hash-table-rehash-threshold hash-table-p
-               *random-state* make-random-state random-state-p
+               *random-state* random-state-p
                list listp cons consp car cdr caar cadr caddr cddr first second third
                rest nth append nconc
                symbolp symbol-value boundp
                keywordp integerp characterp floatp vector
-               < > <= >= min max evenp oddp))
+               < > <= >= evenp oddp))
   (sxcl--export-as sxcl--cl (symbol-name sym) sym))
 (dolist (sym '(sxcl-asd-units sxcl-build-asd sxcl-load-asd sxcl-build-system sxcl-load-system sxcl-build-project sxcl-open-project
                sxcl-rebuild-project sxcl-save-and-rebuild-project sxcl-reload-project sxcl-project-status
@@ -307,6 +307,9 @@
                    (float . sxcl--cl-float)
                    (plusp . sxcl--cl-plusp)
                    (minusp . sxcl--cl-minusp)
+                   (min . sxcl--cl-min)
+                   (max . sxcl--cl-max)
+                   (make-random-state . sxcl--cl-make-random-state)
                    (1+ . sxcl--cl-increment)
                    (1- . sxcl--cl-decrement)
                    (+ . sxcl--cl-add)
@@ -429,6 +432,8 @@
           (aset name n (cond ((or (pop escaped) (eq mode :preserve)) c)
                              ((eq mode :downcase) (downcase c))
                              (t (upcase c))))))
+      (when (and uninterned colons)
+        (signal 'invalid-read-syntax (list "Package marker after #:" name)))
       (let ((symbol (make-symbol name)))
         (unless uninterned (put symbol 'sxcl-token (cons name (nreverse colons))))
         symbol))))

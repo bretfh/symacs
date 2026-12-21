@@ -1466,10 +1466,8 @@ interpret that float.
 
 #if defined HAVE_MPQ && defined WITH_GMP
 	if (strchr (p, '/') != NULL) {
-#if 0
-		return read_bigq_string(p);
-#else
-		/* do we even need fractions in different bases? */
+		/* A valid ratio is an SXEmacs extension. Otherwise retain
+		   string-to-number's ordinary integer prefix semantics. */
 		Bufbyte *end, save;
 		bigq bq;
 		Lisp_Object result;
@@ -1500,15 +1498,15 @@ interpret that float.
 
 		bigq_init(bq);
 
-		bigq_set_string(bq, (const char *) p, b);
+		int invalid = bigq_set_string(bq, (const char *) p, b);
 		*end = save;
-		bigq_canonicalize(bq);
-
-		result = make_bigq_bq(bq);
-
+		if (!invalid && bigz_sign(bigq_denominator(bq))) {
+			bigq_canonicalize(bq);
+			result = make_bigq_bq(bq);
+			bigq_fini(bq);
+			return result;
+		}
 		bigq_fini(bq);
-		return result;
-#endif	/* 1 */
 	}
 #endif /* HAVE_MPQ */
 

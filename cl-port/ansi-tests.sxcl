@@ -44,7 +44,7 @@
       ((string= group "conditions")
        (files "auxiliary" "define-condition-aux")
        (files "conditions"
-              "condition" "cell-error-name" "error" "handler-bind"
+              "condition" "cell-error-name" "error" "invoke-debugger" "handler-bind"
               "handler-case" "ignore-errors" "make-condition" "restart-bind"
               "restart-case" "with-simple-restart" "compute-restarts"))
       ((string= group "restarts")
@@ -85,7 +85,7 @@
       ((string= group "dispatch")
        (files "auxiliary" "defclass-aux")
        (files "objects"
-              "defmethod" "ensure-generic-function" "find-method"
+              "defgeneric" "defmethod" "ensure-generic-function" "find-method"
               "compute-applicable-methods" "add-method" "remove-method"
               "no-applicable-method" "no-next-method"))
       ((string= group "custom")
@@ -106,7 +106,9 @@
               "defclass" "defclass-01" "defclass-02" "defclass-03" "defclass-errors"
               "defclass-forward-reference" "make-instance" "reinitialize-instance"
               "shared-initialize" "slot-missing" "slot-unbound" "unbound-slot"
-              "change-class" "update-instance-for-different-class"))
+              "change-class" "update-instance-for-different-class"
+              "make-instances-obsolete" "make-load-form" "make-load-form-order"
+              "make-load-form-saving-slots"))
       ((string= group "streamops")
        (files "streams"
               "make-broadcast-stream" "broadcast-stream-streams"
@@ -207,6 +209,66 @@
               "directory" "probe-file" "ensure-directories-exist" "truename"
               "file-author" "file-write-date" "rename-file" "delete-file"
               "file-error"))
+      ((string= group "types")
+       (files "types-and-classes"
+              "types-and-class" "types-and-class-2" "coerce" "deftype"
+              "standard-generic-function" "type-of" "typep"
+              "class-precedence-lists"))
+      ((string= group "subtypes")
+       (files "types-and-classes"
+              "subtypep" "subtypep-integer" "subtypep-float"
+              "subtypep-rational" "subtypep-real" "subtypep-member"
+              "subtypep-eql" "subtypep-array" "subtypep-function"
+              "subtypep-complex"))
+      ((string= group "names")
+       (files "auxiliary" "pathnames-aux")
+       (files "pathnames"
+              "pathnames" "load-logical-pathname-translations"
+              "logical-pathname" "logical-pathname-translations"
+              "translate-logical-pathname" "enough-namestring"
+              "merge-pathnames" "pathname-match-p" "parse-namestring"))
+      ((string= group "rounding")
+       (files "auxiliary" "numbers-aux" "floor-aux" "ffloor-aux" "ceiling-aux"
+              "fceiling-aux" "truncate-aux" "ftruncate-aux"
+              "round-aux" "fround-aux")
+       (files "numbers"
+              "floor" "ffloor" "ceiling" "fceiling" "truncate" "ftruncate"
+              "round" "fround"))
+      ((string= group "trig")
+       (files "auxiliary" "numbers-aux" "exp-aux")
+       (files "numbers"
+              "sin" "cos" "tan" "asin" "acos" "atan" "sinh" "cosh" "tanh"
+              "asinh" "acosh" "atanh" "exp" "log" "cis" "phase"))
+      ((string= group "math")
+       (files "auxiliary" "numbers-aux" "times-aux" "division-aux"
+              "gcd-aux")
+       (files "numbers"
+              "number-comparison" "max" "min" "times" "plus" "minus"
+              "divide" "oneplus" "oneminus" "gcd" "incf" "decf" "lcm"
+              "isqrt" "random" "random-state-p" "make-random-state"
+              "numerator-denominator" "parse-integer" "rational"
+              "rationalize" "real" "upgraded-complex-part-type"
+              "arithmetic-error"))
+      ((string= group "fields")
+       (files "auxiliary" "numbers-aux")
+       (files "numbers"
+              "deposit-field" "dpb" "ldb" "mask-field"))
+      ((string= group "readforms")
+       (files "auxiliary" "reader-aux")
+       (files "reader"
+              "reader-test" "read" "dispatch-macro-characters"))
+      ((string= group "suppress")
+       (files "auxiliary" "reader-aux")
+       (files "reader"
+              "read-suppress"))
+      ((string= group "tokens")
+       (files "auxiliary" "reader-aux")
+       (files "reader"
+              "syntax-tokens"))
+      ((string= group "syntax")
+       (files "auxiliary" "reader-aux")
+       (files "reader"
+              "syntax"))
       ((string= group "flow")
        (files "data-and-control-flow"
               "and" "or" "if" "cond" "when" "unless" "not-and-null" "prog1" "prog2"

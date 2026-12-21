@@ -72,7 +72,7 @@
         (values (elisp:truncate (scale-float fraction bits)) (- exponent bits) (elisp:truncate sign))))))
 
 (deftype bignum () '(and integer (not fixnum)))
-(deftype keyword () '(satisfies keywordp))
+(deftype keyword () '(and symbol (satisfies keywordp)))
 
 (defun rational (real)
   (if (rationalp real) real
@@ -133,6 +133,10 @@
            (exp (* power (log base)))))
         (t (sxcl--float-power (float base) (float power)))))
 
+
+(defun sxcl--cl-make-random-state (&optional state)
+  (check-type state (or boolean random-state))
+  (elisp:make-random-state state))
 
 (defun random (limit &optional (state *random-state*))
   (unless (and (or (integerp limit) (floatp limit)) (plusp limit))
@@ -341,7 +345,12 @@
 
 (defun exp (z)
   (if (complexp z) (* (exp (realpart z)) (cis (imagpart z)))
-    (elisp:exp (float z))))
+    (let ((result (elisp:exp (float z))))
+      (cond ((> result most-positive-double-float)
+             (error 'floating-point-overflow :operation 'exp :operands (list z)))
+            ((zerop result)
+             (error 'floating-point-underflow :operation 'exp :operands (list z)))
+            (t result)))))
 
 (defun log (z &optional base)
   (cond (base (if (zerop base) (float base) (/ (log z) (log base))))
@@ -363,8 +372,11 @@
   (if (and (realp z) (<= -1 z 1)) (elisp:acos (float z))
     (- (/ pi 2) (asin z))))
 
-(defun atan (y &optional x)
-  (cond (x (elisp:atan (float y) (float x)))
+(defun atan (y &optional (x nil supplied))
+  (when supplied
+    (check-type y real)
+    (check-type x real))
+  (cond (supplied (elisp:atan (float y) (float x)))
         ((complexp y)
          (let ((iy (* (complex 0 1) y)))
            (* (complex 0 1/2) (- (log (- 1 iy)) (log (+ 1 iy))))))

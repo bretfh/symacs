@@ -21,9 +21,12 @@
 
 (defun compiled-function-p (object)
   (or (elisp:subrp object) (elisp:compiled-function-p object)
-      (sxcl--compiled-closure-p object)))
+      ;; A generic's entry closure only dispatches. Compiling that
+      ;; closure says nothing about the methods in the live generic.
+      (and (sxcl--compiled-closure-p object)
+           (not (elisp:gethash object sxcl--generic-names)))))
 
-(deftype compiled-function () '(satisfies compiled-function-p))
+(deftype compiled-function () '(and function (satisfies compiled-function-p)))
 
 (defun function-lambda-expression (function)
   "Return the retained lambda, possible lexical context and source name."
@@ -167,10 +170,12 @@
              (sxcl--compiler-lambda ,block ,params ,@body))
        ',name)))
 
-(defun documentation (name kind)
+(defmethod documentation (name kind)
   (case kind
-    (function (if (functionp name) (elisp:gethash name sxcl--function-docs)
-                (elisp:get (sxcl--function-name name) 'sxcl-function-doc)))
+    (function (let ((generic (elisp:gethash name sxcl--generic-names)))
+                (if (and (functionp name) (not generic))
+                    (elisp:gethash name sxcl--function-docs)
+                  (elisp:get (or generic (sxcl--function-name name)) 'sxcl-function-doc))))
     (setf (elisp:get name 'sxcl-setf-doc))
     (compiler-macro (elisp:get (sxcl--function-name name) 'sxcl-compiler-macro-doc))
     (variable (elisp:get name 'variable-documentation))
@@ -180,13 +185,16 @@
     (otherwise
      (when (eq kind t)
        (cond ((functionp name) (documentation name 'function))
+             ((typep name 'method) (elisp:gethash name sxcl--function-docs))
              ((typep name 'method-combination)
               (documentation (car (slot-value name 'sxcl--options)) 'method-combination)))))))
 
-(defun (setf documentation) (text name kind)
+(defmethod (setf documentation) (text name kind)
   (case kind
-    (function (if (functionp name) (elisp:puthash name text sxcl--function-docs)
-                (put (sxcl--function-name name) 'sxcl-function-doc text)))
+    (function (let ((generic (elisp:gethash name sxcl--generic-names)))
+                (if (and (functionp name) (not generic))
+                    (elisp:puthash name text sxcl--function-docs)
+                  (put (or generic (sxcl--function-name name)) 'sxcl-function-doc text))))
     (setf (put name 'sxcl-setf-doc text))
     (compiler-macro (put (sxcl--function-name name) 'sxcl-compiler-macro-doc text))
     (variable (put name 'variable-documentation text))
@@ -200,5 +208,10 @@
      (unless (elisp:get name 'sxcl-structure) (error "Undefined structure ~S" name))
      (put name 'sxcl-type-doc text))
     (type (put (if (symbolp name) name (sxcl--class-key name)) 'sxcl-type-doc text))
-    (otherwise (error "Unsupported documentation type %S" kind)))
+    (otherwise
+     (cond ((and (eq kind t) (functionp name))
+            (setf (documentation name 'function) text))
+           ((and (eq kind t) (typep name 'method))
+            (elisp:puthash name text sxcl--function-docs))
+           (t (error "Unsupported documentation type %S" kind)))))
   text)

@@ -473,17 +473,27 @@
     (cond
      ((and prior (fboundp name) (eq prior (elisp:symbol-function name)))
       (unless (or (null shape) (null (elisp:get name 'sxcl-method-shape))
-                  (and redefine (null (elisp:get name 'sxcl-methods)))
+                  (and redefine
+                       (or (not (elisp:get name 'sxcl-methods))
+                           (and (eq redefine t)
+                                (every (lambda (method)
+                                         (memq method (elisp:get name 'sxcl-inline-methods)))
+                                       (elisp:get name 'sxcl-methods)))))
                   (equal shape (elisp:get name 'sxcl-method-shape)))
-        (error "Incongruent parameters for %S" name))
+        (elisp:sxcl--program-error "Incongruent parameters for %S" name))
       prior)
-     ((fboundp name) (error "Ordinary function already defined for %S" name)))))
+     ((fboundp name) (elisp:sxcl--program-error "Ordinary function already defined for %S" name)))))
 
-(defun sxcl--ensure-generic (name shape params fn explicit policy &optional option)
+(defun sxcl--ensure-generic (name shape params fn explicit policy &optional option generic-class)
   (let* ((prior (sxcl--check-generic name shape explicit))
          (learn (and prior shape (not (elisp:get name 'sxcl-method-shape))))
          (combination (if option (sxcl--check-combination option)
                         (and prior (elisp:get name 'sxcl-combination)))))
+    (when generic-class
+      (setq generic-class (sxcl--class-key (if (symbolp generic-class)
+                                               (find-class generic-class) generic-class)))
+      (unless (memq 'standard-generic-function (elisp:get generic-class 'sxcl-cpl))
+        (error "Expected a generic function class, got %S" generic-class)))
     (when (and prior explicit)
       ;; Previous inline methods will be removed by this DEFGENERIC.
       (dolist (method (elisp:get name 'sxcl-methods))
@@ -498,6 +508,8 @@
       (if (eq explicit :ensure)
           (elisp:puthash prior (cons params (cdr (sxcl-definition prior))) sxcl--definitions)
         (sxcl--remember-definition prior params)))
+    (when (or generic-class (not prior))
+      (put name 'sxcl-generic-class (or generic-class 'standard-generic-function)))
     (unless prior
       (sxcl--define-function name fn params nil t)
       (put name 'sxcl-methods nil)
@@ -572,7 +584,7 @@
   (put name 'sxcl-methods (cons method (elisp:get name 'sxcl-methods)))
   method)
 
-(defun sxcl--register-method (name qualifier specs policy fn)
+(defun sxcl--register-method (name qualifier specs policy fn &optional doc)
   (setq specs (mapcar (lambda (spec)
                         (if (consp spec) spec (sxcl--class-key (find-class spec))))
                       specs))
@@ -582,6 +594,7 @@
                      (t (list qualifier))))
          (method (vector keys specs fn policy (elisp:get name 'sxcl-method-shape)
                         nil sxcl--method-tag)))
+    (when doc (elisp:puthash method doc sxcl--function-docs))
     (sxcl--remember-definition method nil)
     (sxcl--attach-method name method t)))
 
@@ -611,13 +624,13 @@
           (error "Invalid generic keyword parameter %S" spec))))
     policy))
 
-(defun sxcl--generic-form (name vars tail doc genericp policy &optional combination)
+(defun sxcl--generic-form (name vars tail doc genericp policy &optional combination generic-class)
   ;; Keep the entry point stable when an empty generic changes arity.
   ;; Dispatch checks the current shape before selecting any methods.
   (let ((args (gensym)) (shape (sxcl--generic-shape vars tail genericp)))
     `(sxcl--ensure-generic ',name ',shape ',(append vars tail)
        (lambda (&rest ,args) ,@(if doc (list doc) nil) (sxcl--dispatch ',name ,args))
-       ,genericp ',policy ',combination)))
+       ,genericp ',policy ',combination ',generic-class)))
 
 (defun sxcl--method-keyword (name)
   (and (symbolp name) (string-match "^&" (symbol-name name))))
@@ -635,10 +648,10 @@
   (let ((remaining (copy-sequence vars)) (indices nil))
     (dolist (var order)
       (unless (memq var remaining)
-        (error "Duplicate or unknown generic argument %S" var))
+        (elisp:sxcl--program-error "Duplicate or unknown generic argument %S" var))
       (push (- (length vars) (length (memq var vars))) indices)
       (setq remaining (delq var remaining)))
-    (when remaining (error "Missing generic arguments %S" remaining))
+    (when remaining (elisp:sxcl--program-error "Missing generic arguments %S" remaining))
     (unless (equal order vars) (nreverse indices))))
 
 (defun sxcl--standard-meta-class (class expected)
@@ -654,12 +667,12 @@
                                  (argument-precedence-order nil orderp)
                                  (documentation nil docp) declare environment
                                  (method-class 'standard-method)
-                                 (generic-function-class 'standard-generic-function)
+                                 (generic-function-class nil classp)
                                  (method-combination nil combinationp))
   "Create or update a generic, retaining its identity and installed methods."
   (declare (ignore environment))
   (sxcl--standard-meta-class method-class 'standard-method)
-  (sxcl--standard-meta-class generic-function-class 'standard-generic-function)
+  (when (and classp (null generic-function-class)) (error "Missing generic function class"))
   (sxcl--generic-declarations declare)
   (when (and documentation (not (stringp documentation)))
     (error "Expected generic function documentation"))
@@ -671,7 +684,7 @@
                    (unless (typep method-combination 'method-combination)
                      (error "Expected a method combination object"))
                    (slot-value method-combination 'sxcl--options))))
-    (when (and prior (not (or supplied orderp docp combinationp)))
+    (when (and prior (not (or supplied orderp docp combinationp classp)))
       (return-from ensure-generic-function prior))
     (while (and tail (not (sxcl--method-keyword (car tail))))
       (push (sxcl--variable (pop tail)) vars))
@@ -684,19 +697,22 @@
                     (and prior (not supplied) (elisp:get name 'sxcl-precedence))))
            (gf (sxcl--ensure-generic name shape params
                  (or prior (lambda (&rest args) (sxcl--dispatch name args)))
-                 :ensure policy option)))
+                 :ensure policy option generic-function-class)))
       (put name 'sxcl-precedence order)
       (when docp (put name 'sxcl-function-doc documentation))
       gf)))
 
 (defmacro defgeneric (function params &rest options)
   (let ((name (sxcl--function-name function)) (vars nil) (doc nil) (methods nil)
-        (order nil) (combination nil))
+        (order nil) (combination nil) (generic-class nil))
     (while (and params (not (sxcl--method-keyword (car params))))
       (push (sxcl--variable (pop params)) vars))
     (setq vars (nreverse vars))
     (dolist (option options)
-      (cond ((eq (car option) :documentation) (setq doc (cadr option)))
+      (cond ((eq (car option) :documentation)
+             (unless (and (not doc) (= (length option) 2) (stringp (second option)))
+               (elisp:sxcl--program-error "Invalid or repeated documentation for %S" name))
+             (setq doc (second option)))
             ((eq (car option) 'declare)
              ;; Only OPTIMIZE is portable on the generic itself. Keep the
              ;; hints local rather than proclaiming a global policy.
@@ -704,19 +720,21 @@
             ((eq (car option) :method-class)
              (sxcl--standard-meta-class (second option) 'standard-method))
             ((eq (car option) :generic-function-class)
-             (sxcl--standard-meta-class (second option) 'standard-generic-function))
+             (unless (and (= (length option) 2) (second option) (not generic-class))
+               (elisp:sxcl--program-error "Invalid or repeated generic function class for %S" name))
+             (setq generic-class (second option)))
             ((eq (car option) :argument-precedence-order)
-             (when order (error "Duplicate :argument-precedence-order for %S" name))
+             (when order (elisp:sxcl--program-error "Duplicate :argument-precedence-order for %S" name))
              (setq order option))
             ((eq (car option) :method-combination)
              (when (or combination (not (cdr option)))
-               (error "Invalid or repeated method combination for %S" name))
+               (elisp:sxcl--program-error "Invalid or repeated method combination for %S" name))
              (setq combination (cdr option)))
             ((eq (car option) :method)
              (push `(defmethod ,function ,@(cdr option)) methods))
-            (t (error "Unsupported generic function option %S" option))))
+            (t (elisp:sxcl--program-error "Unsupported generic function option %S" option))))
     `(progn
-       ,(sxcl--generic-form name vars params doc t (sxcl--generic-policy vars params t) combination)
+       ,(sxcl--generic-form name vars params doc t (sxcl--generic-policy vars params t) combination generic-class)
        (put ',name 'sxcl-function-doc ,doc)
        ;; An explicit defgeneric resets an omitted order to left-to-right.
        ;; Later defmethod forms must keep the order chosen here.
@@ -727,7 +745,7 @@
   (let* ((name (sxcl--function-name function))
          (block-name (if (consp function) (cadr function) function))
          (qualifiers nil) (params nil)
-         (vars nil) (specs nil) (declarations nil) (policy nil)
+         (vars nil) (specs nil) (declarations nil) (doc nil) (policy nil)
          (next (gensym)) (args (gensym)) (new (gensym))
          (gf (gensym)) (self (gensym)))
     (while (and forms (not (listp (car forms)))) (push (pop forms) qualifiers))
@@ -742,8 +760,10 @@
               ((and (eq (car spec) 'eql) (= (length spec) 2))
                (push `(list 'eql ,(cadr spec)) specs))
               (t (error "Bad specializer %S" spec)))))
-    (while (eq (and (consp (car forms)) (car (car forms))) 'declare)
-      (push (pop forms) declarations))
+    (while (or (and (consp (car forms)) (eq (caar forms) 'declare))
+               (and (not doc) (cdr forms) (stringp (car forms))))
+      (if (stringp (car forms)) (setq doc (pop forms))
+        (push (pop forms) declarations)))
     (setq vars (nreverse vars) policy (sxcl--generic-policy vars params nil))
     `(progn
        ,(sxcl--generic-form name vars params nil nil policy)
@@ -755,7 +775,8 @@
                       (apply #'no-next-method ,gf ,self ,new))))
              (apply (lambda ,(sxcl--method-params (append vars params) policy)
                       ,@(nreverse declarations)
-                      (block ,block-name ,@forms)) ,args)))))))
+                      (block ,block-name ,@forms)) ,args)))
+         ,doc))))
 
 ;; Initargs are local to an operation. A keyword on an applicable
 ;; INITIALIZE-INSTANCE method does not license it on REINITIALIZE-INSTANCE.
@@ -849,6 +870,13 @@
 (defmethod class-name ((class class))
   (sxcl--public-class-name class))
 (defgeneric (setf class-name) (name class))
+(defmethod make-instances-obsolete ((name symbol))
+  (make-instances-obsolete (find-class name))
+  name)
+
+(defmethod make-instances-obsolete ((class standard-class))
+  (sxcl--invalidate-instances class))
+
 (defmethod (setf class-name) ((name symbol) (class class))
   (setf (gethash class sxcl--class-names) name))
 
@@ -870,7 +898,7 @@
 (defun sxcl--specializer-name (spec)
   (if (and (consp spec) (eq (car spec) 'eql) (= (length spec) 2))
       spec
-    (sxcl--class-key spec)))
+    (sxcl--class-key (if (symbolp spec) (find-class spec) spec))))
 
 (defgeneric find-method (generic qualifiers specializers &optional errorp))
 (defmethod find-method ((generic standard-generic-function) qualifiers specializers

@@ -234,7 +234,10 @@
 (sxcl-source-error "(defstruct (sxcl-bad (:include sxcl-label (missing 1))))")
 (sxcl-source-error "(defstruct (sxcl-bad (:include sxcl-label)) text)")
 (sxcl-source-error "#S(sxcl-label :id 1 :unknown nil)")
-(sxcl-source-error "#S(sxcl-label :id 1 :id 2)")
+(sxcl-object-check
+ "(let ((item #S(sxcl-label :id 1 :id 2 :allow-other-keys t :other 3)))
+    (values (sxcl-label-id item) (sxcl-label-text item)))"
+ '(1 7))
 (sxcl-object-check
  "(defstruct (sxcl-base-pair (:conc-name nil)) sxcl-common-x)
   (defstruct (sxcl-child-pair (:include sxcl-base-pair) (:conc-name nil))

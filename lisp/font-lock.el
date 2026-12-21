@@ -981,28 +981,19 @@ see the variables `c-font-lock-extra-types', `c++-font-lock-extra-types',
 	 ;; contain the new keywords.
 	 (font-lock-update-removed-keyword-alist mode keywords how))
 	(t
-	 ;; Otherwise set or add the keywords now.
-	 ;; This is a no-op if it has been done already in this buffer
-	 ;; for the correct major mode.
-	 (font-lock-set-defaults)
-	 (let ((was-compiled (eq (car font-lock-keywords) t)))
-	   ;; Bring back the user-level (uncompiled) keywords.
-	   (if was-compiled
-	       (setq font-lock-keywords (cdr font-lock-keywords)))
-	   ;; Now modify or replace them.
-	   (if (eq how 'set)
-	       (setq font-lock-keywords keywords)
-	     (font-lock-remove-keywords nil keywords) ;to avoid duplicates
-	     (let ((old (if (eq (car-safe font-lock-keywords) t)
-			    (cdr font-lock-keywords)
-			  font-lock-keywords)))
-	       (setq font-lock-keywords (if how
-					    (append old keywords)
-					  (append keywords old)))))
-	   ;; If the keywords were compiled before, compile them again.
-	   (if was-compiled
-	       (setq font-lock-keywords
-		     (font-lock-compile-keywords font-lock-keywords)))))))
+         ;; Editing rules must not toggle fontification. In batch mode
+         ;; enabling Font Lock clears all keywords, including inherited ones.
+         (font-lock-set-defaults-1)
+         (let ((old (if (eq (car-safe font-lock-keywords) t)
+                        (cadr font-lock-keywords) font-lock-keywords)))
+           (setq old (copy-sequence old))
+           (dolist (keyword keywords)
+             (setq old (delete keyword old)))
+           (setq font-lock-keywords
+                 (font-lock-compile-keywords
+                  (cond ((eq how 'set) keywords)
+                        (how (append old keywords))
+                        (t (append keywords old)))))))))
 
 (defun font-lock-update-removed-keyword-alist (mode keywords how)
   "Update `font-lock-removed-keywords-alist' when adding new KEYWORDS to MODE."
@@ -1094,7 +1085,7 @@ happens, so the major mode can be corrected."
 		       font-lock-removed-keywords-alist))))))
 	(t
 	 ;; Otherwise remove it immediately.
-	 (font-lock-set-defaults)
+	 (font-lock-set-defaults-1)
 	 (let ((was-compiled (eq (car font-lock-keywords) t)))
 	   ;; Bring back the user-level (uncompiled) keywords.
 	   (if was-compiled
@@ -1824,7 +1815,7 @@ START should be at the beginning of a line."
 					font-lock-syntactic-keywords)))
   ;; Get down to business.
   (let ((case-fold-search font-lock-keywords-case-fold-search)
-	(keywords (cdr font-lock-syntactic-keywords))
+	(keywords (cddr font-lock-syntactic-keywords))
 	keyword matcher highlights)
     (while keywords
       ;; Find an occurrence of `matcher' from `start' to `end'.
@@ -1911,7 +1902,7 @@ START should be at the beginning of a line."
       (setq font-lock-keywords
 	    (font-lock-compile-keywords font-lock-keywords)))
     (let* ((case-fold-search font-lock-keywords-case-fold-search)
-	   (keywords (cdr font-lock-keywords))
+	   (keywords (cddr font-lock-keywords))
 	   (bufname (buffer-name))
 	   (progress 5) (old-progress 5)
 	   (iter 0)
@@ -1990,7 +1981,7 @@ START should be at the beginning of a line."
 Each keyword has the form (MATCHER HIGHLIGHT ...).  See `font-lock-keywords'."
   (if (eq (car-safe keywords) t)
       keywords
-    (cons t (mapcar 'font-lock-compile-keyword keywords))))
+    (cons t (cons keywords (mapcar 'font-lock-compile-keyword keywords)))))
 
 (defun font-lock-compile-keyword (keyword)
   (cond ((nlistp keyword)		; Just MATCHER

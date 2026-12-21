@@ -2188,15 +2188,17 @@ read_atom_0(Lisp_Object readcharfun, Emchar firstchar, int *saw_a_backslash,
 		if (!quoted) {
 			/* Changing syntax to constituent does not remove the
 			   invalid constituent trait of spaces and controls. */
+			if (cl && NILP(entry) && (c == 8 || c == 127))
+				signal_error(Qinvalid_read_syntax, list1(make_char(c)));
 			if (cl && CHARP(entry) && (c <= 32 || c == 127)
-			    && syntax > 32 && !(syntax < 128 && strchr("()[]\"';,|\\`", syntax)))
+			    && syntax > 32 && !(syntax < 128 && strchr("()\"';,|\\`", syntax)))
 				signal_error(Qinvalid_read_syntax, list1(make_char(c)));
 			if (CONSP(entry)) {
 				if (NILP(XCAR(entry)))
 					break;
 			} else if (syntax <= 040 || syntax == '"' || syntax == '\''
 				   || syntax == ';' || syntax == '(' || syntax == ')'
-				   || syntax == '[' || syntax == ']' || (!cl && syntax == '#')
+				   || (!cl && (syntax == '[' || syntax == ']' || syntax == '#'))
 #ifndef HAVE_FPFLOAT
 				   || (!cl && syntax == '.')
 #endif
@@ -2246,6 +2248,11 @@ read_atom(Lisp_Object readcharfun, Emchar firstchar, int uninterned_symbol)
 				  sxcl_source_p(readcharfun));
 	char *read_ptr = (char *)
 	    resizing_buffer_stream_ptr(XLSTREAM(Vread_buffer_stream));
+
+	/* The token is consumed, including escapes, but a discarded form
+	   must not intern symbols, parse numbers or validate dot syntax. */
+	if (sxcl_source_p(readcharfun) && sxcl_suppress_p())
+		return Qnil;
 
 	/* Only a complete, unescaped dot token separates a pair in CL.
 	   A leading dot may also start a number or an ordinary symbol. */
@@ -2303,7 +2310,8 @@ read_atom(Lisp_Object readcharfun, Emchar firstchar, int uninterned_symbol)
 				p1++;
 #ifdef HAVE_FPFLOAT
 			/* Integers can have trailing decimal points.  */
-			if (p1 > read_ptr && p1 < p && *p1 == '.')
+			if (p1 > read_ptr && p1[-1] >= '0' && p1[-1] <= '9'
+			    && p1 < p && *p1 == '.')
 				p1++;
 #endif
 			if (p1 == p) {
@@ -2698,7 +2706,7 @@ sxcl_read_character(Lisp_Object stream)
 		signal_error(Qend_of_file, list1(stream));
 
 	/* A terminating character immediately after #\ denotes itself. */
-	while (c > 040 && (c > 127 || !strchr("()[];\"'#,\\`", c))) {
+	while (c > 040 && (c > 127 || !strchr("();\"'#,\\`", c))) {
 		if (len) {
 			Lisp_Object entry = sxcl_reader_entry(stream, c);
 			if (CONSP(entry) && NILP(XCAR(entry)))
@@ -2780,6 +2788,8 @@ reader_nextchar_or_eof(Lisp_Object readcharfun)
 	switch (syntax) {
 	default:
 		{
+			if (sxcl_source_p(readcharfun) && (syntax == 8 || syntax == 127))
+				signal_error(Qinvalid_read_syntax, list1(make_char(c)));
 			/* Ignore whitespace and control characters */
 			if (syntax <= 040)
 				goto retry;
@@ -2948,7 +2958,7 @@ retry:
 	Lisp_Object entry = sxcl_reader_entry(readcharfun, c);
 	if (CHARP(entry)) {
 		Emchar syntax = XCHAR(entry);
-		if (syntax < 128 && strchr("()[]\"'#,`", syntax))
+		if (syntax < 128 && strchr("()\"'#,`", syntax))
 			c = syntax;
 		else
 			return read_atom(readcharfun, c, 0);
@@ -3068,10 +3078,15 @@ retry:
 		return read_list(readcharfun, ')', 1, 1);
 	}
 	case '[':
+		if (sxcl_source_p(readcharfun))
+			return read_atom(readcharfun, c, 0);
 		return read_vector(readcharfun, ']');
 
-	case ')':
 	case ']':
+		if (sxcl_source_p(readcharfun))
+			return read_atom(readcharfun, c, 0);
+		/* Fall through. */
+	case ')':
 		/* #### - huh? these don't do what they seem... */
 		return noseeum_cons(Qunbound, make_char(c));
 	case '.': {
@@ -3091,6 +3106,31 @@ retry:
 	case '#': {
 		c = readchar(readcharfun);
 		if (sxcl_source_p(readcharfun)) {
+			/* Suppression ignores numeric arguments, even those too
+			   large to represent. Consume the subform using its own
+			   syntax so nested reader macros and EOF still work. */
+			if (sxcl_suppress_p()) {
+				while (c >= '0' && c <= '9') {
+					QUIT;
+					c = readchar(readcharfun);
+				}
+				switch (c) {
+				case '#':
+					return Qnil;
+				case '(':
+					read_list(readcharfun, ')', 1, 1);
+					return Qnil;
+				case '*': case ':': case 'r': case 'R':
+				case 'b': case 'B': case 'o': case 'O':
+				case 'x': case 'X':
+					return read_integer(readcharfun, 10);
+				case '\'': case '=': case '.':
+				case 'a': case 'A': case 's': case 'S':
+				case 'p': case 'P': case 'c': case 'C':
+					read0(readcharfun);
+					return Qnil;
+				}
+			}
 			if (c == '<')
 				signal_error(Qinvalid_read_syntax, list1(build_string("#<")));
 			if (c == '(')
@@ -3356,13 +3396,13 @@ bad_intervals:
 		case '9': {
 			/* Reader forms that can reuse previously read
 			   objects.  */
-			int n = 0;
+			EMACS_INT n = 0;
 			Lisp_Object found;
 
 			/* Decimal prefixes end with a dispatch character, which
 			   read_integer would try to parse as part of the token. */
 			while (c >= '0' && c <= '9') {
-				if (n > (INT_MAX - (c - '0')) / 10)
+				if (n > (EMACS_INT_MAX - (c - '0')) / 10)
 					read_syntax_error("Reader prefix too large");
 				n = n * 10 + (c - '0');
 				c = readchar(readcharfun);
@@ -3394,7 +3434,7 @@ bad_intervals:
 							     make_int(n), value));
 				}
 				if (c == 'r' || c == 'R')
-					return read_integer(readcharfun, n);
+					return read_integer(readcharfun, n <= 36 ? (int)n : 0);
 				if (c == 'a' || c == 'A') {
 					value = read0(readcharfun);
 					GCPRO1(value);
@@ -3595,6 +3635,7 @@ isfloat_string(const char *cp)
 		&& (state == (LEAD_INT | DOT_CHAR | TRAIL_INT)
 		    || state == (DOT_CHAR | TRAIL_INT)
 		    || state == (LEAD_INT | E_CHAR | EXP_INT)
+		    || state == (LEAD_INT | DOT_CHAR | E_CHAR | EXP_INT)
 		    || state ==
 		    (LEAD_INT | DOT_CHAR | TRAIL_INT | E_CHAR | EXP_INT)
 		    || state == (DOT_CHAR | TRAIL_INT | E_CHAR | EXP_INT)));
@@ -3799,7 +3840,7 @@ sequence_reader(Lisp_Object readcharfun,
 		else
 			unreadchar(readcharfun, ch);
 #ifdef FEATUREP_SYNTAX
-		if (ch == ']')
+		if (ch == ']' && !sxcl_source_p(readcharfun))
 			read_syntax_error("\"]\" in a list");
 		else if (ch == ')')
 			read_syntax_error("\")\" in a vector");
@@ -3839,7 +3880,7 @@ read_list_conser(Lisp_Object readcharfun, void *state, Charcount len)
 			/* deal with #+, #- reader macros */
 			unreadchar(readcharfun, s->terminator);
 			goto done;
-		} else if (ch == ']')
+		} else if (ch == ']' && !sxcl_source_p(readcharfun))
 			read_syntax_error("']' in a list");
 		else if (ch == ')')
 			read_syntax_error("')' in a vector");
@@ -3847,6 +3888,8 @@ read_list_conser(Lisp_Object readcharfun, void *state, Charcount len)
 #endif
 		if (ch != '.')
 			signal_simple_error("BUG! Internal reader error", elt);
+		else if (NILP(s->tail) && sxcl_source_p(readcharfun))
+			read_syntax_error("Missing object before dot");
 		else if (!s->allow_dotted_lists)
 			read_syntax_error("\".\" in a vector");
 		else {

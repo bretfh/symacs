@@ -263,27 +263,15 @@ Lisp_Object read_bigq_string(char *cp)
 
 	bigq_init(bq);
 
-	/* The GMP version of bigq_set_string (mpq_set_str) has the following
-	   limitations:
-	   - If p starts with a '+' sign, it does nothing; i.e., it leaves its
-	   ratio argument untouched.
-	   - If p has a '+' sign after the '/' (e.g., 300/+400), it sets the
-	   numerator from the string, but *leaves the denominator unchanged*.
-	   - If p has trailing nonnumeric characters, it sets the numerator from
-	   the string, but leaves the denominator unchanged.
-	   - If p has more than one '/', (e.g., 1/2/3), then it sets the
-	   numerator from the string, but leaves the denominator unchanged.
-
-	   Therefore, move p past any leading '+' signs, temporarily drop a null
-	   after the numeric characters we are trying to convert, and then put
-	   the nulled character back afterward.  I am not going to fix problem
-	   #2; just don't write ratios that look like that. */
-	if (*cp == '+') {
+	/* isbigq_string accepts decimal digits, including leading zeroes.
+	   GMP rejects an initial plus sign and cannot canonicalize a
+	   zero denominator. Report it through the active Lisp reader. */
+	if (*cp == '+')
 		cp++;
+	if (bigq_set_string(bq, cp, 10) || !bigz_sign(bigq_denominator(bq))) {
+		bigq_fini(bq);
+		signal_error(Qinvalid_read_syntax, list1(build_string("Invalid ratio")));
 	}
-
-	bigq_set_string(bq, cp, 0);
-	bigq_canonicalize(bq);
 
 	result = ent_mpq_downgrade_maybe(bq);
 
@@ -424,7 +412,7 @@ static Lisp_Object
 ent_neg_BIGZ_T(Lisp_Object l)
 {
 	bigz_neg(ent_scratch_bigz, XBIGZ_DATA(l));
-	return make_bigz_bz(ent_scratch_bigz);
+	return ent_mpz_downgrade_maybe(ent_scratch_bigz);
 }
 
 static Lisp_Object
@@ -1030,7 +1018,7 @@ static Lisp_Object
 ent_diff_FLOAT_T_BIGQ_T(Lisp_Object l, Lisp_Object r)
 {
 	return __ent_binop_lift_2(
-		ASE_BINARY_OP_SUM, FLOAT_T, l, BIGQ_T, r, NULL);
+		ASE_BINARY_OP_DIFF, FLOAT_T, l, BIGQ_T, r, NULL);
 }
 #endif
 

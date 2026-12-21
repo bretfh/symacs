@@ -176,12 +176,14 @@ The new mode runs the hook constructed by the function
 	(declare-abbrev t)
 	(declare-syntax t)
 	(hook (derived-mode-hook-name child))
+	(after-hook nil)
 	(group nil))
 
     ;; Process the keyword args.
     (while (keywordp (car body))
       (case (pop body)
 	(:group (setq group (pop body)))
+	(:after-hook (push (pop body) after-hook))
 	(:abbrev-table (setq abbrev (pop body)) (setq declare-abbrev nil))
 	(:syntax-table (setq syntax (pop body)) (setq declare-syntax nil))
 	(t (pop body))))
@@ -229,7 +231,9 @@ The new mode runs the hook constructed by the function
 	  ,(when abbrev `(setq local-abbrev-table ,abbrev))
 					; Splice in the body (if any).
 	  ,@body
-	  )
+          ,@(when after-hook
+              `((push (lambda () ,@(nreverse after-hook))
+                      delayed-after-hook-functions))))
 	 ;; Run the hooks, if any.
 	 ;; Make the generated code work in older Emacs versions
 	 ;; that do not yet have run-mode-hooks.
@@ -489,6 +493,13 @@ Type q to bury this buffer, g to revert it and h for help."
   (use-local-map special-mode-map)
   (run-mode-hooks 'special-mode-hook))
 
+(define-derived-mode prog-mode fundamental-mode "Prog"
+  "Base major mode for programming languages."
+  (set (make-local-variable 'parse-sexp-ignore-comments) t)
+  (when (boundp 'mode-require-final-newline)
+    (set (make-local-variable 'require-final-newline) mode-require-final-newline)))
+
+(provide 'prog-mode)
 (provide 'derived)
 
 ;;; derived.el ends here

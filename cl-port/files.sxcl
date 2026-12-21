@@ -3,6 +3,7 @@
 
 (defclass file-stream (stream)
   ((path :initarg :path :reader sxcl--stream-path)
+   (target :initarg :target :reader sxcl--stream-target)
    (binary :initarg :binary :initform nil :reader sxcl--binary-element)))
 
 (defun sxcl--binary-file-p (stream) (if (sxcl--binary-element stream) t nil))
@@ -33,9 +34,17 @@
   (:report (lambda (c s)
              (format s "~A: ~A" (sxcl--file-reason c) (namestring (file-error-pathname c))))))
 
+(defun sxcl--file-target (merged)
+  (let* ((p (if (pathname-host merged) (translate-logical-pathname merged) merged))
+         (dir (directory-namestring p))
+         (base (elisp:file-name-as-directory
+                (elisp:expand-file-name (if (zerop (length dir)) "." dir)))))
+    (sxcl--make-pathname-from-components
+     nil nil (sxcl--unix-directory (pathname base))
+     (pathname-name p) (pathname-type p) (pathname-version p))))
+
 (defun sxcl--physical-path (path &optional (defaults *default-pathname-defaults*))
-  (let ((p (merge-pathnames path defaults)))
-    (if (pathname-host p) (merge-pathnames (translate-logical-pathname p) "") p)))
+  (sxcl--file-target (merge-pathnames path defaults)))
 
 (defun sxcl--file-fail (path reason)
   (error 'file-error :pathname path :reason reason))
@@ -46,7 +55,7 @@
   (let ((p (merge-pathnames path)))
     (when (wild-pathname-p p)
       (sxcl--file-fail (pathname path) "Expected a single file"))
-    (if (pathname-host p) (sxcl--physical-path p) p)))
+    (sxcl--file-target p)))
 
 (defun probe-file (path)
   (let* ((full (sxcl--single-file path)) (file (namestring full)))
@@ -246,7 +255,9 @@
                                 :error)
                                (t :create)))
                        (external-format :default))
-  (let* ((path (sxcl--single-file filespec))
+  (let* ((requested (pathname filespec))
+         (path (sxcl--single-file requested))
+         (logical (and (pathname-host requested) requested))
          (name (namestring path))
          (binary (sxcl--file-binary-type element-type))
          (exists (elisp:file-exists-p name)))
@@ -274,7 +285,8 @@
             (sxcl--file-fail path "Cannot write file"))
           (let* ((mode (if exists if-exists :create))
                  (text (if (memq mode '(:append :overwrite)) (sxcl--file-elements path name binary) ""))
-                 (out (make-instance 'sxcl-file-output :path (if exists (truename path) path)
+                 (target (if exists (truename path) path))
+                 (out (make-instance 'sxcl-file-output :path (or logical target) :target target
                                      :direction direction :mode mode :binary binary
                                      :text text :start 0 :end (length text))))
             (when (eq mode :append) (file-position out :end))
@@ -282,10 +294,10 @@
          (t
           (unless exists (sxcl--file-output name "" :create))
           (if (eq direction :probe)
-              (let ((s (make-instance 'file-stream :path path :direction :probe :binary binary)))
+              (let ((s (make-instance 'file-stream :path (or logical path) :target path :direction :probe :binary binary)))
                 (close s) s)
             (let ((text (sxcl--file-elements path name binary)))
-              (make-instance 'sxcl-file-input :path path :direction :input :binary binary
+              (make-instance 'sxcl-file-input :path (or logical path) :target path :direction :input :binary binary
                              :text text :start 0 :end (length text))))))
       (elisp:file-error (e) (sxcl--file-fail path (princ-to-string e))))))
 
@@ -329,7 +341,7 @@
   ;; Sequential output need not keep every flushed byte in the heap.
   ;; A later seek can turn it into random access.
   (or (sxcl--input-text out)
-      (let ((path (pathname out)))
+      (let ((path (sxcl--stream-target out)))
         (handler-case
             (let ((text (sxcl--file-input (namestring path) (sxcl--binary-file-p out))))
               (unless (= (length text) (sxcl--input-end out))
@@ -417,7 +429,7 @@
     (if (typep stream 'sxcl-file-output) (max size (file-position stream)) size)))
 
 (defun sxcl--publish-file (out)
-  (let* ((path (pathname out)) (mode (sxcl--file-mode out))
+  (let* ((path (sxcl--stream-target out)) (mode (sxcl--file-mode out))
          (chunks (sxcl--output-chunks out))
          (sequential (and (eq mode :append) (not (input-stream-p out))
                           (not (sxcl--file-checkpoint out))

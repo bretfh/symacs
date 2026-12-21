@@ -130,6 +130,11 @@
           (t (sxcl--raise 'type-error (list :datum datum :expected-type
                                            '(or string function symbol condition)))))))
 
+(defun sxcl--native-message (class native)
+  ;; A diagnostic is data. Its text can contain arbitrary FORMAT directives.
+  (make-condition class :format-control "~A"
+                  :format-arguments (list (error-message-string native))))
+
 (defun sxcl--native-condition (native)
   (let ((sxcl--condition-building t))
     (declare (special sxcl--condition-building))
@@ -141,21 +146,21 @@
        (let ((fn (cadr native)))
          (if (elisp:subrp fn)
              (make-condition 'undefined-function :name (elisp:intern (elisp:subr-name fn)))
-           (make-condition 'simple-error :format-control (error-message-string native)))))
+           (sxcl--native-message 'simple-error native))))
       (relation-error
        (let ((bad (member-if-not #'realp (cdr native))))
          (if bad (make-condition 'type-error :datum (car bad) :expected-type 'real)
-           (make-condition 'simple-error :format-control (error-message-string native)))))
+           (sxcl--native-message 'simple-error native))))
       (no-catch (make-condition 'control-error))
       (malformed-property-list
        (make-condition 'type-error :datum (cadr native) :expected-type '(satisfies elisp:proper-list-p)))
       (malformed-list
        (make-condition 'type-error :datum (cadr native) :expected-type '(satisfies elisp:proper-list-p)))
       (wrong-number-of-arguments
-       (make-condition 'sxcl-argument-error :format-control (error-message-string native)))
+       (sxcl--native-message 'sxcl-argument-error native))
       (void-variable (make-condition 'unbound-variable :name (cadr native)))
       (void-function (make-condition 'undefined-function :name (cadr native)))
-      (otherwise (make-condition 'simple-error :format-control (error-message-string native))))))
+      (otherwise (sxcl--native-message 'simple-error native)))))
 
 (defun sxcl--simple-report (text arguments)
   ;; The bootstrap compiler still uses Elisp percent escapes.

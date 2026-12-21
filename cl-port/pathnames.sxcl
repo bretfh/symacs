@@ -226,7 +226,9 @@ wildcard characters if ESCAPE."
 
 (defun sxcl--type-dot (name)
   (let ((i (position #\. name :from-end t)))
-    (and i (plusp i) (not (string= name "..")) i)))
+    ;; A leading dot is part of a Unix filename, except for the
+    ;; wildcard type of a nameless pattern.
+    (and i (or (plusp i) (string= name ".*")) (not (string= name "..")) i)))
 
 (defun sxcl--path-part (part)
   (sxcl--path-name-component part 0 (length part) nil nil))
@@ -248,7 +250,7 @@ wildcard characters if ESCAPE."
                       ((= index 1) (sxcl--unix-directory p))
                       (t (let* ((file (file-namestring p)) (dot (sxcl--type-dot file)))
                            (cond ((= index 2)
-                                  (unless (zerop (length file))
+                                  (unless (or (zerop (length file)) (eql dot 0))
                                     (sxcl--path-part (subseq file 0 dot))))
                                  (dot (sxcl--path-part (subseq file (1+ dot))))))))))
     (ecase style
@@ -319,21 +321,18 @@ wildcard characters if ESCAPE."
          (same (equal host (pathname-host default)))
          (name (or (pathname-name p) (and same (pathname-name default))))
          (type (or (pathname-type p) (and same (pathname-type default)))))
-    (if host
-        (let ((dir (pathname-directory p)))
-          (sxcl--make-pathname-from-components
-           host nil (if (and same (eq (first dir) :relative))
-                        (append (pathname-directory default) (rest dir)) dir)
-           name type (or (pathname-version p) (and same (not (pathname-name p))
-                                                  (pathname-version default)) version)))
-      (let* ((dir (if same (directory-namestring default) ""))
-             (base (if (zerop (length dir)) elisp:default-directory (elisp:expand-file-name dir)))
-             (absolute (elisp:file-name-as-directory (elisp:expand-file-name (directory-namestring p) base))))
-        (sxcl--make-pathname-from-components nil nil (sxcl--unix-directory (pathname absolute))
-                                              name type (or (pathname-version p)
-                                                            (and same (not (pathname-name p))
-                                                                 (pathname-version default))
-                                                            version))))))
+    ;; Merging is a component operation. Only file access resolves
+    ;; a relative result against the editor's current directory.
+    (let ((dir (pathname-directory p))
+          (base (and same (pathname-directory default))))
+      (sxcl--make-pathname-from-components
+       host nil (cond ((not dir) base)
+                      ((and base (eq (first dir) :relative))
+                       (append base (rest dir)))
+                      (t dir))
+       name type (or (pathname-version p)
+                     (and same (not (pathname-name p)) (pathname-version default))
+                     version)))))
 
 (defun enough-namestring (path &optional (defaults *default-pathname-defaults*))
   (if (or (pathname-host path) (pathname-host defaults))

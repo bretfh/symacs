@@ -419,4 +419,35 @@ This is similar to `map-char-table', but works only on syntax tables, and
 					     (point)))))
 	  nil)))
 
+(defun subregexp-context-p (regexp pos)
+  "Whether a subexpression can start at POS in REGEXP.
+Skip quoted characters, bracket expressions and repetition bounds."
+  (let ((i 0) context)
+    (while (< i pos)
+      (let ((c (aref regexp i)))
+        (setq i (1+ i))
+        (cond
+         ((eq context 'class)
+          (cond ((eq c ?\]) (setq context nil))
+                ((and (eq c ?\[) (< i pos) (eq (aref regexp i) ?:))
+                 (setq context 'named-class))))
+         ((eq context 'named-class)
+          (when (and (eq c ?:) (< i pos) (eq (aref regexp i) ?\]))
+            (setq i (1+ i) context 'class)))
+         ((eq c ?\\)
+          (when (< i pos)
+            (cond ((eq (aref regexp i) ?{) (setq context 'repeat))
+                  ((eq (aref regexp i) ?}) (setq context nil))))
+          (setq i (1+ i)))
+         ((and (null context) (eq c ?\[))
+          (setq context 'class)
+          (when (and (< i pos) (eq (aref regexp i) ?^)) (setq i (1+ i)))
+          (when (and (< i pos) (eq (aref regexp i) ?\])) (setq i (1+ i)))))))
+    (and (= i pos) (null context))))
+
+;; The dumped editor provides the table primitives. A subsequent
+;; (require 'syntax) also loads the GNU syntax-propertize machinery.
+(when (and (not (featurep 'syntax)) (locate-library "gnu-syntax"))
+  (load "gnu-syntax"))
+
 ;;; syntax.el ends here

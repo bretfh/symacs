@@ -5,6 +5,31 @@
 (require 'pcase)
 (require 'let-alist)
 
+(ert-deftest sxcl-reader-dialect-boundaries ()
+  (should (equal (read "[a b]") [a b]))
+  (should (equal (sxcl-eval-string "(symbol-name (read-from-string \"[a]\"))")
+                 '("[A]")))
+  (should (equal (read "010/020") (read "1/2")))
+  (should-error (read "1/0") :type 'invalid-read-syntax)
+  (should (= (string-to-number "1/0") 1))
+  (should (= (string-to-number "not/a/number") 0))
+  (should (equal (sxcl-eval-string
+                  "(handler-case (read-from-string \"1/0\") (reader-error () :invalid))")
+                 '(:invalid))))
+
+(ert-deftest sxcl-font-lock-edit-compiled-rules ()
+  (with-temp-buffer
+    (let ((a '(("a" 0 'font-lock-keyword-face)))
+          (b '(("b" 0 'font-lock-builtin-face))))
+      (font-lock-add-keywords nil a 'set)
+      (font-lock-add-keywords nil b t)
+      (font-lock-add-keywords nil a)
+      (should (equal (cadr font-lock-keywords) (append a b)))
+      (font-lock-remove-keywords nil a)
+      (should (equal (cadr font-lock-keywords) b))
+      (should (equal (cddr font-lock-keywords)
+                     '(("b" (0 'font-lock-builtin-face))))))))
+
 (ert-deftest sxcl-reader-label-rebinding ()
   (let ((objects (read "(#1=(a . #1#) #1# #1=(b . #1#) #1#)")))
     (should (eq (car objects) (cadr objects)))

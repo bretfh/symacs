@@ -43,6 +43,11 @@
      ((memq op '(array simple-array simple-vector vector
                        bit-vector simple-bit-vector))
       (sxcl--array-type (cons op args) env))
+     ((eq op 'function)
+      (sxcl--type-arity form 0 2)
+      ;; Keep the signature intact. Parameter lists are not types.
+      (if (and (eq x '*) (eq y '*)) 'function
+        (list 'function x y)))
      ((eq op 'complex)
       (sxcl--type-arity form 0 1)
       (let ((part (if (eq x '*) 'real (upgraded-complex-part-type x env))))
@@ -200,6 +205,26 @@
           (dolist (x points :yes)
             (when (and (typep x a) (not (typep x b))) (return :no))))))))
 
+(defun sxcl--signature-includes (a b)
+  ;; Required arguments are contravariant, the result is covariant.
+  ;; Do not infer non-inclusion from unexamined lambda lists or VALUES.
+  (when (eq b 'function) (return-from sxcl--signature-includes :yes))
+  (when (eq a 'function) (return-from sxcl--signature-includes :unknown))
+  (let ((args (second a)) (wanted (second b))
+        (result (third a)) (expected (third b)))
+    (cond ((and (or (eq expected '*) (equal result expected)
+                    (and (not (eq result '*))
+                         (not (eq (sxcl--type-head result) 'values))
+                         (not (eq (sxcl--type-head expected) 'values))
+                         (subtypep result expected)))
+                (or (eq wanted '*) (equal args wanted)
+                    (and (listp args) (= (length args) (length wanted))
+                         (notany #'sxcl--method-keyword args)
+                         (notany #'sxcl--method-keyword wanted)
+                         (every #'subtypep wanted args))))
+           :yes)
+          (t :unknown))))
+
 (defun sxcl--subtype (a b)
   (let ((from (sxcl--type-head a)) (to (sxcl--type-head b)))
     (cond
@@ -226,8 +251,9 @@
       (or (sxcl--integer-proof a b) (sxcl--subtype-parts (cdr b) a nil :any)))
      ;; ATOM is (NOT CONS). LIST contains both NIL and conses, so
      ;; neither LIST nor ATOM includes the other.
-     ((and (equal b '(not cons)) (symbolp a))
-      (if (memq a '(cons list sequence t)) :no :yes))
+     ((and (equal b '(not cons))
+           (not (memq from '(not satisfies))))
+      (if (memq from '(cons list sequence t)) :no :yes))
      ((and (equal a '(not cons)) (symbolp b)) :no)
      ((and (eq to 'not) (sxcl--integer-source-p a))
       (or (sxcl--integer-proof a b) :unknown))
@@ -242,6 +268,8 @@
                  (if (> i (caddr a)) :yes :no))))
             (t :unknown)))
      ((null b) :no)
+     ((and (eq from 'function) (eq to 'function))
+      (sxcl--signature-includes a b))
      ((and (eq from 'complex) (eq to 'complex))
       (cond ((eq b 'complex) :yes)
             ((eq a 'complex) :no)

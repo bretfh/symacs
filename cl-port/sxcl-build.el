@@ -126,7 +126,7 @@
                         sxcl-slots sxcl-default-initargs sxcl-layout sxcl-accessors
                         sxcl-condition-report sxcl-structure sxcl-read-only
                         sxcl-structure-accessors sxcl-sequence-layout sxcl-keyword-constructor sxcl-type-doc
-                        sxcl-generic sxcl-method-shape sxcl-methods sxcl-inline-methods
+                        sxcl-generic sxcl-generic-class sxcl-method-shape sxcl-methods sxcl-inline-methods
                         sxcl-precedence sxcl-combination sxcl-combiner sxcl-effective
                         sxcl-dispatch-cache sxcl-generic-keys sxcl-function-doc)))
              (:layout (copy-sequence object))

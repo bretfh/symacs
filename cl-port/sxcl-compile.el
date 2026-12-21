@@ -250,25 +250,53 @@ selected by EVAL-WHEN. Ordinary effects run at load time."
                      (lambda (name) (sxcl--resolve-literal name links pending))
                      (make-hash-table :test 'eq) 'sxcl--link-code))
 
+(defvar sxcl--literal-waiters nil)
+(defvar sxcl--linking-initializer nil)
+
+(defun sxcl--initialize-literal (init links pending)
+  ;; A creation dependency may itself need the object being created.
+  ;; Only an initialization form can wait. Retry linking its code when
+  ;; that identity becomes available, without running user code twice.
+  (let ((code (let ((sxcl--linking-initializer t))
+                (catch 'sxcl--literal-blocked
+                  (sxcl--link-literal-fields init links pending)))))
+    (if (symbolp code)
+        (puthash code (cons init (gethash code sxcl--literal-waiters))
+                 sxcl--literal-waiters)
+      (funcall code))))
+
 (defun sxcl--resolve-literal (label links pending)
   ;; Materialize dependencies before executing a creation form. Ordinary
   ;; containers have identities already and can refer back to themselves.
   (let ((entry (gethash label pending)) (value (gethash label links label)))
     (cond ((eq entry sxcl--creating-literal)
-           (error "Circular dependency between MAKE-LOAD-FORM creation forms"))
+           (if sxcl--linking-initializer
+               (throw 'sxcl--literal-blocked label)
+             (error "Circular dependency between MAKE-LOAD-FORM creation forms")))
           ((null entry) value)
           ((eq (cadr entry) :load-form)
            (puthash label sxcl--creating-literal pending)
            (let* ((plan (nth 2 entry))
-                  (create (sxcl--link-literal-fields (aref plan 1) links pending))
-                  (instance (funcall create)))
+                  (create (unwind-protect
+                              (sxcl--link-literal-fields (aref plan 1) links pending)
+                            (puthash label entry pending)))
+                  (instance (funcall create))
+                  (init (aref plan 2)))
              (puthash (aref plan 0) instance sxcl--file-objects)
              (puthash label instance links)
              (remhash label pending)
+             (when init (sxcl--initialize-literal init links pending))
+             (let ((waiting (gethash label sxcl--literal-waiters)))
+               (remhash label sxcl--literal-waiters)
+               (dolist (form waiting)
+                 (sxcl--initialize-literal form links pending)))
              instance))
           (t
            (remhash label pending)
-           (let ((fields (sxcl--link-literal-fields (nth 2 entry) links pending)))
+           (let ((fields (unwind-protect
+                             (sxcl--link-literal-fields (nth 2 entry) links pending)
+                           (puthash label entry pending))))
+             (remhash label pending)
              (case (cadr entry)
                (:structure
                 ;; Original slot records in format 14 and 15.
@@ -286,7 +314,9 @@ selected by EVAL-WHEN. Ordinary effects run at load time."
            value))))
 
 (defun sxcl--join-constants (nodes links)
-  (let ((pending (make-hash-table :test 'eq)))
+  (let ((pending (make-hash-table :test 'eq))
+        (sxcl--literal-waiters (make-hash-table :test 'eq))
+        (sxcl--linking-initializer nil))
     (dolist (entry nodes)
       (let ((label (car entry)) (fields (nth 2 entry)))
         (puthash label entry pending)
@@ -313,11 +343,8 @@ selected by EVAL-WHEN. Ordinary effects run at load time."
                  links)))
     (dolist (entry nodes)
       (sxcl--resolve-literal (car entry) links pending))
-    ;; Initializers can now safely refer to any object in the graph.
-    (dolist (entry nodes)
-      (when (eq (cadr entry) :load-form)
-        (let ((init (aref (nth 2 entry) 2)))
-          (when init (funcall (sxcl--link-literal-fields init links pending))))))))
+    (unless (zerop (hash-table-count sxcl--literal-waiters))
+      (error "Unresolved MAKE-LOAD-FORM initialization dependency"))))
 
 (defun sxcl--link-unit (unit)
   (if (and (null (cadr unit)) (null (cdddr (car unit)))) (car unit)

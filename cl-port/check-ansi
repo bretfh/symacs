@@ -5,7 +5,7 @@ set -euo pipefail
 port=$(cd "$(dirname "$0")" && pwd)
 editor=${SXCL_TEST_EXECUTABLE:-$port/../sxcl}
 out=${SXCL_ANSI_OUTPUT:-${SXCL_BUILD_ROOT:-$port/.build}/ansi}
-groups=(flow places definitions iteration lists bits characters strings sequences objects conditions restarts streams pathnames floats reader dispatch custom combinations lifecycle streamops io fileio arrays vectors bitops hashes trees sets pairs symbols structures packages evaluation files)
+groups=(flow places definitions iteration lists bits characters strings sequences objects conditions restarts streams pathnames floats reader dispatch custom combinations lifecycle streamops io fileio arrays vectors bitops hashes trees sets pairs symbols structures packages evaluation files types subtypes names rounding trig math fields readforms suppress tokens syntax)
 if [[ $# == 0 || ! -r $1/rt.lsp ]]; then
     echo "usage: cl-port/check --ansi TRUSTED-CHECKOUT [--compile] [${groups[*]}]" >&2
     exit 2
@@ -54,6 +54,10 @@ for group in "$@"; do
         : > "$work/sandbox/foo.txt"
     elif [[ $group == streamops ]]; then
         cp "$source_tree"/sandbox/{input,output,open}-stream-p.txt "$work/sandbox/"
+    elif [[ $group == types ]]; then
+        cp "$source_tree"/sandbox/class-precedence-lists.txt "$work/sandbox/"
+    elif [[ $group == names ]]; then
+        cp "$source_tree"/sandbox/{enough-namestring,logical-pathname}.txt "$work/sandbox/"
     elif [[ $group == pathnames ]]; then
         cp "$source_tree"/sandbox/{pathname,file-namestring,directory-namestring,host-namestring}.txt "$work/sandbox/"
     fi

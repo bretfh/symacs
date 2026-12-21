@@ -115,6 +115,14 @@
 (defun sxcl--cl-plusp (value) (> (sxcl--checked-real value) 0))
 (defun sxcl--cl-minusp (value) (< (sxcl--checked-real value) 0))
 
+(defun sxcl--cl-min (first &rest rest)
+  (dolist (x rest) (sxcl--checked-real x))
+  (apply 'min (sxcl--checked-real first) rest))
+
+(defun sxcl--cl-max (first &rest rest)
+  (dolist (x rest) (sxcl--checked-real x))
+  (apply 'max (sxcl--checked-real first) rest))
+
 (defun sxcl--cl-increment (value)
   (if (numberp value) (1+ value) (sxcl--cl-add value 1)))
 

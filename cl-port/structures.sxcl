@@ -335,9 +335,6 @@
               `(allocate-instance (find-class ',name)))
             `(progn ,@(nreverse stores)))))
 
-(defmethod make-load-form ((object structure-object) &optional environment)
-  (make-load-form-saving-slots object :environment environment))
-
 (defmethod make-load-form ((object hash-table) &optional environment)
   (declare (ignore environment))
   (let ((stores nil))
@@ -350,6 +347,14 @@
                              :rehash-threshold ,(hash-table-rehash-threshold object))
             `(progn ,@(nreverse stores)))))
 
+;; Named structure literals are a file format feature. Keep that
+;; convenience local to the compiler. An explicit MAKE-LOAD-FORM call
+;; without a user method has the same error protocol as STANDARD-OBJECT.
 (defun sxcl--literal-forms (object)
-  (multiple-value-bind (create initialize) (make-load-form object nil)
+  (multiple-value-bind (create initialize)
+      (if (and (typep object 'structure-object)
+               (equal (compute-applicable-methods #'make-load-form (list object))
+                      (list (find-method #'make-load-form nil (list (find-class t))))))
+          (make-load-form-saving-slots object)
+        (make-load-form object nil))
     (vector create initialize)))

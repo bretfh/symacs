@@ -82,6 +82,8 @@
         (t (error 'type-error :datum number :expected-type 'number))))
 
 (defun coerce (value type)
+  (when (typep type 'built-in-class)
+    (setq type (class-name type)))
   (let ((op (case (if (consp type) (car type) type)
               (base-string 'string) (simple-base-string 'simple-string)
               (otherwise (if (consp type) (car type) type)))))

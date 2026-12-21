@@ -758,6 +758,9 @@ See also `with-temp-file' and `with-output-to-string'."
 (defvar delayed-mode-hooks nil
   "List of delayed mode hooks waiting to be run.")
 (make-variable-buffer-local 'delayed-mode-hooks)
+(defvar delayed-after-hook-functions nil
+  "Functions to run after all the hooks of a derived mode.")
+(make-variable-buffer-local 'delayed-after-hook-functions)
 (put 'delay-mode-hooks 'permanent-local t)
 
 (defun run-mode-hooks (&rest hooks)
@@ -771,7 +774,10 @@ Major mode functions should use this."
     ;; Normal case, just run the hook as before plus any delayed hooks.
     (setq hooks (nconc (nreverse delayed-mode-hooks) hooks))
     (setq delayed-mode-hooks nil)
-    (apply 'run-hooks hooks)))
+    (let ((after (nreverse delayed-after-hook-functions)))
+      (setq delayed-after-hook-functions nil)
+      (apply 'run-hooks hooks)
+      (mapc 'funcall after))))
 
 (defmacro delay-mode-hooks (&rest body)
   "Execute BODY, but delay any `run-mode-hooks'.
