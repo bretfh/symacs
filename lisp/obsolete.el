@@ -294,7 +294,14 @@ Advice can query a command before it has a definition."
                  (cl-no-applicable-method nil))))
           ((or (subrp code) (compiled-function-p code)
                (eq (car-safe code) 'lambda))
-           (function-interactive code)))))
+           (let ((form (function-interactive code)))
+             ;; An interactive lambda can capture bindings. Retain its
+             ;; function shape for advice while keeping the native body.
+             (if (eq (car-safe (cadr form)) 'sxcl--make-closure)
+                 (let ((args (make-symbol "args")))
+                   `(interactive (function (lambda (&rest ,args)
+                                             (apply ,(cadr form) ,args)))))
+               form))))))
 (define-compatible-function-alias 'assq-delete-all
   'remassq) ;GNU 21.1
 

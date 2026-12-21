@@ -469,7 +469,11 @@ on the specbind stack.  The cdr of each cell is an integer bitmask.")
 	   (if (fboundp sym) (cons sym (symbol-function sym)) sym)
 	   save-macro-environment)
 	  (fset sym (cons 'macro def))
-	  finally return (eval form))
+	  ;; Compile-time definitions follow the source file's binding
+	  ;; rules, including local defvar declarations seen by macros.
+	  finally return (if (bound-and-true-p lexical-binding)
+			     (lexical--top form 'eval)
+			   (eval form)))
       (dolist (elt save-macro-environment)
 	(if (symbolp elt)
 	    (fmakunbound elt)
@@ -1577,6 +1581,7 @@ With prefix arg (noninteractively: 2nd arg), load the file after compiling."
       (message "Compiling %s..." filename))
   (let (;;(byte-compile-current-file (file-name-nondirectory filename))
 	(byte-compile-current-file filename)
+	(current-load-list (list filename))
 	target-file input-buffer output-buffer
 	byte-compile-dest-file)
     (setq target-file (byte-compile-dest-file filename))

@@ -500,7 +500,8 @@ With argument, print output into current buffer."
 Print value in minibuffer.
 With argument, insert value in current buffer after the defun."
   (interactive "P")
-  (let ((standard-output (if eval-defun-arg-internal (current-buffer) t)))
+  (let ((standard-output (if eval-defun-arg-internal (current-buffer) t))
+        (current-load-list (list buffer-file-name)))
     (prin1 (eval-interactive (save-excursion
 			       (end-of-defun)
 			       (beginning-of-defun)

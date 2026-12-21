@@ -5,6 +5,27 @@
 (require 'pcase)
 (require 'let-alist)
 
+(ert-deftest sxcl-reader-label-rebinding ()
+  (let ((objects (read "(#1=(a . #1#) #1# #1=(b . #1#) #1#)")))
+    (should (eq (car objects) (cadr objects)))
+    (should (eq (nth 2 objects) (nth 3 objects)))
+    (should-not (eq (car objects) (nth 2 objects)))
+    (dolist (item objects) (should (eq item (cdr item))))))
+
+(defun sxcl-ert--helper () (called-interactively-p 'any))
+(defun sxcl-ert--command ()
+  (interactive)
+  (list (called-interactively-p 'any) (sxcl-ert--helper)))
+
+(ert-deftest sxcl-advice-interactive-boundary ()
+  (let ((hook (lambda (&rest _) nil)))
+    (unwind-protect
+        (progn
+          (advice-add 'sxcl-ert--command :before hook)
+          (should (equal (sxcl-ert--command) '(nil nil)))
+          (should (equal (call-interactively 'sxcl-ert--command) '(t nil))))
+      (advice-remove 'sxcl-ert--command hook))))
+
 (ert-deftest sxcl-dotted-elisp-names ()
   (dolist (mode '(nil t))
     (let ((lexical-binding mode))

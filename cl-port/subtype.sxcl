@@ -224,6 +224,11 @@
       (or (sxcl--integer-proof a b) (sxcl--subtype-parts (cdr a) b t :any)))
      ((eq to 'or)
       (or (sxcl--integer-proof a b) (sxcl--subtype-parts (cdr b) a nil :any)))
+     ;; ATOM is (NOT CONS). LIST contains both NIL and conses, so
+     ;; neither LIST nor ATOM includes the other.
+     ((and (equal b '(not cons)) (symbolp a))
+      (if (memq a '(cons list sequence t)) :no :yes))
+     ((and (equal a '(not cons)) (symbolp b)) :no)
      ((and (eq to 'not) (sxcl--integer-source-p a))
       (or (sxcl--integer-proof a b) :unknown))
      ((and (eq from 'not) (eq to 'not)) (sxcl--subtype (cadr b) (cadr a)))

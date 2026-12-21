@@ -123,6 +123,62 @@
        (files "streams"
               "read-byte" "read-sequence" "write-sequence" "file-length"
               "file-position" "file-string-length" "open" "with-open-file"))
+      ((string= group "arrays")
+       (files "auxiliary" "array-aux" "bit-aux")
+       (files "arrays"
+              "aref" "array" "array-t" "array-as-class" "simple-array"
+              "simple-array-t" "bit-vector" "simple-bit-vector" "make-array"
+              "adjust-array" "adjustable-array-p" "array-displacement"
+              "array-dimension" "array-dimensions" "array-element-type"
+              "array-has-fill-pointer-p" "array-in-bounds-p" "array-misc"
+              "array-rank" "array-row-major-index" "array-total-size"
+              "arrayp"))
+      ((string= group "vectors")
+       (files "auxiliary" "array-aux" "bit-aux")
+       (files "arrays"
+              "fill-pointer" "row-major-aref" "simple-vector-p" "svref"
+              "upgraded-array-element-type" "vector" "vector-pop"
+              "vector-push" "vector-push-extend" "vectorp"))
+      ((string= group "bitops")
+       (files "auxiliary" "array-aux" "bit-aux")
+       (files "arrays"
+              "bit" "sbit" "bit-and" "bit-andc1" "bit-andc2" "bit-eqv"
+              "bit-ior" "bit-nand" "bit-nor" "bit-orc1" "bit-orc2" "bit-xor"
+              "bit-not" "bit-vector-p" "simple-bit-vector-p"))
+      ((string= group "hashes")
+       (files "auxiliary" "hash-table-aux")
+       (files "hash-tables"
+              "hash-table" "make-hash-table" "hash-table-p" "hash-table-count"
+              "hash-table-size" "hash-table-rehash-size" "hash-table-rehash-threshold"
+              "hash-table-test" "gethash" "remhash" "clrhash" "maphash"
+              "with-hash-table-iterator" "sxhash"))
+      ((string= group "trees")
+       (files "cons"
+              "sublis" "nsublis" "subst" "subst-if" "subst-if-not" "nsubst"
+              "nsubst-if" "nsubst-if-not" "tree-equal"))
+      ((string= group "sets")
+       (files "cons"
+              "adjoin" "intersection" "nintersection" "union" "nunion"
+              "set-difference" "nset-difference" "set-exclusive-or"
+              "nset-exclusive-or" "subsetp"))
+      ((string= group "pairs")
+       (files "cons"
+              "list-length" "make-list" "endp" "nconc" "append" "butlast"
+              "nbutlast" "last" "ldiff" "tailp" "member" "member-if"
+              "member-if-not" "mapcan" "mapcon" "assoc" "assoc-if"
+              "assoc-if-not" "rassoc" "rassoc-if" "rassoc-if-not"
+              "cons-test-01" "cons-test-03" "cons-test-05"))
+      ((string= group "structures")
+       (files "structures"
+              "structure-00" "structures-01" "structures-02" "structures-03"
+              "structures-04"))
+      ((string= group "symbols")
+       (files "auxiliary" "cl-symbols-aux")
+       (files "symbols"
+              "cl-symbols" "symbolp" "keywordp" "make-symbol" "copy-symbol"
+              "gensym" "gentemp" "symbol-function" "symbol-name" "boundp"
+              "special-operator-p" "makunbound" "set" "remprop"
+              "get"))
       ((string= group "flow")
        (files "data-and-control-flow"
               "and" "or" "if" "cond" "when" "unless" "not-and-null" "prog1" "prog2"

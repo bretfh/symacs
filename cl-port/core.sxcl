@@ -22,6 +22,16 @@
   (declare (ignore name parameters forms))
   (cons 'sxcl--primitive form))
 
+(defmacro defmacro (&whole form name parameters &body forms)
+  (declare (ignore name parameters forms))
+  (cons 'sxcl--primitive form))
+(defmacro defpackage (&whole form name &rest options)
+  (declare (ignore name options))
+  (cons 'sxcl--primitive form))
+(defmacro in-package (&whole form name)
+  (declare (ignore name))
+  (cons 'sxcl--primitive form))
+
 (defmacro when (test &body forms)
   `(if ,test (progn ,@forms)))
 
@@ -71,6 +81,7 @@
   (null rest))
 
 (defun special-operator-p (name)
+  (unless (symbolp name) (error 'type-error :datum name :expected-type 'symbol))
   (if (memq name '(block catch eval-when flet function go if labels let let*
                    locally load-time-value macrolet multiple-value-call multiple-value-prog1
                    progn progv quote return-from setq symbol-macrolet tagbody

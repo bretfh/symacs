@@ -110,6 +110,11 @@
       (setf (slot-value copy (car slot)) (slot-value object (car slot))))
     copy))
 
+(defun sxcl--structure-symbol (name)
+  ;; Structure and slot names need not be legal variable names.
+  (unless (symbolp name) (error 'type-error :datum name :expected-type 'symbol))
+  name)
+
 (defun sxcl--structure-name (prefix suffix)
   (values (intern (concat prefix suffix) *package*)))
 
@@ -130,7 +135,7 @@
                     (not (null (memq key fixed))) (nth 4 spec)) result)))
     (dolist (item (append overrides slots))
       (let* ((slot (if (consp item) item (list item)))
-             (key (sxcl--variable (car slot)))
+             (key (sxcl--structure-symbol (car slot)))
              (prior (sxcl--slot-by-name key result))
              (options (sxcl--keywords (cddr slot) '(:read-only :type) nil))
              (declared (assq :type options))
@@ -171,7 +176,7 @@
       (push param arguments))
     (dolist (binding bindings)
       (push (cdr binding) keys)
-      (push (sxcl--parameter-keyword (car binding)) keys))
+      (push (intern (symbol-name (car binding)) :keyword) keys))
     `(defun ,constructor ,(nreverse arguments)
        (sxcl--construct-structure ',name (list ,@keys)))))
 
@@ -182,7 +187,7 @@
 
 (defmacro defstruct (description &rest slots)
   (let* ((head (if (consp description) description (list description)))
-         (name (sxcl--variable (car head))) (base (symbol-name name))
+         (name (sxcl--structure-symbol (car head))) (base (symbol-name name))
          (prefix (concat base "-"))
          (copier (sxcl--structure-name "COPY-" base))
          (predicate (sxcl--structure-name base "-P"))
@@ -210,7 +215,7 @@
              (error "Cannot include %S in %S" arg name))
            (when elisp:sxcl--build-watch (sxcl--note-class-use arg))
            (setq parent arg overrides (cddr option)))
-          (:conc-name (setq prefix (if arg (string arg) "")))
+          (:conc-name (setq prefix (and arg (string arg))))
           (:constructor (push (or (cdr option) (list (sxcl--structure-name "MAKE-" base))) constructors))
           (:predicate (when (cdr option) (setq predicate arg)))
           (:copier (when (cdr option) (setq copier arg)))
@@ -255,8 +260,8 @@
                         (sxcl--construct-structure ',name ,args)) definitions))))
     (dolist (slot slots)
       (let* ((key (car slot))
-             (accessor (sxcl--structure-name prefix (symbol-name key)))
-             (initarg (sxcl--parameter-keyword key)))
+             (accessor (if prefix (sxcl--structure-name prefix (symbol-name key)) key))
+             (initarg (intern (symbol-name key) :keyword)))
         (push `(list ',key '(,initarg) (lambda () ,(cadr slot)) nil ',(nth 3 slot)) specs)
         (when (nth 2 slot) (push key read-only))
         (push (cons key accessor) accessors)

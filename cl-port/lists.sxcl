@@ -210,6 +210,24 @@ satisfy TEST-NOT, or are EQL if both are NIL."
              (when (eql item (car tail))
                (return tail))))))
 
+(defun adjoin (item list &key key test test-not)
+  (if (member (sxcl--list-key key item) list :key key :test test :test-not test-not)
+      list (cons item list)))
+
+;; The editor accepts arbitrary sequences here. CL requires list arguments
+;; even when another list would have terminated the traversal immediately.
+(defun mapcan (function first &rest lists)
+  (unless (listp first) (error 'type-error :datum first :expected-type 'list))
+  (dolist (tail lists)
+    (unless (listp tail) (error 'type-error :datum tail :expected-type 'list)))
+  (apply #'elisp:mapcan function first lists))
+
+(defun mapcon (function first &rest lists)
+  (unless (listp first) (error 'type-error :datum first :expected-type 'list))
+  (dolist (tail lists)
+    (unless (listp tail) (error 'type-error :datum tail :expected-type 'list)))
+  (apply #'elisp:mapcon function first lists))
+
 (defun member-if (predicate list &key key)
   "Return the tail of LIST whose first element satisfies PREDICATE."
   (do ((tail list (cdr tail)))

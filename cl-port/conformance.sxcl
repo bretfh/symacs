@@ -2613,6 +2613,19 @@ ignored" :end 3) (read-line in)))
               (= (float-sign -2.0d0 -3.0d0) -3)
               (= (float-radix m) 2)))))
 
+(sxcl-expect-values :bit-alias (t t t t)
+  (let ((x (copy-seq #*101011)) (y (copy-seq #*110001)))
+    (values (eq y (bit-andc2 x y y)) (equal y #*001010)
+            (eq x (bit-not x t)) (equal x #*010100))))
+
+(sxcl-expect-values :symbol-names (t t t t)
+  (let* ((name (make-array 5 :element-type 'character :initial-contents "ABCDE"
+                             :fill-pointer 3))
+         (sym (make-symbol name)))
+    (values (string= (symbol-name sym) "ABC") (null (symbol-package sym))
+            (constantp 'array-rank-limit)
+            (every #'macro-function '(defmacro defpackage in-package)))))
+
 (sxcl-expect-values :bit-destination (t t t t)
   (let* ((x (make-array 4 :element-type 'bit :initial-contents '(1 0 0 1)))
          (view (make-array 4 :element-type 'bit :displaced-to x))

@@ -78,7 +78,7 @@ struct catchtag *catchlist;
 Lisp_Object Qautoload, Qmacro, Qexit;
 static Lisp_Object Q_success;
 Lisp_Object Qinteractive, Qcommandp, Qdefun, Qprogn, Qvalues;
-static Lisp_Object Qinteractive_form;
+static Lisp_Object Qinteractive_form, Qadvice;
 Lisp_Object Vquit_flag, Vinhibit_quit;
 Lisp_Object Qand_rest, Qand_optional;
 Lisp_Object Qdebug_on_error, Qstack_trace_on_error;
@@ -1044,6 +1044,20 @@ static const struct lrecord_description sxcl_closure_description[] = {
 DEFINE_LRECORD_IMPLEMENTATION("sxcl-closure", sxcl_closure,
 			      mark_sxcl_closure, 0, 0, 0, 0,
 			      sxcl_closure_description, struct sxcl_closure);
+
+DEFUN("sxcl--closure-context", Fsxcl_closure_context, 1, 1, 0, /*
+Return a lexical environment for evaluating FUNCTION's interpreted body.
+*/
+      (function))
+{
+	if (!SXCL_CLOSUREP(function))
+		return Qnil;
+	struct sxcl_closure *closure = XSXCL_CLOSURE(function);
+	if (!CONSP(closure->code))
+		return Qnil;
+	Lisp_Object env_arg = Fcar(Fcar(Fcdr(closure->code)));
+	return list1(Fcons(env_arg, closure->env));
+}
 
 DEFUN("sxcl--function-code", Fsxcl_function_code, 1, 1, 0, /*
 Return FUNCTION's executable code for argument and command introspection.
@@ -3195,6 +3209,57 @@ when reading the arguments.
 	}
 }
 
+/* A typed advice closure invokes the advised function through apply.
+   Only cross that implementation frame, never an arbitrary Lisp caller. */
+static int interactive_caller_p(struct backtrace *caller)
+{
+	Lisp_Object inner = Qnil, forwarding = Qnil;
+	for (;;) {
+		while (caller && caller->nargs == UNEVALLED)
+			caller = caller->next;
+		if (!caller)
+			return 0;
+		Lisp_Object fn = indirect_function(*caller->function, 0);
+		if (SUBRP(fn)) {
+			const char *name = subr_name(XSUBR(fn));
+			if (!strcmp(name, "call-interactively"))
+				return NILP(forwarding);
+			if (strcmp(name, "apply") && strcmp(name, "funcall"))
+				return 0;
+			caller = caller->next;
+			while (caller && caller->nargs == UNEVALLED)
+				caller = caller->next;
+			if (!caller)
+				return 0;
+			fn = indirect_function(*caller->function, 0);
+		}
+		if (!SXCL_CLOSUREP(fn) && caller->next) {
+			Lisp_Object outer = indirect_function(*caller->next->function, 0);
+			if (SXCL_CLOSUREP(outer) && EQ(sxcl_function_code(outer), fn)) {
+				caller = caller->next;
+				fn = outer;
+			}
+		}
+		Lisp_Object props = SXCL_CLOSUREP(fn)
+			? XSXCL_CLOSURE(fn)->properties : Qnil;
+		if (VECTORP(props) && XVECTOR_LENGTH(props) >= 3
+		    && EQ(XVECTOR_DATA(props)[0], Qadvice)) {
+			/* An around function can apply the next advice.  Check
+			   both ends of that link before crossing its frame. */
+			if (!NILP(forwarding)
+			    && (!EQ(indirect_function(XVECTOR_DATA(props)[1], 0), forwarding)
+				|| !EQ(XVECTOR_DATA(props)[2], inner)))
+				return 0;
+			inner = fn;
+			forwarding = Qnil;
+		} else if (!NILP(inner) && NILP(forwarding)) {
+			forwarding = fn;
+		} else
+			return 0;
+		caller = caller->next;
+	}
+}
+
 static Lisp_Object called_interactively(int keyboard_only)
 {
 	REGISTER struct backtrace *btp = NULL;
@@ -3261,8 +3326,12 @@ static Lisp_Object called_interactively(int keyboard_only)
 		return Qnil;
 	/* btp points to the frame of a Lisp function that called interactive-p.
 	   Return t if that function was called interactively.  */
-	if (btp && btp->next && EQ(*btp->next->function, Qcall_interactively))
-		return Qt;
+	if (btp && btp->next) {
+		Lisp_Object outer = indirect_function(*btp->next->function, 0);
+		if (SXCL_CLOSUREP(outer) && EQ(sxcl_function_code(outer), fun))
+			btp = btp->next;
+		return interactive_caller_p(btp->next) ? Qt : Qnil;
+	}
 	return Qnil;
 }
 DEFUN("interactive-p", Finteractive_p, 0, 0, 0,	/*
@@ -5601,6 +5670,7 @@ void syms_of_eval(void)
 	defkeyword(&Q_success, ":success");
 	defsymbol(&Qinteractive, "interactive");
 	defsymbol(&Qinteractive_form, "interactive-form");
+	defsymbol(&Qadvice, "advice");
 	defsymbol(&Qcommandp, "commandp");
 	defsymbol(&Qspecial_variable, "special-variable");
 	defsymbol(&Qlexical_prepare_eval, "lexical--prepare-eval");
@@ -5626,6 +5696,7 @@ void syms_of_eval(void)
 	DEFSUBR(Fsetq);
 	DEFSUBR(Fquote);
 	DEFSUBR(Fsxcl_make_closure);
+	DEFSUBR(Fsxcl_closure_context);
 	DEFSUBR(Fsxcl_function_code);
 	DEFSUBR(Fsxcl_closure_properties);
 	DEFSUBR(Fsxcl_compiled_closure_p);

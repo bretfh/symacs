@@ -1066,6 +1066,7 @@ Use elisp:NAME for a function with a different SXEmacs calling convention."
   ;; interactive package command. Preserve the editor's own libraries.
   (let ((gnu (expand-file-name "gnu-editor" (file-name-directory (sxcl-harbor-generation)))))
     (when (file-directory-p gnu) (add-to-list 'load-path gnu t)))
+  (autoload 'defadvice "advice" nil nil 'macro)
   (autoload 'define-inline "inline" nil nil 'macro)
   (autoload 'rx "rx" nil nil 'macro)
   (autoload 'rx-define "rx" nil nil 'macro)

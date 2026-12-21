@@ -970,6 +970,9 @@ a new format, when variables have changed, etc."
 	(cond
 	 (end-of-options
 	  (setq file-p t))
+         ((string-match "^--eval=" arg)
+          (push (substring arg (match-end 0)) command-line-args-left)
+          (command-line-do-eval "-eval"))
 	 ((setq tem (when (eq (aref arg 0) ?-)
 		      (or (assoc arg command-switch-alist)
 			  (assoc (substring arg 1)

@@ -150,6 +150,11 @@ literals here. Loading Lisp must not run file-local variable hooks."
         (lexical--header (buffer-substring (point) (progn (end-of-line) (point)))
                          (and (not file) lexical-binding))))))
 
+;; Use a stable private parameter name. Repeated evaluations of a
+;; closed lambda must compare equal, e.g. for advice-remove. Dynamic
+;; variable bindings and LET locations remain separate.
+(defvar lexical--parameters (make-hash-table :test 'eq :weakness 'key))
+
 (defun lexical--entry (name &optional parameter)
   (unless (symbolp name) (signal 'wrong-type-argument (list 'symbolp name)))
   (when (or (null name) (eq name t) (keywordp name))
@@ -158,7 +163,10 @@ literals here. Loading Lisp must not run file-local variable hooks."
   ;; binds the dynamic value.
   (if (and (not parameter) (or (memq name macroexp--dynvars) (special-variable-p name)))
       (list name)
-    (cons name (cons (cons nil nil) (make-symbol (symbol-name name))))))
+    (cons name (cons (cons nil nil)
+                     (if (not (eq parameter 'argument)) (make-symbol (symbol-name name))
+                       (or (gethash name lexical--parameters)
+                           (puthash name (make-symbol (symbol-name name)) lexical--parameters)))))))
 
 (defun lexical--body (forms scope)
   (let ((macroexp--dynvars macroexp--dynvars) code)
@@ -247,7 +255,7 @@ literals here. Loading Lisp must not run file-local variable hooks."
              (unless rest
                (setq maximum (1+ maximum))
                (unless optional (setq minimum (1+ minimum))))
-             (let ((entry (lexical--entry arg t)))
+             (let ((entry (lexical--entry arg 'argument)))
                (push entry scope)
                (push entry entries)
                (push (or (cddr entry) arg) params)))))
@@ -389,10 +397,18 @@ literals here. Loading Lisp must not run file-local variable hooks."
   (make-char-table (if (valid-char-table-type-p purpose) purpose 'generic) initial))
 
 (defun lexical--aref (array index)
-  (let ((item (aref array index)))
-    (while (and (null item) (char-table-p array) (setq array (char-table-parent array)))
-      (setq item (aref array index)))
-    (if (stringp array) (lexical--code item) item)))
+  ;; GNU exposes an interpreted closure's argument list, body and
+  ;; lexical context. The native code has two hidden parameters.
+  (if (and (eq (type-of array) 'sxcl-closure) (interpreted-function-p array))
+      (let ((code (sxcl--function-code array)))
+        (cond ((eq index 0) (cddr (cadr code)))
+              ((eq index 1) (cddr code))
+              ((eq index 2) (sxcl--closure-context array))
+              (t (signal 'args-out-of-range (list array index)))))
+    (let ((item (aref array index)))
+      (while (and (null item) (char-table-p array) (setq array (char-table-parent array)))
+        (setq item (aref array index)))
+      (if (stringp array) (lexical--code item) item))))
 
 (defun lexical--text-properties-at (position &optional object)
   ;; Extents report the oldest pair first. GNU puts newer pairs at the front.
@@ -479,6 +495,9 @@ literals here. Loading Lisp must not run file-local variable hooks."
           (when (stringp (car body)) (setq body (cdr body)))
           (while (eq (car-safe (car body)) 'declare)
             (dolist (spec (cdar body))
+              (when (eq (car-safe spec) 'obsolete)
+                (push (apply 'sxcl--declare-obsolete (cadr form) (nth 2 form) (cdr spec))
+                      metadata))
               (let ((property (cdr (assq (car-safe spec)
                                          '((debug . edebug-form-spec) (indent . lisp-indent-function)
                                            (doc-string . doc-string-elt))))))
@@ -570,7 +589,7 @@ literals here. Loading Lisp must not run file-local variable hooks."
 (defun lexical--eval-top (lexical--form)
   (let ((lexical--macros
          '((eval-and-compile . (lambda (&rest forms)
-                                 (list 'quote (eval (cons 'progn forms))))))))
+                                 (list 'quote (lexical--top (cons 'progn forms) 'eval)))))))
     (let ((macroexpand-all-environment lexical--macros))
       (lexical--top lexical--form 'eval))))
 

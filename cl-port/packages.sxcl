@@ -135,9 +135,11 @@
 ;; Keep private runtime metadata on the editor plist. A CL program may
 ;; replace its entire property list without disowning a live symbol.
 (defun symbol-plist (symbol)
+  (unless (symbolp symbol) (error 'type-error :datum symbol :expected-type 'symbol))
   (elisp:get symbol 'sxcl-user-plist))
 
 (defun (setf symbol-plist) (properties symbol)
+  (unless (symbolp symbol) (error 'type-error :datum symbol :expected-type 'symbol))
   (elisp:put symbol 'sxcl-user-plist properties))
 
 (defun get (symbol key &optional default)
@@ -256,7 +258,13 @@
          (elisp:mapatoms
           (lambda (symbol)
             (cond ((eq pkg sxcl--elisp) (add symbol :external))
-                  ((keywordp symbol) (when (eq pkg sxcl--keyword) (add symbol :external)))
+                  ((keywordp symbol)
+                   ;; The editor obarray can contain several spellings of
+                   ;; a keyword. Only the symbol found by its CL name is
+                   ;; accessible in the keyword package.
+                   (when (and (eq pkg sxcl--keyword)
+                              (eq symbol (find-symbol (symbol-name symbol) pkg)))
+                     (add symbol :external)))
                   ((and (eq pkg sxcl--user)
                         (not (sxcl--exported sxcl--cl (elisp:symbol-name symbol)))
                         (not (sxcl--exported sxcl--editor (elisp:symbol-name symbol))))

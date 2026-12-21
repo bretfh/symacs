@@ -45,18 +45,33 @@ if [[ $# -gt 0 ]]; then
         set -- seq map cl-extra cl-seq cl-lib subr-x pcase backquote float-sup \
             let-alist cl-preloaded ring text-property-search cl-print thunk \
             regexp-opt byte-run hierarchy tabulated-list gv cl-generic cl-macs rx \
-            oclosure benchmark range generator
+            oclosure benchmark range generator macroexp nadvice
     fi
+    # macroexp compiles two fixtures in place. Give each invocation a
+    # fresh writable copy, including when the checkout is read-only.
+    suite=$out/upstream
+    files=()
+    for name in "$@"; do
+        files+=("$name-tests.el")
+        if [[ $name == macroexp ]]; then
+            suite=$(mktemp -d "$out/upstream.XXXXXXXX")
+            files+=(macroexp-resources/{m1,m2,vk}.el)
+        fi
+    done
     if [[ -d $source ]]; then
-        suite=$source/test/lisp/emacs-lisp
+        root=$source/test/lisp/emacs-lisp
+        if [[ $suite == "$out/upstream" ]]; then
+            suite=$root
+        else
+            mkdir -p "$suite/macroexp-resources"
+            for file in "${files[@]}"; do
+                cp "$root/$file" "$suite/$file"
+            done
+        fi
     else
-        suite=$out/upstream
         mkdir -p "$suite"
-        files=()
-        for name in "$@"; do
-            files+=("emacs-*/test/lisp/emacs-lisp/$name-tests.el")
-        done
-        tar -xf "$source" --wildcards --strip-components=4 -C "$suite" "${files[@]}"
+        prefix='emacs-*/test/lisp/emacs-lisp/'
+        tar -xf "$source" --wildcards --strip-components=4 -C "$suite" "${files[@]/#/$prefix}"
     fi
     status=0
     for name in "$@"; do

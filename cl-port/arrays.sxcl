@@ -1,7 +1,7 @@
 ;;;; arrays.sxcl --- Array shape and storage on the editor heap
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 
-(defvar array-rank-limit 256)
+(defconstant array-rank-limit 256)
 
 ;; Header fields are dimensions, total size, upgraded element type,
 ;; storage (or immediate displacement target), offset, fill pointer,
@@ -24,7 +24,7 @@
 
 (defun sxcl--array-descriptor (array)
   (or (sxcl--array-header array)
-      (unless (elisp:arrayp array)
+      (unless (arrayp array)
         (error 'type-error :datum array :expected-type 'array))))
 
 (defun array-rank (array)
@@ -207,8 +207,15 @@
         (error "Bit array dimensions differ")))
     ;; The low bits of BOOLE(1100,1010) give the truth table
     ;; indexed by 2*x+y. Compute that once for the entire array.
-    (let ((result (make-array dims :element-type 'bit))
-          (truth (when b (boole operation 12 10))))
+    (let* ((truth (when b (boole operation 12 10)))
+           (direct (and (simple-bit-vector-p a) (or (not b) (simple-bit-vector-p b))
+                        (or (not target) (simple-bit-vector-p target))))
+           ;; Displaced arrays can overlap at different offsets. Only a
+           ;; simple vector can safely reuse either operand as the result.
+           (result (or (and direct target) (make-array dims :element-type 'bit))))
+      (when direct
+        (return-from sxcl--bit-array-operation
+          (elisp:sxcl--combine-bits (or truth 3) a b result)))
       (dotimes (i size)
         (let ((x (row-major-aref a i)))
           (setf (row-major-aref result i)
@@ -263,11 +270,13 @@
     (or (elisp:aref h 5) (elisp:aref h 1))))
 
 (defun fill-pointer (vector)
-  (unless (array-has-fill-pointer-p vector) (error "Vector has no fill pointer"))
+  (unless (array-has-fill-pointer-p vector)
+    (error 'type-error :datum vector :expected-type '(and vector (satisfies array-has-fill-pointer-p))))
   (elisp:aref (sxcl--array-header vector) 5))
 
 (defun sxcl--store-fill-pointer (vector value)
-  (unless (array-has-fill-pointer-p vector) (error "Vector has no fill pointer"))
+  (unless (array-has-fill-pointer-p vector)
+    (error 'type-error :datum vector :expected-type '(and vector (satisfies array-has-fill-pointer-p))))
   (sxcl--check-index value (1+ (array-total-size vector)))
   (elisp:aset (sxcl--array-header vector) 5 value))
 

@@ -10,11 +10,16 @@
 ;; held by a caller, but the private namespace registry must not pin it.
 (defvar sxcl--namespaces (make-hash-table :test 'eq :weakness 'key))
 
+(defun sxcl--string-designator-p (x)
+  (or (symbolp x) (characterp x) (sxcl--cl-stringp x)))
+
 (defun sxcl--designator (x)
   (cond ((stringp x) x)
+        ((characterp x) (char-to-string x))
         ((keywordp x) (substring (symbol-name x) 1))
         ((symbolp x) (symbol-name x))
-        (t (error "Expected a string or symbol: %S" x))))
+        ((sxcl--cl-stringp x) (sxcl--sequence-value x))
+        (t (signal 'wrong-type-argument (list 'sxcl--string-designator-p x)))))
 
 (defun sxcl--name (x) (upcase (sxcl--designator x)))
 
@@ -94,7 +99,7 @@
                multiple-value-call multiple-value-prog1
                push pop incf decf dotimes dolist destructuring-bind
                do do* prog prog* prog1 prog2 case ecase otherwise loop loop-finish fourth
-               adjoin mapc mapl maplist mapcan mapcon identity
+               mapc mapl maplist identity
                getf standard-object inspect
                number real integer ratio float sequence array
                symbol hash-table
@@ -104,7 +109,7 @@
                *random-state* make-random-state random-state-p
                list listp cons consp car cdr caar cadr caddr cddr first second third
                rest nth append nconc
-               make-symbol symbolp symbol-value boundp
+               symbolp symbol-value boundp
                keywordp integerp characterp floatp vector
                < > <= >= min max evenp oddp))
   (sxcl--export-as sxcl--cl (symbol-name sym) sym))
@@ -158,7 +163,7 @@
                 "caddar" "cadddr" "cdaaar" "cdaadr" "cdadar" "cdaddr" "cddaar" "cddadr" "cdddar"
                 "cddddr" "fifth" "sixth" "seventh" "eighth" "ninth" "tenth" "endp" "list-length"
                 "make-list" "last" "copy-list" "revappend" "nreconc" "butlast" "nbutlast" "ldiff"
-                "tailp" "copy-alist" "copy-tree" "member" "member-if" "member-if-not" "assoc"
+                "adjoin" "mapcan" "mapcon" "tailp" "copy-alist" "copy-tree" "member" "member-if" "member-if-not" "assoc"
                 "assoc-if" "assoc-if-not" "rassoc" "rassoc-if" "rassoc-if-not" "acons" "pairlis"
                 "union" "nunion" "intersection" "nintersection" "set-difference" "nset-difference"
                 "set-exclusive-or" "nset-exclusive-or" "subsetp" "tree-equal" "subst" "subst-if"
@@ -306,6 +311,7 @@
                    (make-hash-table . sxcl--cl-make-hash-table)
                    (hash-table-test . sxcl--cl-hash-table-test)
                    (remhash . sxcl--cl-remhash)
+                   (make-symbol . sxcl--cl-make-symbol)
                    (symbol-name . sxcl--cl-symbol-name)
                    (character . sxcl--cl-character)
                    (nthcdr . sxcl--cl-nthcdr)
@@ -366,6 +372,7 @@
   (car (sxcl--namespace-names (sxcl--namespace (sxcl--package package)))))
 
 (defun sxcl-symbol-package (sym)
+  (unless (symbolp sym) (signal 'wrong-type-argument (list 'symbolp sym)))
   (cond ((get sym 'sxcl-home))
         ((not (eq sym (intern-soft (symbol-name sym)))) nil)
         ((keywordp sym) sxcl--keyword)
@@ -434,6 +441,12 @@
                    (unless (eq (cdr entry) :external)
                      (error "No external symbol %s" text))
                    (car entry))))))))
+
+(defun sxcl--cl-make-symbol (name)
+  ;; The compiler also needs MAKE-SYMBOL before the array library loads.
+  (make-symbol (if (and (not (stringp name)) (sxcl--cl-stringp name))
+                   (sxcl--sequence-value name)
+                 name)))
 
 (defun sxcl--cl-symbol-name (symbol)
   ;; The shared obarray and M-x use the editor spelling. Expose the CL

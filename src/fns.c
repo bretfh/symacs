@@ -3132,6 +3132,31 @@ Do not use it.
 	return internal_old_equal(object1, object2, 0) ? Qt : Qnil;
 }
 
+DEFUN("sxcl--combine-bits", Fsxcl_combine_bits, 4, 4, 0, /*
+Apply four-bit TRUTH to LEFT and RIGHT, writing to DEST.
+A nil RIGHT supplies zeroes. Each pair selects bit 2*left+right.
+*/
+      (truth, left, right, dest))
+{
+	CHECK_INT(truth);
+	CHECK_BIT_VECTOR(left);
+	CHECK_BIT_VECTOR(dest);
+	CHECK_LISP_WRITEABLE(dest);
+	if (!NILP(right))
+		CHECK_BIT_VECTOR(right);
+	Lisp_Bit_Vector *a = XBIT_VECTOR(left), *out = XBIT_VECTOR(dest);
+	Lisp_Bit_Vector *b = NILP(right) ? NULL : XBIT_VECTOR(right);
+	size_t n = bit_vector_length(a);
+	if (bit_vector_length(out) != n || (b && bit_vector_length(b) != n))
+		signal_simple_error("Bit vector lengths differ", dest);
+	unsigned int mask = XINT(truth) & 15;
+	for (size_t i = 0; i < n; i++) {
+		int index = 2 * bit_vector_bit(a, i) + (b ? bit_vector_bit(b, i) : 0);
+		set_bit_vector_bit(out, i, (mask >> index) & 1);
+	}
+	return dest;
+}
+
 DEFUN("fillarray", Ffillarray, 2, 2, 0,	/*
 Destructively modify ARRAY by replacing each element with ITEM.
 ARRAY is a vector, bit vector, or string.
@@ -4185,6 +4210,7 @@ void syms_of_fns(void)
 	DEFSUBR(Fobject_plist);
 	DEFSUBR(Fequal);
 	DEFSUBR(Fold_equal);
+	DEFSUBR(Fsxcl_combine_bits);
 	DEFSUBR(Ffillarray);
 	DEFSUBR(Fnconc);
 	DEFSUBR(Freplace_list);

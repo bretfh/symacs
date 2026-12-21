@@ -3404,14 +3404,9 @@ bad_intervals:
 			if (c == '=') {
 				struct gcpro gcpro1, gcpro2;
 				Lisp_Object obj = Qnil;
-				if (CONSP(found))
-					return
-						Fsignal
-						(Qinvalid_read_syntax,
-						 list2
-						 (build_translated_string
-						  ("Multiply defined symbol label"),
-						  make_int(n)));
+				/* GNU Elisp permits rebinding a label within one form.
+				   A new entry shadows the earlier object for subsequent
+				   references. The CL reader checks its own label scope. */
 				/* Record the label before descending. Only allocate
 				   a placeholder when the object refers to itself. */
 				found = Fcons(make_int(n), Qunbound);

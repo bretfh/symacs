@@ -5,7 +5,7 @@ set -euo pipefail
 port=$(cd "$(dirname "$0")" && pwd)
 editor=${SXCL_TEST_EXECUTABLE:-$port/../sxcl}
 out=${SXCL_ANSI_OUTPUT:-${SXCL_BUILD_ROOT:-$port/.build}/ansi}
-groups=(flow places definitions iteration lists bits characters strings sequences objects conditions restarts streams pathnames floats reader dispatch custom combinations lifecycle streamops io fileio)
+groups=(flow places definitions iteration lists bits characters strings sequences objects conditions restarts streams pathnames floats reader dispatch custom combinations lifecycle streamops io fileio arrays vectors bitops hashes trees sets pairs symbols structures)
 if [[ $# == 0 || ! -r $1/rt.lsp ]]; then
     echo "usage: cl-port/check --ansi TRUSTED-CHECKOUT [--compile] [${groups[*]}]" >&2
     exit 2
