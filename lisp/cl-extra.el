@@ -428,9 +428,9 @@ If so, return the true (non-nil) value returned by PREDICATE."
 (defun isqrt (a)
   "Return the integer square root of the argument."
   (if (and (integerp a) (> a 0))
-      ;; XEmacs change
-      (let ((g (cond ((>= a 1000000) 10000) ((>= a 10000) 1000)
-		     ((>= a 100) 100) (t 10)))
+      ;; Newton iteration stops on the first non-decreasing step.  Start
+      ;; above the root even when it exceeds the old estimate of 10000.
+      (let ((g (1+ (/ a 2)))
 	    g2)
 	(while (< (setq g2 (/ (+ g (/ a g)) 2)) g)
 	  (setq g g2))

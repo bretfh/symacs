@@ -93,6 +93,10 @@ case ${1:-} in
             compare_elisp gnu "${gnu[@]}" -Q --batch
             compare_elisp sxemacs "$out/tty/src/sxemacs" -vanilla -batch
             diff -u "$out/$suite/gnu/source.txt" "$out/$suite/sxemacs/source.txt"
+            if [[ $fixture == cl-lib ]]; then
+                compare_elisp sxcl "${SXCL_TEST_EXECUTABLE:-$port/../sxcl}" -Q --batch
+                diff -u "$out/$suite/gnu/source.txt" "$out/$suite/sxcl/source.txt"
+            fi
             echo "$(wc -l < "$out/$suite/gnu/source.txt") $suite examples agree in both editors, from source and bytecode."
             if (( ${#libraries[@]} )); then
                 # Exercise the very same library files with SXCL enabled.

@@ -16,11 +16,114 @@
 
 (defun sxcl-test-outer (x) (+ x 10))
 
+;; Give both byte compilers concrete places, including side-effecting
+;; arguments. The final tree records which cell each writer changed.
+(defmacro sxcl-test-cl-cxrs (label &rest names)
+  (let ((i 0) forms)
+    (dolist (name names)
+      (setq i (1+ i))
+      (push (list 'list (list name 'tree)
+                  (list 'setf (list name '(progn (setq calls (1+ calls)) tree)) i)
+                  (list name 'tree))
+            forms))
+    (list 'let '((calls 0) (tree (copy-tree '((((a . b) c . d) (e . f) g . h)
+                                               ((i . j) k . l) (m . n) o . p))))
+          (cons 'list (cons (list 'quote label) (append (nreverse forms) '(calls tree)))))))
+
+(defvar sxcl-test-binding 11)
+(defvar sxcl-test-binding 99)
+(defconst sxcl-test-fixed 7)
+
+(defun sxcl-test-command ()
+  (interactive)
+  (inline (+ sxcl-test-binding sxcl-test-fixed)))
+
 (defun sxcl-test-cl-lib ()
   ;; Each result is plain data, printable by both editors.
   (dolist
       (result
        (list
+        (list 'special-binding sxcl-test-binding
+              (let ((sxcl-test-binding 5) (old sxcl-test-binding))
+                (let* ((sum (funcall (function sxcl-test-command))) (next (1+ sum)))
+                  (list old sum next)))
+              (sxcl-test-command) (not (null (commandp 'sxcl-test-command))))
+        (let ((i 0) actions)
+          (while (< i 3)
+            (setq i (1+ i)
+                  actions (cons (cond ((and (= i 1) (quote first)))
+                                      ((or (= i 2) (error "short circuit")) 'second))
+                                actions))
+            (if (= i 2) (setq i 3)))
+          (list 'branches (prog1 (reverse actions) (setq actions nil))
+                actions (and nil (error "short circuit")) (or nil 'fallback)))
+        (let (events)
+          (list 'nonlocal
+                (catch 'stop
+                  (unwind-protect
+                      (condition-case err
+                          (progn (setq events '(start)) (error "expected"))
+                        (error (throw 'stop (car err))))
+                    (setq events (cons 'cleanup events))))
+                events))
+        (let ((old (current-buffer)) (temp (generate-new-buffer " *sxcl-excursion*")))
+          (unwind-protect
+              (list 'excursion
+                    (save-current-buffer
+                      (set-buffer temp)
+                      (insert "abcd")
+                      (goto-char 2)
+                      (list (save-excursion
+                              (save-restriction
+                                (narrow-to-region 3 4)
+                                (goto-char 4)
+                                (list (point-min) (point-max) (point))))
+                            (point-min) (point-max) (point)))
+                    (eq old (current-buffer)))
+            (kill-buffer temp)))
+        (list 'numbers (cl-gcd) (cl-gcd -12 0 18) (cl-lcm) (cl-lcm -3 5)
+              (cl-lcm 2 0 4) (cl-signum -3.5) (cl-signum 0.0)
+              (cl-floatp-safe 1) (cl-floatp-safe 1.5) (cl-rem -7 3)
+              (cl-rem -7.5 3) (mapcar #'cl-isqrt '(0 1 2 3 4 99 100 10000000000))
+              (condition-case nil (cl-isqrt -1) (arith-error 'negative)))
+        (let ((v (vector 'a 'b)) (n 0))
+          (list 'values-vector (cl-svref v 0)
+                (setf (cl-svref (progn (setq n (1+ n)) v) 1) 'z) v n
+                (cl-multiple-value-call #'list 1 (cl-values 2 3))
+                (cl-multiple-value-apply #'+ (cl-values 4 5))))
+        (sxcl-test-cl-cxrs cxr-3 cl-caaar cl-caadr cl-cadar cl-caddr
+                           cl-cdaar cl-cdadr cl-cddar cl-cdddr)
+        (sxcl-test-cl-cxrs cxr-4 cl-caaaar cl-caaadr cl-caadar cl-caaddr
+                           cl-cadaar cl-cadadr cl-caddar cl-cadddr
+                           cl-cdaaar cl-cdaadr cl-cdadar cl-cdaddr
+                           cl-cddaar cl-cddadr cl-cdddar cl-cddddr)
+        (let* ((tail (list '(z . 9)))
+               (pairs (cl-pairlis '(a b) '(1 2) tail))
+               (alist (cl-acons 'c 3 pairs)))
+          (list 'pairs alist (eq (cdr alist) pairs) (eq (nthcdr 2 pairs) tail)
+                (cl-assoc-if #'numberp '((a . b) (4 . d)))
+                (cl-assoc-if-not #'symbolp '(((a) . b) ((3) . c)) :key #'car)
+                (cl-rassoc-if #'cl-evenp alist)
+                (cl-rassoc-if-not #'cl-oddp alist :key #'1+)))
+        (let* ((tail (list 3 4)) (dotted (cons tail 'end))
+               (other (cl-copy-list dotted)) (cycle (list 'x 'y 'z)))
+          (setcdr (last cycle) (cdr cycle))
+          (list 'lists (eq dotted other) (eq (car other) tail) (cdr other)
+                (cl-list-length tail) (cl-list-length cycle)
+                (cl-tailp tail (cons 1 tail)) (cl-tailp (copy-sequence tail) tail)
+                (cl-revappend '(2 1) tail) (cl-nreconc (list 2 1) tail)))
+        (let* ((tree (list (cons 'a 2) 'b 'c))
+               (result (cl-subst 'x 'a tree)))
+          (list 'trees (copy-tree result) (eq (cdr result) (cdr tree))
+                (cl-tree-equal tree '((a . 2) b c) :test #'equal)
+                (copy-tree (cl-sublis '((a . b) (b . c)) tree))
+                (copy-tree (cl-subst-if 'num #'numberp tree))
+                (copy-tree (cl-subst-if-not 'num (lambda (x) (not (numberp x))) tree))
+                (eq tree (cl-nsubst 'q 'a tree))
+                (eq tree (cl-nsublis '((b . a)) tree))
+                (eq tree (cl-nsubst-if 4 #'numberp tree))
+                (eq tree (cl-nsubst-if-not 6 (lambda (x) (not (numberp x))) tree))
+                tree))
         (let ((calls 0) (left (list nil)) (right (list nil)))
           (dolist (x '(1 2 3))
             (push x (if (progn (setq calls (1+ calls)) (= x 2))

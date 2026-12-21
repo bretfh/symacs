@@ -29,6 +29,45 @@
   "Return non-nil if INTEGER is odd."
   (not (cl-evenp integer)))
 
+(defun cl-floatp-safe (object)
+  "Return non-nil if OBJECT is a floating-point number."
+  (floatp object))
+
+(defun cl-gcd (&rest numbers)
+  "Return the greatest common divisor of NUMBERS, or zero for no arguments."
+  (apply #'gcd numbers))
+
+(defun cl-lcm (&rest numbers)
+  "Return the least common multiple of NUMBERS, or one for no arguments."
+  ;; The native lcm returns zero with no arguments.
+  (if numbers (apply #'lcm numbers) 1))
+
+(defun cl-isqrt (integer)
+  "Return the integer part of the square root of INTEGER."
+  (isqrt integer))
+
+(defun cl-rem (x y)
+  "Return the remainder of X divided by Y with the sign of X."
+  (rem* x y))
+
+(defun cl-signum (number)
+  "Return -1, 0 or 1 according to the sign of NUMBER."
+  (signum number))
+
+(defun cl-svref (array index)
+  "Return element INDEX of ARRAY."
+  (aref array index))
+
+(defsetf cl-svref aset)
+
+(defun cl-multiple-value-call (function &rest arguments)
+  "Call FUNCTION with leading arguments and the final list of values."
+  (apply #'apply function arguments))
+
+(defun cl-multiple-value-apply (function expression)
+  "Apply FUNCTION to the list of values produced by EXPRESSION."
+  (apply function expression))
+
 (defun cl-mapcar (function sequence &rest sequences)
   "Map FUNCTION over corresponding elements up to the shortest sequence."
   (apply #'mapcar* function (mapcar #'cl-lib--input (cons sequence sequences))))
@@ -362,6 +401,86 @@ KEYS may include :test, :test-not and :key."
   "Find the pair in ALIST whose cdr matches ITEM."
   (apply #'rassoc* item alist keys))
 
+(defun cl-acons (key value alist)
+  "Prepend a new (KEY . VALUE) entry to ALIST."
+  (acons key value alist))
+
+(defun cl-pairlis (keys values &optional alist)
+  "Pair KEYS with VALUES in order, sharing the tail ALIST."
+  (pairlis keys values alist))
+
+(defun cl-assoc-if (predicate alist &rest keys)
+  "Return the first pair whose key satisfies PREDICATE after :key."
+  (apply #'assoc-if predicate alist keys))
+
+(defun cl-assoc-if-not (predicate alist &rest keys)
+  "Return the first pair whose key fails PREDICATE after :key."
+  (apply #'assoc-if-not predicate alist keys))
+
+(defun cl-rassoc-if (predicate alist &rest keys)
+  "Return the first pair whose value satisfies PREDICATE after :key."
+  (apply #'rassoc-if predicate alist keys))
+
+(defun cl-rassoc-if-not (predicate alist &rest keys)
+  "Return the first pair whose value fails PREDICATE after :key."
+  (apply #'rassoc-if-not predicate alist keys))
+
+(defun cl-copy-list (list)
+  "Copy the spine of LIST, preserving its elements and any dotted tail."
+  (copy-list list))
+
+(defun cl-list-length (list)
+  "Return the length of LIST, or nil for a circular list."
+  (list-length list))
+
+(defun cl-tailp (tail list)
+  "Return non-nil when TAIL is a tail of LIST."
+  (tailp tail list))
+
+(defun cl-revappend (list tail)
+  "Prepend a reversed copy of LIST to TAIL."
+  (revappend list tail))
+
+(defun cl-nreconc (list tail)
+  "Destructively reverse LIST onto TAIL."
+  (nreconc list tail))
+
+(defun cl-tree-equal (left right &rest keys)
+  "Compare the shape and leaves of LEFT and RIGHT using KEYS."
+  (apply #'tree-equal left right keys))
+
+(defun cl-sublis (alist tree &rest keys)
+  "Substitute entries from ALIST into TREE, sharing unchanged branches."
+  (apply #'sublis alist tree keys))
+
+(defun cl-nsublis (alist tree &rest keys)
+  "Destructively substitute entries from ALIST into TREE."
+  (apply #'nsublis alist tree keys))
+
+(defun cl-subst (new old tree &rest keys)
+  "Replace occurrences of OLD with NEW without modifying TREE."
+  (apply #'subst new old tree keys))
+
+(defun cl-nsubst (new old tree &rest keys)
+  "Destructively replace occurrences of OLD with NEW in TREE."
+  (apply #'nsubst new old tree keys))
+
+(defun cl-subst-if (new predicate tree &rest keys)
+  "Substitute NEW for subtrees satisfying PREDICATE."
+  (apply #'subst-if new predicate tree keys))
+
+(defun cl-subst-if-not (new predicate tree &rest keys)
+  "Substitute NEW for subtrees failing PREDICATE."
+  (apply #'subst-if-not new predicate tree keys))
+
+(defun cl-nsubst-if (new predicate tree &rest keys)
+  "Destructively replace subtrees satisfying PREDICATE with NEW."
+  (apply #'nsubst-if new predicate tree keys))
+
+(defun cl-nsubst-if-not (new predicate tree &rest keys)
+  "Destructively replace subtrees failing PREDICATE with NEW."
+  (apply #'nsubst-if-not new predicate tree keys))
+
 (defun cl-constantly (value)
   "Return a function returning VALUE regardless of its arguments."
   (apply-partially (lambda (saved &rest ignored) saved) value))
@@ -429,6 +548,28 @@ KEYS may include :test, :test-not and :key."
     (if (listp object) (setcar (nthcdr index object) value) (aset object index value))))
 
 (defsetf cl-struct-slot-value cl-lib--set-slot)
+
+;; GNU cl-lib prefixes the three- and four-step accessors.  Expand the
+;; same path into a reader and a generalized place, with no runtime
+;; traversal of the name or repeated evaluation of the argument.
+(defmacro cl-lib--define-cxrs (&rest accessors)
+  (let (forms)
+    (dolist (accessor accessors)
+      (let* ((path (symbol-name accessor))
+             (name (intern (concat "cl-" path)))
+             (parent (intern (concat "c" (substring path 2))))
+             (setter (if (eq (aref path 1) ?a) 'setcar 'setcdr)))
+        (push (list 'defun name '(x) (list accessor 'x)) forms)
+        (push (list 'defsetf name '(x) '(store)
+                    (list 'list (list 'quote setter)
+                          (list 'list (list 'quote parent) 'x) 'store))
+              forms)))
+    (cons 'progn (nreverse forms))))
+
+(cl-lib--define-cxrs
+ caaar caadr cadar caddr cdaar cdadr cddar cdddr
+ caaaar caaadr caadar caaddr cadaar cadadr caddar cadddr
+ cdaaar cdaadr cdadar cdaddr cddaar cddadr cdddar cddddr)
 
 (defun cl-first (list) (nth 0 list))
 (defun cl-third (list) (nth 2 list))
