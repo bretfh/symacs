@@ -22,6 +22,20 @@ EDITOR = os.environ.get('SXCL_TEST_EXECUTABLE', str(ROOT / 'sxcl'))
 GNU = os.environ.get('GNU_EMACS', 'emacs')
 REV = '941290a6151b1c0e5ede819739fe5f46d4b3d6b6'
 LIBS = """cl-lib cl-seq cl-extra cl-generic cl-macs seq map ring thunk subr-x pcase gv macroexp rx nadvice derived syntax let-alist ert bindat cl-print generator hierarchy range tabulated-list regexp-opt benchmark text-property-search oclosure warnings unsafep"""
+# These public GNU cl-lib entry points were checked explicitly after
+# loading their libraries. An unbound symbol outside this set is just
+# a snapshot difference. Keep the targets when implementations land
+# so disappearing bindings reopen the tasks.
+REQUIRED_ELISP = set("""
+cl-tagbody cl-stable-sort cl-random-state-p cl-do-symbols cl-fresh-line
+cl-substitute-if cl-describe-type cl-prog* cl-do* cl-load-time-value cl-do
+cl-with-gensyms cl-nsubstitute-if cl-set-exclusive-or cl-substitute-if-not
+cl-nsubstitute-if-not cl-nintersection cl-nset-exclusive-or cl-do-all-symbols
+cl-equalp cl-gentemp cl-prog cl-psetq cl-nunion cl-proclaim cl-sort
+cl-compiler-macroexpand cl-declare cl-random cl-once-only cl-functionp
+cl-psetf cl-locally cl-iter-defun cl-merge
+""".split())
+
 # Known limitations take precedence over a successful test. Use the reference
 # name (case sensitive), never a spelling obtained by interning in SXCL.
 GAPS = {
@@ -76,12 +90,33 @@ def run_tests(claims, suite, gnu_source, jobs):
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         list(pool.map(run_cl, [(g, flags) for g in sorted(groups['CL'])
                                for flags in ([], ['--compile'])]))
-    subprocess.run([PORT / 'check-ert', gnu_source, *sorted(groups['ELISP'])],
-                   cwd=ROOT, check=True)
+    if 'gnu-cl-lib' in groups['ELISP']:
+        groups['ELISP'].remove('gnu-cl-lib')
+        for suite_name in ('cl-lib', 'lexical-cl-lib'):
+            subprocess.run([PORT / 'check', '--' + suite_name], cwd=ROOT, check=True,
+                           env={**os.environ, 'GNU_EMACS': GNU})
+    if groups['ELISP']:
+        subprocess.run([PORT / 'check-ert', gnu_source, *sorted(groups['ELISP'])],
+                       cwd=ROOT, check=True)
 
 
 @lru_cache(None)
 def passed(lang, group):
+    if lang == 'ELISP' and group == 'gnu-cl-lib':
+        # Each labelled result is printed once by the shared fixture.
+        # Require identical output from both binding modes independently.
+        common = None
+        for suite in ('cl-lib', 'lexical-cl-lib'):
+            directory = BUILD / suite
+            reference = (directory / 'gnu/source.txt').read_text()
+            for runtime in ('gnu', 'sxemacs', 'sxcl'):
+                for mode in ('source', 'compiled'):
+                    path = directory / runtime / (mode + '.txt')
+                    require(reference == path.read_text(), 'Different results in ' + str(path))
+            labels = Counter(re.findall(r'^\(([\w-]+) ', reference, re.M))
+            cases = {name for name, count in labels.items() if count == 1}
+            common = cases if common is None else common & cases
+        return common
     if lang == 'ELISP':
         text = (ERT / (group + '.log')).read_text(errors='replace')
         summary = re.search(r'^Ran (\d+) tests, (\d+) results as expected, 0 unexpected \(', text, re.M)
@@ -153,36 +188,57 @@ def elisp_symbols(editor):
         _, raw, *roles = line.split('\t')
         name = (''.join(chr(int(n)) for n in raw[1:].split(','))
                 if raw.startswith('#') else json.loads(raw))
-        require(len(roles) == 4 and name not in rows, 'Invalid symbol record: ' + repr(name))
-        rows[name] = tuple(role for role in roles if role != '-')
+        require(len(roles) == 5 and name not in rows, 'Invalid symbol record: ' + repr(name))
+        binding = tuple(role for role in roles[:4] if role != '-')
+        rows[name] = binding, roles[4]
     require(len(rows) > 10000, 'Incomplete Elisp namespace')
     return rows
 
 
+def elisp_origin(roles, origin):
+    # Only classify the GNU entry point. SXCL can implement the same
+    # interface in a different language or expose it via an alias.
+    kind = roles[0]
+    if kind.startswith('lazy-'):
+        return 'autoload'
+    if kind == 'special':
+        return 'special'
+    if kind in ('function', 'macro'):
+        return origin
+    if kind == 'keyword':
+        return 'keyword'
+    return 'data'
+
+
 def compare_elisp():
     ref, sx = elisp_symbols(GNU), elisp_symbols(EDITOR)
+    for name in REQUIRED_ELISP:
+        require(name in ref and ref[name][0] and ref[name][0][0] in ('function', 'macro'),
+                'Check the GNU compatibility target ' + name)
     # Keywords are syntax. A clean session need never have interned them.
     # Check them in a separate process so the two namespace dumps stay clean.
-    keywords = sorted(name for name in ref if ref[name] == ('keyword',))
+    keywords = sorted(name for name in ref if ref[name][0] == ('keyword',))
     form = ("(mapc (lambda (name) (let ((key (intern name)))"
             " (unless (and (keywordp key) (eq key (eval key))) (error \"Invalid keyword %s\" name))))"
             " '(" + " ".join(map(json.dumps, keywords)) + "))")
     output(EDITOR, '-Q', '--batch', '-eval', form)
     rows = {}
-    for name, roles in ref.items():
-        actual = ('keyword',) if roles == ('keyword',) else sx.get(name, ())
+    for name, (roles, origin) in ref.items():
         if not roles:
-            rows[name] = 'NAME', ''
+            rows[name] = 'NAME', '', None
             continue
+        actual = ('keyword',) if roles == ('keyword',) else sx.get(name, ((), False))[0]
         want = {r.removeprefix('lazy-') for r in roles}
         have = {r.removeprefix('lazy-') for r in actual}
         if 'variable' in have:
             have.add('declared')
-        state = 'VERIFY' if want <= have else 'PARTIAL' if actual else 'TODO'
+        state = 'VERIFY' if want <= have else 'DIFF' if actual else 'UNSEEN'
+        if name in REQUIRED_ELISP and state == 'UNSEEN':
+            state = 'TODO'
         detail = ', '.join(roles)
         if roles != actual:
             detail += '  /  SXCL ' + (', '.join(actual) or 'no binding seen')
-        rows[name] = state, detail
+        rows[name] = state, detail, elisp_origin(roles, origin)
     return rows
 
 
@@ -193,18 +249,18 @@ def display(name):
 
 
 def render(cl, el, claims):
-    states = ['DONE', 'PARTIAL', 'VERIFY', 'TODO', 'NAME']
+    states = ['DONE', 'PARTIAL', 'VERIFY', 'TODO', 'DIFF', 'UNSEEN', 'NAME']
     sections, totals, seen = [], [], set()
-    subsets = {tag: Counter() for tag in ('cl_prefix', 'cl_internal', 'autoload')}
+    subsets = {tag: Counter() for tag in ('special', 'primitive', 'lisp', 'alias', 'autoload',
+                                          'data', 'keyword', 'cl_prefix', 'cl_internal')}
     for lang, title, rows in [('CL', 'Common Lisp', cl), ('ELISP', 'GNU Elisp', el)]:
         counts = Counter()
         buckets = defaultdict(list)
         for name in sorted(rows, key=lambda x: (x.upper(), x)):
-            state, detail = rows[name]
+            state, detail = rows[name][:2]
             key = lang + ':' + name
             if key in GAPS:
-                if state != 'TODO':
-                    state = 'PARTIAL'
+                state = 'TODO' if state in ('UNSEEN', 'TODO') else 'PARTIAL'
                 detail += '  /  ' + GAPS[key]
             if key in claims:
                 group, cases = claims[key]
@@ -218,18 +274,17 @@ def render(cl, el, claims):
             seen.add(key)
             initial = name[:1].upper()
             bucket = initial if re.fullmatch('[A-Z]', initial) else 'Other'
-            prefix = '' if state == 'NAME' else state + ' '
+            prefix = '' if state in ('NAME', 'DIFF', 'UNSEEN') else state + ' '
             heading = '*** ' + prefix + lang + ':' + display(name)
             if lang == 'ELISP' and state != 'NAME':
-                tags = []
+                tags = [rows[name][2]]
                 if name.startswith('cl-'):
                     tags.append('cl_internal' if name.startswith('cl--') else 'cl_prefix')
-                if detail.startswith('lazy-'):
-                    tags.append('autoload')
                 for tag in tags:
                     subsets[tag][state] += 1
-                if tags:
-                    heading += '  :' + ':'.join(tags) + ':'
+                if state in ('UNSEEN', 'DIFF'):
+                    tags.append(state.lower())
+                heading += '  :' + ':'.join(tags) + ':'
             buckets[bucket].append(heading + ('\n' + detail if detail else ''))
         totals.append('| ' + title + ' | ' + ' | '.join(str(counts[k]) for k in states)
                       + ' | ' + str(len(rows)) + ' |')
@@ -255,28 +310,40 @@ Search for a qualified name such as =CL:CAR= or =ELISP:cl-position=.
 Use =C-c / t= for open work or =C-c / T= to select a state.
 The counts are per name. A name can have several roles.
 
-| Language | DONE | PARTIAL | VERIFY | TODO | NAME | Total |
-|----------+------+---------+--------+------+------+-------|
+| Language | DONE | PARTIAL | VERIFY | TODO | DIFF | UNSEEN | NAME | Total |
+|----------+------+---------+--------+------+------+--------+------+-------|
 """ + '\n'.join(totals) + """
 
-- DONE requires a reviewed entry in [[file:cl-port/symbol-tests][symbol-tests]], a matching binding and a
-  passing named case in its passing upstream suite. CL requires both
-  source and compiled runs. Expected failures never count as passes.
-  This records the tested contract. Other uses may still expose bugs.
-- PARTIAL marks a known gap or a mismatch in the observed roles.
+- DONE requires a reviewed entry in [[file:cl-port/symbol-tests][symbol-tests]], a matching binding and
+  passing named tests. CL requires source and compiled ANSI-TEST runs.
+  Elisp uses GNU ERT or the [[file:cl-port/cl-lib-tests.el][gnu-cl-lib comparison]] in GNU Emacs,
+  SXEmacs and SXCL with dynamic and lexical binding, from source and
+  bytecode. Expected failures never count as passes. The evidence covers
+  the named behavior. Other uses may still expose bugs.
+- PARTIAL records a documented limitation or outstanding test case.
 - VERIFY means the binding or contextual syntax needs behavioral review.
-- TODO means the required binding was absent in this session. A library
-  outside this snapshot might supply it.
-- NAME counts plain headings with no task state. These names are interned
-  without an observed callable, variable, keyword or condition role.
+- TODO marks a missing requirement. The ANSI manifest defines the CL
+  requirements. Elisp tasks come from explicitly selected public APIs
+  in =REQUIRED_ELISP= or documented gaps.
 
-Use =C-c / m= with =cl_prefix=, =cl_internal= or =autoload= to narrow the
-Elisp list. The first two tags split =cl-= names from =cl--= internals by
-spelling. The autoload tag can overlap either group. These are subsets
-of the task counts above.
+The following observations have no Org task state.
 
-| Tag | DONE | PARTIAL | VERIFY | TODO | Total |
-|-----+------+---------+--------+------+-------|
+- DIFF means the roles differ, for example a macro implemented as a
+  special form. Compare behavior before deciding whether to change it.
+- UNSEEN means this SXCL session had no corresponding binding. An
+  unloaded package or another name can account for the difference.
+- NAME means an interned GNU name had no observed binding or condition.
+
+Use =C-c / m= with =special=, =primitive= or =autoload+unseen= to filter.
+The first seven rows group GNU names by the first applicable role.
+Special forms include aliases to special forms. Autoloads include lazy
+functions and macros. Primitive and Lisp functions are classified by
+their GNU definitions, including editor APIs. Data covers variables and
+conditions. The two overlapping subsets at the end split =cl-= names
+from =cl--= internals by spelling.
+
+| Tag | DONE | PARTIAL | VERIFY | TODO | DIFF | UNSEEN | Total |
+|-----+------+---------+--------+------+------+--------+-------|
 """ + '\n'.join(breakdown) + """
 
 The CL reference is all 978 external symbols in ANSI-TEST at
@@ -299,6 +366,8 @@ Names containing control characters use quoted string notation.
 
 Keep changes in [[file:cl-port/symbol-tests][symbol-tests]] and [[file:cl-port/check-symbols][check-symbols]]. Add a named passing
 case after reviewing the implementation and any remaining gaps.
+For a GNU comparison use =ELISP name gnu-cl-lib label=, where =label=
+starts one result list in both versions of the fixture.
 For accessors, cover reading and writing. A missing test, regression or
 binding mismatch stops the refresh. To reopen a task, remove its row
 from =symbol-tests= and record known limitations in =GAPS=. This Org

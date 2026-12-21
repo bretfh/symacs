@@ -17,7 +17,7 @@
                         ((eq (car-safe fn) 'macro) "macro")
                         ((and (fboundp 'special-form-p) (special-form-p sym)) "special")
                         (t "function"))))
-       (princ (format "EL\t%s\t%s\t%s\t%s\t%s\n"
+       (princ (format "EL\t%s\t%s\t%s\t%s\t%s\t%s\n"
                       (if (string-match "[^ -~]" name)
                           (concat "#"
                                   (mapconcat
@@ -33,5 +33,13 @@
                             (t "-"))
                       (if (and fn (condition-case nil (commandp sym) (error nil)))
                           "command" "-")
-                      (if (get sym 'error-conditions) "condition" "-")))))
+                      (if (get sym 'error-conditions) "condition" "-")
+                      ;; GNU native-compiled Lisp also satisfies subrp.
+                      ;; Only the reference editor supplies origin tags.
+                      (cond ((and fn (symbolp (symbol-function sym))) "alias")
+                            ((and fn (subrp fn)
+                                  (not (and (fboundp 'subr-native-elisp-p)
+                                            (subr-native-elisp-p fn))))
+                             "primitive")
+                            (t "lisp"))))))
    sxcl--inventory))
