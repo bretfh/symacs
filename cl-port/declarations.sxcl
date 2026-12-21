@@ -202,12 +202,3 @@
     (type (put (if (symbolp name) name (sxcl--class-key name)) 'sxcl-type-doc text))
     (otherwise (error "Unsupported documentation type %S" kind)))
   text)
-
-(defun sxcl--external-symbols (package)
-  (let ((result nil))
-    (elisp:maphash (lambda (key entry) (declare (ignore key)) (push (car entry) result))
-                   (sxcl--namespace-exports (sxcl--namespace (sxcl--require-package package))))
-    result))
-
-(defmacro do-external-symbols ((var &optional (package '*package*) result) &body body)
-  `(dolist (,var (sxcl--external-symbols ,package) ,result) ,@body))

@@ -294,14 +294,11 @@
                                  "simple-bit-vector"))
                   (eq kind (car (sxcl--exported sxcl--cl name))))))))
 
-;; The interpreter and byte compiler can conservatively decline type,
-;; optimization and allocation hints. Keep rejecting unknown declarations.
+;; A declaration the compiler does not recognize may be an extension
+;; understood by another implementation. Ignore well-formed hints.
 (defun sxcl--declaration-hint-p (spec)
-  (let ((kind (car-safe spec)))
-    (and kind (symbolp kind)
-         (or (memq kind '(ignore ignorable type ftype dynamic-extent
-                           inline notinline optimize))
-             (get kind 'sxcl-declaration) (sxcl--declaration-type-p kind)))))
+  (and (consp spec) (proper-list-p spec)
+       (or (symbolp (car spec)) (eq (type-of (car spec)) 'sxcl-class))))
 
 (defun sxcl--bind (bindings body slot scope sequential
                             &optional emitted-inits block-name formals)
@@ -626,7 +623,7 @@
   (when (assq name sxcl--traces) (sxcl--refresh-traces))
   (if (commandp function) (sxcl--publish-command name function)
     (sxcl--withdraw-command name))
-  name)
+  (if (get name 'sxcl-accessor) (list 'setf (get name 'sxcl-accessor)) name))
 
 (defun sxcl--unbind-function (name)
   ;; A function snapshot includes the CL macro and documentation. Keep
@@ -716,16 +713,16 @@ Top-level and ordinary evaluation must see the same symbol macros."
       (dolist (spec (pop body))
         (unless (and (consp spec) (= (length spec) 2))
           (error "Invalid symbol macro: %S" spec))
-        (let ((name (sxcl--writable (sxcl--variable (car spec)))))
-          (when (or (memq name seen) (get name 'sxcl-special))
-            (error "Duplicate or special symbol macro: %S" name))
+        (let ((name (sxcl--variable (car spec))))
+          (when (or (memq name seen) (get name 'sxcl-special) (get name 'sxcl-constant))
+            (sxcl--program-error "Invalid symbol macro binding: %S" name))
           (push name seen)
           (push (cons name (cons sxcl--symbol-expansion (cadr spec))) scope)))))
     (while (eq (car-safe (car body)) 'declare)
       (dolist (decl (cdr (pop body)))
         (cond ((eq (car-safe decl) 'special)
                (dolist (name (cdr decl))
-                 (when (memq name seen) (error "Special symbol macro: %S" name))
+                 (when (memq name seen) (sxcl--program-error "Special symbol macro: %S" name))
                  (push (list (sxcl--variable name)) scope)))
               ((memq (car-safe decl) '(inline notinline ftype))
                (setq scope (sxcl--function-declarations decl scope)))
@@ -738,9 +735,12 @@ Top-level and ordinary evaluation must see the same symbol macros."
   (unless (and (cdr form) (listp (cadr form))) (error "Expected EVAL-WHEN situations"))
   (let (compilep loadp execute)
     (dolist (situation (cadr form))
-      (cond ((eq situation :compile-toplevel) (setq compilep t))
-            ((eq situation :load-toplevel) (setq loadp t))
-            ((eq situation :execute) (setq execute t))
+      (cond ((or (eq situation :compile-toplevel)
+                 (eq situation (car (sxcl--exported sxcl--cl "compile")))) (setq compilep t))
+            ((or (eq situation :load-toplevel)
+                 (eq situation (car (sxcl--exported sxcl--cl "load")))) (setq loadp t))
+            ((or (eq situation :execute)
+                 (eq situation (car (sxcl--exported sxcl--cl "eval")))) (setq execute t))
             (t (error "Invalid EVAL-WHEN situation: %S" situation))))
     (if (memq mode '(:file :both))
         (let ((now (or compilep (and execute (eq mode :both)))))

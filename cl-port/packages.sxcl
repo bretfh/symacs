@@ -10,6 +10,14 @@
 (defun sxcl--package-failure (package text &rest args)
   (error 'package-error :package package :detail (apply #'elisp:format text args)))
 
+(defun sxcl--package-conflict (package detail recovery)
+  (cerror recovery (make-condition 'package-error :package package :detail detail)))
+
+(defun sxcl--missing-import (package name)
+  (sxcl--package-conflict package (concat "No accessible symbol named " name)
+                          "Intern the missing symbol in the source package.")
+  (cons (intern name package) :internal))
+
 (defun sxcl--require-package (name)
   (let ((pkg (find-package name)))
     (unless (and pkg (package-name pkg))
@@ -77,8 +85,11 @@
 (defun make-package (name &key nicknames (use '(:cl)))
   (let ((names (mapcar #'sxcl--name (cons name nicknames))))
     (dolist (alias names)
-      (when (find-package alias)
-        (sxcl--package-failure alias "Package name in use: %s" alias)))
+      (let ((existing (find-package alias)))
+        (when existing
+          (sxcl--package-conflict existing (concat "Package name in use: " alias)
+                                  "Return the existing package.")
+          (return-from make-package existing))))
     (sxcl--register (sxcl--new-package names (sxcl--checked-uses nil use) :dynamic))))
 
 (defun use-package (packages &optional (target *package*))
@@ -109,16 +120,20 @@
       (let* ((name (sxcl--name-key (symbol-name sym)))
              (entry (sxcl--lookup-symbol name package))
              (previous (elisp:assoc name pending)))
-        (unless (and (symbolp sym)
-                     (if entry (eq sym (car entry)) (eq operation :import))
-                     (or (null previous) (eq sym (cdr previous))))
-          (sxcl--package-failure package "Cannot %s %S in %s" operation sym (package-name package)))
-        (when (eq operation :export)
-          (dolist (user users)
-            (sxcl--check-visible user name (cons sym :external)
-                                 (sxcl--lookup-symbol name user)))
-          (sxcl--check-command-export package sym))
-        (unless previous (push (cons name sym) pending))))
+        (cond
+          ((and (eq operation :import) entry (not (eq sym (car entry))))
+           (sxcl--package-conflict package (concat "Conflicting import: " (symbol-name sym))
+                                   "Skip the conflicting import."))
+          (t
+           (unless (and (if entry (eq sym (car entry)) (eq operation :import))
+                        (or (null previous) (eq sym (cdr previous))))
+             (sxcl--package-failure package "Cannot %s %S in %s" operation sym (package-name package)))
+           (when (eq operation :export)
+             (dolist (user users)
+               (sxcl--check-visible user name (cons sym :external)
+                                    (sxcl--lookup-symbol name user)))
+             (sxcl--check-command-export package sym))
+           (unless previous (push (cons name sym) pending))))))
     (dolist (pair (nreverse pending))
       (sxcl--update-symbol operation package (car pair) (cdr pair)))
     t))
@@ -234,11 +249,17 @@
     pkg))
 
 (defun delete-package (target)
-  (let ((package (or (find-package target) (sxcl--require-package target))))
+  (let ((package (find-package target)))
+    (unless package
+      (sxcl--package-conflict target "No such package" "Ignore the missing package.")
+      (return-from delete-package nil))
     (when (package-name package)
       (sxcl--mutable-package package)
-      (when (package-used-by-list package)
-        (sxcl--package-failure package "Package %s is in use" (package-name package)))
+      (let ((users (package-used-by-list package)))
+        (when users
+          (sxcl--package-conflict package "Package is in use"
+                                  "Remove the package from each use list and delete it.")
+          (dolist (user users) (unuse-package package user))))
       (sxcl--forget-namespace package)
       t)))
 
@@ -257,18 +278,14 @@
         ((memq pkg (list sxcl--user sxcl--elisp sxcl--keyword))
          (elisp:mapatoms
           (lambda (symbol)
-            (cond ((eq pkg sxcl--elisp) (add symbol :external))
-                  ((keywordp symbol)
-                   ;; The editor obarray can contain several spellings of
-                   ;; a keyword. Only the symbol found by its CL name is
-                   ;; accessible in the keyword package.
-                   (when (and (eq pkg sxcl--keyword)
-                              (eq symbol (find-symbol (symbol-name symbol) pkg)))
-                     (add symbol :external)))
-                  ((and (eq pkg sxcl--user)
-                        (not (sxcl--exported sxcl--cl (elisp:symbol-name symbol)))
-                        (not (sxcl--exported sxcl--editor (elisp:symbol-name symbol))))
-                   (internal symbol))))))
+            ;; The editor obarray can contain several spellings of a
+            ;; CL name. Enumerate only bindings the reader can resolve
+            ;; in this namespace, with the same access as FIND-SYMBOL.
+            (when (or (eq pkg sxcl--elisp)
+                      (if (keywordp symbol) (eq pkg sxcl--keyword) (eq pkg sxcl--user)))
+              (multiple-value-bind (found access) (find-symbol (symbol-name symbol) pkg)
+                (when (and (eq found symbol) (memq access '(:internal :external)))
+                  (add symbol access)))))))
         (t
          (elisp:mapatoms #'internal (sxcl--namespace-table ns))
          (elisp:maphash (lambda (key entry) (declare (ignore key)) (internal (car entry)))
@@ -293,7 +310,7 @@
 
 (defmacro with-package-iterator ((name packages &rest kinds) &body body)
   (unless (and kinds (every (lambda (kind) (memq kind '(:internal :external :inherited))) kinds))
-    (error "Expected at least one package symbol type"))
+    (error 'program-error))
   (let ((iterator (gensym)))
     `(let ((,iterator (sxcl--package-iterator ,packages ',kinds)))
        (macrolet ((,name () '(funcall ,iterator))) ,@body))))

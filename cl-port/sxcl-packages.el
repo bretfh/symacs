@@ -36,7 +36,10 @@
           (sxcl--global-package name)))))
 
 (defun sxcl--package (name)
-  (or (sxcl-find-package name) (error "No package named %S" name)))
+  (or (sxcl-find-package name)
+      (if (fboundp 'sxcl--package-failure)
+          (sxcl--package-failure name "No package named %S" name)
+        (error "No package named %S" name))))
 
 (defun sxcl--namespace (package)
   (or (gethash package sxcl--namespaces)
@@ -157,7 +160,7 @@
                 "*query-io*" "*debug-io*" "y-or-n-p" "yes-or-no-p"
                 "with-standard-io-syntax" "short-float" "long-float"
                 "array-dimension-limit" "array-total-size-limit"
-                "documentation" "do-external-symbols" "most-positive-fixnum" "most-negative-fixnum"
+                "documentation" "most-positive-fixnum" "most-negative-fixnum"
                 "lambda-list-keywords" "special-operator-p" "rplaca" "rplacd" "cdar" "caaar" "caadr" "cadar" "cdaar"
                 "cdadr" "cddar" "cdddr" "caaaar" "caaadr" "caadar" "caaddr" "cadaar" "cadadr"
                 "caddar" "cadddr" "cdaaar" "cdaadr" "cdadar" "cdaddr" "cddaar" "cddadr" "cdddar"
@@ -385,6 +388,10 @@
 ;; Give exact-case names a separate, reversible key in the same obarray.
 ;; An escaped colon is part of a name, never a package separator.
 (defun sxcl--name-key (text)
+  (unless (stringp text)
+    (unless (sxcl--cl-stringp text)
+      (signal 'wrong-type-argument (list 'sxcl--cl-stringp text)))
+    (setq text (sxcl--sequence-value text)))
   (if (and (> (length text) 0) (equal text (upcase text))
            (not (string-match "[:\037]" text)))
       (downcase text)
@@ -498,7 +505,6 @@
             nil)))
 
 (defun sxcl--symbol-entry (name package create)
-  (unless (stringp name) (error "Expected a symbol name string"))
   (funcall (if create 'sxcl--intern-entry 'sxcl--lookup-symbol)
            (sxcl--name-key name) (sxcl--package package)))
 
@@ -634,6 +640,9 @@
                  (equal spec (sxcl--namespace-definition (sxcl--namespace existing))))
             existing
           (error "Package %s already has a different definition" primary))
+      (dolist (single '(:documentation :size))
+        (when (> (count single spec :key 'car) 1)
+          (sxcl--program-error "Repeated package option: %S" single)))
       (dolist (item spec)
         (cond ((eq (car item) :use) (setq uses (append uses (cdr item))))
               ((eq (car item) :documentation)
@@ -655,8 +664,22 @@
               ((eq (car item) :shadowing-import-from) (push (cdr item) shadow-imports))
               ((eq (car item) :import-from) (push (cdr item) imports))
               (t (error "Unsupported package option: %S" (car item)))))
+      ;; Check disjoint option sets before registering or importing anything.
+      (let ((seen (make-hash-table :test 'equal)))
+        (dolist (item spec)
+          (let ((kind (car item)))
+            (when (memq kind '(:intern :shadow :shadowing-import-from :import-from))
+              (dolist (key (if (memq kind '(:intern :shadow)) (cdr item) (cddr item)))
+                (let ((prior (gethash key seen)))
+                  (when (and prior (not (eq prior kind)))
+                    (sxcl--program-error "Conflicting package options for %s" key))
+                  (puthash key kind seen))))))
+        (dolist (key exports)
+          (when (eq (gethash key seen) :intern)
+            (sxcl--program-error "Cannot both intern and export %s" key))))
       (dolist (alias names)
-        (when (sxcl--global-package alias) (error "Package name in use: %s" alias)))
+        (when (sxcl--global-package alias)
+          (sxcl--package-failure alias "Package name in use: %s" alias)))
       (unless (assq :use spec) (setq uses '("CL")))
       (setq uses (mapcar 'sxcl--package uses))
       (when (memq sxcl--elisp uses)
@@ -673,7 +696,7 @@
                 (let ((source (sxcl--package (car item))))
                   (dolist (key (cdr item))
                     (let ((entry (sxcl--lookup-symbol (sxcl--name-key key) source)))
-                      (unless entry (error "Missing shadowing import: %s" key))
+                      (unless entry (setq entry (sxcl--missing-import source key)))
                       (when (or (member key shadows) (gethash (sxcl--name-key key) table))
                         (error "Conflicting shadowing import: %s" key))
                       (sxcl--install-shadow pkg (car entry))))))
@@ -681,7 +704,7 @@
                 (let ((source (sxcl--package (car item))))
                   (dolist (key (cdr item))
                     (let* ((s (sxcl--name-key key)) (entry (sxcl--lookup-symbol s source)))
-                      (unless entry (error "Missing import: %s" s))
+                      (unless entry (setq entry (sxcl--missing-import source key)))
                       (when (or (member key shadows)
                                 (and (gethash s table)
                                      (not (eq (car (gethash s table)) (car entry)))))

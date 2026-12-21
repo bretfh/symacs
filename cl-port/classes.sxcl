@@ -314,13 +314,9 @@
         ((sxcl--instance-class object)
          (let* ((class (class-of object)) (name (sxcl--public-class-name class)))
            (if (and name (eq class (find-class name nil))) name class)))
-        ((or (elisp:recordp object) (elisp:bit-vector-p object))
-         (sxcl--class-key (class-of object)))
-        ((or (elisp:vectorp object) (functionp object))
-         (let ((name (sxcl--class-key (class-of object))))
-           (if (memq name '(standard-class structure-class built-in-class standard-method standard-generic-function restart random-state package))
-               name (elisp:type-of object))))
-        (t (elisp:type-of object))))
+        ;; BIGZ, BIGQ and SUBR describe host storage. CL callers need
+        ;; a type specifier accepted by TYPEP, including for native functions.
+        (t (sxcl--class-key (class-of object)))))
 
 (defun sxcl--class-typep (object type)
   (let ((name (sxcl--class-key (if (symbolp type) (find-class type) type))))

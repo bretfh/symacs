@@ -3,7 +3,9 @@
 
 ;; Run from a trusted suite checkout. Its fixtures use read-time evaluation.
 ;; Load the common sources in gclload1 order, without INIT's file cleanup.
-(setq *read-eval* t elisp:max-lisp-eval-depth 6000 elisp:max-specpdl-size 16000)
+;; Run with standard CL symbol printing. The interactive editor defaults
+;; to lowercase for the benefit of buffers containing both dialects.
+(setq *print-case* :upcase *read-eval* t elisp:max-lisp-eval-depth 6000 elisp:max-specpdl-size 16000)
 (defun cl-user::ansi-load (name)
   (load (concatenate 'string (elisp:getenv "SXCL_ANSI_SOURCE") name)))
 (cl-user::ansi-load "rt-package.lsp")
@@ -179,6 +181,32 @@
               "gensym" "gentemp" "symbol-function" "symbol-name" "boundp"
               "special-operator-p" "makunbound" "set" "remprop"
               "get"))
+      ((string= group "packages")
+       (files "auxiliary"
+              "packages00-aux" "package-aux")
+       (files "packages"
+              "find-symbol" "find-all-symbols" "find-package"
+              "list-all-packages" "package-name" "package-nicknames" "intern"
+              "export" "rename-package" "shadow" "shadowing-import"
+              "delete-package" "make-package" "with-package-iterator"
+              "unexport" "unintern" "in-package" "unuse-package" "use-package"
+              "defpackage" "do-symbols" "do-external-symbols" "do-all-symbols"
+              "packagep" "package-error" "package-error-package" "keyword"
+              "package-shadowing-symbols" "package-use-list"
+              "package-used-by-list" "import"))
+      ((string= group "evaluation")
+       (files "eval-and-compile"
+              "eval" "eval-and-compile" "compile" "compiler-macros"
+              "constantp" "lambda" "eval-when" "define-compiler-macro"
+              "define-symbol-macro" "defmacro" "the" "symbol-macrolet"
+              "proclaim" "declaim" "locally" "ignore" "ignorable"
+              "dynamic-extent" "optimize" "special" "macroexpand"
+              "macroexpand-1" "declaration" "type" "macro-function"))
+      ((string= group "files")
+       (files "files"
+              "directory" "probe-file" "ensure-directories-exist" "truename"
+              "file-author" "file-write-date" "rename-file" "delete-file"
+              "file-error"))
       ((string= group "flow")
        (files "data-and-control-flow"
               "and" "or" "if" "cond" "when" "unless" "not-and-null" "prog1" "prog2"

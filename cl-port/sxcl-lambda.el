@@ -47,7 +47,7 @@ NAMES is shared between levels to catch repeated variables."
 
 (defun sxcl--parameter-keyword (name)
   ;; Use the editor's keyword obarray even inside another SXCL package.
-  (intern (concat ":" (symbol-name (sxcl--variable name)))))
+  (intern (concat ":" (sxcl--name-key (sxcl--cl-symbol-name (sxcl--variable name))))))
 
 ;; The first closures, including the parser itself, need a lambda list.
 ;; Read the same definition as Elisp until the SXCL library takes over.

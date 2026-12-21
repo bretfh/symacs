@@ -5,7 +5,7 @@ set -euo pipefail
 port=$(cd "$(dirname "$0")" && pwd)
 editor=${SXCL_TEST_EXECUTABLE:-$port/../sxcl}
 out=${SXCL_ANSI_OUTPUT:-${SXCL_BUILD_ROOT:-$port/.build}/ansi}
-groups=(flow places definitions iteration lists bits characters strings sequences objects conditions restarts streams pathnames floats reader dispatch custom combinations lifecycle streamops io fileio arrays vectors bitops hashes trees sets pairs symbols structures)
+groups=(flow places definitions iteration lists bits characters strings sequences objects conditions restarts streams pathnames floats reader dispatch custom combinations lifecycle streamops io fileio arrays vectors bitops hashes trees sets pairs symbols structures packages evaluation files)
 if [[ $# == 0 || ! -r $1/rt.lsp ]]; then
     echo "usage: cl-port/check --ansi TRUSTED-CHECKOUT [--compile] [${groups[*]}]" >&2
     exit 2
@@ -38,11 +38,20 @@ for group in "$@"; do
     # RT binds *default-pathname-defaults* to sandbox/. Give every
     # invocation a fresh one, including simultaneous compiled runs.
     work=$(mktemp -d "$out/$group.XXXXXXXX")
-    mkdir -p "$work/sandbox/scratch"
+    if [[ $group == files ]]; then
+        # DIRECTORY enumerates the supplied sandbox. ENSURE-DIRECTORIES-EXIST
+        # creates scratch itself. Leave the original checkout untouched.
+        mkdir -p "$work/sandbox"
+        cp "$source_tree"/sandbox/*.{lsp,txt} "$work/sandbox/"
+    else
+        mkdir -p "$work/sandbox/scratch"
+    fi
     if [[ $group == io ]]; then
-        cp "$source_tree"/sandbox/{listen,foo}.txt "$work/sandbox/"
+        cp "$source_tree"/sandbox/listen.txt "$work/sandbox/"
+        : > "$work/sandbox/foo.txt"
     elif [[ $group == fileio ]]; then
-        cp "$source_tree"/sandbox/{file-length,file-position,foo}.txt "$work/sandbox/"
+        cp "$source_tree"/sandbox/{file-length,file-position}.txt "$work/sandbox/"
+        : > "$work/sandbox/foo.txt"
     elif [[ $group == streamops ]]; then
         cp "$source_tree"/sandbox/{input,output,open}-stream-p.txt "$work/sandbox/"
     elif [[ $group == pathnames ]]; then

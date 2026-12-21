@@ -40,8 +40,16 @@
 (defun sxcl--file-fail (path reason)
   (error 'file-error :pathname path :reason reason))
 
+(defun sxcl--single-file (path)
+  ;; Reject patterns before translating a logical host or consulting the
+  ;; filesystem. The condition identifies the caller's original pathname.
+  (let ((p (merge-pathnames path)))
+    (when (wild-pathname-p p)
+      (sxcl--file-fail (pathname path) "Expected a single file"))
+    (if (pathname-host p) (sxcl--physical-path p) p)))
+
 (defun probe-file (path)
-  (let* ((full (sxcl--physical-path path)) (file (namestring full)))
+  (let* ((full (sxcl--single-file path)) (file (namestring full)))
     (when (elisp:file-exists-p file)
       (pathname (elisp:file-truename file)))))
 
@@ -63,13 +71,15 @@
         (elisp:file-error (e) (sxcl--file-fail path (princ-to-string e)))))))
 
 (defun rename-file (filespec new-name)
-  (let* ((source (sxcl--physical-path filespec))
-         (old (truename source)) (new (sxcl--physical-path new-name source)))
-    (when (wild-pathname-p new) (sxcl--file-fail new "Wildcard rename destination"))
+  (let* ((from (merge-pathnames filespec))
+         (to (merge-pathnames new-name from))
+         (source (sxcl--single-file from))
+         (old (truename source))
+         (new (sxcl--single-file to)))
     (handler-case
         (progn
           (elisp:rename-file (namestring source) (namestring new))
-          (values new old (truename new)))
+          (values to old (truename new)))
       (elisp:file-error (e) (sxcl--file-fail new (princ-to-string e))))))
 
 (defun sxcl--universal-time (time)
@@ -138,7 +148,7 @@
   (decode-universal-time (get-universal-time)))
 
 (defun file-write-date (path)
-  (let ((info (elisp:file-attributes (namestring (sxcl--physical-path path)))))
+  (let ((info (elisp:file-attributes (namestring (sxcl--single-file path)))))
     (when info (sxcl--universal-time (nth 5 info)))))
 
 (defun directory (pathspec &key)
@@ -189,7 +199,7 @@
       (nreverse result))))
 
 (defun delete-file (filespec)
-  (let ((path (sxcl--physical-path filespec)))
+  (let ((path (sxcl--single-file filespec)))
     (handler-case (progn (elisp:delete-file (namestring path)) t)
       (elisp:file-error (e) (sxcl--file-fail path (princ-to-string e))))))
 
@@ -236,7 +246,7 @@
                                 :error)
                                (t :create)))
                        (external-format :default))
-  (let* ((path (sxcl--physical-path filespec))
+  (let* ((path (sxcl--single-file filespec))
          (name (namestring path))
          (binary (sxcl--file-binary-type element-type))
          (exists (elisp:file-exists-p name)))
@@ -565,7 +575,7 @@
     (values)))
 
 (defun file-author (path)
-  (let ((attributes (elisp:file-attributes (namestring (sxcl--physical-path path)))))
+  (let ((attributes (elisp:file-attributes (namestring (sxcl--single-file path)))))
     (when attributes (elisp:user-login-name (third attributes)))))
 
 (defun load-logical-pathname-translations (host)
