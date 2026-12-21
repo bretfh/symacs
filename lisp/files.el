@@ -1893,6 +1893,7 @@ for current buffer."
   "Variables to be ignored in a file's local variable spec.")
 
 ;; Get confirmation before setting these variables as locals in a file.
+(put 'format-alist 'risky-local-variable t)
 (put 'debugger 'risky-local-variable t)
 (put 'enable-local-eval 'risky-local-variable t)
 (put 'ignored-local-variables 'risky-local-variable t)
@@ -1917,6 +1918,15 @@ for current buffer."
 ;(defun hack-one-local-variable-quotep (exp)
 ;  (and (consp exp) (eq (car exp) 'quote) (consp (cdr exp))))
 
+(defun risky-local-variable-p (variable &optional _ignored)
+  "Return non-nil if setting VARIABLE locally can execute code."
+  (let ((var (indirect-variable variable)))
+    (or (get var 'risky-local-variable)
+        (and
+         (string-match #r"-hooks?$\|-functions?$\|-forms?$\|-program$\|-command$"
+			    (symbol-name var))
+         (not (get var 'safe-local-variable))))))
+
 ;; "Set" one variable in a local variables spec.
 ;; A few variable names are treated specially.
 (defun hack-one-local-variable (var val)
@@ -1927,11 +1937,7 @@ for current buffer."
 	 nil)
 	;; "Setting" eval means either eval it or do nothing.
 	;; Likewise for setting hook variables.
-	((or (get var 'risky-local-variable)
-	     (and
-	      (string-match #r"-hooks?$\|-functions?$\|-forms?$\|-program$\|-command$"
-			    (symbol-name var))
-	      (not (get var 'safe-local-variable))))
+	((risky-local-variable-p var)
 ;	 ;; Permit evaling a put of a harmless property
 ;	 ;; if the args do nothing tricky.
 ;	 (if (or (and (eq var 'eval)

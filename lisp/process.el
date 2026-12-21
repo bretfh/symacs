@@ -51,6 +51,22 @@
   "Executing external commands."
   :group 'processes)
 
+(defun format-network-address (address &optional omit-port)
+  "Format an IPv4 or IPv6 ADDRESS vector, optionally omitting its port.
+Four octets or eight 16-bit fields may be followed by a port number."
+  (when (and (vectorp address) (memq (length address) '(4 5 8 9)))
+    (let* ((ipv6 (>= (length address) 8))
+           (size (if ipv6 8 4))
+           (port (and (not omit-port) (> (length address) size)
+                      (aref address size)))
+           (i 0) fields)
+      (while (< i size)
+        (push (format (if ipv6 "%x" "%d") (aref address i)) fields)
+        (incf i))
+      (let ((host (mapconcat 'identity (nreverse fields) (if ipv6 ":" "."))))
+        (if port (format (if ipv6 "[%s]:%d" "%s:%d") host port)
+          host)))))
+
 (defun substitute-env-vars (string)
   "Expand $VAR, ${VAR} and $$ in STRING without file name processing."
   (save-match-data

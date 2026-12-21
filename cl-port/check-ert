@@ -45,7 +45,7 @@ if [[ $# -gt 0 ]]; then
         set -- seq map cl-extra cl-seq cl-lib subr-x pcase backquote float-sup \
             let-alist cl-preloaded ring text-property-search cl-print thunk \
             regexp-opt byte-run hierarchy tabulated-list gv cl-generic cl-macs rx \
-            oclosure benchmark range generator macroexp nadvice
+            oclosure benchmark range generator macroexp nadvice bindat warnings unsafep
     fi
     # macroexp compiles two fixtures in place. Give each invocation a
     # fresh writable copy, including when the checkout is read-only.

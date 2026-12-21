@@ -37,6 +37,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
 #include "file-coding.h"
 #ifdef HAVE_LIBUNISTRING
 #include <unigbrk.h>
+#include <uniname.h>
 #include <unictype.h>
 #include <unistr.h>
 #ifdef HAVE_LIBNETTLE
@@ -3676,6 +3677,23 @@ static uint32_t editor_scalar(Emchar c)
 }
 
 #ifdef HAVE_LIBUNISTRING
+DEFUN("char-from-name", Fchar_from_name, 1, 2, 0, /*
+Return the character with Unicode NAME, or nil for an unknown name.
+Unless IGNORE-CASE is non-nil, require uppercase ASCII names.
+*/
+      (name, ignore_case))
+{
+	CHECK_STRING(name);
+	const Bufbyte *start = XSTRING_DATA(name);
+	const Bufbyte *end = start + XSTRING_LENGTH(name);
+	for (const Bufbyte *p = start; p < end; ++p)
+		if (*p < 32 || *p > 126 ||
+		    (NILP(ignore_case) && *p >= 'a' && *p <= 'z'))
+			return Qnil;
+	ucs4_t code = unicode_name_character((const char *) start);
+	return code == UNINAME_INVALID ? Qnil : ucs_to_char(code);
+}
+
 DEFUN("string-strong-rtl-p", Fstring_strong_rtl_p, 1, 1, 0, /*
 Return non-nil if STRING contains a strong right-to-left character.
 Use the Unicode bidi classes R and AL, independent of the current locale.
@@ -5992,6 +6010,7 @@ void syms_of_file_coding(void)
 	DEFSUBR(Fset_char_ucs);
 	DEFSUBR(Fchar_ucs);
 #ifdef HAVE_LIBUNISTRING
+	DEFSUBR(Fchar_from_name);
 	DEFSUBR(Fstring_strong_rtl_p);
 	DEFSUBR(Fstring_grapheme_end);
 #ifdef HAVE_LIBNETTLE

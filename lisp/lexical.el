@@ -99,7 +99,8 @@ for the shared final pass, including pending reads and writes."
 
 (defun special-variable-p (name)
   "Return t for a variable declared dynamically scoped."
-  (and (or (get name 'special-variable) (built-in-variable-type name)) t))
+  (and (or (get name 'special-variable) (built-in-variable-type name)
+           (variable-alias name)) t))
 
 (defun lexical--shorthands (source)
   "Extract symbol prefixes from the Local Variables footer of SOURCE.
@@ -326,6 +327,32 @@ literals here. Loading Lisp must not run file-local variable hooks."
         (put bytes 'encoded-octets t)
         bytes))))
 
+(defun unibyte-string (&rest bytes)
+  "Return a string containing the octets BYTES."
+  (let ((result (make-string (length bytes) 0)) (i 0))
+    (dolist (byte bytes)
+      (unless (and (integerp byte) (<= 0 byte) (<= byte 255))
+        (signal 'args-out-of-range (list byte 0 255)))
+      (aset result i (int-char byte))
+      (setq i (1+ i)))
+    (put result 'encoded-octets t)
+    result))
+
+(defun string-to-unibyte (text)
+  "Convert ASCII and GNU raw byte characters in TEXT to octets."
+  (unless (stringp text) (signal 'wrong-type-argument (list 'stringp text)))
+  (if (not (multibyte-string-p text)) text
+    (let ((result (lexical--finish-octets text)))
+      (if (eq result text) (error "Cannot convert text to a unibyte string")
+        result))))
+
+(defun lexical--make-string (length character &optional multibyte)
+  ;; Mark byte buffers before a writer stores the first high octet.
+  (let ((result (make-string length (lexical--native-char character))))
+    (when (and (not multibyte) (not (multibyte-string-p result)))
+      (put result 'encoded-octets t))
+    result))
+
 (defun lexical--string-to-multibyte (text)
   (if (not (get text 'encoded-octets)) (string-to-multibyte text)
     (concat (mapcar (lambda (ch)
@@ -453,7 +480,7 @@ literals here. Loading Lisp must not run file-local variable hooks."
     (/ . lexical--divide) (indirect-function . lexical--indirect-function)
     (regexp-quote . lexical--regexp-quote)
     (concat . lexical--concat) (string . lexical--string) (char-to-string . lexical--char-to-string)
-    (string-to-multibyte . lexical--string-to-multibyte)
+    (make-string . lexical--make-string) (string-to-multibyte . lexical--string-to-multibyte)
     (characterp . lexical--characterp) (string-to-char . lexical--string-to-char)
     (char-after . lexical--char-after) (char-before . lexical--char-before)
     (following-char . lexical--following-char) (preceding-char . lexical--preceding-char)

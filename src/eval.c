@@ -5775,7 +5775,8 @@ void reinit_vars_of_eval(void)
 	specpdl = xnew_array(struct specbinding, specpdl_size);
 	/* XEmacs change: increase these values. */
 	max_specpdl_size = 3000;
-	max_lisp_eval_depth = 1000;
+	/* Deeply nested cl-generic macro expansions (e.g. bindat). */
+	max_lisp_eval_depth = 1600;
 #ifdef DEFEND_AGAINST_THROW_RECURSION
 	throw_level = 0;
 #endif

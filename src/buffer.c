@@ -550,6 +550,7 @@ static Lisp_Object finish_init_buffer(struct buffer *b, Lisp_Object name)
 	b->last_window_start = 1;
 
 	b->name = name;
+	b->display_count = make_int(0);
 	if (string_byte(XSTRING(name), 0) != ' ')
 		b->undo_list = Qnil;
 	else
@@ -2466,9 +2467,8 @@ static void common_init_complex_vars_of_buffer(void)
 		buffer_local_flags.major_mode = always_local_resettable;
 		buffer_local_flags.mode_name = always_local_resettable;
 		buffer_local_flags.undo_list = always_local_no_default;
-#if 0				/* FSFmacs */
 		buffer_local_flags.mark_active = always_local_resettable;
-#endif
+		buffer_local_flags.display_count = always_local_no_default;
 		buffer_local_flags.point_before_scroll =
 		    always_local_resettable;
 		buffer_local_flags.file_truename = always_local_no_default;
@@ -2927,12 +2927,12 @@ between two undo boundaries as a single step to be undone.
 If the value of the variable is t, undo information is not recorded.
 								 */ );
 
-#if 0				/* FSFmacs */
-	xxDEFVAR_BUFFER_LOCAL("mark-active", mark_active	/*
-Non-nil means the mark and region are currently active in this buffer.
-Automatically local in all buffers.
-								 */ );
-#endif				/* FSFmacs */
+	DEFVAR_BUFFER_LOCAL("mark-active", mark_active /*
+Non-nil while the mark and region are active in this buffer.
+*/ );
+	DEFVAR_BUFFER_LOCAL("buffer-display-count", display_count /*
+Number of times this buffer has been displayed in a window.
+*/ );
 
 #ifdef REGION_CACHE_NEEDS_WORK
 	xxDEFVAR_BUFFER_LOCAL("cache-long-line-scans", cache_long_line_scans	/*

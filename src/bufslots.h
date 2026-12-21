@@ -152,10 +152,8 @@ MARKED_SLOT(overwrite_mode);
 MARKED_SLOT(abbrev_mode);
 
     /* No display table here.  It's a specifier. */
-#if 0				/* FSFmacs */
-    /* t means the mark and region are currently active.  */
 MARKED_SLOT(mark_active);
-#endif
+MARKED_SLOT(display_count);
 
     /* Changes in the buffer are recorded here for undo.
        t means don't record anything.

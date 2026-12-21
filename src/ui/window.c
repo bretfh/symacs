@@ -3571,6 +3571,11 @@ global or per-frame buffer ordering.
 	}
 
 	w->buffer = buffer;
+	if (!EQ(tem, buffer) && INTP(XBUFFER(buffer)->display_count)) {
+		EMACS_INT count = XINT(XBUFFER(buffer)->display_count);
+		if (count >= 0 && count < EMACS_INT_MAX)
+			XBUFFER(buffer)->display_count = make_int(count + 1);
+	}
 	w->window_end_pos[CURRENT_DISP] = 0;
 	w->hscroll = 0;
 	w->modeline_hscroll = 0;

@@ -4027,7 +4027,8 @@ current command terminates, even if `zmacs-region-stays' is not set.
 Returns t if the region was activated (i.e. if `zmacs-regions' if t)."
   (if (not zmacs-regions)
       nil
-    (setq zmacs-region-active-p t
+    (setq mark-active t
+          zmacs-region-active-p t
 	  zmacs-region-stays t
 	  zmacs-region-rectangular-p (and (boundp 'mouse-track-rectangle-p)
 					  mouse-track-rectangle-p))
@@ -4045,6 +4046,9 @@ previously active.  Returns t if the region had been active, nil
 otherwise."
   (if (not zmacs-region-active-p)
       nil
+    (let ((owner (zmacs-region-buffer)))
+      (when (buffer-live-p owner)
+        (with-current-buffer owner (setq mark-active nil))))
     (setq zmacs-region-active-p nil
 	  zmacs-region-stays nil
 	  zmacs-region-rectangular-p nil)
@@ -4114,7 +4118,7 @@ message is passed as the first argument, and the text of the message
 as the second argument.")
 
 (defcustom log-message-max-size 50000
-  "Maximum size of the \" *Message-Log*\" buffer.  See `log-message'."
+  "Maximum size of the \"*Messages*\" buffer.  See `log-message'."
   :type 'integer
   :group 'log-message)
 (defvar message-log-max 1000
@@ -4122,7 +4126,7 @@ as the second argument.")
 
 (defun messages-buffer ()
   "Return the live buffer used by the editor's message log."
-  (get-buffer-create " *Message-Log*"))
+  (get-buffer-create "*Messages*"))
 
 
 ;; We used to reject quite a lot of stuff here, but it was a bad idea,
@@ -4222,7 +4226,7 @@ leave it as is."
 ;;Subsumed by view-lossage
 ;; Not really, I'm adding it back by popular demand. -slb
 (defun show-message-log ()
-  "Show the \" *Message-Log*\" buffer, which contains old messages and errors."
+  "Show the \"*Messages*\" buffer, which contains old messages and errors."
   (interactive)
   (pop-to-buffer (messages-buffer)))
 
@@ -4249,12 +4253,12 @@ or whose label appears in `log-message-ignore-labels' are not saved."
   "For use as the `log-message-filter-function'.  Only logs error messages."
   (eq label 'error))
 
-(defun log-message (label message)
-  "Stuff a copy of the message into the \" *Message-Log*\" buffer,
+(defun log-message (label message &optional batch)
+  "Stuff a copy of the message into the \"*Messages*\" buffer,
 if it satisfies the `log-message-filter-function'.
 
-For use on `remove-message-hook'."
-  (when (and message-log-max (not noninteractive)
+For use on `remove-message-hook'. BATCH also logs in noninteractive sessions."
+  (when (and message-log-max (or batch (not noninteractive))
 	     (funcall log-message-filter-function label message))
     ;; Use save-excursion rather than save-current-buffer because we
     ;; change the value of point.
@@ -4601,6 +4605,21 @@ suppression in the .emacs file will be honored."
 (add-hook 'after-init-hook 'after-init-display-warnings)
 
 (defvaralias 'warning-minimum-level 'display-warning-minimum-level)
+(defvaralias 'warning-minimum-log-level 'log-warning-minimum-level)
+(defvar warning-suppress-types nil
+  "Warning type prefixes whose messages should only be logged.")
+(defvar warning-suppress-log-types nil
+  "Warning type prefixes to omit even from the warning log.")
+
+(defun warning-suppress-p (type suppress-list)
+  "Return non-nil if a prefix of TYPE appears in SUPPRESS-LIST."
+  (let ((path (if (listp type) type (list type))))
+    (catch 'match
+      (dolist (prefix suppress-list)
+        (let ((rest path))
+          (while (and prefix rest (eq (car prefix) (car rest)))
+            (setq prefix (cdr prefix) rest (cdr rest)))
+          (unless prefix (throw 'match t)))))))
 
 (defun display-warning (class message &optional level buffer-name)
   "Display a warning message.
@@ -4624,15 +4643,22 @@ at appropriate times."
 	(if (< level-num (cdr (assq log-warning-minimum-level
 				    warning-level-alist)))
 	    (throw 'ignored nil))
-	(if (intersection class log-warning-suppressed-classes)
+	(if (or (intersection class log-warning-suppressed-classes)
+                (warning-suppress-p class warning-suppress-log-types))
 	    (throw 'ignored nil))
 
 	(if (< level-num (cdr (assq display-warning-minimum-level
 				    warning-level-alist)))
 	    (setq display-p nil))
 	(if (and display-p
-		 (intersection class display-warning-suppressed-classes))
+		 (or (intersection class display-warning-suppressed-classes)
+                     (warning-suppress-p class warning-suppress-types)))
 	    (setq display-p nil))
+        ;; Batch sessions cannot visit a deferred warning window. Emit
+        ;; logged warnings even below the interactive display threshold.
+        (when noninteractive
+          (message "%s" message)
+          (log-message 'warning message t))
 	(let ((buffer (get-buffer-create (or buffer-name "*Warnings*"))))
 	  (when display-p
 	    ;; The C code looks at display-warning-tick to determine

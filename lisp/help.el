@@ -795,7 +795,7 @@ The maximum number of available keys is governed by `recent-keys-ring-size'."
   "Print N most recent messages to standard-output, most recent first.
 If N is nil, all messages will be printed."
   (save-excursion
-    (let ((buffer (get-buffer-create " *Message-Log*"))
+    (let ((buffer (get-buffer-create "*Messages*"))
 	  oldpoint extent)
       (goto-char (point-max buffer) buffer)
       (set-buffer standard-output)
@@ -826,7 +826,7 @@ The number of messages shown is controlled by `view-lossage-message-count'."
        (while (progn (move-to-column 50) (not (eobp)))
 	 (search-forward " " nil t)
 	 (insert "\n")))
-     ;; XEmacs addition: copy the messages from " *Message-Log*",
+     ;; XEmacs addition: copy the messages from "*Messages*",
      ;; reversing their order and handling multiline messages
      ;; correctly.
      (princ "\n\n\nRecent minibuffer messages (most recent first):\n\n")

@@ -44,6 +44,41 @@
                    '(parent child (parent child nil))))
     (should (= calls 1))))
 
+(ert-deftest sxcl-octets-and-text ()
+  (let ((raw (unibyte-string 0 127 128 255))
+        (text "\N{U+ff}"))
+    (should-not (multibyte-string-p raw))
+    (should (equal (append raw nil) '(0 127 128 255)))
+    (should (equal (string-to-unibyte (string-to-multibyte raw)) raw))
+    (should (multibyte-string-p text))
+    (should-error (string-to-unibyte text))
+    (should-error (unibyte-string 256))))
+
+(ert-deftest sxcl-unicode-name-escapes ()
+  (should (equal "\N{EYE}\N{VARIATION SELECTOR-16}" "\U0001f441\ufe0f"))
+  (should (equal (char-from-name "eye" t) (ucs-char #x1f441)))
+  (should-not (char-from-name "EYE\0INVALID")))
+
+(ert-deftest sxcl-network-address-fields ()
+  (should (equal (format-network-address [127 0 0 1 8080]) "127.0.0.1:8080"))
+  (should (equal (format-network-address [0 0 0 0 0 0 0 1 80]) "[0:0:0:0:0:0:0:1]:80"))
+  (should (equal (format-network-address [0 0 0 0 0 0 0 1 80] t) "0:0:0:0:0:0:0:1")))
+
+(ert-deftest sxcl-buffer-local-display-state ()
+  (with-temp-buffer
+    (let ((buf (current-buffer)) (zmacs-regions t))
+      (should (local-variable-p 'buffer-display-count))
+      (should (= buffer-display-count 0))
+      (save-window-excursion
+        (set-window-buffer (selected-window) buf)
+        (should (= buffer-display-count 1))
+        (insert "abc")
+        (push-mark (point-min) t t)
+        (should mark-active)
+        (with-temp-buffer (should-not mark-active))
+        (deactivate-mark t)
+        (should-not mark-active)))))
+
 (ert-deftest sxcl-wide-integers ()
   (let ((n (ash 1 99)) (other (expt 2 99)))
     (should (eql n other))

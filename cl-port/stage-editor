@@ -14,4 +14,4 @@ bash "$port/stage-gnu" "$out" \
     ispell shell reveal ffap comint ansi-color ansi-osc pcomplete advice \
     thingatpt calc calc-macs calc-loaddefs url-parse url-vars auth-source \
     password-cache epg epg-config eieio eieio-core rfc6068 json jsonrpc recentf tree-widget cursor-sensor benchmark \
-    text-property-search fringe bookmark project edebug generator range thunk hierarchy display-line-numbers
+    text-property-search fringe bookmark project edebug generator range thunk hierarchy display-line-numbers bindat unsafep

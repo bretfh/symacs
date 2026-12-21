@@ -2860,9 +2860,8 @@ Compile other expressions for evaluation without executing them."
     (byte-compile-out base-op tmp)))
 
 (defmacro byte-compile-get-constant (const)
-  `(or (if (stringp ,const)
-	   (assoc ,const byte-compile-constants)
-	 (assq ,const byte-compile-constants))
+  ;; Equal strings can be distinct mutable objects supplied to COMPILE.
+  `(or (assq ,const byte-compile-constants)
        (car (setq byte-compile-constants
 		  (cons (list ,const) byte-compile-constants)))))
 

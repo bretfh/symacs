@@ -1853,6 +1853,7 @@ enum key_modifier {
 };
 
 static Emchar read_lexical_hex(Lisp_Object stream, Emchar prefix);
+static Emchar read_lexical_name(Lisp_Object stream);
 
 /* Keep non-Unicode GNU bytes distinct from characters with the same
    low byte. Do not call Lisp while constructing the reader buffer. */
@@ -1881,10 +1882,11 @@ static Emchar read_escape(Lisp_Object readcharfun, int character_literal)
 			     list1(READCHARFUN_MAYBE(readcharfun)));
 
 	switch (c) {
-	case 'u': case 'U': {
+	case 'N': case 'u': case 'U': {
 		Lisp_Object lexical = find_symbol_value(Qlexical_binding);
 		if (!character_literal && !UNBOUNDP(lexical) && !NILP(lexical))
-			return read_lexical_hex(readcharfun, c);
+			return c == 'N' ? read_lexical_name(readcharfun)
+				: read_lexical_hex(readcharfun, c);
 		return c;
 	}
 	case 'a':

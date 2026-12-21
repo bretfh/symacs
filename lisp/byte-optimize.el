@@ -1227,7 +1227,7 @@
 	 buffer-substring
 	 capitalize car-less-than-car car cdr ceiling concat
 	 ;; coordinates-in-window-p not in XEmacs
-	 copy-marker cos count-lines
+	 copy-marker cos count-lines propertize
 	 default-boundp default-value documentation downcase
 	 elt exp expt fboundp featurep
 	 file-directory-p file-exists-p file-locked-p file-name-absolute-p
@@ -1287,7 +1287,7 @@
 	 point point-marker point-min point-max processp
 	 range-table-p
 	 selected-window sequencep stringp subrp symbolp syntax-table-p
-	 user-full-name user-login-name user-original-login-name
+	 current-time user-full-name user-login-name user-original-login-name
 	 user-real-login-name user-real-uid user-uid
 	 vector vectorp
 	 window-configuration-p window-live-p windowp
@@ -2091,5 +2091,7 @@
  nil)
 
 ;; END SYNC WITH 20.7.
+
+(provide 'byte-opt)
 
 ;;; byte-optimize.el ends here
