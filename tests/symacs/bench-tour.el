@@ -1,0 +1,23 @@
+;;; bench-tour.el --- Time one editor action in batch. GPL-3.0-or-later
+(unless (noninteractive) (error "Run this with tools/run -batch"))
+;; Seven timed batches per path, after warm-up, with rendering into the results buffer.
+(load (expand-file-name "native.el" sxcl-directory) nil t)
+(load (expand-file-name "../tests/symacs/fixtures/tour.el" sxcl-directory) nil t)
+(defun sxcl-bench-tour (n compiled)
+  (let ((beg (current-time)))
+    (dotimes (i n) (sxcl-eval-other-window compiled))
+    (let ((end (current-time)))
+      (unless (and (equal (list 42 3/2 (current-buffer))
+                          (symbol-value-in-buffer 'sxcl-values-objects sxcl-values-buffer))
+                   (eq compiled (symbol-value-in-buffer 'sxcl-values-compiled sxcl-values-buffer)))
+        (error "Bad result"))
+      (/ (+ (* 1000000 (+ (* 65536 (- (car end) (car beg)))
+                          (- (cadr end) (cadr beg))))
+            (- (nth 2 end) (nth 2 beg))) (* 1.0 n)))))
+(dolist (compiled '(nil t))
+  (sxcl-bench-tour 12 compiled)
+  (let (samples)
+    (dotimes (b 7) (push (sxcl-bench-tour 250 compiled) samples))
+    (setq samples (sort samples '<))
+    (princ (format "%s median %.1f us per command, sorted samples %S\n"
+                   (if compiled "compile and run" "interpret") (nth 3 samples) samples))))

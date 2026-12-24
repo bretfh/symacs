@@ -127,6 +127,10 @@ Modifiers must appear in A-C-H-M-S-s order."
   (define-key map (keymap--parse key)
     (if (stringp definition) (keymap--parse definition) definition)))
 
+(defun keymap-global-set (key command)
+  "Bind KEY to COMMAND in the current global map."
+  (keymap-set (current-global-map) key command))
+
 (defun bindings--define-key (map key item)
   "Install menu ITEM in MAP, preserving mutable submaps."
   (define-key map key item))

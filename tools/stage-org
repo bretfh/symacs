@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Install only Org and GNU Lisp source. No GNU bytecode goes into the editor.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+base=$(cd "$(dirname "$0")/.." && pwd)
+out=${1:?destination directory}
+org=${SXCL_ORG_SOURCE:-}
+if [[ -z $org ]]; then
+    # The Guix package passes its input directly. Select by source
+    # files so an Org update doesn't require editing two version strings.
+    stores=${2:-$(guix build emacs-org)}
+    while IFS= read -r store; do
+        for candidate in "$store"/share/emacs/site-lisp/org-*; do
+            if [[ -f $candidate/org.el && -f $candidate/org-loaddefs.el ]]; then
+                org=$candidate
+                break 2
+            fi
+        done
+    done <<<"$stores"
+fi
+if [[ -z $org || ! -f $org/org-loaddefs.el || ! -f $org/org.el ]]; then
+    echo "Expected the Org source directory with org-loaddefs.el" >&2
+    exit 1
+fi
+mkdir -p "$out/org"
+install -m644 "$org"/*.el "$out/org/"
+exec bash "$base/tools/stage-gnu" "$out/gnu" \
+    avl-tree bibtex browse-url cal-loaddefs cal-menu calendar dbus dig \
+    dom epa executable generate-lisp-file generator gmm-utils gnus gnus-art \
+    gnus-cloud gnus-dbus gnus-group gnus-int gnus-range gnus-spec gnus-start gnus-sum \
+    gnus-undo gnus-util gnus-win gnutls ietf-drums imap iso8601 let-alist \
+    mail-parse mail-prsvr mail-source mail-utils mailabbrev mailcap mailheader message \
+    mm-bodies mm-decode mm-encode mm-url mm-util mm-uu mm-view mml \
+    mml-sec mml-smime mml2015 nnheader nnimap nnmail nnoo outline \
+    parse-time pixel-fill prog-mode puny range rfc2045 rfc2047 rfc2104 \
+    rfc2231 rfc822 rmc sendmail sh-script shortdoc shr skeleton \
+    smie smime so-long svg text-property-search treesit url url-cookie \
+    url-domsuf url-expand url-file url-history url-methods url-privacy url-proxy url-util \
+    utf7 xml yank-media

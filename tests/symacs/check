@@ -1,0 +1,250 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+base=$PWD
+port=$base/runtime
+out=${SXCL_BUILD_ROOT:-$port/.build}
+unset EMACSLOADPATH EMACSNATIVELOADPATH
+case ${1:-} in
+    --lge)
+        "$base/tools/run" --source -batch -l "$base/tests/symacs/lge/tests.el" </dev/null
+        "$base/tools/run" -batch -f sxcl-compile-library </dev/null
+        "$base/tools/run" --compiled -batch -eval '(setq sxcl-lge-require-compiled t)' -l "$base/tests/symacs/lge/tests.el" </dev/null
+        exit ;;
+    --wayland) shift; exec "$base/tests/wayland/test" "$@" ;;
+    --packages)
+        (unset SXCL_EVIL_DIR SXCL_COMPLETION_DIR
+         export HOME="$out/package-test/home" XDG_CONFIG_HOME="$out/package-test/home/.config"
+         mkdir -p "$HOME"
+         "$base/tools/run" -batch -l "$base/tests/symacs/extension-tests.el" </dev/null)
+        "$base/tests/symacs/check-org"
+        "$base/tests/symacs/check-magit"
+        "$base/tests/symacs/check-completion"
+        "$base/tests/symacs/check-consult"
+        "$base/tests/symacs/check-dirvish"
+        "$base/tests/symacs/check-evil"
+        exit ;;
+    --self)
+        # Keep deliberate compiler damage away from both the checkout and
+        # the ordinary library cache. Use fresh native editor processes.
+        mkdir -p "$out"
+        lab=$(mktemp -d "$out/editor-test.XXXXXXXX")
+        export SXCL_BUILD_ROOT="$lab/cache" HOME="$lab/home"
+        mkdir -p "$HOME" "$SXCL_BUILD_ROOT"
+        cp "$port"/*.el "$port"/*.lisp "$lab/"
+        ln -s "$port/lge" "$port/vendor" "$lab/"
+        for phase in edit rebuild restart; do
+            if [[ $phase == restart ]]; then export SXCL_COMPILED_LIBRARY=1
+            else unset SXCL_COMPILED_LIBRARY; fi
+            "$out/tty/src/sxemacs" -vanilla -batch -l "$lab/sxcl.el" \
+                -l "$base/tests/symacs/self-tests.el" -f "sxcl-self-$phase" </dev/null
+        done
+        exit ;;
+    --ert) shift; exec "$base/tests/symacs/check-ert" "$@" ;;
+    --compat)
+        "$base/tests/symacs/check-ert"
+        "$base/tests/symacs/check-xml"
+        "$base/tests/symacs/check-json"
+        "$base/tests/symacs/check-jsonrpc"
+        for suite in cl-lib lexical-cl-lib cl-generator lexical alist lexical-alist fundoc \
+                     libraries properties editing face menu-keys identity-hash struct-slots timer editor-api; do
+            "$base/tests/symacs/check" "--$suite"
+        done
+        for suite in load keymaps oclosure plist gv versions custom defalias generic class-interop eieio coding dired process; do
+            "$base/tests/symacs/check-$suite"
+        done
+        exit ;;
+    --editor-api|--editing|--face|--menu-keys|--identity-hash|--struct-slots|--timer|--cl-lib|--cl-generator|--lexical|--lexical-cl-lib|--alist|--lexical-alist|--fundoc|--libraries|--properties)
+        if [[ -n ${GNU_EMACS:-} ]]; then
+            gnu=("$GNU_EMACS")
+        else
+            gnu=(guix shell emacs-minimal -- emacs)
+        fi
+        if [[ $1 != --editing ]]; then
+            suite=${1#--}
+            fixture=${suite#lexical-}
+            libraries=()
+            case $suite in
+                libraries) libraries=(thunk ring); demo=lazy-marker; test_fn=sxcl-test-lazy-marker ;;
+                properties) libraries=(text-property-search); demo=property-edits; test_fn=sxcl-test-property-edit ;;
+            esac
+            if (( ${#libraries[@]} )); then
+                # Use the sources shipped with this GNU Emacs. Never put its
+                # Lisp directory on SXEmacs's load path.
+                gnu_dir=$("${gnu[@]}" -Q --batch --eval \
+                    '(princ (file-name-directory (locate-library "thunk")))')
+            fi
+            # Compile the same Elisp file with each editor. Load each .elc
+            # in its own fresh process without loading the SXCL library.
+            compare_elisp() {
+                local dir="$out/$suite/$1"
+                local library
+                local -a source=() compiled=() files=()
+                shift
+                mkdir -p "$dir"
+                if (( ${#libraries[@]} )); then
+                    for library in "${libraries[@]}"; do
+                        if [[ -f "$gnu_dir/$library.el.gz" ]]; then
+                            gzip -cd "$gnu_dir/$library.el.gz" > "$dir/$library.el"
+                        else
+                            cp "$gnu_dir/$library.el" "$dir/$library.el"
+                        fi
+                        source+=(-l "$dir/$library.el")
+                        compiled+=(-l "$dir/$library.elc")
+                        files+=("$dir/$library.el")
+                    done
+                fi
+                if [[ $suite == lexical-* ]]; then
+                    sed '1s/lexical-binding: nil/lexical-binding: t/' \
+                        "$base/tests/symacs/$fixture-tests.el" > "$dir/examples.el"
+                else
+                    cp "$base/tests/symacs/$fixture-tests.el" "$dir/examples.el"
+                fi
+                "$@" "${source[@]}" -l "$dir/examples.el" -f "sxcl-test-$fixture" > "$dir/source.txt"
+                if (( ${#files[@]} )); then
+                    "$@" -f batch-byte-compile "${files[@]}" </dev/null
+                    for library in "${files[@]}"; do test "${library}c" -nt "$library"; done
+                fi
+                "$@" "${compiled[@]}" -f batch-byte-compile "$dir/examples.el" </dev/null
+                test "$dir/examples.elc" -nt "$dir/examples.el"
+                "$@" "${compiled[@]}" -l "$dir/examples.elc" -f "sxcl-test-$fixture" > "$dir/compiled.txt"
+                test -s "$dir/source.txt"
+                diff -u "$dir/source.txt" "$dir/compiled.txt"
+            }
+            compare_elisp gnu "${gnu[@]}" -Q --batch
+            # generator.el ships with the full editor and needs lexical binding.
+            if [[ $fixture != cl-generator ]]; then
+                compare_elisp sxemacs "$out/tty/src/sxemacs" -vanilla -batch
+                diff -u "$out/$suite/gnu/source.txt" "$out/$suite/sxemacs/source.txt"
+            fi
+            if [[ $fixture == cl-lib || $fixture == cl-generator ]]; then
+                compare_elisp sxcl "${SXCL_TEST_EXECUTABLE:-$base/symacs}" -Q --batch
+                diff -u "$out/$suite/gnu/source.txt" "$out/$suite/sxcl/source.txt"
+            fi
+            echo "$suite matches GNU Emacs from source and bytecode."
+            if (( ${#libraries[@]} )); then
+                # Exercise the very same library files with SXCL enabled.
+                dir=$out/$suite/sxemacs
+                source=("$base/tools/run" -batch)
+                compiled=("$base/tools/run" -batch)
+                for library in "${libraries[@]}"; do
+                    source+=(-l "$dir/$library.el")
+                    compiled+=(-l "$dir/$library.elc")
+                done
+                cp "$base/tests/symacs/$demo.el" "$dir/$demo.el"
+                "${source[@]}" -l "$dir/$demo.el" -f "$test_fn"
+                "${compiled[@]}" -f batch-byte-compile "$dir/$demo.el" </dev/null
+                test "$dir/$demo.elc" -nt "$dir/$demo.el"
+                "${compiled[@]}" -l "$dir/$demo.elc" -f "$test_fn"
+            fi
+            exit
+        fi
+        SXCL_EDIT_OUTPUT="$out/edits-gnu.txt" "${gnu[@]}" -Q --batch -l "$base/tests/symacs/editing-tests.el"
+        SXCL_EDIT_OUTPUT="$out/edits-sxcl.txt" "$base/tools/run" -batch -l "$base/tests/symacs/editing-tests.el"
+        diff -u "$out/edits-gnu.txt" "$out/edits-sxcl.txt"
+        echo "GNU Emacs, SXEmacs Elisp and both SXCL execution paths agree on editing results."
+        exit ;;
+    --symbols) shift; exec "$base/tests/symacs/check-symbols" "$@" ;;
+    --ansi) shift; exec "$base/tests/symacs/check-ansi" "$@" ;;
+    --reference)
+        "$base/tests/symacs/check-conformance"
+        "$base/tests/symacs/check-loop"
+        "$base/tests/symacs/check-uiop"
+        # Optional development check only. No editor subprocess protocol.
+        if [ -z "${MISER:-}" ]; then
+            MISER="$(guix build -f "$base/tools/miser.scm")/bin/miser"
+        fi
+        "$MISER" "$base/tests/symacs/reference.lisp" > "$out/miser.txt"
+        SXCL_REFERENCE_OUTPUT="$out/sxcl.txt" "$base/tools/run" -batch -l "$base/tests/symacs/reference.el"
+        guix shell sbcl -- sbcl --noinform --script "$base/tests/symacs/reference.lisp" > "$out/sbcl.txt"
+        test -s "$out/sxcl.txt"
+        diff -u "$out/miser.txt" "$out/sxcl.txt"
+        diff -u "$out/sbcl.txt" "$out/sxcl.txt"
+        echo "$(wc -l < "$out/sxcl.txt") results agree across interpreted SXCL, compiled SXCL, Miser and interpreted SBCL."
+        # The compiler and both loaders start in separate editor processes.
+        export SXCL_PHASE_FILE="$out/phase-tests.sxclc"
+        {
+            "$base/tools/run" --sxcl-eval '(compile-file "tests/symacs/phase-tests.lisp" :output-file (elisp:getenv "SXCL_PHASE_FILE")) (phases:events)'
+            "$base/tools/run" --sxcl-eval '(load (elisp:getenv "SXCL_PHASE_FILE")) (list (phases:events) (phases:answer) (phases:reader-answer))'
+            "$base/tools/run" --sxcl-eval '(load "tests/symacs/phase-tests.lisp") (list (phases:events) (phases:answer) (phases:reader-answer))'
+        } > "$out/phase-sxcl.txt"
+        guix shell sbcl -- sbcl --noinform --script "$base/tests/symacs/phase-reference.lisp" > "$out/phase-sbcl.txt"
+        diff -u "$out/phase-sbcl.txt" "$out/phase-sxcl.txt"
+        echo "SXCL and SBCL agree on the reader, destructuring and EVAL-WHEN at compile time, compiled load and source load."
+        exit ;;
+    ""|--all) ;;
+    *) echo "usage: tests/symacs/check [--wayland|--lge|--all|--self|--ert|--ansi|--symbols|--compat|--packages|--reference|--editor-api|--editing|--face|--menu-keys|--identity-hash|--struct-slots|--timer|--cl-lib|--cl-generator|--lexical|--lexical-cl-lib|--alist|--lexical-alist|--fundoc|--libraries|--properties]" >&2; exit 2 ;;
+esac
+mkdir -p "$out/home"
+export HOME="$out/home"
+check_sxcl_library() {
+    "$base/tools/run" "$@" -batch -l "$base/tests/symacs/fixtures/load.el" -l "$base/tests/symacs/check.el" -l "$base/tests/symacs/semantics.el" -l "$base/tests/symacs/reader-tests.el" -l "$base/tests/symacs/file-tests.el" -l "$base/tests/symacs/compilation-tests.el" -l "$base/tests/symacs/system-tests.el" -l "$base/tests/symacs/workspace-tests.el" \
+        -l "$base/tests/symacs/package-tests.el" -l "$base/tests/symacs/sequence-tests.el" -l "$base/tests/symacs/control-tests.el" -l "$base/tests/symacs/object-tests.el" -l "$base/tests/symacs/migration-tests.el" \
+        -l "$base/tests/symacs/debugger-tests.el" -l "$base/tests/symacs/interop-tests.el" \
+        -l "$base/tests/symacs/lexical-editor-tests.el" </dev/null
+    # Split a UTF-8 scalar at byte 4096 after a side-effecting reader macro.
+    # A short read from the pipe is valid as well.
+    { printf '(#.(incf *hits*) "%*s' 4077 ''; printf 'λ")\n42\nlast'; } |
+        "$base/tools/run" "$@" -batch -l "$base/tests/symacs/fixtures/load.el" -l "$base/tests/symacs/check.el" -l "$base/tests/symacs/terminal-tests.el"
+    "$base/tools/run" "$@" -batch -l "$base/tests/symacs/fixtures/load.el" -l "$base/tests/symacs/unicode-tests.el" -l "$base/tests/symacs/native-tests.el" </dev/null
+}
+check_sxcl_library
+if [ "${1:-}" = --all ]; then
+    "$base/tests/symacs/check-parser"
+    "$base/tests/symacs/check-expand"
+    "$base/tests/symacs/check-emit"
+    "$base/tests/symacs/check-chain"
+    "$base/tests/symacs/check" --self
+    "$base/tests/symacs/check-declarations"
+    # Load a compiled package in a different process without its compiler.
+    "$base/tools/run" -batch -f sxcl-compile-library -l "$base/tests/symacs/fixtures/load.el" -l "$base/tests/symacs/compiled-tests.el" -f sxcl-test-build-library </dev/null
+    "$base/tools/run" --compiled -batch -l "$base/tests/symacs/fixtures/load.el" -l "$base/tests/symacs/compiled-tests.el" -f sxcl-test-load-library </dev/null
+    check_sxcl_library --compiled
+    # The source extension selects the editing mode. The loader takes any path.
+    cp "$base/tests/symacs/fixtures/editor.lisp" "$out/editor.lisp"
+    SXCL_TEST_FILE="$out/editor.lisp" "$base/tools/run" -batch -eval '
+      (progn
+        (let ((*package* sxcl--runtime)) (sxcl-load-file (getenv "SXCL_TEST_FILE")))
+        (unless (and (commandp (quote sxcl-remember-location))
+                     (equal (nth 2 (sxcl-definition (quote sxcl-remember-location)))
+                            (getenv "SXCL_TEST_FILE"))
+                     (eq (sxcl-location) (current-buffer)))
+          (error "Could not run editor.lisp")))' </dev/null
+    # Round-trip through an .elc file and a fresh editor process. A loaded
+    # command must see the same lexical cell across calls and a collection.
+    cp "$base/tests/symacs/counter.el" "$out/counter.el"
+    cp "$base/tests/symacs/interop.el" "$out/interop.el"
+    cp "$base/tests/symacs/shared-counter.el" "$out/shared-counter.el"
+    "$base/tools/run" -batch -f batch-byte-compile "$out/counter.el" "$out/interop.el" "$out/shared-counter.el" </dev/null
+    "$base/tools/run" -batch -l "$out/counter.elc" -l "$out/interop.elc" -l "$out/shared-counter.elc" -eval '
+      (progn
+        (unless (equal (sxcl-shared-counter-demo) (quote (40 40 (41 41/2) 100 101 101)))
+          (error "Compiled counter lost its shared binding"))
+        (unless (and (functionp (sxcl-interop-callback (point-marker)))
+                     (eq (sxcl-interop-symbol) (sxcl (quote sxcl-watch-edits)))
+                     (eq (symbol-function (quote sxcl-watch-edits)) (sxcl-interop-symbol))
+                     (not (eq (sxcl-interop-symbol) (quote sxcl-watch-edits))))
+          (error "Compiled Elisp lost the CL function identity"))
+        (unless (equal (sxcl-interop-demo) (quote (t (6 2) "XYabc")))
+          (error "Compiled edit hook failed"))
+        (unless (and (commandp (quote sxcl-counter))
+                     (= 1 (command-execute (quote sxcl-counter)))
+                     (progn (garbage-collect) (= 5 (sxcl-counter 4))))
+          (error "Compiled counter failed")))' </dev/null
+    tests=$PWD/tests/automated
+    cd "$out/tty"
+    src/sxemacs -batch -vanilla -l "$tests/test-harness.el" \
+        -f batch-test-emacs "$tests" > "$out/suite.log" 2>&1 </dev/null
+    # The upstream harness can exit successfully after a failed assertion.
+    awk '
+        /FAIL:/ {print; bad=1}
+        /tests successful/ {passed+=$2; total+=$4}
+        /No tests run/ {skipped++}
+        /^Done/ {done=1}
+        END {
+            printf "%d/%d assertions passed, %d files ran no tests.\n",passed,total,skipped
+            exit (bad || !done || !total || passed != total)
+        }
+    ' "$out/suite.log"
+fi

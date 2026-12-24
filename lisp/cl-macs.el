@@ -590,7 +590,11 @@ called from BODY."
 
 (put 'cl-block-wrapper 'byte-compile 'cl-byte-compile-block)
 (defun cl-byte-compile-block (cl-form)
-  (if (fboundp 'byte-compile-form-do-effect)  ; Check for optimizing compiler
+  ;; The generator transform can lift the catch into a separate state.
+  ;; In that case the wrapper is just identity on the saved result.
+  (if (and (fboundp 'byte-compile-form-do-effect)
+           (eq (car-safe (cadr cl-form)) 'catch)
+           (eq (car-safe (cadr (cadr cl-form))) 'quote))
       (progn
 	(let* ((cl-entry (cons (nth 1 (nth 1 (nth 1 cl-form))) nil))
 	       (cl-active-block-names (cons cl-entry cl-active-block-names))
@@ -630,7 +634,7 @@ This is compatible with Common Lisp, but note that `defun' and
 (defvar loop-bindings) (defvar loop-body) (defvar loop-destr-temps)
 (defvar loop-finally) (defvar loop-finish-flag) (defvar loop-first-flag)
 (defvar loop-initially) (defvar loop-map-form) (defvar loop-name)
-(defvar loop-result) (defvar loop-result-explicit)
+(defvar loop-result) (defvar loop-result-explicit) (defvar loop-quantifier)
 (defvar loop-result-var) (defvar loop-steps) (defvar loop-symbol-macs)
 
 ;;;###autoload
@@ -915,13 +919,15 @@ either `being each foo' or `being the foos'.)
     (let ((loop-name nil)	(loop-bindings nil)
 	  (loop-body nil)	(loop-steps nil)
 	  (loop-result nil)	(loop-result-explicit nil)
-	  (loop-result-var nil) (loop-finish-flag nil)
+	  (loop-result-var nil) (loop-finish-flag nil) (loop-quantifier nil)
 	  (loop-accum-var nil)	(loop-accum-vars nil)
 	  (loop-initially nil)	(loop-finally nil)
 	  (loop-map-form nil)   (loop-first-flag nil)
 	  (loop-destr-temps nil) (loop-symbol-macs nil))
       (setq args (append args '(cl-end-loop)))
       (while (not (eq (car args) 'cl-end-loop)) (cl-parse-loop-clause))
+      (when (and loop-quantifier loop-accum-var)
+        (error "Cannot combine %s with anonymous accumulation" loop-quantifier))
       (if loop-finish-flag
 	  (cl-push (list (list loop-finish-flag t)) loop-bindings))
       (if loop-first-flag
@@ -1002,37 +1008,47 @@ either `being each foo' or `being the foos'.)
 		  (setq word 'in args (cons '(buffer-list) args)))
 	      (cond
 
-	       ((memq word '(from downfrom upfrom to downto upto
-			     above below by))
-		(cl-push word args)
-		(if (memq (car args) '(downto above))
-		    (error "Must specify `from' value for downward loop"))
-		(let* ((down (or (eq (car args) 'downfrom)
-				 (memq (caddr args) '(downto above))))
-		       (excl (or (memq (car args) '(above below))
-				 (memq (caddr args) '(above below))))
-		       (start (and (memq (car args) '(from upfrom downfrom))
-				   (cl-pop2 args)))
-		       (end (and (memq (car args)
-				       '(to upto downto above below))
-				 (cl-pop2 args)))
-		       (step (and (eq (car args) 'by) (cl-pop2 args)))
-		       (end-var (and (not (cl-const-expr-p end)) (gensym)))
-		       (step-var (and (not (cl-const-expr-p step))
-				      (gensym))))
-		  (and step (numberp step) (<= step 0)
-		       (error "Loop `by' value is not positive: %s" step))
-		  (cl-push (list var (or start 0)) loop-for-bindings)
-		  (if end-var (cl-push (list end-var end) loop-for-bindings))
-		  (if step-var (cl-push (list step-var step)
-					loop-for-bindings))
-		  (if end
-		      (cl-push (list
-				(if down (if excl '> '>=) (if excl '< '<=))
-				var (or end-var end)) loop-body))
-		  (cl-push (list var (list (if down '- '+) var
-					   (or step-var step 1)))
-			   loop-for-steps)))
+               ((memq word '(from downfrom upfrom to downto upto above below by))
+                ;; Evaluate the start, limit and increment once, in the
+                ;; order written. A parallel AND group shares this order.
+                (cl-push word args)
+                (let (start limit step direction exclusive)
+                  (while (memq (car args) '(from downfrom upfrom to downto upto above below by))
+                    (let* ((key (cl-pop args))
+                           (value (cl-pop args))
+                           (dir (cond ((memq key '(upfrom upto below)) 'up)
+                                      ((memq key '(downfrom downto above)) 'down))))
+                      (when (eq value 'cl-end-loop)
+                        (error "Missing expression after %s" key))
+                      (when dir
+                        (when (and direction (not (eq direction dir)))
+                          (error "Conflicting loop directions at %s" key))
+                        (setq direction dir))
+                      (cond
+                       ((memq key '(from upfrom downfrom))
+                        (when start (error "Repeated loop start"))
+                        (setq start t)
+                        (cl-push (list var value) loop-for-bindings))
+                       ((eq key 'by)
+                        (when step (error "Repeated loop step"))
+                        (when (and (numberp value) (<= value 0))
+                          (error "Loop step must be positive: %s" value))
+                        (setq step (gensym))
+                        (cl-push (list step value) loop-for-bindings))
+                       (t
+                        (when limit (error "Repeated loop limit"))
+                        (setq limit (gensym) exclusive (memq key '(above below)))
+                        (cl-push (list limit value) loop-for-bindings)))))
+                  (unless start
+                    (when (eq direction 'down)
+                      (error "Must specify a start for a downward loop"))
+                    (cl-push (list var 0) loop-for-bindings))
+                  (when limit
+                    (cl-push (list (if (eq direction 'down)
+                                       (if exclusive '> '>=) (if exclusive '< '<=))
+                                   var limit) loop-body))
+                  (cl-push (list var (list (if (eq direction 'down) '- '+)
+                                           var (or step 1))) loop-for-steps)))
 
 	       ((memq word '(in in-ref on))
 		(let* ((on (eq word 'on))
@@ -1336,17 +1352,20 @@ either `being each foo' or `being the foos'.)
       (cl-push (list 'not (cl-pop args)) loop-body))
 
      ((eq word 'always)
+      (setq loop-quantifier word)
       (or loop-finish-flag (setq loop-finish-flag (gensym)))
       (cl-push (list 'setq loop-finish-flag (cl-pop args)) loop-body)
       (setq loop-result t))
 
      ((eq word 'never)
+      (setq loop-quantifier word)
       (or loop-finish-flag (setq loop-finish-flag (gensym)))
       (cl-push (list 'setq loop-finish-flag (list 'not (cl-pop args)))
 	       loop-body)
       (setq loop-result t))
 
      ((eq word 'thereis)
+      (setq loop-quantifier word)
       (or loop-finish-flag (setq loop-finish-flag (gensym)))
       (or loop-result-var (setq loop-result-var (gensym)))
       (cl-push (list 'setq loop-finish-flag
@@ -2756,8 +2775,11 @@ copier, a `NAME-p' predicate, and setf-able `NAME-SLOT' accessors."
 	    (let ((accessor (intern (format "%s%s" conc-name slot))))
 	      (cl-push slot slots)
 	      (cl-push (nth 1 desc) defaults)
+	      ;; A generated reader has a single positional argument and no
+	      ;; RETURN-FROM.  defsubst* would expand an implicit BLOCK on
+	      ;; every interpreted access.
 	      (cl-push (list*
-			'defsubst* accessor '(cl-x)
+			'defsubst accessor '(cl-x)
 			(append
 			 (and pred-check
 			      (list (list 'or pred-check

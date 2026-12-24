@@ -1726,6 +1726,20 @@ Optional argument OBJECT is the string or buffer containing the text."
        object)
       (setq start next))))
 
+(defun font-lock--remove-face-from-text-property (start end prop face)
+  "Remove FACE from PROP between START and END, retaining other faces."
+  (while (< start end)
+    (let* ((next (next-single-property-change start prop nil end))
+           (value (get-text-property start prop)))
+      (cond ((equal face value)
+             (remove-text-properties start next (list prop nil)))
+            ((and (consp value) (not (keywordp (car value))) (member face value))
+             (let ((rest (remove face value)))
+               (if rest
+                   (put-text-property start next prop rest)
+                 (remove-text-properties start next (list prop nil))))))
+      (setq start next))))
+
 (defsubst font-lock-append-text-property (start end prop value &optional object)
   "Append to one property of the text from START to END.
 Arguments PROP and VALUE specify the property and value to append to the value

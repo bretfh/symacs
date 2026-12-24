@@ -237,13 +237,19 @@ Use REUSE-CELL for the list entry when provided."
 (defun run-at-time (time repeat function &rest args)
   "Call FUNCTION with ARGS after TIME seconds, repeating every REPEAT seconds.
 TIME may also be nil for the next event turn, or an absolute time as
-returned by `current-time'.  A nil REPEAT schedules a single call.
+returned by `current-time'. With TIME t schedule at the next multiple
+of REPEAT since the epoch. A nil REPEAT schedules a single call.
 The native queue has millisecond resolution."
   (when (and repeat (not (and (numberp repeat) (> repeat 0))))
     (error "Invalid timer repeat interval: %S" repeat))
   (let ((timer (timer-create)))
     (timer-set-function timer function args)
-    (timer-set-time timer (if (numberp time) (timer-relative-time nil time) time)
+    (timer-set-time timer
+                    (cond ((eq time t)
+                           (unless repeat (error "Aligned timer needs a repeat interval"))
+                           (time-convert (* repeat (1+ (floor (float-time) repeat))) 'list))
+                          ((numberp time) (timer-relative-time nil time))
+                          (t time))
                     repeat)
     (timer-activate timer)
     timer))

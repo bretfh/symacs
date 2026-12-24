@@ -78,7 +78,14 @@ print_float(Lisp_Object obj, Lisp_Object printcharfun, int escapeflag)
 {
 	char pigbuf[350];	/* see comments in float_to_string */
 
-	float_to_string(pigbuf, XFLOAT_DATA(obj), sizeof(pigbuf));
+	if (!NILP(Vsxcl_bytecode_io)) {
+		/* Force an exponent and enough decimal digits for exact reload. */
+		snprintf(pigbuf, sizeof(pigbuf), SINGLE_FLOATP(obj) ? "%.8e" : "%.16e",
+			 (double)XFLOAT_DATA(obj));
+		if (SINGLE_FLOATP(obj))
+			*strchr(pigbuf, 'e') = 'f';
+	} else
+		float_to_string(pigbuf, XFLOAT_DATA(obj), sizeof(pigbuf));
 	write_c_string(pigbuf, printcharfun);
 }
 

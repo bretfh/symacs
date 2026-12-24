@@ -2487,6 +2487,33 @@ Tell Unix to finish all pending disk updates.
 	return Qnil;
 }
 
+static int file_mtime_nsec(const struct stat *st)
+{
+#if defined(__linux__)
+	return st->st_mtim.tv_nsec;
+#elif defined(__APPLE__)
+	return st->st_mtimespec.tv_nsec;
+#else
+	return 0;
+#endif
+}
+
+static void record_visited_file(struct buffer *b, const struct stat *st)
+{
+	b->modtime = st->st_mtime;
+	b->modtime_nsec = file_mtime_nsec(st);
+	b->visited_device = st->st_dev;
+	b->visited_inode = st->st_ino;
+	b->visited_size = st->st_size;
+}
+
+static void record_buffer_save(struct buffer *b)
+{
+	b->text->save_generation++;
+	BUF_SAVE_MODIFF(b) = BUF_MODIFF(b);
+	b->saved_size = make_int(BUF_SIZE(b));
+}
+
 DEFUN("file-newer-than-file-p", Ffile_newer_than_file_p, 2, 2, 0,	/*
 Return t if file FILE1 is newer than file FILE2.
 If FILE1 does not exist, the answer is nil;
@@ -2496,8 +2523,7 @@ otherwise, if FILE2 does not exist, the answer is t.
 {
 	/* This function can GC.  GC checked 1997.04.10. */
 	Lisp_Object abspath1, abspath2;
-	struct stat st;
-	int mtime1;
+	struct stat first, st;
 	Lisp_Object handler;
 	struct gcpro gcpro1, gcpro2, gcpro3;
 
@@ -2522,15 +2548,15 @@ otherwise, if FILE2 does not exist, the answer is t.
 		return call3(handler, Qfile_newer_than_file_p, abspath1,
 			     abspath2);
 
-	if (sxemacs_stat((char *)XSTRING_DATA(abspath1), &st) < 0)
+	if (sxemacs_stat((char *)XSTRING_DATA(abspath1), &first) < 0)
 		return Qnil;
-
-	mtime1 = st.st_mtime;
 
 	if (sxemacs_stat((char *)XSTRING_DATA(abspath2), &st) < 0)
 		return Qt;
 
-	return (mtime1 > st.st_mtime) ? Qt : Qnil;
+	return (first.st_mtime > st.st_mtime ||
+		(first.st_mtime == st.st_mtime &&
+		 file_mtime_nsec(&first) > file_mtime_nsec(&st))) ? Qt : Qnil;
 }
 
 /* Stack sizes > 2**16 is a good way to elicit compiler bugs */
@@ -2569,6 +2595,7 @@ positions), even in Mule. (Fixing this is very difficult.)
 	struct buffer *buf = current_buffer;
 	Lisp_Object curbuf;
 	int not_regular = 0;
+	int missing = 0;
 
 	if (UNLIKELY(buf->base_buffer && !NILP(visit))) {
 		error("Cannot do file visiting in an indirect buffer");
@@ -2618,7 +2645,7 @@ positions), even in Mule. (Fixing this is very difficult.)
 		if (NILP(visit))
 			report_file_error("Opening input file",
 					  list1(filename));
-		st.st_mtime = -1;
+		missing = 1;
 		goto notfound;
 	}
 #ifdef S_IFREG
@@ -2892,7 +2919,11 @@ positions), even in Mule. (Fixing this is very difficult.)
 		if (!EQ(buf->undo_list, Qt))
 			buf->undo_list = Qnil;
 		if (NILP(handler)) {
-			buf->modtime = st.st_mtime;
+			if (missing) {
+				buf->modtime = -1;
+				buf->modtime_nsec = -1;
+			} else
+				record_visited_file(buf, &st);
 			buf->filename = filename;
 			/* XEmacs addition: */
 			/* This function used to be in C, ostensibly so that
@@ -2906,9 +2937,8 @@ positions), even in Mule. (Fixing this is very difficult.)
 				call1(Qcompute_buffer_file_truename,
 				      make_buffer(buf));
 		}
-		BUF_SAVE_MODIFF(buf) = BUF_MODIFF(buf);
+		record_buffer_save(buf);
 		buf->auto_save_modified = BUF_MODIFF(buf);
-		buf->saved_size = make_int(BUF_SIZE(buf));
 #ifdef CLASH_DETECTION
 		if (NILP(handler)) {
 			if (!NILP(buf->file_truename))
@@ -2923,7 +2953,7 @@ positions), even in Mule. (Fixing this is very difficult.)
 						     filename)));
 
 		/* If visiting nonexistent file, return nil.  */
-		if (buf->modtime == -1)
+		if (missing)
 			report_file_error("Opening input file",
 					  list1(filename));
 	}
@@ -3064,10 +3094,7 @@ here because write-region handler writers need to be aware of it.
 			    call8(handler, Qwrite_region, start, end,
 				  filename, append, visit, lockname, codesys);
 			if (visiting) {
-				BUF_SAVE_MODIFF(current_buffer) =
-				    BUF_MODIFF(current_buffer);
-				current_buffer->saved_size =
-				    make_int(BUF_SIZE(current_buffer));
+				record_buffer_save(current_buffer);
 				current_buffer->filename = visit_file;
 				MARK_MODELINE_CHANGED;
 			}
@@ -3225,14 +3252,8 @@ here because write-region handler writers need to be aware of it.
 	/* Do this before reporting IO error
 	   to avoid a "file has changed on disk" warning on
 	   next attempt to save.  */
-	if (visiting)
-	   if (stat_res == 0)
-		current_buffer->modtime = st.st_mtime;
-	   /* else:
-		If sxemacs_stat failed, we have bigger problems, and
-		   most likely the file is gone, so the error next time is
-		   the right behavior
-	    */
+	if (visiting && stat_res == 0)
+		record_visited_file(current_buffer, &st);
 
 	if (failure) {
 		errno = save_errno;
@@ -3240,8 +3261,7 @@ here because write-region handler writers need to be aware of it.
 	}
 
 	if (visiting) {
-		BUF_SAVE_MODIFF(current_buffer) = BUF_MODIFF(current_buffer);
-		current_buffer->saved_size = make_int(BUF_SIZE(current_buffer));
+		record_buffer_save(current_buffer);
 		current_buffer->filename = visit_file;
 		MARK_MODELINE_CHANGED;
 	} else if (quietly) {
@@ -3454,7 +3474,7 @@ This means that the file has not been changed since it was visited or saved.
 
 	if (!STRINGP(b->filename))
 		return Qt;
-	if (b->modtime == 0)
+	if (b->modtime == 0 && b->modtime_nsec < 0)
 		return Qt;
 
 	/* If the file name has special constructs in it,
@@ -3464,21 +3484,19 @@ This means that the file has not been changed since it was visited or saved.
 	if (!NILP(handler))
 		return call2(handler, Qverify_visited_file_modtime, buffer);
 
-	if (sxemacs_stat((char *)XSTRING_DATA(b->filename), &st) < 0) {
-		/* If the file doesn't exist now and didn't exist before,
-		   we say that it isn't modified, provided the error is a tame one.  */
-		if (errno == ENOENT || errno == EACCES || errno == ENOTDIR)
-			st.st_mtime = -1;
-		else
-			st.st_mtime = 0;
-	}
-	if (st.st_mtime == b->modtime
-	    /* If both are positive, accept them if they are off by one second.  */
-	    || (st.st_mtime > 0 && b->modtime > 0
-		&& (st.st_mtime == b->modtime + 1
-		    || st.st_mtime == b->modtime - 1)))
+	if (sxemacs_stat((char *)XSTRING_DATA(b->filename), &st) < 0)
+		return (b->modtime == -1 && b->modtime_nsec < 0 &&
+			(errno == ENOENT || errno == ENOTDIR)) ? Qt : Qnil;
+
+	/* Editors commonly publish a replacement by rename, sometimes
+	   preserving its timestamp.  A different inode is also a conflict. */
+	if (st.st_mtime != b->modtime)
+		return Qnil;
+	if (b->modtime_nsec < 0)
 		return Qt;
-	return Qnil;
+	return (b->modtime_nsec == file_mtime_nsec(&st) &&
+		b->visited_device == st.st_dev && b->visited_inode == st.st_ino &&
+		b->visited_size == st.st_size) ? Qt : Qnil;
 }
 
 DEFUN("clear-visited-file-modtime", Fclear_visited_file_modtime, 0, 0, 0,	/*
@@ -3488,6 +3506,7 @@ Next attempt to save will certainly not complain of a discrepancy.
       ())
 {
 	current_buffer->modtime = 0;
+	current_buffer->modtime_nsec = -1;
 	return Qnil;
 }
 
@@ -3515,7 +3534,9 @@ An argument specifies the modification time value to use
 	if (!NILP(time_list)) {
 		time_t the_time;
 		lisp_to_time(time_list, &the_time);
-		current_buffer->modtime = (int)the_time;
+		/* The public two-word representation encodes missing as all ones. */
+		current_buffer->modtime = the_time == 0xffffffffLL ? -1 : the_time;
+		current_buffer->modtime_nsec = -1;
 	} else {
 		Lisp_Object filename = Qnil;
 		struct stat st;
@@ -3535,7 +3556,7 @@ An argument specifies the modification time value to use
 			/* The handler can find the file name the same way we did.  */
 			return call2(handler, Qset_visited_file_modtime, Qnil);
 		else if (sxemacs_stat((char *)XSTRING_DATA(filename), &st) >= 0)
-			current_buffer->modtime = st.st_mtime;
+			record_visited_file(current_buffer, &st);
 	}
 
 	return Qnil;
@@ -3889,6 +3910,18 @@ Non-nil second argument means save only current buffer.
 	RETURN_UNGCPRO(unbind_to(speccount, Qnil));
 }
 
+DEFUN("record-visited-file-save", Frecord_visited_file_save, 0, 0, 0,	/*
+Record a successful save performed outside the visiting write-region path.
+Call only after the contents have reached the visited file.
+*/
+      ())
+{
+	Fset_visited_file_modtime(Qnil);
+	record_buffer_save(current_buffer);
+	MARK_MODELINE_CHANGED;
+	return Qnil;
+}
+
 DEFUN("set-buffer-auto-saved", Fset_buffer_auto_saved, 0, 0, 0,	/*
 Mark current buffer as auto-saved with its current text.
 No auto-save file will be written until the buffer changes again.
@@ -4020,6 +4053,7 @@ void syms_of_fileio(void)
 	DEFSUBR(Fclear_visited_file_modtime);
 	DEFSUBR(Fvisited_file_modtime);
 	DEFSUBR(Fset_visited_file_modtime);
+	DEFSUBR(Frecord_visited_file_save);
 
 	DEFSUBR(Fdo_auto_save);
 	DEFSUBR(Fset_buffer_auto_saved);

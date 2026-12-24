@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Stage Elpaca source for a private SXCL profile. Never edit the checkout.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+src=$(realpath "${1:?expected Elpaca source}")
+out=${2:?expected new destination}
+test -f "$src/elpaca.el"
+mkdir -p "$(dirname "$out")"
+mkdir "$out"
+install -m644 "$src"/elpaca*.el "$out/"
+if [[ -f $src/extensions/elpaca-use-package.el ]]; then
+    install -Dm644 "$src/extensions/elpaca-use-package.el" "$out/extensions/elpaca-use-package.el"
+fi
+if [[ -f $src/doc/installer.el ]]; then
+    install -Dm644 "$src/doc/installer.el" "$out/doc/installer.el"
+fi
+# Elpaca 0.12 uses anonymous GNU face plists and jit-lock. In SXCL
+# render the visible page after tabulated-list-print and after marking.
+# Keep search on RET without a global minibuffer hook.
+if grep -Fq '(= elpaca-installer-version 0.12)' "$out/elpaca.el"; then
+    sed -i "s/'(:weight bold)/'bold/g" "$out"/elpaca-{manager,log,ui}.el
+    sed -i '
+      /^(define-derived-mode elpaca-ui-mode /,/^  (hl-line-mode))/ {
+        /minibuffer-setup-hook/d
+        /elpaca-ui-live-update-mode 1/d
+        /jit-lock-register/d
+        s/(hl-line-mode))/(when (fboundp (quote hl-line-mode)) (hl-line-mode 1)))/
+      }
+      s/(jit-lock-refontify)/(elpaca-ui--jit-apply-faces (point-min) (point-max))/
+      /^    (tabulated-list-print)$/a\    (elpaca-ui--jit-apply-faces (point-min) (point-max))
+    ' "$out/elpaca-ui.el"
+fi

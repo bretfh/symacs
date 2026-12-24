@@ -49,6 +49,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
 #include "syssignal.h"
 
 #include "ent.h"
+#include <complex.h>
+#if defined(WITH_GMP) && defined(HAVE_MPQ)
+extern Lisp_Object sxcl_gmp_single_float(Lisp_Object);
+#endif
 
 #ifdef HAVE_FPFLOAT
 
@@ -1504,17 +1508,88 @@ Return the absolute value of NUMBER.
 /* fuck fuck fuck, I want this in number.el */
 DEFUN("float", Ffloat, 1, 2, 0,	/*
 Return the floating point number numerically equal to NUMBER.
-An optional PROTOTYPE specifies the float format. SXCL uses binary64.
+An optional PROTOTYPE specifies the float format.
 */
       (number, prototype))
 {
 	if (!NILP(prototype))
 		CHECK_FLOAT(prototype);
-	return Fcoerce_number(number, Qfloat, Qnil);
+	if (SINGLE_FLOATP(prototype)) {
+		if (INTP(number))
+			return make_single_float((float)XINT(number));
+#if defined(WITH_GMP) && defined(HAVE_MPQ)
+		if (BIGZP(number) || BIGQP(number))
+			return sxcl_gmp_single_float(number);
+#endif
+	}
+	Lisp_Object value = Fcoerce_number(number, Qfloat, Qnil);
+	if (!NILP(prototype) && FLOATP(value) && XFLOAT(value)->single != XFLOAT(prototype)->single)
+		return SINGLE_FLOATP(prototype) ? make_single_float((float)XFLOAT_DATA(value))
+			: make_float(XFLOAT_DATA(value));
+	return value;
 }
 #endif  /* HAVE_FPFLOAT */
 
 #ifdef HAVE_FPFLOAT
+DEFUN("sxcl--single-float-p", Fsxcl_single_float_p, 1, 1, 0, /*
+Return t for a native binary32 float.
+*/
+      (number))
+{
+	return SINGLE_FLOATP(number) ? Qt : Qnil;
+}
+
+static Lisp_Object float_like(Lisp_Object number, double value)
+{
+	return SINGLE_FLOATP(number) ? make_single_float((float)value) : make_float(value);
+}
+
+DEFUN("sxcl--pow", Fsxcl_pow, 2, 2, 0, /*
+Raise a CL floating base to a real floating exponent.
+Keep the editor's exact-integer exponentiation path separate.
+*/
+      (base, exponent))
+{
+	CHECK_FLOAT(base);
+	CHECK_FLOAT(exponent);
+	return float_like(base, pow(XFLOAT_DATA(base), XFLOAT_DATA(exponent)));
+}
+
+DEFUN("sxcl--complex-math", Fsxcl_complex_math, 3, 3, 0, /*
+Return the real and imaginary parts of FUNCTION of X + iY.
+Use libm's scaled complex formulas to avoid cancellation in log and sqrt.
+*/
+      (function, x, y))
+{
+	CHECK_FLOAT(x);
+	CHECK_FLOAT(y);
+	double _Complex z = __builtin_complex((double)XFLOAT_DATA(x), (double)XFLOAT_DATA(y));
+	double _Complex w;
+	if (EQ(function, intern("asin"))) w = casin(z);
+	else if (EQ(function, intern("acos"))) w = cacos(z);
+	else if (EQ(function, intern("atan"))) w = catan(z);
+	else if (EQ(function, intern("asinh"))) w = casinh(z);
+	else if (EQ(function, intern("acosh"))) w = cacosh(z);
+	else if (EQ(function, intern("atanh"))) w = catanh(z);
+	else if (EQ(function, intern("sin"))) w = csin(z);
+	else if (EQ(function, intern("cos"))) w = ccos(z);
+	else if (EQ(function, intern("tan"))) w = ctan(z);
+	else if (EQ(function, intern("sinh"))) w = csinh(z);
+	else if (EQ(function, intern("cosh"))) w = ccosh(z);
+	else if (EQ(function, intern("tanh"))) w = ctanh(z);
+	else if (EQ(function, intern("sqrt"))) w = csqrt(z);
+	else if (EQ(function, intern("exp"))) w = cexp(z);
+	else if (EQ(function, intern("log"))) w = clog(z);
+	else {
+		signal_simple_error("Unknown complex function", function);
+		return Qnil;
+	}
+	Lisp_Object real = float_like(x, creal(w));
+	struct gcpro gcpro1;
+	GCPRO1(real);
+	RETURN_UNGCPRO(Fcons(real, float_like(x, cimag(w))));
+}
+
 DEFUN("sxcl--float-parts", Fsxcl_float_parts, 1, 1, 0, /*
 Return (SIGNIFICAND EXPONENT SIGN) for a finite native float.
 Preserve the sign of zero and normalize subnormal inputs.
@@ -1528,11 +1603,11 @@ Preserve the sign of zero and normalize subnormal inputs.
 
 	CHECK_FLOAT(number);
 	fraction = frexp(XFLOAT_DATA(number), &exponent);
-	parts[0] = make_float(fabs(fraction));
+	parts[0] = float_like(number, fabs(fraction));
 	parts[1] = make_int(exponent);
 	parts[2] = Qnil;
 	GCPROn(parts, 3);
-	parts[2] = make_float(signbit(fraction) ? -1.0 : 1.0);
+	parts[2] = float_like(number, signbit(fraction) ? -1.0 : 1.0);
 	RETURN_UNGCPRO(Flist(3, parts));
 }
 
@@ -1545,7 +1620,9 @@ Scale native float NUMBER by two raised to EXPONENT in one rounding.
 	CHECK_INT(exponent);
 	if (XINT(exponent) > INT_MAX || XINT(exponent) < INT_MIN)
 		args_out_of_range(number, exponent);
-	return make_float(ldexp(XFLOAT_DATA(number), (int)XINT(exponent)));
+	return SINGLE_FLOATP(number)
+		? make_single_float(ldexpf((float)XFLOAT_DATA(number), (int)XINT(exponent)))
+		: make_float(ldexp(XFLOAT_DATA(number), (int)XINT(exponent)));
 }
 
 DEFUN("logb", Flogb, 1, 1, 0,	/*
@@ -2442,6 +2519,9 @@ void syms_of_floatfns(void)
 	DEFSUBR(Fabs);
 #ifdef HAVE_FPFLOAT
 	DEFSUBR(Ffloat);
+	DEFSUBR(Fsxcl_pow);
+	DEFSUBR(Fsxcl_complex_math);
+	DEFSUBR(Fsxcl_single_float_p);
 	DEFSUBR(Fsxcl_float_parts);
 	DEFSUBR(Fsxcl_scale_float);
 	DEFSUBR(Flogb);

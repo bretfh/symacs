@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Run upstream Closer to MOP and Stealth-mixin through ASDF.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+base=$(cd "$(dirname "$0")/../.." && pwd)
+if [[ $# != 2 || ! -f $1/closer-mop.asd || ! -f $2/stealth-mixin.asd ]]; then
+    echo 'usage: tests/symacs/check-mop CLOSER-MOP STEALTH-MIXIN' >&2
+    exit 2
+fi
+work=$(mktemp -d "${SXCL_BUILD_ROOT:-$base/runtime/.build}/mop-test.XXXXXXXX")
+export HOME=$work XDG_CACHE_HOME=$work/cache
+export CL_SOURCE_REGISTRY='(:source-registry :ignore-inherited-configuration)'
+export ASDF_OUTPUT_TRANSLATIONS='(:output-translations :ignore-inherited-configuration)'
+export SXCL_CLOSER_ASD=$work/closer-mop.asd
+export SXCL_MIXIN_ASD=$(realpath "$2/stealth-mixin.asd")
+cp "$1/closer-mop.asd" "$1/closer-mop-shared.lisp" "$work/"
+# Register Symacs in the two implementation-specific import lists.
+# The shared code and the dependent library are used unchanged.
+sed '/^   #+sbcl *#:sb-\(mop\|pcl\)$/a\   #+sxcl      #:symacs-mop' \
+    "$1/closer-mop-packages.lisp" > "$work/closer-mop-packages.lisp"
+test "$(grep -c '#+sxcl' "$work/closer-mop-packages.lisp")" -eq 2
+for mode in build reload; do
+    "${SXCL_TEST_EXECUTABLE:-$base/symacs}" -Q --batch -eval '
+    (let ((*read-eval* t))
+      (sxcl-eval-string
+       "(require :asdf)
+        (asdf:load-asd (elisp:getenv \"SXCL_CLOSER_ASD\"))
+        (asdf:load-asd (elisp:getenv \"SXCL_MIXIN_ASD\"))
+        (asdf:load-system :stealth-mixin)
+        (defclass entry () ((id :initform 40 :reader entry-id)))
+        (defparameter *entry* (make-instance (quote entry)))
+        (stealth-mixin:define-stealth-mixin stamp () entry
+          ((tag :initform 2 :reader entry-tag)))
+        (assert (= 42 (+ (entry-id *entry*) (entry-tag *entry*))))
+        (defclass entry () ((id :initform 50 :reader entry-id)))
+        (assert (typep *entry* (quote stamp)))
+        (assert (= 40 (entry-id *entry*)))
+        (assert (= 52 (let ((new (make-instance (quote entry))))
+                        (+ (entry-id new) (entry-tag new)))))"))' </dev/null
+    echo "Closer to MOP and Stealth-mixin passed $mode"
+done

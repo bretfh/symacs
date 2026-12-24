@@ -2302,9 +2302,10 @@ these features.
 			metized = 0;
 		}
 
-		/* This crap is to make sure that someone doesn't bind something like
-		   "C-x M-a" while "C-x ESC" has a non-keymap binding. */
-		if (raw_key1.modifiers & XEMACS_MOD_META)
+		/* ESC-prefixed strings depend on the prefix being a keymap.
+		   Explicit Meta events in a vector are independent of a
+		   graphical [escape] binding. */
+		if (ascii_hack && (raw_key1.modifiers & XEMACS_MOD_META))
 			ensure_meta_prefix_char_keymapp(keys, idx, keymap);
 
 		if (++idx == len) {

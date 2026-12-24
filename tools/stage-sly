@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Prepare an optional SLY core client from a local source checkout.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+if [[ $# != 2 ]]; then
+    echo "usage: tools/stage-sly SLY-SOURCE NEW-DIRECTORY" >&2
+    exit 2
+fi
+src=$(realpath "$1")
+test -f "$src/slynk/slynk-loader.lisp"
+if ! grep -Fq '(version< emacs-version "24.5")' "$src/sly.el"; then
+    echo "Unrecognized SLY version check in $src/sly.el" >&2
+    exit 1
+fi
+mkdir -- "$2"
+out=$(realpath "$2")
+"$(dirname "$0")/stage-gnu" "$out" arc-mode compile gud dframe
+# Preserve the version check for GNU Emacs. Never edit the source checkout.
+sed 's/(version< emacs-version "24.5")/(and (not (featurep (quote sxcl))) (version< emacs-version "24.5"))/' \
+    "$src/sly.el" > "$out/sly.el"
+mkdir "$out/lib"
+install -m644 "$src"/lib/*.el "$out/lib/"
+ln -s "$src/slynk" "$src/contrib" "$out/"
+cat > "$out/activate.el" <<'ELISP'
+;;; Optional dependencies for SLY core in Symacs.
+(require 'font-lock)
+(unless (find-face 'font-lock-doc-face)
+  (copy-face 'font-lock-doc-string-face 'font-lock-doc-face))
+(defvar overlay-arrow-variable-list '(overlay-arrow-position))
+(defvar mode-line-modes nil)
+(defvar mode-line-misc-info nil)
+(unless (fboundp 'syntax-propertize-rules)
+  (load "gnu-syntax" nil t))
+(add-to-list 'load-path (expand-file-name "org-runtime/gnu" (getenv "SXCL_BUILD_ROOT")))
+(add-to-list 'load-path (file-name-directory load-file-name))
+(defvar sly-contribs nil)
+(require 'files-x)
+(defvar system-uses-terminfo t)
+(require 'sly)
+;; The inferior process uses plain text. GNU ansi-color needs bool vectors.
+(defun symacs-sly-plain-output ()
+  (setq-local comint-output-filter-functions
+              (remq 'ansi-color-process-output comint-output-filter-functions)))
+(add-hook 'sly-inferior-process-start-hook #'symacs-sly-plain-output)
+ELISP
+echo "$out/activate.el"

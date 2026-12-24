@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Exercise actual nested loads with features unrelated to file names.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+base=$PWD
+port=$base/runtime
+root=${SXCL_BUILD_ROOT:-$port/.build}
+out=$root/after-load
+mkdir -p "$out"
+gnu=(guix shell emacs-minimal -- emacs)
+if [[ -n ${GNU_EMACS:-} ]]; then gnu=("$GNU_EMACS"); fi
+cat > "$out/first.el" <<'EOF'
+(push 'start sxcl-events)
+(provide 'sxcl-outer)
+(load "second" nil t)
+(push 'end sxcl-events)
+EOF
+cat > "$out/second.el" <<'EOF'
+(provide 'sxcl-inner)
+(push 'nested sxcl-events)
+EOF
+cat > "$out/plain.el" <<'EOF'
+(push 'abc-nested sxcl-events)
+EOF
+cat > "$out/defs.el" <<'EOF'
+(defmacro sxcl-autoloaded (x) (list 'quote x))
+(defun sxcl-loaded-function (x) (1+ x))
+(function-put 'sxcl-loaded-function 'test-data 'loaded)
+EOF
+cat > "$out/abbreviated.el" <<'EOF'
+;;; -*- lexical-binding: t; -*-
+(push 'abc-one sxcl-events)
+(load "plain" nil t)
+(push (list 'abc-two '#_abc-literal (intern "abc-interned")
+            (intern-soft "abc-interned") "abc-text"
+            (symbol-name '#:abc-fresh)) sxcl-events)
+;; Local Variables:
+;; read-symbol-shorthands: (
+;;   ("abc-" . "expanded-")
+;;   ("abc-t" . "ignored-"))
+;; End:
+EOF
+cat > "$out/watch.el" <<'EOF'
+;;; watch.el -*- lexical-binding: t; -*-
+(require 'cl-lib)
+(defvar sxcl-events nil)
+(defun sxcl-shorthand-literal ()
+  (list 'abc-compiled '#_abc-literal (cl-typecase 42 (integer 'int))))
+(push (file-name-directory load-file-name) load-path)
+(autoload 'sxcl-loaded-function "defs")
+(autoload 'sxcl-autoloaded "defs" nil nil 'macro)
+(defalias 'sxcl-loading-alias 'sxcl-loaded-function)
+(defun sxcl-register-watchers (value)
+  (with-eval-after-load 'sxcl-outer (push value sxcl-events))
+  (with-eval-after-load 'sxcl-inner (push 'inner sxcl-events)))
+(defun sxcl-check-load ()
+  (push (sxcl-shorthand-literal) sxcl-events)
+  (load "abbreviated" nil t)
+  (push (intern "abc-after") sxcl-events)
+  (sxcl-register-watchers 42)
+  (garbage-collect)
+  (load "first" nil t)
+  (with-eval-after-load 'sxcl-outer (push 'already sxcl-events))
+  (with-eval-after-load 'sxcl-standalone (push 'standalone sxcl-events))
+  (provide 'sxcl-standalone)
+  (push 'done sxcl-events)
+  (prin1 (reverse sxcl-events))
+  (terpri)
+  (let ((stub (symbol-function 'sxcl-loaded-function)))
+    (prin1 (mapcar (lambda (x) (and (macrop x) t))
+                   (list 'sxcl-autoloaded (symbol-function 'sxcl-autoloaded)
+                         'sxcl-loading-alias 'missing 17 'if 'when)))
+    (terpri)
+    (prin1 (list (eq stub (autoload-do-load stub 'sxcl-loaded-function 'macro))
+                 (function-get 'sxcl-loading-alias 'test-data 'macro)
+                 (autoloadp (symbol-function 'sxcl-loaded-function))
+                 (eq 'macro (car (autoload-do-load (symbol-function 'sxcl-autoloaded)
+                                                   'sxcl-autoloaded 'macro)))
+                 (equal (macroexpand '(sxcl-autoloaded here)) '(quote here))
+                 (function-get 'sxcl-loading-alias 'test-data)
+                 (autoloadp (symbol-function 'sxcl-loaded-function))
+                 (funcall 'sxcl-loaded-function 6)
+                 (autoload-do-load 'ignore))))
+  (terpri))
+;; Local Variables:
+;; read-symbol-shorthands: (("abc-" . "outer-"))
+;; End:
+EOF
+# A neighboring foreign .elc must not decide the source file's coding.
+cat > "$out/sxcl-utf-source.el" <<'EOF'
+;;; -*- lexical-binding:t; coding:utf-8 -*-
+(defvar sxcl-utf-source (list ?… "…"))
+EOF
+printf '%s\n' '(error "Loaded foreign bytecode")' > "$out/sxcl-utf-source.elc"
+SXCL_LOAD_FIXTURE="$out" "$base/tools/run" -batch -l "$port/native.el" -eval '
+  (let ((load-ignore-elc-files t)
+        (load-path (cons (getenv "SXCL_LOAD_FIXTURE") load-path)))
+    (load "sxcl-utf-source" nil t)
+    (unless (and (= (char-ucs (car sxcl-utf-source)) 8230)
+                 (= (length (cadr sxcl-utf-source)) 1))
+      (error "Wrong source coding system")))' </dev/null
+for name in gnu sx; do
+    if [[ $name == gnu ]]; then editor=("${gnu[@]}" -Q --batch); else
+        editor=("$root/tty/src/sxemacs" -vanilla -batch)
+    fi
+    "${editor[@]}" -f batch-byte-compile "$out/watch.el" </dev/null
+    for ext in el elc; do
+        "${editor[@]}" -l "$out/watch.$ext" -f sxcl-check-load </dev/null >"$out/$name-$ext.txt"
+        diff -u "$out/gnu-el.txt" "$out/$name-$ext.txt"
+    done
+done
+# Compile independently so the two compilers can start with the same
+# gentemp counter. Reloading one must leave the other file's value alone.
+for part in a b; do
+    cat > "$out/values-$part.el" <<EOF
+;;; -*- lexical-binding: nil; -*-
+(require 'cl-lib)
+(defvar sxcl-load-count 0)
+(defvar sxcl-load-data '(lambda () (cl-load-time-value (error "Quoted form ran"))))
+(defun sxcl-value-$part ()
+  (cl-load-time-value (list '$part (setq sxcl-load-count (1+ sxcl-load-count)))))
+(defun sxcl-pair-$part ()
+  (list (cl-load-time-value (list 'first '$part sxcl-load-count))
+        (cl-load-time-value (list 'second '$part sxcl-load-count))))
+EOF
+    "$root/tty/src/sxemacs" -vanilla -batch -f batch-byte-compile "$out/values-$part.el" </dev/null
+done
+for ext in el elc; do
+    "$root/tty/src/sxemacs" -vanilla -batch -l "$out/values-a.$ext" -l "$out/values-b.$ext" \
+        -l "$out/values-a.$ext" -eval '
+        (unless (and (= sxcl-load-count 3)
+                     (equal (sxcl-value-a) (list (quote a) 3))
+                     (equal (sxcl-value-b) (list (quote b) 2))
+                     (eq (sxcl-value-a) (sxcl-value-a))
+                     (equal (sxcl-pair-a) (quote ((first a 3) (second a 3))))
+                     (equal (sxcl-pair-b) (quote ((first b 2) (second b 2))))
+                     (eq (cadr (sxcl-pair-b)) (cadr (sxcl-pair-b)))
+                     (eq (car (nth 2 sxcl-load-data)) (quote cl-load-time-value)))
+          (error "Load-time values lost identity or leaked across files"))' </dev/null
+done
+cat "$out/gnu-el.txt"
+echo "Autoloads and nested load callbacks agree from source and bytecode."

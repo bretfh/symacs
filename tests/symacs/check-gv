@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Check an unmodified expander against GNU Emacs in both execution modes.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+gnu=(guix shell emacs-minimal -- emacs)
+if [[ -n ${GNU_EMACS:-} ]]; then gnu=("$GNU_EMACS"); fi
+check=(-l "$PWD/tests/symacs/gv-tests.el" -f sxcl-test-gv)
+expected=$("${gnu[@]}" -Q --batch "${check[@]}")
+actual=$(tools/run -batch "${check[@]}")
+diff -u <(printf '%s\n' "$expected") <(printf '%s\n' "$actual")
+echo "Generalized variables and booleanp agree with GNU Emacs."

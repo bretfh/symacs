@@ -1,15 +1,17 @@
-This directory contains the Tex sources of the XEmacs manuals,
-plus the macro package (texinfo.tex) necessary for processing them.
+Symacs documentation
+====================
 
-To make a foo.dvi file from a foo.texi file:
+Start with sxcl.texi. In Symacs, C-h S opens the manual, C-h i opens
+the Info directory and C-h n opens the news. See SLY.md for connecting
+to a separate SBCL image.
 
-1) Run configure
+To check the guide independently, run these commands at the top of
+the source tree.
 
-2) Install TeX and the texinfo package
+    guix shell texinfo@6.8 -- makeinfo --no-split -o runtime/.build/sxcl.info info/sxcl.texi
+    info -f runtime/.build/sxcl.info
 
-3) Run `make foo.dvi' in this directory.
-
-The most important manuals are available in postscript and dvi formats
-via anonymous ftp from:
-
-ftp://ftp.xemacs.org/pub/docs
+See ../SXCL.org for implementation notes and ../SYMBOLS.org for language
+coverage. Other manuals here describe SXEmacs and XEmacs. In particular,
+cl.texi describes the historical Common Lisp compatibility library for
+Elisp. The history directory preserves earlier release and build notes.

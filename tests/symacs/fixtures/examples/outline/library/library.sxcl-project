@@ -1,0 +1,4 @@
+(:output "../../../.build/outline/library"
+ :units (("outline-package" "package.lisp")
+         ("outline-style" "style.lisp" "outline-package")
+         ("outline-syntax" "syntax.lisp" "outline-package")))

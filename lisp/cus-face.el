@@ -315,7 +315,13 @@ Records the settings as belonging to THEME.
 
 See `custom-set-faces' for a description of the arguments ARGS."
   (custom-check-theme theme)
-  (let ((immediate (get theme 'theme-immediate)))
+  (if (and (get theme 'theme-properties)
+           (plist-get (get theme 'theme-properties) :kind))
+      ;; Modern color schemes can be loaded without enabling them. Keep
+      ;; their specs separate from the user's saved faces.
+      (dolist (entry args)
+        (custom-push-theme 'theme-face (car entry) theme 'set (cadr entry)))
+    (let ((immediate (get theme 'theme-immediate)))
     (while args
       (let ((entry (car args)))
 	(if (listp entry)
@@ -339,7 +345,7 @@ See `custom-set-faces' for a description of the arguments ARGS."
 		(spec (nth 1 args)))
 	    (put face 'saved-face spec)
 	    (custom-push-theme 'theme-face face theme 'set spec))
-	  (setq args (cdr (cdr args))))))))
+	  (setq args (cdr (cdr args)))))))))
 
 ;;;###autoload
 (defun custom-theme-face-value (face theme)

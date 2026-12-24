@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+port=$(cd "$(dirname "$0")/../../runtime" && pwd)
+if [[ $# != 1 || ! -f "$1/global-vars-test.asd" ]]; then
+    echo 'usage: check-global-vars GLOBAL-VARS-DIRECTORY' >&2
+    exit 2
+fi
+export SXCL_GV=$(realpath "$1")/
+export XDG_CACHE_HOME=${SXCL_BUILD_ROOT:-$port/.build}/global-vars
+export CL_SOURCE_REGISTRY='(:source-registry :ignore-inherited-configuration)'
+export ASDF_OUTPUT_TRANSLATIONS='(:output-translations :ignore-inherited-configuration)'
+editor=${SXCL_TEST_EXECUTABLE:-$port/../symacs}
+"$editor" -Q --eval '
+  (require :asdf)
+  (let ((asdf:*central-registry* (list (elisp:getenv "SXCL_GV"))))
+    (asdf:load-system :global-vars :force t)
+    (asdf:load-system :global-vars-test :force t))
+  (global-vars-test:run)' </dev/null
+# Start with an empty package registry and load only the two compiled systems.
+"$editor" -Q --batch -eval '
+  (progn
+    (sxcl-eval-string "(require :asdf)
+     (let ((asdf:*central-registry* (list (elisp:getenv \"SXCL_GV\"))))
+       (asdf:load-system :global-vars-test))")
+    (sxcl-eval-string "(global-vars-test:run)
+      (defpackage :gv-editor (:use :cl :editor :global-vars) (:export :remember))
+      (in-package :gv-editor)
+      (define-global-var saved-marker nil)
+      (defun remember () (interactive) (setq saved-marker (point-marker)))" t)
+    (with-temp-buffer
+      (insert "ab")
+      (let ((marker (call-interactively (quote gv-editor:remember))))
+        (goto-char (point-min))
+        (insert "c")
+        (garbage-collect)
+        (unless (and (eq marker (car (sxcl-eval-string "gv-editor::saved-marker")))
+                     (eq (current-buffer) (marker-buffer marker))
+                     (= 4 (marker-position marker)))
+          (error "Lost editor marker in global variable"))
+        (princ "CL and Elisp share the live marker after editing and GC.\n"))))' </dev/null

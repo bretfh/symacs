@@ -490,12 +490,18 @@ See `set-face-property' for more information."
 (defun face-attribute (face attribute &optional frame inherit)
   "Read :foreground or :background of FACE on FRAME, or globally if FRAME is t.
 Return unspecified for an unset color. INHERIT follows face parents
-and can name a fallback face. Other attributes use `face-property'."
-  (face--color-attribute face
-                         (cond ((eq attribute :foreground) 'foreground)
-                               ((eq attribute :background) 'background)
-                               (t (error "Unsupported face attribute: %S" attribute)))
-                         frame inherit nil))
+and can name a fallback face. Font attributes come from active themes."
+  (or (and (fboundp 'custom-enabled-face-attribute)
+           (custom-enabled-face-attribute (if (facep face) (face-name face) face)
+                                          attribute inherit))
+      (cond ((memq attribute '(:foreground :background))
+             (face--color-attribute face (if (eq attribute :foreground)
+                                             'foreground 'background)
+                                    frame inherit nil))
+            ((memq attribute '(:family :foundry :width :height :weight :slant :underline
+                               :overline :strike-through :box :extend :inverse-video :inherit))
+             'unspecified)
+            (t (error "Unsupported face attribute: %S" attribute)))))
 
 (defun face-foreground (face &optional locale tag-set exact-p)
   "Return the foreground of FACE in LOCALE, or nil if it is unspecified.

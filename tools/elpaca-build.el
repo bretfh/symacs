@@ -1,0 +1,62 @@
+;;; elpaca-build.el --- Build trusted local packages with Elpaca -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+(unless (and noninteractive (file-directory-p "local")
+             (file-equal-p default-directory (getenv "HOME")))
+  (error "Run this through install-elisp in a fresh directory"))
+(setq user-emacs-directory (file-name-as-directory default-directory))
+(require 'elpaca)
+;; This process runs SXCL. A dependency on a GNU version can't establish
+;; compatibility. Leave package-to-package requirements and versions intact.
+(setq elpaca-menu-functions nil elpaca-log-functions nil)
+(push 'emacs elpaca-ignored-dependencies)
+(let (orders pins)
+  (dolist (file (directory-files "local" t "\\.\\(el\\|git\\)\\'"))
+    (let* ((name (file-name-sans-extension (file-name-nondirectory file)))
+           (id (intern name)))
+      (if (equal (file-name-extension file) "git")
+          (let ((pin (with-temp-buffer
+                       (insert-file-contents file)
+                       (split-string (buffer-string) "\n" t))))
+            (push (cons id (cadr pin)) pins)
+            (elpaca-try `(,id :type git :inherit nil :repo (,(car pin) . ,name)
+                             :ref ,(cadr pin) :depth nil)))
+        (elpaca-try `(,id :type file :inherit nil :main ,file
+                       :files (,(file-name-nondirectory file)))))
+      (push (elpaca-get id) orders)))
+  (elpaca-process-queues)
+  (let ((tries 1800))
+    (while (and (> tries 0)
+                (some (lambda (order)
+                        (not (memq (elpaca--status order) '(finished failed))))
+                      orders)
+                (not (some (lambda (order) (eq (elpaca--status order) 'failed)) orders)))
+      (accept-process-output nil 0.05)
+      (setq tries (1- tries))))
+  (with-temp-buffer
+    (insert ";; Generated from the local Elpaca build.\n")
+    (insert (format "(setq sxcl-elpaca-directory %S)\n" elpaca-directory))
+    (dolist (order orders)
+      (unless (eq (elpaca--status order) 'finished)
+        (error "Elpaca %s %s: %S" (elpaca<-id order) (elpaca--status order)
+               (mapcar #'caddr (elpaca<-log order))))
+      (let ((pin (cdr (assq (elpaca<-id order) pins))))
+        (when pin
+          (let ((default-directory (elpaca<-source-dir order)))
+            (with-temp-buffer
+              (unless (and (zerop (call-process "git" nil t nil "rev-parse" "HEAD"))
+                           (equal (string-trim (buffer-string)) pin))
+                (error "Elpaca did not check out %s at %s" (elpaca<-id order) pin))))))
+      (let* ((dir (elpaca<-build-dir order))
+             (name (symbol-name (elpaca<-id order)))
+             (autoloads (expand-file-name (concat name "-autoloads.el") dir)))
+        (unless (and (file-readable-p (expand-file-name (concat name ".elc") dir))
+                     (file-readable-p autoloads))
+          (error "Incomplete build of %s" name))
+        (insert (format "(add-to-list 'load-path %S)\n" dir))
+        (princ (format "Elpaca compiled %s\n" name))))
+    (dolist (order orders)
+      (insert (format "(load %S nil t t)\n"
+                      (expand-file-name (concat (symbol-name (elpaca<-id order)) "-autoloads.el")
+                                        (elpaca<-build-dir order)))))
+    (write-region (point-min) (point-max) "activate.el" nil 'silent)))

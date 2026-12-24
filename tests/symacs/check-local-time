@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Compile upstream local-time once and use its timestamp objects in two
+# fresh editors. Keep all output outside the library checkout.
+set -euo pipefail
+port=$(cd "$(dirname "$0")/../../runtime" && pwd)
+if [[ $# != 1 || ! -r "$1/local-time.asd" ]]; then
+    echo 'usage: check-local-time LOCAL-TIME-DIRECTORY' >&2
+    exit 2
+fi
+export SXCL_LT_ASD=$(realpath "$1/local-time.asd")
+export SXCL_LT_CACHE=${SXCL_BUILD_ROOT:-$port/.build}/local-time
+if [[ -n ${SXCL_TEST_EXECUTABLE:-} ]]; then SXCL_LT_CACHE+=-external; fi
+export CL_SOURCE_REGISTRY='(:source-registry :ignore-inherited-configuration)'
+export ASDF_OUTPUT_TRANSLATIONS='(:output-translations :ignore-inherited-configuration)'
+export XDG_CACHE_HOME="$SXCL_LT_CACHE"
+for stage in build reload; do
+    SXCL_LT_STAGE=$stage "${SXCL_TEST_EXECUTABLE:-$port/../symacs}" -Q --batch -eval '
+      (let ((*read-eval* t))
+        (sxcl-eval-string
+         "(require :asdf)
+          (asdf:load-asd (elisp:getenv \"SXCL_LT_ASD\"))
+          (asdf:load-system :local-time :force (equal (elisp:getenv \"SXCL_LT_STAGE\") \"build\"))")
+        (with-temp-buffer
+          (insert "2024-03-01T00:29:59.123456+01:00")
+          (let ((stamp (car (sxcl-eval-string
+                             "(local-time:parse-timestring (elisp:buffer-string))"))))
+            (garbage-collect)
+            (erase-buffer)
+            (unless (equal
+                     (sxcl
+                       (let* ((zone local-time:+utc-zone+)
+                              (next (local-time:timestamp+ stamp 31 :minute zone)))
+                         (elisp:insert (local-time:format-timestring nil stamp :timezone zone))
+                         (list (local-time:format-timestring nil next :timezone zone)
+                                 (= 1860 (local-time:timestamp-difference next stamp))
+                                 (local-time:timestamp-to-unix stamp)
+                                 (handler-case (local-time:parse-timestring "invalid")
+                                   (local-time:invalid-timestring () :invalid)))))
+                     (list "2024-03-01T00:00:59.123456Z" t 1709249399 :invalid))
+              (error "Wrong UTC rollover"))
+            (unless (equal (buffer-string) "2024-02-29T23:29:59.123456Z")
+              (error "Wrong leap day %S" (buffer-string)))))
+        (princ (format "\nlocal-time UTC and live timestamp passed in %s.\n"
+                       (getenv "SXCL_LT_STAGE"))))' </dev/null
+done

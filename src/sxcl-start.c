@@ -16,10 +16,10 @@ size_t sxcl_image_size;
 #include <sys/mman.h>
 #include <sys/stat.h>
 
-/* cl-port/make-image adds non-loadable sections after dumping.
+/* tools/make-image adds non-loadable sections after dumping.
    Keep the same addresses in the editor's loadable segments. Only the
    private mapping below is modified when pdump relocates Lisp objects. */
-static char *port, *build, *harbor, *tools, *version, *world;
+static char *port, *build, *lge, *tools, *version, *world;
 static size_t world_size;
 
 static void fail(const char *message)
@@ -100,7 +100,7 @@ static int image(void)
 			fail("incomplete image");
 		port = field(&settings, &size);
 		build = field(&settings, &size);
-		harbor = field(&settings, &size);
+		lge = field(&settings, &size);
 		tools = field(&settings, &size);
 		version = field(&settings, &size);
 		if (size || *port != '/' || *build != '/')
@@ -128,17 +128,15 @@ static void env(const char *name, const char *value)
 
 static void help(void)
 {
-	puts("Usage: sxcl [OPTIONS] [[+LINE] FILE]...\n"
-	     "       sxcl --eval FORM\n"
-	     "       sxcl --script FILE [ARG...]\n"
-	     "       sxcl --batch [-L DIR] [-l FILE] [-eval ELISP]\n\n"
-	     "  --wayland       Open Harbor (default on Wayland)\n"
+	puts("Usage: symacs [OPTIONS] [[+LINE] FILE]...\n"
+	     "       symacs --eval FORM\n"
+	     "       symacs --script FILE [ARG...]\n"
+	     "       symacs --batch [-L DIR] [-l FILE] [-eval ELISP]\n\n"
+	     "  --wayland       Open the LGE view (default on Wayland)\n"
 	     "  --tty, -nw      Edit in a terminal\n"
-	     "  --project FILE  Build and open a trusted SXCL project\n"
-	     "  --tower         Explore the running compiler\n"
 	     "  --compiled      Require the compiled SXCL library\n"
 	     "  --source        Use library sources instead of automatic selection\n"
-	     "  -Q, --no-init   Skip sxcl/init.sxcl\n"
+	     "  -Q, --no-init   Skip sxcl/init.lisp\n"
 	     "  --version       Show the revision and editor build\n"
 	     "  --help, -h      Show this help\n\n"
 	     "Use -- before filenames that look like options.");
@@ -149,7 +147,7 @@ static void help(void)
 int sxcl_start(int *argc, char ***argv)
 {
 	int i, n = 0, count = 0, batch = 0, init = 1, script = 0, show_version = 0;
-	const char *wayland = getenv("WAYLAND_DISPLAY"), *library = "auto", *project = NULL;
+	const char *wayland = getenv("WAYLAND_DISPLAY"), *library = "auto";
 	char **args, **out, **original = *argv, *form = NULL;
 	if (!image())
 		return 0;
@@ -178,18 +176,9 @@ int sxcl_start(int *argc, char ***argv)
 			init = 0;
 		else if (IS("--batch") || IS("-batch"))
 			batch = 1;
-		else if (IS("--project")) {
-			if (project || ++i == *argc)
-				fail("expected one --project FILE");
-			project = original[i];
-		} else if (IS("--tower")) {
-			args[count++] = "-l";
-			args[count++] = join(port, "/tower.el");
-			args[count++] = "-f";
-			args[count++] = "sxcl-tower";
-		} else if (IS("--script")) {
+		else if (IS("--script")) {
 			if (count || i + 1 == *argc)
-				fail("usage: sxcl --script FILE [ARG...]");
+				fail("usage: symacs --script FILE [ARG...]");
 			script = batch = 1;
 			while (++i < *argc)
 				args[count++] = original[i];
@@ -202,7 +191,7 @@ int sxcl_start(int *argc, char ***argv)
 			args[count++] = original[i];
 		} else if (IS("--eval") || IS("--sxcl-eval")) {
 			if (count || i + 2 != *argc)
-				fail("usage: sxcl --eval FORM");
+				fail("usage: symacs --eval FORM");
 			form = original[++i];
 			batch = 1;
 		} else if (IS("--")) {
@@ -226,7 +215,7 @@ int sxcl_start(int *argc, char ***argv)
 	if (*tools) {
 		const char *path = getenv("PATH");
 		env("PATH", path && *path ? join(join(tools, ":"), path) : tools);
-		env("SXCL_HARBOR", harbor);
+		env("SXCL_LGE", lge);
 		env("SXCL_BUILD_ROOT", build);
 	} else if (!getenv("SXCL_BUILD_ROOT") || !*getenv("SXCL_BUILD_ROOT"))
 		env("SXCL_BUILD_ROOT", build);
@@ -234,7 +223,7 @@ int sxcl_start(int *argc, char ***argv)
 	out[n++] = join(build, "/tty/src/sxcl");
 	out[n++] = "-vanilla";
 	if (show_version) {
-		printf("SXCL %s\n", version);
+		printf("Symacs %s\n", version);
 		out[n++] = "-batch";
 		out[n++] = "-version";
 		goto done;
@@ -243,7 +232,7 @@ int sxcl_start(int *argc, char ***argv)
 		out[n++] = "-batch";
 	else if (wayland && *wayland) {
 		out[n++] = "--sxcl-wayland";
-		out[n++] = join(build, "/harbor/wayland/sxview.so");
+		out[n++] = join(build, "/wayland/sxview.so");
 		if (access(out[n-1], R_OK))
 			fail("Wayland module unavailable, build with --wayland or use --tty");
 	}
@@ -260,16 +249,13 @@ int sxcl_start(int *argc, char ***argv)
 	if (!batch) {
 		LOAD("/native.el");
 		if (wayland && *wayland)
-			LOAD("/harbor/view.el");
+			LOAD("/wayland/view.el");
 	}
-	if ((!batch && init) || project || script || form)
+	if ((!batch && init) || script || form)
 		LOAD("/entry.el");
 	if (!batch && init)
 		CALL("sxcl-load-init");
-	if (project) {
-		env("SXCL_PROJECT_FILE", project);
-		CALL("sxcl-run-project");
-	} else if (!batch && !count)
+	if (!batch && !count)
 		CALL("sxcl-scratch");
 	if (script) {
 		CALL("sxcl-run-script");
@@ -281,7 +267,7 @@ int sxcl_start(int *argc, char ***argv)
 	for (i = 0; i < count; i++)
 		out[n++] = args[i];
 	if (!batch && wayland && *wayland)
-		CALL("sxcl-harbor-open");
+		CALL("sxcl-lge-open");
 #undef LOAD
 #undef CALL
 done:

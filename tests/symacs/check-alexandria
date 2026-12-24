@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+base=$(cd "$(dirname "$0")/../.." && pwd)
+port=$base/runtime
+export ALEXANDRIA_SOURCE=${1:-${ALEXANDRIA_SOURCE:-}}
+if [[ ! -r "$ALEXANDRIA_SOURCE/alexandria-1/package.lisp" ]]; then
+    echo "usage: tests/symacs/check-alexandria /path/to/alexandria" >&2
+    exit 2
+fi
+export ALEXANDRIA_SOURCE=$(realpath "$ALEXANDRIA_SOURCE")
+export SXCL_ALEXANDRIA_OUTPUT=${SXCL_BUILD_ROOT:-$port/.build}/alexandria
+# Bytecode contains the native editor version. A packaged run should
+# leave the checkout's interactive example loadable.
+if [[ -n ${SXCL_TEST_EXECUTABLE:-} ]]; then
+    SXCL_ALEXANDRIA_OUTPUT+=-external
+fi
+export HOME=$SXCL_ALEXANDRIA_OUTPUT/home
+mkdir -p "$HOME"
+export CL_SOURCE_REGISTRY='(:source-registry :ignore-inherited-configuration)'
+export ASDF_OUTPUT_TRANSLATIONS='(:output-translations :ignore-inherited-configuration)'
+export XDG_CACHE_HOME="$SXCL_ALEXANDRIA_OUTPUT"
+snapshot() {
+    find "$XDG_CACHE_HOME" -name '*.sxclc' -printf '%p %T@\n' | sort
+}
+for mode in source build cached load; do
+    # Other ASDF implementations and bytecode versions may share this cache.
+    if [[ $mode == build ]]; then snapshot >"$HOME/before"; fi
+    SXCL_ALEXANDRIA_MODE=$mode "${SXCL_TEST_EXECUTABLE:-$base/symacs}" -Q --batch \
+        -l "$base/tests/symacs/alexandria-tests.el" </dev/null
+    if [[ $mode == build ]]; then
+        snapshot >"$HOME/compiled"
+        test "$(comm -13 "$HOME/before" "$HOME/compiled" | wc -l)" = 23
+    elif [[ $mode == cached || $mode == load ]]; then
+        snapshot | cmp "$HOME/compiled" -
+    fi
+done
+
+for mode in source compiled; do
+    SXCL_RT_MODE=$mode "${SXCL_TEST_EXECUTABLE:-$base/symacs}" -Q --batch \
+        -l "$base/tests/symacs/alexandria-rt.el" </dev/null
+done

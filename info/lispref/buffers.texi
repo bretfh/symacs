@@ -508,8 +508,11 @@ time of the file as recorded by the operating system.  The two should be
 the same unless some other process has written the file since SXEmacs
 visited or saved it.
 
-The function returns @code{t} if the last actual modification time and
-SXEmacs's recorded modification time are the same, @code{nil} otherwise.
+For a local file, SXCL checks the modification time, including
+subsecond precision where available, as well as the file size, device
+and inode.  This catches replacements that preserve timestamps.
+The function returns @code{nil} on a mismatch and @code{t} when the
+recorded details agree or the record has been cleared.
 @end defun
 
 @defun clear-visited-file-modtime
@@ -526,9 +529,8 @@ file should not be done.
 @c Emacs 19 feature
 @defun visited-file-modtime
 This function returns the buffer's recorded last file modification time,
-as a list of the form @code{(@var{high} . @var{low})}.  (This is the
-same format that @code{file-attributes} uses to return time values; see
-@ref{File Attributes}.)
+as a list of the form @code{(@var{high} @var{low})}.  These two values
+represent whole seconds.  @xref{File Attributes}.
 @end defun
 
 @c Emacs 19 feature
@@ -541,7 +543,8 @@ visited file.
 If @var{time} is not @code{nil}, it should have the form
 @code{(@var{high} . @var{low})} or @code{(@var{high} @var{low})}, in
 either case containing two integers, each of which holds 16 bits of the
-time.
+time.  Supplying a time limits the next comparison to whole seconds.
+Omit the argument to refresh all the recorded file details.
 
 This function is useful if the buffer was not read from the file
 normally, or if the file itself has been changed for some known benign

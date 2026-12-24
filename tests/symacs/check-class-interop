@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# One editor, two classes attached to the same symbol.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+base=$(cd "$(dirname "$0")/../.." && pwd)
+port=$base/runtime
+out=${SXCL_BUILD_ROOT:-$port/.build}/class-interop
+"$base/tools/stage-gnu" "$out" subr-x macroexp cl-generic
+cp "$base/tests/symacs/class-interop-tests.el" "$out/test.el"
+editor=("$base/tools/run" -batch -eval '
+  (progn
+    (setq load-path (cons (getenv "SXCL_CLASS_DIR") load-path))
+    (require (quote macroexp))
+    (require (quote cl-generic)))')
+export SXCL_CLASS_DIR=$out
+"${editor[@]}" -f batch-byte-compile "$out/test.el" </dev/null
+test "$out/test.elc" -nt "$out/test.el"
+for ext in el elc; do
+    for compile in nil t; do
+        "${editor[@]}" -l "$out/test.$ext" -eval "(sxcl-test-class-interop $compile)" </dev/null
+    done
+done
+echo 'Elisp and SXCL class identity, dispatch and migration passed in all four execution pairs.'

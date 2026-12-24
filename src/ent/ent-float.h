@@ -79,6 +79,9 @@ extern void float_to_string(char*, fpfloat, int);
 typedef struct Lisp_Float Lisp_Float;
 struct Lisp_Float {
 	struct lrecord_header lheader;
+	/* A binary32 value is widened exactly for the editor's native API.
+	   The format survives GC, dumping and cross-language calls. */
+	unsigned char single;
 	union {
 		fpfloat fpf;
 		struct Lisp_Float *unused_next_;
@@ -110,6 +113,9 @@ extern void init_ent_float(void);
 extern void syms_of_ent_float(void);
 extern void vars_of_ent_float(void);
 extern Lisp_Object make_float(fpfloat);
+extern Lisp_Object make_single_float(float);
+extern Lisp_Object Vsxcl_bytecode_io;
+#define SINGLE_FLOATP(x) (FLOATP(x) && XFLOAT(x)->single)
 
 #include "ent-inf.h"
 #include "ent-strflt.h"

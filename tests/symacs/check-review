@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+base=$(cd "$(dirname "$0")/../.." && pwd)
+port=$base/runtime
+if [[ $# -lt 3 || $# -gt 4 || (${4:-} && $4 != --wayland && $4 != --wayland-asd) ]]; then
+    echo 'usage: check-review ELPACA-SOURCE GOTO-CHG.el ALEXANDRIA-SOURCE [--wayland|--wayland-asd]' >&2
+    exit 2
+fi
+root=${SXCL_BUILD_ROOT:-$port/.build}
+mkdir -p "$root"
+out=$(mktemp -d "$(realpath "$root")/review.XXXXXXXX")
+fixtures="$base/tests/symacs/fixtures"
+"$fixtures/examples/review/build" "$out/extension" "$1" "$2" "$3"
+cmp "$2" "$out/extension/packages/local/goto-chg.el"
+export HOME=$out XDG_CONFIG_HOME=$out/.config XDG_STATE_HOME=$out/.local/state
+export SXCL_REVIEW_EXTENSION=$out/extension/review.el
+"${SXCL_TEST_EXECUTABLE:-$base/symacs}" -Q --batch -l "$fixtures/load.el" -l "$SXCL_REVIEW_EXTENSION" \
+    -l "$fixtures/examples/review/check.el" </dev/null
+if [[ ${4:-} == --wayland-asd ]]; then
+    export SXCL_REVIEW_LIBRARY=$(realpath "$3")
+fi
+if [[ $# == 4 ]]; then
+    exec "$base/tests/symacs/check" --wayland --review
+fi

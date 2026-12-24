@@ -1,4 +1,4 @@
-#+title: SXCL symbol checklist
+#+title: Symacs symbol checklist
 #+startup: overview
 #+options: toc:1 num:nil
 #+todo: TODO(t) VERIFY(v) PARTIAL(p) | DONE(d)
@@ -11,15 +11,17 @@ The counts are per name. A name can have several roles.
 
 | Language | DONE | PARTIAL | VERIFY | TODO | DIFF | UNSEEN | NAME | Total |
 |----------+------+---------+--------+------+------+--------+------+-------|
-| Common Lisp | 309 | 8 | 661 | 0 | 0 | 0 | 0 | 978 |
-| GNU Elisp | 200 | 5 | 4951 | 35 | 89 | 8848 | 6526 | 20654 |
+| Common Lisp | 325 | 8 | 645 | 0 | 0 | 0 | 0 | 978 |
+| GNU Elisp | 236 | 4 | 4951 | 0 | 89 | 8848 | 6526 | 20654 |
 
-- DONE requires a reviewed entry in [[file:cl-port/symbol-tests][symbol-tests]], a matching binding and
+- DONE requires a reviewed entry in [[file:tests/symacs/symbol-tests][symbol-tests]], a matching binding and
   passing named tests. CL requires source and compiled ANSI-TEST runs.
-  Elisp uses GNU ERT or the [[file:cl-port/cl-lib-tests.el][gnu-cl-lib comparison]] in GNU Emacs,
+  Elisp uses GNU ERT or the [[file:tests/symacs/cl-lib-tests.el][gnu-cl-lib comparison]] in GNU Emacs,
   SXEmacs and SXCL with dynamic and lexical binding, from source and
-  bytecode. Expected failures never count as passes. The evidence covers
-  the named behavior. Other uses may still expose bugs.
+  bytecode. The [[file:tests/symacs/cl-generator-tests.el][generator comparison]] runs in GNU Emacs and SXCL with
+  lexical binding, from source and bytecode. Expected failures never
+  count as passes. The evidence covers the named behavior. Other uses
+  may still expose bugs.
 - PARTIAL records a documented limitation or outstanding test case.
 - VERIFY means the binding or contextual syntax needs behavioral review.
 - TODO marks a missing requirement. The ANSI manifest defines the CL
@@ -46,12 +48,12 @@ from =cl--= internals by spelling.
 |-----+------+---------+--------+------+------+--------+-------|
 | special | 22 | 0 | 0 | 0 | 0 | 0 | 22 |
 | primitive | 0 | 0 | 767 | 0 | 17 | 649 | 1433 |
-| lisp | 147 | 4 | 2357 | 35 | 47 | 3300 | 5890 |
+| lisp | 183 | 3 | 2357 | 0 | 47 | 3300 | 5890 |
 | alias | 31 | 1 | 91 | 0 | 5 | 106 | 234 |
 | autoload | 0 | 0 | 124 | 0 | 18 | 2518 | 2660 |
 | data | 0 | 0 | 1042 | 0 | 2 | 2275 | 3319 |
 | keyword | 0 | 0 | 570 | 0 | 0 | 0 | 570 |
-| cl_prefix | 97 | 2 | 174 | 35 | 1 | 31 | 340 |
+| cl_prefix | 133 | 1 | 174 | 0 | 1 | 31 | 340 |
 | cl_internal | 0 | 0 | 85 | 0 | 1 | 161 | 247 |
 
 The CL reference is all 978 external symbols in ANSI-TEST at
@@ -75,7 +77,7 @@ text-property-search oclosure warnings unsafep
 
 * Updating this file
 
-Keep changes in [[file:cl-port/symbol-tests][symbol-tests]] and [[file:cl-port/check-symbols][check-symbols]]. Add a named passing
+Keep changes in [[file:tests/symacs/symbol-tests][symbol-tests]] and [[file:tests/symacs/check-symbols][check-symbols]]. Add a named passing
 case after reviewing the implementation and any remaining gaps.
 For a GNU comparison use =ELISP name gnu-cl-lib label=, where =label=
 starts one result list in both versions of the fixture.
@@ -88,7 +90,7 @@ From the repository root, run the following with the trusted upstream
 checkout described in [[file:SXCL.org::*Running ANSI-TEST][the test plan]]. Omit =--write= to check for drift.
 
 #+begin_src sh
-cl-port/check --symbols cl-port/.build/ansi-test /gnu/store/*-emacs-30.2.tar.zst --write
+tests/symacs/check --symbols runtime/.build/ansi-test /gnu/store/*-emacs-30.2.tar.zst --write
 #+end_src
 
 * Common Lisp
@@ -123,10 +125,10 @@ macro, type constructor  /  and
 function  /  append  /  pairs  APPEND.1
 *** DONE CL:APPLY
 function  /  apply  /  flow  APPLY.1
-*** VERIFY CL:APROPOS
-function  /  apropos
-*** VERIFY CL:APROPOS-LIST
-function  /  apropos-list
+*** DONE CL:APROPOS
+function  /  apropos  /  environment  APROPOS.4, APROPOS.5
+*** DONE CL:APROPOS-LIST
+function  /  apropos-list  /  environment  APROPOS-LIST.4, APROPOS-LIST.5
 *** VERIFY CL:AREF
 accessor  /  aref
 *** VERIFY CL:ARITHMETIC-ERROR
@@ -427,8 +429,8 @@ function  /  coerce
 optimization quality  /  compilation-speed
 *** VERIFY CL:COMPILE
 function  /  compile
-*** VERIFY CL:COMPILE-FILE
-function  /  compile-file
+*** DONE CL:COMPILE-FILE
+function  /  compile-file  /  construction  COMPILE-FILE.1, COMPILE-FILE.10, COMPILE-FILE.19, COMPILE-FILE.ERROR.1
 *** VERIFY CL:COMPILE-FILE-PATHNAME
 function  /  compile-file-pathname
 *** VERIFY CL:COMPILED-FUNCTION
@@ -514,8 +516,8 @@ declaration  /  declaration
 declaration  /  declare
 *** VERIFY CL:DECODE-FLOAT
 function  /  decode-float
-*** VERIFY CL:DECODE-UNIVERSAL-TIME
-function  /  decode-universal-time
+*** DONE CL:DECODE-UNIVERSAL-TIME
+function  /  decode-universal-time  /  environment  DECODE-UNIVERSAL-TIME.4, DECODE-UNIVERSAL-TIME.11
 *** PARTIAL CL:DEFCLASS
 macro  /  defclass  /  Generic function subclasses cannot add slots.
 *** VERIFY CL:DEFCONSTANT
@@ -568,8 +570,8 @@ function  /  delete-package  /  packages  DELETE-PACKAGE.1
 function  /  denominator
 *** DONE CL:DEPOSIT-FIELD
 function  /  deposit-field  /  fields  DEPOSIT-FIELD.1
-*** VERIFY CL:DESCRIBE
-function  /  describe
+*** DONE CL:DESCRIBE
+function  /  describe  /  environment  DESCRIBE.1, DESCRIBE.2, DESCRIBE.3
 *** VERIFY CL:DESCRIBE-OBJECT
 generic  /  describe-object
 *** DONE CL:DESTRUCTURING-BIND
@@ -596,8 +598,8 @@ macro  /  do-all-symbols  /  packages  DO-ALL-SYMBOLS.1
 macro  /  do-external-symbols  /  packages  DO-EXTERNAL-SYMBOLS.1
 *** DONE CL:DO-SYMBOLS
 macro  /  do-symbols  /  packages  DO-SYMBOLS.1
-*** VERIFY CL:DOCUMENTATION
-generic  /  documentation
+*** DONE CL:DOCUMENTATION
+generic  /  documentation  /  environment  DOCUMENTATION.PACKAGE.T.1, DOCUMENTATION.STANDARD-CLASS.T.1, DOCUMENTATION.STRUCT-CLASS.T.1, DOCUMENTATION.SYMBOL.STRUCTURE.2, DOCUMENTATION.SYMBOL.STRUCTURE.3
 *** DONE CL:DOLIST
 macro  /  dolist  /  iteration  DOLIST.1
 *** DONE CL:DOTIMES
@@ -629,8 +631,8 @@ function  /  ed
 accessor  /  eighth
 *** VERIFY CL:ELT
 accessor  /  elt
-*** VERIFY CL:ENCODE-UNIVERSAL-TIME
-function  /  encode-universal-time
+*** DONE CL:ENCODE-UNIVERSAL-TIME
+function  /  encode-universal-time  /  environment  ENCODE-UNIVERSAL-TIME.3
 *** VERIFY CL:END-OF-FILE
 class, condition  /  end-of-file
 *** VERIFY CL:ENDP
@@ -967,8 +969,8 @@ function  /  list-length  /  pairs  LIST-LENGTH.4
 function  /  listen
 *** VERIFY CL:LISTP
 function  /  listp
-*** VERIFY CL:LOAD
-function  /  load
+*** DONE CL:LOAD
+function  /  load  /  construction  LOAD.1, LOAD.3, LOAD.5, LOAD.13, LOAD.14, LOAD.15A, LOAD.16A, LOAD.18, LOAD.ERROR.1
 *** DONE CL:LOAD-LOGICAL-PATHNAME-TRANSLATIONS
 function  /  load-logical-pathname-translations  /  names  LOAD-LOGICAL-PATHNAME-TRANSLATIONS.1
 *** VERIFY CL:LOAD-TIME-VALUE
@@ -1301,12 +1303,12 @@ variable  /  *error-output*
 variable  /  *features*
 *** VERIFY CL:*GENSYM-COUNTER*
 variable  /  *gensym-counter*
-*** VERIFY CL:*LOAD-PATHNAME*
-variable  /  *load-pathname*
+*** DONE CL:*LOAD-PATHNAME*
+variable  /  *load-pathname*  /  construction  LOAD-PATHNAME.1, LOAD.17, LOAD.18
 *** VERIFY CL:*LOAD-PRINT*
 variable  /  *load-print*
-*** VERIFY CL:*LOAD-TRUENAME*
-variable  /  *load-truename*
+*** DONE CL:*LOAD-TRUENAME*
+variable  /  *load-truename*  /  construction  LOAD-TRUENAME.1, LOAD.17, LOAD.18
 *** VERIFY CL:*LOAD-VERBOSE*
 variable  /  *load-verbose*
 *** VERIFY CL:*MACROEXPAND-HOOK*
@@ -1327,10 +1329,10 @@ variable  /  *print-circle*
 variable  /  *print-escape*
 *** VERIFY CL:*PRINT-GENSYM*
 variable  /  *print-gensym*
-*** VERIFY CL:*PRINT-LENGTH*
-variable  /  *print-length*
-*** VERIFY CL:*PRINT-LEVEL*
-variable  /  *print-level*
+*** DONE CL:*PRINT-LENGTH*
+variable  /  *print-length*  /  printlimits  PRINT-LENGTH.1, PRINT-LENGTH.2, PRINT-LENGTH.3, PRINT-LENGTH.4, PRINT-LENGTH.5, PRINT-LENGTH.6, PRINT-LENGTH.7, PRINT-LENGTH.8, PRINT-LENGTH.9, PRINT-LENGTH.10, PRINT-LENGTH.11
+*** DONE CL:*PRINT-LEVEL*
+variable  /  *print-level*  /  printlimits  PRINT-LEVEL.3, PRINT-LEVEL.4, PRINT-LEVEL.5, PRINT-LEVEL.8, PRINT-LEVEL.9, PRINT-LEVEL.12
 *** VERIFY CL:*PRINT-LINES*
 variable  /  *print-lines*
 *** VERIFY CL:*PRINT-MISER-WIDTH*
@@ -1470,8 +1472,8 @@ function  /  pprint-fill
 function  /  pprint-indent
 *** VERIFY CL:PPRINT-LINEAR
 function  /  pprint-linear
-*** VERIFY CL:PPRINT-LOGICAL-BLOCK
-macro  /  pprint-logical-block
+*** DONE CL:PPRINT-LOGICAL-BLOCK
+macro  /  pprint-logical-block  /  pretty  PPRINT-LOGICAL-BLOCK.2, PPRINT-LOGICAL-BLOCK.7, PPRINT-LOGICAL-BLOCK.8, PPRINT-LOGICAL-BLOCK.9
 *** VERIFY CL:PPRINT-NEWLINE
 function  /  pprint-newline
 *** VERIFY CL:PPRINT-POP
@@ -1496,8 +1498,8 @@ class, condition  /  print-not-readable
 function  /  print-not-readable-object
 *** VERIFY CL:PRINT-OBJECT
 generic  /  print-object
-*** VERIFY CL:PRINT-UNREADABLE-OBJECT
-macro  /  print-unreadable-object
+*** DONE CL:PRINT-UNREADABLE-OBJECT
+macro  /  print-unreadable-object  /  pretty  PRINT-UNREADABLE-OBJECT.1, PRINT-UNREADABLE-OBJECT.2, PRINT-UNREADABLE-OBJECT.3, PRINT-UNREADABLE-OBJECT.4, PRINT-UNREADABLE-OBJECT.ERROR.1
 *** VERIFY CL:PROBE-FILE
 function  /  probe-file
 *** VERIFY CL:PROCLAIM
@@ -1944,8 +1946,8 @@ class  /  two-way-stream
 function  /  two-way-stream-input-stream
 *** VERIFY CL:TWO-WAY-STREAM-OUTPUT-STREAM
 function  /  two-way-stream-output-stream
-*** VERIFY CL:TYPE
-declaration  /  type
+*** DONE CL:TYPE
+declaration  /  type  /  evaluation  TYPE.1, TYPE.2, TYPE.3, TYPE.4, TYPE.5, TYPE.6
 *** VERIFY CL:TYPE-ERROR
 class, condition  /  type-error
 *** VERIFY CL:TYPE-ERROR-DATUM
@@ -1999,8 +2001,8 @@ function  /  upper-case-p  /  characters  UPPER-CASE-P.1
 function  /  use-package  /  packages  USE-PACKAGE.1
 *** VERIFY CL:USE-VALUE
 function, restart  /  use-value
-*** VERIFY CL:USER-HOMEDIR-PATHNAME
-function  /  user-homedir-pathname
+*** DONE CL:USER-HOMEDIR-PATHNAME
+function  /  user-homedir-pathname  /  environment  USER-HOMEDIR-PATHNAME.1, USER-HOMEDIR-PATHNAME.7
 ** V (8)
 *** VERIFY CL:VALUES
 accessor, type constructor  /  values
@@ -6898,8 +6900,8 @@ function
 macro
 *** VERIFY ELISP:cl-coerce  :lisp:cl_prefix:
 function
-*** TODO ELISP:cl-compiler-macroexpand  :lisp:cl_prefix:
-function  /  SXCL no binding seen
+*** DONE ELISP:cl-compiler-macroexpand  :lisp:cl_prefix:
+function  /  gnu-cl-lib  macro-tools
 *** DONE ELISP:cl-concatenate  :lisp:cl_prefix:
 function  /  cl-extra  cl-concatenate
 *** DONE ELISP:cl-constantly  :lisp:cl_prefix:
@@ -6922,8 +6924,8 @@ macro  /  cl-lib  cl-lib-test-decf
 macro
 *** ELISP:cl-declarations
 *** ELISP:cl-declarations-or-string
-*** TODO ELISP:cl-declare  :lisp:cl_prefix:
-macro  /  SXCL no binding seen
+*** DONE ELISP:cl-declare  :lisp:cl_prefix:
+macro  /  gnu-cl-lib  declarations
 *** VERIFY ELISP:cl-defgeneric  :lisp:cl_prefix:
 macro
 *** VERIFY ELISP:cl-define-compiler-macro  :lisp:cl_prefix:
@@ -6950,22 +6952,22 @@ function
 function
 *** VERIFY ELISP:cl-delete-if-not  :lisp:cl_prefix:
 function
-*** TODO ELISP:cl-describe-type  :lisp:cl_prefix:
-function, command  /  SXCL no binding seen
+*** DONE ELISP:cl-describe-type  :lisp:cl_prefix:
+function, command  /  gnu-cl-lib  type-help
 *** VERIFY ELISP:cl-destructuring-bind  :lisp:cl_prefix:
 macro
 *** DONE ELISP:cl-digit-char-p  :lisp:cl_prefix:
 function  /  cl-lib  cl-digit-char-p
 *** ELISP:cl-digit-char-table  :data:cl_prefix:unseen:
 variable  /  SXCL no binding seen
-*** TODO ELISP:cl-do  :lisp:cl_prefix:
-macro  /  SXCL no binding seen
-*** TODO ELISP:cl-do*  :lisp:cl_prefix:
-macro  /  SXCL no binding seen
-*** TODO ELISP:cl-do-all-symbols  :lisp:cl_prefix:
-macro  /  SXCL no binding seen
-*** TODO ELISP:cl-do-symbols  :lisp:cl_prefix:
-macro  /  SXCL no binding seen
+*** DONE ELISP:cl-do  :lisp:cl_prefix:
+macro  /  gnu-cl-lib  do-steps
+*** DONE ELISP:cl-do*  :lisp:cl_prefix:
+macro  /  gnu-cl-lib  do-steps
+*** DONE ELISP:cl-do-all-symbols  :lisp:cl_prefix:
+macro  /  gnu-cl-lib  symbols
+*** DONE ELISP:cl-do-symbols  :lisp:cl_prefix:
+macro  /  gnu-cl-lib  symbols
 *** VERIFY ELISP:cl-dolist  :lisp:cl_prefix:
 macro
 *** VERIFY ELISP:cl-dotimes  :lisp:cl_prefix:
@@ -6977,8 +6979,8 @@ function  /  cl-lib  cl-lib-test-eighth
 *** ELISP:cl-end-loop
 *** DONE ELISP:cl-endp  :lisp:cl_prefix:
 function  /  cl-lib  cl-lib-test-endp
-*** TODO ELISP:cl-equalp  :lisp:cl_prefix:
-function  /  SXCL no binding seen
+*** DONE ELISP:cl-equalp  :lisp:cl_prefix:
+function  /  gnu-cl-lib  objects
 *** VERIFY ELISP:cl-etypecase  :lisp:cl_prefix:
 macro
 *** VERIFY ELISP:cl-eval-when  :lisp:cl_prefix:
@@ -7023,12 +7025,12 @@ function
 lazy-function, variable, command  /  SXCL no binding seen
 *** DONE ELISP:cl-fourth  :alias:cl_prefix:
 function  /  cl-lib  cl-lib-test-fourth
-*** TODO ELISP:cl-fresh-line  :lisp:cl_prefix:
-function  /  SXCL no binding seen
+*** DONE ELISP:cl-fresh-line  :lisp:cl_prefix:
+function  /  gnu-cl-lib  fresh-line
 *** VERIFY ELISP:cl-function  :lisp:cl_prefix:
 macro
-*** TODO ELISP:cl-functionp  :lisp:cl_prefix:
-function  /  SXCL no binding seen
+*** DONE ELISP:cl-functionp  :lisp:cl_prefix:
+function  /  gnu-cl-lib  objects
 *** DONE ELISP:cl-gcd  :lisp:cl_prefix:
 function  /  gnu-cl-lib  numbers
 *** ELISP:cl-generic
@@ -7067,8 +7069,8 @@ function  /  SXCL no binding seen
 function
 *** DONE ELISP:cl-gensym  :lisp:cl_prefix:
 function  /  cl-lib  cl-lib-test-gensym
-*** TODO ELISP:cl-gentemp  :lisp:cl_prefix:
-function  /  SXCL no binding seen
+*** DONE ELISP:cl-gentemp  :lisp:cl_prefix:
+function  /  gnu-cl-lib  symbols
 *** DONE ELISP:cl-get  :lisp:cl_prefix:
 function  /  cl-extra  cl-get
 *** DONE ELISP:cl-getf  :lisp:cl_prefix:
@@ -7081,8 +7083,8 @@ macro  /  cl-lib  cl-lib-test-incf
 function
 *** DONE ELISP:cl-isqrt  :lisp:cl_prefix:
 function  /  gnu-cl-lib  numbers
-*** TODO ELISP:cl-iter-defun  :lisp:cl_prefix:
-macro  /  SXCL no binding seen
+*** DONE ELISP:cl-iter-defun  :lisp:cl_prefix:
+macro  /  gnu-generator  lines
 *** ELISP:cl-key
 *** ELISP:cl-keys
 *** ELISP:cl-keys-temp
@@ -7113,13 +7115,13 @@ macro
 function
 *** DONE ELISP:cl-list-length  :lisp:cl_prefix:
 function  /  gnu-cl-lib  lists
-*** TODO ELISP:cl-load-time-value  :lisp:cl_prefix:
-macro  /  SXCL no binding seen
+*** DONE ELISP:cl-load-time-value  :lisp:cl_prefix:
+macro  /  gnu-cl-lib  declarations
 *** ELISP:cl-loaddefs
-*** TODO ELISP:cl-locally  :lisp:cl_prefix:
-macro  /  SXCL no binding seen
-*** PARTIAL ELISP:cl-loop  :lisp:cl_prefix:
-macro  /  Three GNU cl-macs loop cases still have expected failures.
+*** DONE ELISP:cl-locally  :lisp:cl_prefix:
+macro  /  gnu-cl-lib  declarations
+*** DONE ELISP:cl-loop  :lisp:cl_prefix:
+macro  /  cl-macs  cl-macs-loop-and-assignment, cl-macs-loop-anon-collection-conditional, cl-macs-loop-for-as-arith-invalid, cl-macs-loop-for-as-arith-order-side-effects
 *** ELISP:cl-loop-for-handler
 *** ELISP:cl-loop-handler
 *** ELISP:cl-macro-arg
@@ -7150,8 +7152,8 @@ function
 function
 *** VERIFY ELISP:cl-member-if-not  :lisp:cl_prefix:
 function
-*** TODO ELISP:cl-merge  :lisp:cl_prefix:
-function  /  SXCL no binding seen
+*** DONE ELISP:cl-merge  :lisp:cl_prefix:
+function  /  gnu-cl-lib  sorting
 *** VERIFY ELISP:cl-method-qualifiers  :alias:cl_prefix:
 function
 *** DONE ELISP:cl-minusp  :lisp:cl_prefix:
@@ -7177,8 +7179,8 @@ macro
 *** ELISP:cl-n
 *** VERIFY ELISP:cl-next-method-p  :lisp:cl_prefix:
 function
-*** TODO ELISP:cl-nintersection  :lisp:cl_prefix:
-function  /  SXCL no binding seen
+*** DONE ELISP:cl-nintersection  :lisp:cl_prefix:
+function  /  gnu-cl-lib  sets
 *** DONE ELISP:cl-ninth  :lisp:cl_prefix:
 function  /  cl-lib  cl-lib-test-ninth
 *** VERIFY ELISP:cl-no-applicable-method  :lisp:cl_prefix:
@@ -7198,8 +7200,8 @@ function
 function  /  gnu-cl-lib  lists
 *** VERIFY ELISP:cl-nset-difference  :lisp:cl_prefix:
 function
-*** TODO ELISP:cl-nset-exclusive-or  :lisp:cl_prefix:
-function  /  SXCL no binding seen
+*** DONE ELISP:cl-nset-exclusive-or  :lisp:cl_prefix:
+function  /  gnu-cl-lib  sets
 *** DONE ELISP:cl-nsublis  :lisp:cl_prefix:
 function  /  gnu-cl-lib  trees
 *** DONE ELISP:cl-nsubst  :lisp:cl_prefix:
@@ -7210,14 +7212,14 @@ function  /  gnu-cl-lib  trees
 function  /  gnu-cl-lib  trees
 *** DONE ELISP:cl-nsubstitute  :lisp:cl_prefix:
 function  /  cl-seq  cl-seq-nsubstitute-test
-*** TODO ELISP:cl-nsubstitute-if  :lisp:cl_prefix:
-function  /  SXCL no binding seen
-*** TODO ELISP:cl-nsubstitute-if-not  :lisp:cl_prefix:
-function  /  SXCL no binding seen
+*** DONE ELISP:cl-nsubstitute-if  :lisp:cl_prefix:
+function  /  gnu-cl-lib  substitution
+*** DONE ELISP:cl-nsubstitute-if-not  :lisp:cl_prefix:
+function  /  gnu-cl-lib  substitution
 *** PARTIAL ELISP:cl-nth-value  :alias:cl_prefix:
 function  /  See cl-lib-nth-value-test-multiple-values.
-*** TODO ELISP:cl-nunion  :lisp:cl_prefix:
-function  /  SXCL no binding seen
+*** DONE ELISP:cl-nunion  :lisp:cl_prefix:
+function  /  gnu-cl-lib  sets
 *** DONE ELISP:cl-oddp  :lisp:cl_prefix:
 function  /  cl-lib  cl-lib-test-oddp
 *** VERIFY ELISP:cl-old-struct-compat-mode  :lisp:cl_prefix:
@@ -7227,8 +7229,8 @@ variable  /  SXCL no binding seen
 *** ELISP:cl-old-struct-compat-mode-map
 *** ELISP:cl-old-struct-compat-mode-off-hook
 *** ELISP:cl-old-struct-compat-mode-on-hook
-*** TODO ELISP:cl-once-only  :lisp:cl_prefix:
-macro  /  SXCL no binding seen
+*** DONE ELISP:cl-once-only  :lisp:cl_prefix:
+macro  /  gnu-cl-lib  macro-tools
 *** ELISP:cl-optimize
 *** DONE ELISP:cl-pairlis  :lisp:cl_prefix:
 function  /  gnu-cl-lib  pairs
@@ -7299,24 +7301,24 @@ variable
 variable
 *** VERIFY ELISP:cl-print-to-string-with-limit  :lisp:cl_prefix:
 function
-*** TODO ELISP:cl-proclaim  :lisp:cl_prefix:
-function  /  SXCL no binding seen
-*** TODO ELISP:cl-prog  :lisp:cl_prefix:
-macro  /  SXCL no binding seen
-*** TODO ELISP:cl-prog*  :lisp:cl_prefix:
-macro  /  SXCL no binding seen
+*** DONE ELISP:cl-proclaim  :lisp:cl_prefix:
+function  /  gnu-cl-lib  declarations
+*** DONE ELISP:cl-prog  :lisp:cl_prefix:
+macro  /  gnu-cl-lib  jumps
+*** DONE ELISP:cl-prog*  :lisp:cl_prefix:
+macro  /  gnu-cl-lib  jumps
 *** VERIFY ELISP:cl-progv  :lisp:cl_prefix:
 macro
-*** TODO ELISP:cl-psetf  :lisp:cl_prefix:
-macro  /  SXCL no binding seen
-*** TODO ELISP:cl-psetq  :lisp:cl_prefix:
-macro  /  SXCL no binding seen
+*** DONE ELISP:cl-psetf  :lisp:cl_prefix:
+macro  /  gnu-cl-lib  parallel
+*** DONE ELISP:cl-psetq  :lisp:cl_prefix:
+macro  /  gnu-cl-lib  parallel
 *** VERIFY ELISP:cl-pushnew  :lisp:cl_prefix:
 macro
-*** TODO ELISP:cl-random  :lisp:cl_prefix:
-function  /  SXCL no binding seen
-*** TODO ELISP:cl-random-state-p  :lisp:cl_prefix:
-function  /  SXCL no binding seen
+*** DONE ELISP:cl-random  :lisp:cl_prefix:
+function  /  gnu-cl-lib  random-state
+*** DONE ELISP:cl-random-state-p  :lisp:cl_prefix:
+function  /  gnu-cl-lib  random-state
 *** ELISP:cl-random-state-p--cmacro  :lisp:cl_prefix:unseen:
 function  /  SXCL no binding seen
 *** VERIFY ELISP:cl-rassoc  :lisp:cl_prefix:
@@ -7364,8 +7366,8 @@ function  /  cl-lib  cl-lib-test-second
 *** ELISP:cl-seq-load-hook
 *** VERIFY ELISP:cl-set-difference  :lisp:cl_prefix:
 function
-*** TODO ELISP:cl-set-exclusive-or  :lisp:cl_prefix:
-function  /  SXCL no binding seen
+*** DONE ELISP:cl-set-exclusive-or  :lisp:cl_prefix:
+function  /  gnu-cl-lib  sets
 *** DONE ELISP:cl-seventh  :lisp:cl_prefix:
 function  /  cl-lib  cl-lib-test-seventh
 *** VERIFY ELISP:cl-shiftf  :lisp:cl_prefix:
@@ -7382,10 +7384,10 @@ function
 function  /  SXCL no binding seen
 *** VERIFY ELISP:cl-some  :lisp:cl_prefix:
 function
-*** TODO ELISP:cl-sort  :lisp:cl_prefix:
-function  /  SXCL no binding seen
-*** TODO ELISP:cl-stable-sort  :lisp:cl_prefix:
-function  /  SXCL no binding seen
+*** DONE ELISP:cl-sort  :lisp:cl_prefix:
+function  /  gnu-cl-lib  sorting
+*** DONE ELISP:cl-stable-sort  :lisp:cl_prefix:
+function  /  gnu-cl-lib  sorting
 *** ELISP:cl-struct
 *** ELISP:cl-struct--pcase-macroexpander  :lisp:cl_prefix:unseen:
 function  /  SXCL no binding seen
@@ -7508,17 +7510,17 @@ function  /  gnu-cl-lib  trees
 function  /  gnu-cl-lib  trees
 *** DONE ELISP:cl-substitute  :lisp:cl_prefix:
 function  /  cl-seq  cl-seq-substitute-test
-*** TODO ELISP:cl-substitute-if  :lisp:cl_prefix:
-function  /  SXCL no binding seen
-*** TODO ELISP:cl-substitute-if-not  :lisp:cl_prefix:
-function  /  SXCL no binding seen
+*** DONE ELISP:cl-substitute-if  :lisp:cl_prefix:
+function  /  gnu-cl-lib  substitution
+*** DONE ELISP:cl-substitute-if-not  :lisp:cl_prefix:
+function  /  gnu-cl-lib  substitution
 *** DONE ELISP:cl-svref  :alias:cl_prefix:
 function  /  gnu-cl-lib  values-vector
 *** DONE ELISP:cl-symbol-macrolet  :lisp:cl_prefix:
 macro  /  cl-lib  cl-lib-symbol-macrolet, cl-lib-symbol-macrolet-2, cl-lib-symbol-macrolet-hide
 *** ELISP:cl-tag-slot
-*** TODO ELISP:cl-tagbody  :lisp:cl_prefix:
-macro  /  SXCL no binding seen
+*** DONE ELISP:cl-tagbody  :lisp:cl_prefix:
+macro  /  gnu-cl-lib  jumps
 *** DONE ELISP:cl-tailp  :lisp:cl_prefix:
 function  /  gnu-cl-lib  lists
 *** DONE ELISP:cl-tenth  :lisp:cl_prefix:
@@ -7553,8 +7555,8 @@ function
 *** VERIFY ELISP:cl-values-list  :lisp:cl_prefix:
 function
 *** ELISP:cl-whole
-*** TODO ELISP:cl-with-gensyms  :lisp:cl_prefix:
-macro  /  SXCL no binding seen
+*** DONE ELISP:cl-with-gensyms  :lisp:cl_prefix:
+macro  /  gnu-cl-lib  macro-tools
 *** ELISP:cl-x
 *** ELISP:CLASS
 *** ELISP:class

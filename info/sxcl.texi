@@ -1,0 +1,212 @@
+\input texinfo
+@c SPDX-License-Identifier: GPL-3.0-or-later
+@setfilename sxcl.info
+@settitle The Symacs Editor
+@documentencoding UTF-8
+@dircategory Editors
+@direntry
+* Symacs: (sxcl).               Edit with Common Lisp and Emacs Lisp.
+@end direntry
+
+@node Top
+@top The Symacs Editor
+
+Symacs is an Emacs you can extend in Common Lisp and Emacs Lisp.
+Both languages work on the same buffers, markers and commands.  You
+can change a command while editing a document and use the new version
+on the next keystroke.
+
+Press @kbd{m} and type a menu entry, @kbd{n} for the next page,
+@kbd{u} to go up, or @kbd{q} to leave Info.  Use @kbd{C-h S} to
+return to this guide and @kbd{C-h n} for changes in this fork.
+
+@menu
+* First command::       Write a command and change it while you work.
+* Editing::             Visit files, save, search and return to a session.
+* Evaluating code::    Compile definitions and inspect live objects.
+* Lisp systems::        Load an ASDF system and call Elisp from Common Lisp.
+* Startup::             Configure the editor and run scripts.
+* Compatibility::       Choose extensions and report a problem.
+@end menu
+
+@node First command
+@chapter Write a command in the running editor
+
+Start @command{symacs} with no arguments or run @kbd{M-x sxcl-scratch}.
+@kbd{C-} means hold Control.  For @kbd{M-x}, hold Alt and press
+@kbd{x}, or press Escape followed by @kbd{x}.  Type a command name
+after @kbd{M-x} and press Return.
+
+Enter these forms in order.  Press @kbd{C-x C-e} immediately after the
+last parenthesis of each form.
+
+@example
+(defpackage :draft (:use :cl :editor) (:export :tag))
+
+(defun draft:tag ()
+  (interactive)
+  (insert "[draft] "))
+@end example
+
+The first form exports @code{tag} from the @code{draft} package.
+The second defines it as an interactive command.  Visit a file with
+@kbd{C-x C-f} and run @kbd{M-x draft:tag} to insert @samp{[draft] }.
+
+Return with @kbd{M-x sxcl-scratch}.  Change the string to
+@code{"[review] "} and press @kbd{C-M-x} inside the function.  Use
+@kbd{C-x b} to return to the file and run @kbd{M-x draft:tag} again.
+To keep the command, put both forms in your init file.  @xref{Startup}.
+
+@node Editing
+@chapter Work with files and buffers
+
+@table @kbd
+@item C-x C-f
+Visit a file.  Use @kbd{C-x C-s} to save the current buffer.
+@item C-x b
+Choose an open buffer.  Unsaved edits stay with the buffer.
+@item C-s
+Search forward.  Repeat to find the next match.
+@item C-g
+Cancel a prompt or quit the current command.
+@item C-x 2
+Split the window.  Use @kbd{C-x o} to switch and @kbd{C-x 1} to
+keep only the selected window.
+@item C-h k
+Type a key sequence to see the command it runs.
+@item C-x C-c
+Exit the editor.  Answer the save prompts for modified files.
+@end table
+
+Run @kbd{M-x sxcl-enable-completion} to enable Vertico and Orderless.
+Use @kbd{M-x consult-line} to preview matches.  Return visits the
+match and @kbd{C-g} restores your original position.
+
+Run @kbd{M-x evil-mode} for modal editing.  In normal state @kbd{p}
+pastes after point and @kbd{P} before it.  Use @kbd{C-y} in insert
+state, or @kbd{\ C-y} in normal state.  These commands read the
+Wayland clipboard.  @kbd{gf} visits a local filename at point.
+On an Org heading, @key{TAB} cycles visibility.  Magit retains its
+own keys for refresh, staging and unstaging.
+
+For a private Elpaca installation, load the @file{activate.el} produced
+by @file{tools/install-elisp} and run @kbd{M-x sxcl-enable-elpaca}.
+@kbd{M-x elpaca-try} lists unqueued local recipes and cached catalog
+entries.  See @file{SXCL.org} for setup and package source selection.
+Enabling @kbd{M-x sxcl-enable-elpaca-use-package} makes the default
+@kbd{M-g} a prefix for GNU package bindings.  Use @kbd{M-g g} or
+@kbd{M-g M-g} to go to a line.
+
+After a normal exit, @kbd{C-x r f} lists recent files and
+@kbd{M-x sxcl-resume} opens the most recent readable one.  Session
+history saves positions and command names.  Save your text before
+exiting, including any scratch work you want to keep.
+
+@node Evaluating code
+@chapter Compile and inspect Common Lisp
+
+In @kbd{M-x sxcl-scratch}, type the following expression and press
+@kbd{C-c C-e} just after it.  The result window shows two values.
+
+@example
+(values (current-buffer) (elisp:buffer-name))
+@end example
+
+The first value is the live buffer.  The second is its name, obtained
+by calling Elisp.  Return to the end of the expression and press
+@kbd{C-c C-i} to examine the buffer in the inspector.
+
+@table @kbd
+@item C-x C-e
+Evaluate the previous form and echo its values.
+@item C-M-x
+Evaluate the enclosing definition.  Use @kbd{C-u C-M-x} to compile it
+in memory.  Existing callers can use it immediately.
+@item C-c C-k
+Evaluate the buffer in order.  Use @kbd{C-u C-c C-k} to compile it.
+@item C-c C-r
+Evaluate the selected region.
+@item C-c C-m
+Show the outer macro expansion.  With @kbd{C-u}, expand one step.
+@item C-c C-d
+Install the enclosing definition with lexical debugging.  Use
+@kbd{C-M-x} to reinstall the ordinary definition when finished.
+@item M-.
+Visit a definition.  Use @kbd{M-,} to return.
+@end table
+
+To keep compiled code on disk, save the source and use
+@kbd{M-x sxcl-compile-file}.  Load a trusted source or compiled file
+with @kbd{M-x sxcl-load-file}.  For systems with multiple files and
+dependencies, @pxref{Lisp systems}.
+
+@node Lisp systems
+@chapter Load a Common Lisp system
+
+For a local system named @code{example}, evaluate the following forms
+in @kbd{M-x sxcl-scratch}.  Substitute the absolute pathname of your
+system definition.  Loading a system executes its code, so use a
+source tree you trust.
+
+@example
+(require :asdf)
+(asdf:load-asd #P"/home/me/src/example/example.asd")
+(asdf:load-system :example)
+@end example
+
+Evaluate @code{require} first so the reader can resolve the
+@code{asdf} package.  After saving changes, evaluate
+@code{(asdf:load-system :example)} again.  If the system defines
+tests, run @code{(asdf:test-system :example)}.
+
+Common Lisp and Elisp have separate function bindings.  In Common
+Lisp, @code{cl:second} names the Common Lisp function.  Use the
+@code{elisp} package to call an Elisp function explicitly.  For
+example, @code{(elisp:buffer-name)} returns the current buffer's
+name.  An exported interactive function such as @code{draft:tag}
+can also be called from Elisp with @code{(call-interactively 'draft:tag)}.
+@xref{First command}.
+
+@node Startup
+@chapter Startup and scripts
+
+On Linux, @command{symacs} uses Wayland when available.  Use
+@command{symacs -nw} for a terminal.  @command{symacs -Q} skips the
+init file and session history.
+
+Interactive startup loads Common Lisp from
+@file{$XDG_CONFIG_HOME/sxcl/init.lisp}, normally
+@file{~/.config/sxcl/init.lisp}.  History lives in
+@file{$XDG_STATE_HOME/sxcl/session}, normally
+@file{~/.local/state/sxcl/session}.  To disable history, add this form
+to your init file.
+
+@example
+(setq elisp:sxcl-save-session nil)
+@end example
+
+Evaluate a Common Lisp expression or run a script from a shell.
+
+@example
+symacs --eval '(values (+ 40 2) 1/3)'
+symacs --script report.lisp notes.txt
+@end example
+
+The first command prints both values.  The second passes the string
+@code{"notes.txt"} in @code{*script-args*}.  Batch mode and scripts
+skip interactive startup.  For an Elisp expression use
+@command{symacs --batch -eval '(princ (buffer-name))'}.
+
+@node Compatibility
+@chapter Extensions and troubleshooting
+
+Symacs is a development fork of SXEmacs.  ANSI Common Lisp and GNU
+Emacs compatibility are incomplete.  Try new extensions in a clean
+session before adding them to your init file.
+
+If something fails, try @command{symacs -Q} with a small example.
+Include the output of @command{symacs --version}, the frontend,
+the exact keys or forms, and the expected and observed results in a
+report at @url{https://github.com/bretfh/symacs/issues}.  Remove private text and paths.
+See @file{BUGS} in the source tree.
+@bye

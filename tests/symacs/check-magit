@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Exercise the actual M-x command and section keymaps against a private index.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+base=$(cd "$(dirname "$0")/../.." && pwd)
+port=$base/runtime
+out=${SXCL_BUILD_ROOT:-$port/.build}/magit-test
+mkdir -p "$out"
+HOME=$(mktemp -d "$out/home-XXXXXX")
+export HOME
+export XDG_CONFIG_HOME="$HOME/.config" TMPDIR="$HOME"
+# No inherited Git directory, index, config overrides or hooks.
+for name in "${!GIT_@}"; do unset "$name"; done
+export GIT_CONFIG_NOSYSTEM=1
+fixture=$HOME/work
+export SXCL_MAGIT_FIXTURE="$fixture"
+git init -q -b main "$fixture"
+cd "$fixture"
+printf 'first\nsecond\n3\n4\n5\n6\n7\n8\n9\n10\nlast\n' > 'work file.txt'
+printf 'base\n' > tracked.txt
+git add -- 'work file.txt' tracked.txt
+git -c user.name="SXCL test" -c user.email=sxcl@example.invalid commit -qm 'first revision'
+printf 'base\nstaged\n' > tracked.txt
+git add -- tracked.txt
+printf 'first\nmodified\n3\n4\n5\n6\n7\n8\n9\n10\nother\n' > 'work file.txt'
+printf 'draft\n' > new.txt
+git config user.name "SXCL test"
+git config user.email sxcl@example.invalid
+tree=$(git write-tree)
+git diff > "$HOME/before.patch"
+if [[ -n ${SXCL_TEST_EXECUTABLE:-} ]]; then
+    env -i PATH="$(dirname "$SXCL_TEST_EXECUTABLE")" HOME="$HOME" TMPDIR="$HOME" \
+        GIT_CONFIG_NOSYSTEM=1 SXCL_MAGIT_FIXTURE="$fixture" sxcl --batch -l "$base/tests/symacs/magit-tests.el" \
+        </dev/null 2>&1 | tee "$HOME/magit.log"
+    # Errors from VC hooks can be caught and logged while Git still succeeds.
+    if grep -q '^Error:' "$HOME/magit.log"; then exit 1; fi
+else
+    bash "$base/tools/run" -batch -l "$base/tests/symacs/magit-tests.el" </dev/null
+fi
+test "$(git log -1 --format=%s)" = "test staged changes"
+test "$(git rev-parse 'HEAD^{tree}')" = "$tree"
+test "$(git write-tree)" = "$tree"
+git diff | cmp - "$HOME/before.patch"
+printf 'draft\n' | cmp - new.txt
+echo 'Magit status, refresh, staging, cancel and With-Editor commit passed. Unstaged edits preserved.'

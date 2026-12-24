@@ -3105,6 +3105,7 @@ void init_buffer_text(struct buffer *b)
 
 		BUF_MODIFF(b) = 1;
 		BUF_SAVE_MODIFF(b) = 1;
+		b->text->save_generation = 0;
 
 		JUST_SET_POINT(b, 1, 1);
 		SET_BOTH_BUF_BEGV(b, 1, 1);

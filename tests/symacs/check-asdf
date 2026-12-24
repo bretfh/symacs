@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+base=$(cd "$(dirname "$0")/../.." && pwd)
+editor=$(realpath "${SXCL_TEST_EXECUTABLE:-$base/symacs}")
+root=${SXCL_BUILD_ROOT:-$base/runtime/.build}
+mkdir -p "$root"
+work=$(mktemp -d "$root/asdf-test.XXXXXXXX")
+export HOME="$work" XDG_CONFIG_HOME="$work/config" XDG_CONFIG_DIRS="$work/config"
+export XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/share" XDG_DATA_DIRS="$work/share"
+export CL_SOURCE_REGISTRY='(:source-registry :ignore-inherited-configuration)'
+export ASDF_OUTPUT_TRANSLATIONS='(:output-translations :ignore-inherited-configuration)'
+unset EMACSLOADPATH EMACSNATIVELOADPATH
+cd "$work"
+cat > editor-client.asd <<'LISP'
+(asdf:defsystem "editor-client"
+  :version "1.2.3" :serial t
+  :components ((:file "macros") (:file "commands"))
+  :perform (test-op (op system)
+             (unless (= (uiop:symbol-call :editor-client :answer) 42)
+               (error "Stale expansion"))))
+LISP
+cat > macros.lisp <<'LISP'
+(defpackage :editor-client (:use :cl) (:export :answer :write-answer))
+(in-package :editor-client)
+(defmacro scale (x) (list '* 6 x))
+LISP
+cat > commands.lisp <<'LISP'
+(in-package :editor-client)
+(defun answer () (scale 7))
+(defun write-answer ()
+  (editor:interactive)
+  (elisp:insert (format nil "λ~D" (answer))))
+LISP
+cat > check.el <<'ELISP'
+(let ((pkg *package*) (table *readtable*) (reader *read-eval*))
+  (sxcl-eval-string "(require :asdf)")
+  (unless (and (eq *package* pkg) (eq *readtable* table) (eq *read-eval* reader)
+               (equal (sxcl-eval-string "(list (asdf:asdf-version) (require :uiop) (require :asdf))")
+                      '(("3.3.7" nil nil))))
+    (error "REQUIRE did not restore the caller's environment")))
+(sxcl-eval-string "(push (uiop:getcwd) asdf:*central-registry*) (asdf:load-system :editor-client)")
+(unless (equal (sxcl-eval-string "(asdf:component-version (asdf:find-system :editor-client))") '("1.2.3"))
+  (error "ASDF system version"))
+(with-temp-buffer
+  (call-interactively 'editor-client:write-answer)
+  (unless (equal (buffer-string) (concat (string (ucs-char 955)) (getenv "EXPECTED")))
+    (error "CL command returned %S" (mapcar 'char-ucs (buffer-string)))))
+(when (equal (getenv "EXPECTED") "42")
+  (sxcl-eval-string "(asdf:test-system :editor-client)")
+  (unless (equal (sxcl-eval-string
+                  "(uiop:run-program '(\"printf\" \"ready\") :output :string)")
+                 '("ready" nil 0))
+    (error "UIOP process bridge failed")))
+ELISP
+run_editor() { EXPECTED=$1 "$editor" -Q --batch -l "$work/check.el" </dev/null; }
+run_editor 42
+find "$work" -name '*.sxclc' -printf '%p %T@\n' | sort > built
+test "$(wc -l < built)" = 2
+run_editor 42
+find "$work" -name '*.sxclc' -printf '%p %T@\n' | sort | cmp built -
+sed -i 's/6 x/7 x/' macros.lisp
+run_editor 49
+echo "ASDF compiled the system, ran its test-op, reused bytecode and rebuilt the changed macro's client."

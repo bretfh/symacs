@@ -218,6 +218,7 @@ enum lrecord_type {
 	lrecord_type_sxcl_closure,
 	lrecord_type_sxcl_instance,
 	lrecord_type_sxcl_class,
+	lrecord_type_sxcl_method,
 	lrecord_type_elisp_record,
 	lrecord_type_free,	/* only used for "free" lrecords */
 	lrecord_type_undefined,	/* only used for debugging */

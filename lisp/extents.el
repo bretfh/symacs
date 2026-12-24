@@ -141,10 +141,19 @@ EXTENT, until no more children can be found."
   (unless (extent-detached-p (overlay--check overlay))
     (extent-object overlay)))
 
+(defun overlay--position (position buffer)
+  "Clamp POSITION to the full text of BUFFER, including hidden text."
+  (with-current-buffer buffer
+    (save-restriction
+      (widen)
+      (max (point-min) (min (point-max) position)))))
+
 (defun move-overlay (overlay beg end &optional buffer)
   "Attach OVERLAY to BEG through END, retaining its endpoint behavior."
   (overlay--check overlay)
-  (setq buffer (or buffer (overlay-buffer overlay) (current-buffer)))
+  (setq buffer (or buffer (overlay-buffer overlay) (current-buffer))
+        beg (overlay--position beg buffer)
+        end (overlay--position end buffer))
   (when (and (overlay-buffer overlay) (not (eq buffer (overlay-buffer overlay))))
     (detach-extent overlay))
   (set-extent-endpoints overlay (min beg end) (max beg end) buffer)
@@ -152,7 +161,10 @@ EXTENT, until no more children can be found."
 
 (defun make-overlay (beg end &optional buffer front-advance rear-advance)
   "Make a non-copying extent whose endpoints track edits in BUFFER."
-  (let ((ov (make-extent (min beg end) (max beg end) (or buffer (current-buffer)))))
+  (let* ((buffer (or buffer (current-buffer)))
+         (beg (overlay--position beg buffer))
+         (end (overlay--position end buffer))
+         (ov (make-extent (min beg end) (max beg end) buffer)))
     (set-extent-property ov 'sxcl-overlay t)
     (set-extent-property ov 'detachable nil)
     (set-extent-property ov 'start-open (and front-advance t))

@@ -1,0 +1,29 @@
+#!/bin/sh
+# Build a compiler module from its Elisp seed, then twice with its own output.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -eu
+base=$(cd "$(dirname "$0")/../.." && pwd)
+port=$base/runtime
+case ${1:-} in
+    parser) module=lambda ;;
+    expand) module=expand ;;
+    emit) module=emit ;;
+    *) echo "usage: tests/symacs/check-bootstrap parser|expand|emit" >&2; exit 2 ;;
+esac
+suite=$1
+root=${SXCL_BUILD_ROOT:-$port/.build}
+exe=$root/tty/src/sxemacs
+export SXCL_BUILD_ROOT=$root/$suite-stage
+mkdir -p "$SXCL_BUILD_ROOT"
+unset EMACSLOADPATH EMACSNATIVELOADPATH SXCL_COMPILED_LIBRARY
+editor() {
+    "$exe" -vanilla -batch -l "$port/sxcl.el" -l "$base/tests/symacs/$suite-tests.el" \
+        -l "$base/tests/symacs/bootstrap-tests.el" "$@" </dev/null
+}
+editor -f sxcl-bootstrap-build
+export SXCL_COMPILED_LIBRARY=1
+editor -f sxcl-bootstrap-rebuild
+cp "$SXCL_BUILD_ROOT/$module.sxclc" "$SXCL_BUILD_ROOT/self.sxclc"
+editor -f sxcl-bootstrap-rebuild
+cmp "$SXCL_BUILD_ROOT/self.sxclc" "$SXCL_BUILD_ROOT/$module.sxclc"
+echo "Two fresh SXCL self-builds of $module.lisp agree byte for byte."

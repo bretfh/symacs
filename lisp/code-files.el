@@ -544,8 +544,7 @@ See also `write-region-pre-hook' and `write-region-post-hook'."
 	   (coding-system-property coding-system 'pre-write-conversion)))
       (if func
 	  (let ((curbuf (current-buffer))
-		(tempbuf (generate-new-buffer " *temp-write-buffer*"))
-		(modif (buffer-modified-p)))
+		(tempbuf (generate-new-buffer " *temp-write-buffer*")))
 	    (unwind-protect
 		(save-excursion
 		  (set-buffer tempbuf)
@@ -559,12 +558,13 @@ See also `write-region-pre-hook' and `write-region-post-hook'."
 					 coding-system))
 	      ;; leaving a buffer associated with file will cause problems
 	      ;; when next visiting.
-	      (kill-buffer tempbuf)
-	      (if (or visit (null modif))
-		  (progn
-		    (set-buffer-auto-saved)
-		    (set-buffer-modified-p nil)
-		    (if (buffer-file-name) (set-visited-file-modtime))))))
+	      (kill-buffer tempbuf))
+	    ;; Only a successful visiting write can clear the original buffer.
+	    (when (or (eq visit t) (stringp visit))
+	      (if (buffer-file-name)
+		  (record-visited-file-save)
+		(set-buffer-modified-p nil))
+	      (set-buffer-auto-saved)))
 	(write-region-internal start end filename append visit lockname
 			       coding-system)))
     (run-hook-with-args 'write-region-post-hook

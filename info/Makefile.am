@@ -37,6 +37,7 @@ srcdir = @srcdir@
 SUBDIRS=
 
 CLEANFILES =
+CLEANFILES += sxcl.info
 CLEANFILES += cl.info
 CLEANFILES += custom.info
 CLEANFILES += emodules.info
@@ -50,6 +51,7 @@ CLEANFILES += term.info
 CLEANFILES += widget.info
 
 info_TEXINFOS =
+info_TEXINFOS += sxcl.texi
 info_TEXINFOS += cl.texi
 info_TEXINFOS += custom.texi
 info_TEXINFOS += emodules.texi

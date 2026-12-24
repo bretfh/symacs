@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Build the review extension from trusted local sources.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+if [[ $# != 4 ]]; then
+    echo 'usage: build NEW-DIRECTORY ELPACA-SOURCE GOTO-CHG.el ALEXANDRIA-SOURCE' >&2
+    exit 2
+fi
+here=$(cd "$(dirname "$0")" && pwd)
+port=$(cd "$here/../../../../../runtime" && pwd)
+editor=${SXCL_TEST_EXECUTABLE:-$port/../symacs}
+test -f "$4/alexandria.asd"
+test -f "$2/elpaca.el"
+test -f "$3"
+mkdir "$1"
+out=$(realpath "$1")
+export ALEXANDRIA_SOURCE=$(realpath "$4")
+export REVIEW_OUTPUT=$out/cl
+"$port/../tools/install-elisp" "$out/packages" "$2" "$3"
+"$editor" -Q --batch -l "$here/../../load.el" -l "$here/build.el" </dev/null
+cp "$here/review.el" "$out/"
+echo "Load $out/review.el in SXCL."

@@ -1,4 +1,0 @@
-(:output "../../../.build/outline/library"
- :units (("outline-package" "package.sxcl")
-         ("outline-style" "style.sxcl" "outline-package")
-         ("outline-syntax" "syntax.sxcl" "outline-package")))

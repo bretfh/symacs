@@ -119,6 +119,9 @@ finder-inf.el
 !cl-loop-parser.y
 !etc/tests/external-widget/Makefile
 
-# Local SXEmacs CL build and logs
-/cl-port/.build/
+# Local Symacs build and logs
 *.sxclc
+
+/.build/
+/runtime/.build/
+/symacs-map.csv

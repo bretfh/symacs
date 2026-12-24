@@ -741,7 +741,7 @@ of the key sequence that ran this command."
     (error "No Installation information available.")))
 
 (defun view-emacs-news ()
-  "Display info on recent changes to SXEmacs."
+  "Display the Symacs changelog and historical SXEmacs news."
   (interactive)
   (Help-find-file (expand-file-name "NEWS" data-directory)))
 
@@ -862,7 +862,8 @@ The number of messages shown is controlled by `view-lossage-message-count'."
 	it displays the Info node for the command bound to that key.
 \\[view-lossage]	Recent input keystrokes and minibuffer messages.
 \\[describe-mode]	Documentation of current major and minor modes.
-\\[view-emacs-news]	News of recent SXEmacs changes.
+\\[sxcl-manual]	Open the Symacs editor guide.
+\\[view-emacs-news]	News of recent Symacs changes.
 \\[finder-by-keyword]	Type a topic keyword; it finds matching packages.
 \\[describe-pointer]	Table of all mouse-button bindings.
 \\[describe-syntax]	Contents of syntax table with explanations.

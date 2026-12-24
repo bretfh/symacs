@@ -308,7 +308,7 @@ Return t if OBJECT is a string.
 	return STRINGP(object) ? Qt : Qnil;
 }
 
-static Lisp_Object Qencoded_octets;
+static Lisp_Object Qencoded_octets, Qlexical_aref_general;
 
 DEFUN("multibyte-string-p", Fmultibyte_string_p, 1, 1, 0,	/*
 Return t if OBJECT is text containing a multibyte character.
@@ -642,11 +642,6 @@ Return t if OBJECT is a floating point number.
 
 /* SXCL keeps the layout and bindings together so an update can publish
    or restore both with one store. Slot lookup and migration live in Lisp. */
-struct sxcl_instance {
-	struct lcrecord_header header;
-	Lisp_Object klass, storage;
-};
-
 DECLARE_LRECORD(sxcl_instance, struct sxcl_instance);
 /* Only class objects need a name. Their metaclass and slot bindings
    use the same layout and accessors as every other CLOS instance. */
@@ -658,8 +653,18 @@ struct sxcl_class {
 DECLARE_LRECORD(sxcl_class, struct sxcl_class);
 #define SXCL_CLASSP(x) RECORDP(x, sxcl_class)
 #define XSXCL_CLASS(x) XRECORD(x, sxcl_class, struct sxcl_class)
-#define SXCL_INSTANCEP(x) (RECORDP(x, sxcl_instance) || SXCL_CLASSP(x))
+struct sxcl_method {
+	struct sxcl_instance base;
+	Lisp_Object data;
+};
+DECLARE_LRECORD(sxcl_method, struct sxcl_method);
+#define SXCL_METHODP(x) RECORDP(x, sxcl_method)
+#define XSXCL_METHOD(x) XRECORD(x, sxcl_method, struct sxcl_method)
+#define SXCL_INSTANCEP(x) (RECORDP(x, sxcl_instance) || SXCL_CLASSP(x) || \
+			   SXCL_METHODP(x) || (SXCL_CLOSUREP(x) && !NILP(XSXCL_CLOSURE(x)->base.klass)))
 #define XSXCL_INSTANCE(x) (SXCL_CLASSP(x) ? &XSXCL_CLASS(x)->base : \
+			   SXCL_METHODP(x) ? &XSXCL_METHOD(x)->base : \
+			   SXCL_CLOSUREP(x) ? &XSXCL_CLOSURE(x)->base : \
 			   XRECORD(x, sxcl_instance, struct sxcl_instance))
 
 static Lisp_Object mark_sxcl_instance(Lisp_Object object)
@@ -695,6 +700,67 @@ static const struct lrecord_description sxcl_class_description[] = {
 DEFINE_LRECORD_IMPLEMENTATION("sxcl-class", sxcl_class,
 			      mark_sxcl_class, 0, 0, 0, 0,
 			      sxcl_class_description, struct sxcl_class);
+
+static Lisp_Object mark_sxcl_method(Lisp_Object object)
+{
+	mark_object(XSXCL_METHOD(object)->data);
+	return mark_sxcl_instance(object);
+}
+
+static const struct lrecord_description sxcl_method_description[] = {
+	{XD_LISP_OBJECT, offsetof(struct sxcl_method, base.klass)},
+	{XD_LISP_OBJECT, offsetof(struct sxcl_method, base.storage)},
+	{XD_LISP_OBJECT, offsetof(struct sxcl_method, data)},
+	{XD_END}
+};
+
+DEFINE_LRECORD_IMPLEMENTATION("sxcl-method", sxcl_method,
+			      mark_sxcl_method, 0, 0, 0, 0,
+			      sxcl_method_description, struct sxcl_method);
+
+DEFUN("sxcl--make-method", Fsxcl_make_method, 3, 3, 0, /*
+Allocate a method of KLASS with STORAGE and private dispatch DATA.
+*/
+      (klass, storage, data))
+{
+	struct sxcl_method *method;
+	Lisp_Object object;
+	if (!SXCL_CLASSP(klass))
+		signal_simple_error("Expected a method class", klass);
+	CHECK_CONS(storage);
+	CHECK_VECTOR(data);
+	method = alloc_lcrecord_type(struct sxcl_method, &lrecord_sxcl_method);
+	method->base.klass = klass;
+	method->base.storage = storage;
+	method->data = data;
+	XSETRECORD(object, method, sxcl_method);
+	return object;
+}
+
+DEFUN("sxcl--method-data", Fsxcl_method_data, 1, 1, 0, /*
+Return METHOD's private dispatch data.
+*/
+      (method))
+{
+	if (!SXCL_METHODP(method))
+		signal_simple_error("Expected a method", method);
+	return XSXCL_METHOD(method)->data;
+}
+
+DEFUN("sxcl--initialize-generic", Fsxcl_initialize_generic, 3, 3, 0, /*
+Give a new dispatcher FUNCTION its initial KLASS and STORAGE.
+*/
+      (function, klass, storage))
+{
+	if (!SXCL_CLOSUREP(function) || !NILP(XSXCL_CLOSURE(function)->base.klass))
+		signal_simple_error("Expected a fresh dispatcher", function);
+	if (!SXCL_CLASSP(klass))
+		signal_simple_error("Expected a generic function class", klass);
+	CHECK_CONS(storage);
+	XSXCL_CLOSURE(function)->base.klass = klass;
+	XSXCL_CLOSURE(function)->base.storage = storage;
+	return function;
+}
 
 DEFUN("sxcl--allocate-class", Fsxcl_allocate_class, 3, 3, 0, /*
 Allocate a named class with METACLASS and slot STORAGE.
@@ -1060,6 +1126,16 @@ function chain of symbols.
 }
 
 /* Extract and set vector and string elements */
+
+DEFUN("lexical--aref", Flexical_aref, 2, 2, 0, /*
+Read an Elisp array, preserving the lexical adapter for non-vectors.
+*/
+      (array, index_))
+{
+	if (VECTORP(array) || BIT_VECTORP(array))
+		return Faref(array, index_);
+	return call2(Qlexical_aref_general, array, index_);
+}
 
 DEFUN("aref", Faref, 2, 2, 0,	/*
 Return the element of ARRAY at index INDEX.
@@ -1577,6 +1653,8 @@ Arguments may be integers, or markers or characters converted to integers.
 */
       (int nargs, Lisp_Object * args))
 {
+	if (nargs == 2 && INTP(args[0]) && INTP(args[1]))
+		return make_int(XINT(args[0]) & XINT(args[1]));
 #if defined HAVE_MPZ && (defined WITH_GMP || defined WITH_MP)
 	REGISTER int i;
 	Lisp_Object result, other;
@@ -3279,6 +3357,7 @@ void syms_of_data(void)
 {
 	INIT_LRECORD_IMPLEMENTATION(weak_list);
 	INIT_LRECORD_IMPLEMENTATION(sxcl_instance);
+	INIT_LRECORD_IMPLEMENTATION(sxcl_method);
 	INIT_LRECORD_IMPLEMENTATION(sxcl_class);
 	INIT_LRECORD_IMPLEMENTATION(elisp_record);
 
@@ -3287,6 +3366,7 @@ void syms_of_data(void)
 	DEFSYMBOL(Qlistp);
 	DEFSYMBOL(Qtrue_list_p);
 	defsymbol(&Qencoded_octets, "encoded-octets");
+	defsymbol(&Qlexical_aref_general, "lexical--aref-general");
 	DEFSYMBOL(Qconsp);
 	DEFSYMBOL(Qsubrp);
 	DEFSYMBOL(Qsymbolp);
@@ -3365,6 +3445,9 @@ void syms_of_data(void)
 	DEFSUBR(Fsxcl_allocate_class);
 	DEFSUBR(Fsxcl_class_symbol);
 	DEFSUBR(Fsxcl_allocate_instance);
+	DEFSUBR(Fsxcl_initialize_generic);
+	DEFSUBR(Fsxcl_make_method);
+	DEFSUBR(Fsxcl_method_data);
 	DEFSUBR(Fsxcl_instance_class);
 	DEFSUBR(Fsxcl_instance_storage);
 	DEFSUBR(Fsxcl_swap_instance_state);
@@ -3381,6 +3464,7 @@ void syms_of_data(void)
 	DEFSUBR(Fsetcdr);
 	DEFSUBR(Findirect_function);
 	DEFSUBR(Faref);
+	DEFSUBR(Flexical_aref);
 	DEFSUBR(Faset);
 
 	DEFSUBR(Fnumber_to_string);

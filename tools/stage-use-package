@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# GNU use-package and bind-key for SXCL's source load path.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+base=$(cd "$(dirname "$0")/.." && pwd)
+out=${1:?destination directory}
+bash "$base/tools/stage-gnu" "$out" bind-key use-package use-package-bind-key \
+    use-package-core use-package-delight use-package-diminish use-package-ensure \
+    use-package-ensure-system-package use-package-jump use-package-lint
+# The GNU theme manager is optional here. Use use-package's existing
+# non-theme :custom expansion rather than registering a synthetic theme.
+sed -i -e '/^(enable-theme /s/^.*$/(when (fboundp (quote enable-theme)) &)/' \
+       -e '/^(setq custom-enabled-themes /s/^.*$/(when (boundp (quote custom-enabled-themes)) &)/' \
+       -e 's/^(defcustom use-package-use-theme t$/(defcustom use-package-use-theme (fboundp (quote enable-theme))/' \
+       "$out/use-package-core.el"

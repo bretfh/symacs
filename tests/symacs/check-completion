@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Compare unmodified Orderless and Vertico clients in fresh processes.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+base=$(cd "$(dirname "$0")/../.." && pwd)
+port=$base/runtime
+out=${SXCL_BUILD_ROOT:-$port/.build}/completion
+gnu=(guix shell emacs-minimal -- emacs)
+if [[ -n ${GNU_EMACS:-} ]]; then gnu=("$GNU_EMACS"); fi
+
+"$base/tools/stage-completion" "$out"
+export SXCL_COMPLETION_DIR=$out
+sx=("$base/tools/run" --source -batch -l "$port/native.el")
+
+check_completion() {
+    local dir=$out/$1
+    shift
+    mkdir -p "$dir"
+    cp "$base/tests/symacs/completion-tests.el" "$dir/client.el"
+    "$@" -l "$dir/client.el" -f sxcl-test-completion </dev/null > "$dir/source.txt"
+    test -s "$dir/source.txt"
+    "$@" -f batch-byte-compile "$dir/client.el" </dev/null
+    test "$dir/client.elc" -nt "$dir/client.el"
+    "$@" -l "$dir/client.elc" -f sxcl-test-completion </dev/null > "$dir/compiled.txt"
+    diff -u "$dir/source.txt" "$dir/compiled.txt"
+    if [[ $dir == "$out/sxcl" ]]; then
+        # The batch stream console treats EOF as pending input until it
+        # drains. Disable just this test stream before interruptible redisplay.
+        for client in "$dir/client.el" "$dir/client.elc"; do
+            "$@" -eval '(console-disable-input (selected-console))' \
+                -l "$client" -f sxcl-test-vertico-session </dev/null
+        done
+    fi
+}
+check_completion gnu "${gnu[@]}" -Q --batch -L "$out" \
+    -l "$out/orderless.el" -l "$out/vertico.el" -l "$out/vertico-directory.el"
+check_completion sxcl "${sx[@]}"
+diff -u "$out"/{gnu,sxcl}/source.txt
+# Exercise the actual SXCL minibuffer display path and both #(...) readers.
+"${sx[@]}" -l "$out/sxcl/client.el" -eval '
+  (progn
+    (dolist (bad (quote ("#(42)" "#(\"x\" 0 2 (face bold))"
+                         "#(\"x\" 0 1 (tag))" "#(\"x\" 1 0 nil)" "#(\"x\" 0 1)")))
+      (unless (condition-case nil (progn (read bad) nil) (invalid-read-syntax t))
+        (error "Accepted malformed property string %S" bad)))
+    (unless (equal (car (sxcl-eval-string "#(1 2)")) [1 2])
+      (error "SXCL vector read as a property string"))
+    (with-temp-buffer
+      (insert "file find")
+      (let ((completion-styles (quote (orderless basic)))
+            (minibuffer-completion-table (quote ("find-file" "file-find" "other")))
+            (minibuffer-completion-predicate nil)
+            (completion-display-completion-list-function
+             (lambda (names) (throw (quote displayed) names))))
+        (unless (equal (catch (quote displayed) (minibuffer-completion-help))
+                       (quote ("file-find" "find-file")))
+          (error "Completion list did not use Orderless")))))' </dev/null
+echo "Orderless and Vertico candidate lists agree in both editors from source and bytecode."

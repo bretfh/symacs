@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Stage trusted GNU completion sources for SXCL. Never load host bytecode.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+base=$(cd "$(dirname "$0")/.." && pwd)
+port=$base/runtime
+out=${1:?destination directory}
+orderless=${SXCL_ORDERLESS_DIR:-$port/vendor}
+vertico=${SXCL_VERTICO_DIR:-$port/vendor}
+compat=${SXCL_COMPAT_DIR:-$port/vendor}
+"$base/tools/stage-gnu" "$out" subr-x macroexp cl-generic nadvice crm rx inline map seq image time-date \
+    format-spec ring ert-x ert backtrace debug find-func help-mode tool-bar button icons ewoc pp color
+for package in "$orderless/orderless.el" "$vertico/vertico.el" "$vertico/vertico-directory.el" "$compat"/compat*.el; do
+    install -m 644 "$package" "$out/"
+done

@@ -1273,9 +1273,18 @@ Lisp_Object make_float(fpfloat float_value)
 		xzero(*f);
 
 	set_lheader_implementation(&f->lheader, &lrecord_float);
+	f->single = 0;
 	float_data(f) = float_value;
 	XSETFLOAT(val, f);
 	return val;
+}
+
+Lisp_Object make_single_float(float value)
+{
+	Lisp_Object result = make_float((fpfloat)value);
+	if (FLOATP(result))
+		XFLOAT(result)->single = 1;
+	return result;
 }
 
 #endif	/* HAVE_FPFLOAT */
@@ -2390,6 +2399,8 @@ static Lisp_Object make_compiled_function(void)
 
 	f->stack_depth = 0;
 	f->specpdl_depth = 0;
+	f->flags.frame_arity = 0;
+	f->flags.simple_arity = f->flags.small_calls = 0;
 	f->flags.documentationp = 0;
 	f->flags.interactivep = 0;
 	f->flags.domainp = 0;	/* I18N3 */
@@ -3033,6 +3044,10 @@ void resize_string(Lisp_String * s, Bytecount pos, Bytecount delta)
 void resize_string(Lisp_String * s, Bytecount pos, Bytecount delta)
 {
 	Bytecount oldfullsize, newfullsize;
+	/* POS moves to the start of the surviving suffix on deletion.
+	   Only the bytes before the original POS belong to the prefix.
+	   Copying the deleted bytes can overrun a smaller allocation. */
+	const Bytecount prefix = pos;
 #ifdef VERIFY_STRING_CHARS_INTEGRITY
 	verify_string_chars_integrity();
 #endif
@@ -3091,7 +3106,7 @@ void resize_string(Lisp_String * s, Bytecount pos, Bytecount delta)
 			Bufbyte *old_data = string_data(s);
 
 			if (pos >= 0) {
-				memcpy(new_data, old_data, pos);
+				memcpy(new_data, old_data, prefix);
 				memcpy(new_data + pos + delta, old_data + pos,
 				       string_length(s) + 1 - pos);
 			}
@@ -3122,7 +3137,7 @@ void resize_string(Lisp_String * s, Bytecount pos, Bytecount delta)
 					s, newfullsize)->chars;
 
 			if (pos >= 0) {
-				memcpy(new_data, old_data, pos);
+				memcpy(new_data, old_data, prefix);
 				memcpy(new_data + pos + delta, old_data + pos,
 				       string_length(s) + 1 - pos);
 			}

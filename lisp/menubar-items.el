@@ -1573,7 +1573,8 @@ See also `menu-split-long-menu'."
      ("%_Help"
       ["%_About SXEmacs..." about-sxemacs]
       "-----"
-      ["What's %_New in SXEmacs" view-emacs-news]
+      ["%_Symacs Manual" sxcl-manual :included (fboundp 'sxcl-manual)]
+      ["What's %_New in Symacs" view-emacs-news]
       ["%_Obtaining SXEmacs" describe-distribution]
       "-----"
       ("%_Info (Online Docs)"

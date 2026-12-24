@@ -55,17 +55,39 @@ by Hallvard:
 #include "opaque.h"
 #include "syntax.h"
 #include "ent/ent.h"
+#include <math.h>
 
 EXFUN(Ffetch_bytecode, 1);
+EXFUN(Flexical_aref, 2);
+EXFUN(Flogand, MANY);
+EXFUN(Flogior, MANY);
+EXFUN(Flogxor, MANY);
 
 Lisp_Object Qbyte_code, Qcompiled_functionp, Qinvalid_byte_code;
 
 enum Opcode {			/* Byte codes */
+	Bcl_iinit = 1,
+	Bcl_iget = 2,
+	Bcl_iset = 3,
+	Bcl_iadd = 4,
+	Bcl_isub = 5,
+	Bcl_ilt = 6,
+	Bcl_ige = 7,
+
 	Bvarref = 010,
 	Bvarset = 020,
 	Bvarbind = 030,
 	Bcall = 040,
 	Bunbind = 050,
+
+	Bcl_finit = 060,
+	Bcl_fbox = 061,
+	Bcl_fset = 062,
+	Bcl_fadd = 063,
+	Bcl_fsub = 064,
+	Bcl_fmul = 065,
+	Bcl_fdiv = 066,
+	Bcl_fcopy = 067,
 
 	Bnth = 070,
 	Bsymbolp = 071,
@@ -146,6 +168,7 @@ enum Opcode {			/* Byte codes */
 	Bwiden = 0176,
 	Bend_of_line = 0177,
 
+	Bcl_istep = 0200,
 	Bconstant2 = 0201,
 	Bgoto = 0202,
 	Bgotoifnil = 0203,
@@ -191,6 +214,7 @@ enum Opcode {			/* Byte codes */
 	Brem = 0246,
 	Bnumberp = 0247,
 	Bintegerp = 0250,
+	Bcl_arg = 0251,
 
 	BRgoto = 0252,
 	BRgotoifnil = 0253,
@@ -201,16 +225,245 @@ enum Opcode {			/* Byte codes */
 	BlistN = 0257,
 	BconcatN = 0260,
 	BinsertN = 0261,
+	Bcl_inc = 0262,
+	Bcl_dec = 0263,
+	Bcl_evenp = 0264,
+	Bcl_oddp = 0265,
 	Bmember = 0266,		/* new in v20 */
 	Bassq = 0267,		/* new in v20 */
 
 	Bcl_macro = 0270,		/* only if modules/cl is there */
 
-	BLAST_BEFORE_THREE_O_O = Bcl_macro,
+	/* Common Lisp binary operations. Keep these in sync with bytecomp.el. */
+	Bcl_add = 0271,
+	Bcl_sub = 0272,
+	Bcl_mul = 0273,
+	Bcl_div = 0274,
+	Bcl_num_eq = 0275,
+	Bcl_aref = 0276,
+	Bcl_aset = 0277,
+
+	BLAST_BEFORE_THREE_O_O = Bcl_aset,
 
 	Bconstant = 0300
 };
 typedef enum Opcode Opcode;
+static Lisp_Object Qcl_add, Qcl_sub, Qcl_mul, Qcl_div, Qcl_num_eq;
+static Lisp_Object Qcl_aref, Qcl_aset, Qlexical_divide;
+
+/* Slot zero denotes a normal Lisp operand on the evaluation stack.
+   Other slots live in this activation, even on recursive calls. The
+   parallel rooted vector contains either an ordinary Lisp value or
+   Qunbound for an unboxed result. No native address escapes to Lisp. */
+struct cl_float_slot {
+#ifdef HAVE_FPFLOAT
+	fpfloat value;
+#else
+	double value;
+#endif
+	int single;
+};
+
+#define CL_FMASK 63
+#ifdef HAVE_FPFLOAT
+static inline Lisp_Object
+cl_box(struct cl_float_slot *slots, Lisp_Object *cache, int i)
+{
+	if (UNBOUNDP(cache[i]))
+		cache[i] = slots[i].single ? make_single_float((float)slots[i].value)
+			: make_float(slots[i].value);
+	return cache[i];
+}
+
+/* Use the same rounding and exception checks for both back ends.
+   A fixnum converted through double can double-round in a single sum. */
+static inline int
+cl_float_compute(Opcode op, struct cl_float_slot *out,
+		 struct cl_float_slot a, struct cl_float_slot b,
+		 Lisp_Object left, Lisp_Object right)
+{
+	int single = a.single && b.single;
+	double x = a.value, y = b.value, z;
+	if (INTP(left)) {
+		EMACS_INT integer = XINT(left);
+		x = single ? (double)(float)integer : (double)integer;
+	}
+	if (INTP(right)) {
+		EMACS_INT integer = XINT(right);
+		y = single ? (double)(float)integer : (double)integer;
+	}
+	if (op == Bcl_div && y == 0.0)
+		return 0;
+	z = op == Bcl_add ? x + y : op == Bcl_sub ? x - y :
+		op == Bcl_mul ? x * y : x / y;
+	if (single)
+		z = (float)z;
+	if (!isfinite(z) || (z == 0.0 && x != 0.0 && y != 0.0 &&
+			    (op == Bcl_mul || op == Bcl_div)))
+		return 0;
+	out->value = z;
+	out->single = single;
+	return 1;
+}
+
+static inline struct cl_float_slot
+cl_float_input(Lisp_Object value)
+{
+	if (FLOATP(value))
+		return (struct cl_float_slot){ XFLOAT_DATA(value), SINGLE_FLOATP(value) };
+	return (struct cl_float_slot){ 0, 1 }; /* Convert the integer after promotion. */
+}
+#endif
+
+/* Both operands are still rooted on the VM stack when we take the
+   generic path. It handles ratios, complex numbers, non-native integers
+   and CL conditions with the original operands and operation. */
+static inline Lisp_Object
+cl_arithmetic(Opcode op, Lisp_Object a, Lisp_Object b)
+{
+	if (INTP(a) && INTP(b)) {
+		EMACS_INT x = XINT(a), y = XINT(b), result;
+		/* A fixnum has one fewer bit than EMACS_INT. */
+		if (op == Bcl_add)
+			return make_integer(x + y);
+		if (op == Bcl_sub)
+			return make_integer(x - y);
+		if (op == Bcl_mul) {
+			if (!__builtin_mul_overflow(x, y, &result))
+				return make_integer(result);
+			return ent_binop(ASE_BINARY_OP_PROD, a, b);
+		}
+		/* CL integer division is exact. */
+		if (y && x % y == 0)
+			return make_integer(x / y);
+	}
+#ifdef HAVE_FPFLOAT
+	else if ((FLOATP(a) || INTP(a)) && (FLOATP(b) || INTP(b))) {
+		struct cl_float_slot out;
+		if (cl_float_compute(op, &out, cl_float_input(a), cl_float_input(b), a, b))
+			return out.single ? make_single_float((float)out.value) : make_float(out.value);
+	}
+#endif
+	return call2(op == Bcl_add ? Qcl_add : op == Bcl_sub ? Qcl_sub :
+		     op == Bcl_mul ? Qcl_mul : Qcl_div, a, b);
+}
+
+#ifdef HAVE_FPFLOAT
+static inline void
+cl_float_binary(int elisp, Opcode op, struct cl_float_slot *slots, Lisp_Object *cache,
+		int dest, int left, int right, Lisp_Object x, Lisp_Object y)
+{
+	Lisp_Object a = left ? cache[left] : x;
+	Lisp_Object b = right ? cache[right] : y;
+	/* Elisp uses the editor float precision even when a CL single
+	   crossed the dialect boundary. Box before any generic operation.
+	   In particular, lexical integer division has its own zero check. */
+	if (elisp) {
+		if (((left && UNBOUNDP(a)) || FLOATP(a) || INTP(a)) &&
+		    ((right && UNBOUNDP(b)) || FLOATP(b) || INTP(b)) &&
+		    !(INTP(a) && INTP(b))) {
+			fpfloat u = UNBOUNDP(a) ? slots[left].value :
+				INTP(a) ? XINT(a) : XFLOAT_DATA(a);
+			fpfloat v = UNBOUNDP(b) ? slots[right].value :
+				INTP(b) ? XINT(b) : XFLOAT_DATA(b);
+			if (op != Bcl_div || v != 0) {
+				fpfloat result = op == Bcl_add ? u + v : op == Bcl_sub ? u - v :
+					op == Bcl_mul ? u * v : u / v;
+				if (isfinite(result)) {
+					slots[dest] = (struct cl_float_slot){ result, 0 };
+					cache[dest] = Qunbound;
+					return;
+				}
+			}
+		}
+		if (left) a = cl_box(slots, cache, left);
+		if (right) b = cl_box(slots, cache, right);
+		cache[dest] = op == Bcl_div ? call2(Qlexical_divide, a, b) :
+			ent_binop(op == Bcl_add ? ASE_BINARY_OP_SUM :
+				  op == Bcl_sub ? ASE_BINARY_OP_DIFF : ASE_BINARY_OP_PROD, a, b);
+		return;
+	}
+	/* Read both operands before overwriting an accumulator. On a
+	   condition, the previous contents must still be available. */
+	if (((left && UNBOUNDP(a)) || FLOATP(a) || INTP(a)) &&
+	    ((right && UNBOUNDP(b)) || FLOATP(b) || INTP(b)) && !(INTP(a) && INTP(b)) &&
+	    cl_float_compute(op, &slots[dest],
+			     UNBOUNDP(a) ? slots[left] : cl_float_input(a),
+			     UNBOUNDP(b) ? slots[right] : cl_float_input(b), a, b)) {
+		cache[dest] = Qunbound;
+	} else {
+		if (left)
+			a = cl_box(slots, cache, left);
+		if (right)
+			b = cl_box(slots, cache, right);
+		cache[dest] = cl_arithmetic(op, a, b);
+	}
+}
+#endif
+
+/* Each activation keeps raw fixnums in native storage. The reserved
+   value is outside the fixnum range. Only an actual representation
+   change needs a GC-visible spill vector. Slot zero always holds one. */
+#define CL_SPILL (EMACS_INT_MIN - 1)
+static inline Lisp_Object
+cl_integer_read(EMACS_INT value, Lisp_Object spill, int index)
+{
+	return value == CL_SPILL ? XVECTOR_DATA(spill)[index] : make_int(value);
+}
+
+static inline void
+cl_integer_write(EMACS_INT *slots, Lisp_Object *spill, int count,
+		 int index, Lisp_Object value)
+{
+	if (INTP(value)) {
+		if (slots[index] == CL_SPILL)
+			XVECTOR_DATA(*spill)[index] = Qnil;
+		slots[index] = XINT(value);
+	} else {
+		if (NILP(*spill)) {
+			struct gcpro gcpro1;
+			GCPRO1(value);
+			*spill = make_vector(count + 1, Qnil);
+			UNGCPRO;
+		}
+		XVECTOR_DATA(*spill)[index] = value;
+		slots[index] = CL_SPILL;
+	}
+}
+
+/* These storage layouts are shared by both dialects. Only bypass the
+   public operations for an in-range access with no coercion or error.
+   CL array descriptors and Elisp character indices keep their own paths. */
+static inline Lisp_Object
+vm_aref(Lisp_Object array, Lisp_Object index, int cl)
+{
+	if (INTP(index) && XINT(index) >= 0) {
+		size_t i = XINT(index);
+		if (VECTORP(array) && i < (size_t)XVECTOR_LENGTH(array))
+			return XVECTOR_DATA(array)[i];
+		if (BIT_VECTORP(array) && i < bit_vector_length(XBIT_VECTOR(array)))
+			return make_int(bit_vector_bit(XBIT_VECTOR(array), i));
+	}
+	return cl ? call2(Qcl_aref, array, index) : Faref(array, index);
+}
+
+static inline Lisp_Object
+vm_aset(Lisp_Object array, Lisp_Object index, Lisp_Object value, int cl)
+{
+	if (INTP(index) && XINT(index) >= 0) {
+		size_t i = XINT(index);
+		if (VECTORP(array) && i < (size_t)XVECTOR_LENGTH(array))
+			return XVECTOR_DATA(array)[i] = value;
+		if (BIT_VECTORP(array) && i < bit_vector_length(XBIT_VECTOR(array))) {
+			if (!BITP(value))
+				return Faset(array, index, value);
+			set_bit_vector_bit(XBIT_VECTOR(array), i, XINT(value));
+			return value;
+		}
+	}
+	return cl ? call3(Qcl_aset, array, index, value) : Faset(array, index, value);
+}
+
 typedef unsigned char Opbyte;
 
 static void check_opcode(Opcode opcode);
@@ -222,7 +475,8 @@ execute_rare_opcode(Lisp_Object *stk, const Opbyte *prg, Opcode opcode)
 
 static Lisp_Object execute_optimized_program(const Opbyte * program,
 					     int stack_depth,
-					     Lisp_Object * constants_data);
+					     Lisp_Object *constants_data,
+					     Lisp_Object *frame_args, Lisp_Object self);
 
 extern Lisp_Object Qand_rest, Qand_optional;
 
@@ -267,6 +521,15 @@ funcall_compiled_function(Lisp_Object fun, int nargs, Lisp_Object args[])
 	   the required space on the specbinding stack for binding the args
 	   and local variables of fun.   So just reserve it once. */
 	SPECPDL_RESERVE(f->specpdl_depth);
+	if (f->flags.frame_arity) {
+		if (nargs != f->flags.frame_arity)
+			goto wrong_number_of_arguments;
+		goto run_code;
+	}
+	if (f->flags.simple_arity == 2 && nargs == 1) {
+		SPECBIND_FAST_UNSAFE(XCAR(f->arglist), args[0]);
+		goto run_code;
+	}
 
 	{
 		/* Fmake_byte_code() guaranteed that f->arglist is a valid list
@@ -300,13 +563,14 @@ funcall_compiled_function(Lisp_Object fun, int nargs, Lisp_Object args[])
 		    execute_optimized_program((Opbyte *)
 					      XOPAQUE_DATA(f->instructions),
 					      f->stack_depth,
-					      XVECTOR_DATA(f->constants));
+					      XVECTOR_DATA(f->constants), args, fun);
 
 		/* The attempt to optimize this by only unbinding variables failed
 		   because using buffer-local variables as function parameters
 		   leads to specpdl_ptr->func != 0 */
 		/* UNBIND_TO_GCPRO_VARIABLES_ONLY (speccount, value); */
-		UNBIND_TO_GCPRO(speccount, value);
+		if (specpdl_depth() != speccount)
+			UNBIND_TO_GCPRO(speccount, value);
 		return value;
 	}
 
@@ -344,13 +608,23 @@ funcall_compiled_function(Lisp_Object fun, int nargs, Lisp_Object args[])
   ((((int) (  signed char) program_ptr[1]) * 256) |	\
     ((int) (unsigned char) program_ptr[0]))
 
-/* Do relative jumps from the current location.
-   We only do a QUIT if we jump backwards, for efficiency.
-   No infloops without backward jumps! */
-#define JUMP_RELATIVE(jump) do {	\
-  int JR_jump = (jump);			\
-  if (JR_jump < 0) QUIT;		\
-  program_ptr += JR_jump;		\
+/* A loop made entirely of bytecodes can allocate without ever reaching
+   Ffuncall's GC check. At a back edge the current frame and its operands
+   are protected, including a condition that has just been popped. */
+static inline void
+bytecode_back_edge(void)
+{
+	QUIT;
+#if !defined HAVE_BDWGC || !defined EF_USE_BDWGC
+	if (consing_since_gc > gc_cons_threshold)
+		garbage_collect_1();
+#endif
+}
+
+#define JUMP_RELATIVE(jump) do {		\
+  int JR_jump = (jump);				\
+  if (JR_jump < 0) bytecode_back_edge();	\
+  program_ptr += JR_jump;			\
 } while (0)
 
 #define JUMP  JUMP_RELATIVE (PEEK_INT_2)
@@ -376,8 +650,642 @@ funcall_compiled_function(Lisp_Object fun, int nargs, Lisp_Object args[])
 #if defined HAVE_BDWGC && defined EF_USE_BDWGC
 #define GCPRO_STACK
 #else  /* !BDWGC */
-#define GCPRO_STACK  (gcpro1.nvars = stack_ptr - stack_beg)
+#define GCPRO_STACK  (gcpro1.nvars = stack_ptr - stack_beg + 3)
 #endif	/* BDWGC */
+
+#if defined(HAVE_FPFLOAT) && !defined(BYTE_CODE_METER)
+/* Lower a short numeric loop with no Lisp callbacks at its back edge. Dynamic
+   bindings remain on specpdl. While no Lisp code can observe them, keep
+   the values in native registers. Publish only complete iterations before
+   returning to the ordinary VM, including on overflow, division by zero
+   or an interrupt. No pointer into this plan survives a call or GC. */
+enum loop_op {
+	LI_ADD, LI_SUB, LI_MUL, LI_AND, LI_OR, LI_XOR, LI_EQ_SELECT,
+	LF_COPY, LF_FROM_INT, LF_ADD, LF_SUB, LF_MUL, LF_DIV, LF_DIV_INT,
+	LS_ADD, LS_SUB, LS_MUL, LS_DIV
+};
+enum loop_type { LOOP_INTEGER, LOOP_DOUBLE, LOOP_SINGLE };
+union loop_number { EMACS_INT i; fpfloat f; };
+struct loop_insn {
+	unsigned char op, a, b, yes, no;
+};
+enum {
+	LOOP_VARS = 6, LOOP_ONE = LOOP_VARS, LOOP_INPUTS = 40,
+	LOOP_OPS = 24, LOOP_REGS = LOOP_INPUTS + LOOP_OPS,
+	LOOP_FLOAT = 16, LOOP_NIL = -2
+};
+
+/* Frame pointers are borrowed only until the next poll. Both front
+   ends use the same slot instructions and reserve integer zero for 1. */
+struct loop_frame {
+	EMACS_INT *integer;
+	struct cl_float_slot *floating;
+	Lisp_Object *cache, *args;
+	int ni, nf, elisp, arity;
+};
+struct numeric_loop {
+	union loop_number value[LOOP_REGS];
+	unsigned char type[LOOP_REGS], current[LOOP_INPUTS], literal[LOOP_INPUTS];
+	/* Allocate input registers only for the slots the loop touches.
+	   current maps each input to the latest write in this iteration. */
+	unsigned char reg[LOOP_FLOAT + CL_FMASK + 1], slot[LOOP_INPUTS];
+	struct loop_frame *frame;
+	Lisp_Symbol *var[LOOP_VARS];
+	struct loop_insn code[LOOP_OPS];
+	int count, next;
+	/* A discarded ASET is committed with the scalar writes. */
+	Lisp_Object array;
+	int index, element;
+};
+
+static int
+loop_number_input(struct numeric_loop *loop, int r, Lisp_Object v)
+{
+	if (INTP(v))
+		loop->value[r].i = XINT(v);
+	else if (FLOATP(v) && isfinite(XFLOAT_DATA(v))) {
+		loop->value[r].f = XFLOAT_DATA(v);
+		loop->type[r] = loop->frame && !loop->frame->elisp && SINGLE_FLOATP(v)
+			? LOOP_SINGLE : LOOP_DOUBLE;
+	} else
+		return -1; /* Includes forwarded, buffer-local and unbound symbols. */
+	return r;
+}
+
+static int
+loop_input(struct numeric_loop *loop, int op, Lisp_Object *constants)
+{
+	int r;
+	Lisp_Object v;
+	if (op >= Bvarref && op < Bvarref + LOOP_VARS) {
+		r = op - Bvarref;
+		if (loop->var[r])
+			return loop->current[r];
+		if (!SYMBOLP(constants[r]))
+			return -1;
+		Lisp_Symbol *sym = XSYMBOL(constants[r]);
+		/* Distinct constant indices need not mean distinct bindings. */
+		for (int i = 0; i < LOOP_VARS; i++)
+			if (loop->var[i] == sym)
+				return -1;
+		loop->var[r] = sym;
+		loop->current[r] = r;
+		v = sym->value;
+	} else if (op >= Bconstant && loop->next < LOOP_INPUTS) {
+		r = loop->next++;
+		v = constants[op - Bconstant];
+		loop->literal[r] = 1;
+	} else
+		return -1;
+	return loop_number_input(loop, r, v);
+}
+
+static int
+loop_slot(struct numeric_loop *loop, int slot)
+{
+	struct loop_frame *f = loop->frame;
+	if (!f || slot <= 0 || slot > LOOP_FLOAT + CL_FMASK)
+		return -1;
+	if (loop->reg[slot])
+		return loop->reg[slot];
+	if (loop->next == LOOP_INPUTS)
+		return -1;
+	int r = loop->next++;
+	if (slot < LOOP_FLOAT) {
+		if (slot > f->ni || f->integer[slot] == CL_SPILL)
+			return -1;
+		loop->value[r].i = f->integer[slot];
+	} else {
+		int i = slot - LOOP_FLOAT;
+		if (!i || i > f->nf)
+			return -1;
+		Lisp_Object box = f->cache[i];
+		if (UNBOUNDP(box)) {
+			loop->value[r].f = f->floating[i].value;
+			loop->type[r] = f->floating[i].single ? LOOP_SINGLE : LOOP_DOUBLE;
+		} else if (!FLOATP(box) || loop_number_input(loop, r, box) < 0)
+			return -1;
+	}
+	loop->reg[slot] = r;
+	loop->slot[r] = slot;
+	loop->current[r] = r;
+	return r;
+}
+
+static int
+loop_read_slot(struct numeric_loop *loop, int slot)
+{
+	int r = loop_slot(loop, slot);
+	return r < 0 ? -1 : loop->current[r];
+}
+
+static int
+loop_operand(struct numeric_loop *loop, const Opbyte **pc, const Opbyte *stop,
+	     Lisp_Object *constants)
+{
+	if (*pc >= stop)
+		return -1;
+	int op = *(*pc)++;
+	if (op == Bcl_arg) {
+		if (!loop->frame || *pc == stop || **pc >= loop->frame->arity ||
+		    loop->next == LOOP_INPUTS)
+			return -1;
+		return loop_number_input(loop, loop->next++, loop->frame->args[*(*pc)++]);
+	}
+	if (op != Bcl_iget)
+		return loop_input(loop, op, constants);
+	if (*pc >= stop || **pc >= LOOP_FLOAT)
+		return -1;
+	return loop_read_slot(loop, *(*pc)++);
+}
+
+static inline int
+loop_compare(int op, EMACS_INT a, EMACS_INT b)
+{
+	return op == Blss ? a < b : op == Bgeq ? a >= b : op == Bleq ? a <= b : a > b;
+}
+
+/* Instructions write consecutive temporaries in the upper register bank.
+   Keep the original inputs intact until all guards for this trip pass. */
+static int
+loop_emit(struct numeric_loop *loop, int op, int a, int b, int type)
+{
+	if (loop->count >= LOOP_OPS)
+		return -1;
+	int r = LOOP_INPUTS + loop->count;
+	loop->code[loop->count++] = (struct loop_insn){op, a, b, 0, 0};
+	loop->type[r] = type;
+	return r;
+}
+
+static int
+loop_binary(struct numeric_loop *loop, int op, int a, int b)
+{
+	if (!loop->type[a] && !loop->type[b]) {
+		if (op == Bquo)
+			return -1; /* Integer division depends on the slash mode. */
+		return loop_emit(loop, op == Bplus ? LI_ADD : op == Bdiff ? LI_SUB : LI_MUL,
+				 a, b, 0);
+	}
+	if (!loop->type[a])
+		a = loop_emit(loop, LF_FROM_INT, a, 0, 1);
+	if (op == Bquo && !loop->type[b])
+		return loop_emit(loop, LF_DIV_INT, a, b, LOOP_DOUBLE);
+	if (!loop->type[b])
+		b = loop_emit(loop, LF_FROM_INT, b, 0, LOOP_DOUBLE);
+	if (a < 0 || b < 0)
+		return -1;
+	return loop_emit(loop, op == Bplus ? LF_ADD : op == Bdiff ? LF_SUB :
+			 op == Bmult ? LF_MUL : LF_DIV, a, b, 1);
+}
+
+static int
+loop_bitop(Lisp_Object fn)
+{
+	if (!SYMBOLP(fn))
+		return -1;
+	Lisp_Object target = XSYMBOL(fn)->function;
+	if (!SUBRP(target) || XSUBR(target)->max_args != MANY)
+		return -1;
+	Lisp_Subr *s = XSUBR(target);
+	return SUBR_FUNCTION(s, MANY) == Flogand ? LI_AND :
+		SUBR_FUNCTION(s, MANY) == Flogior ? LI_OR :
+		SUBR_FUNCTION(s, MANY) == Flogxor ? LI_XOR : -1;
+}
+
+/* Only a literal can describe an encoded instruction. In particular
+   a value computed on the stack must not turn into a constant operand. */
+static int
+loop_encoding(struct numeric_loop *loop, int r, int bits)
+{
+	if (r < 0 || r >= loop->next || !loop->literal[r] || loop->type[r])
+		return -1;
+	EMACS_INT x = loop->value[r].i;
+	return x > 0 && x < (1 << bits) ? (int)x : -1;
+}
+
+static int
+loop_float_op(struct numeric_loop *loop, int op, int *stack, int *depth)
+{
+	int copy = op == Bcl_fcopy;
+	if (*depth < (copy ? 1 : 3))
+		return 0;
+	int y = copy ? LOOP_NIL : stack[--*depth];
+	int x = copy ? LOOP_NIL : stack[--*depth];
+	int n = loop_encoding(loop, stack[--*depth], copy ? 12 : 18);
+	if (n < 0)
+		return 0;
+	int dst = loop_slot(loop, LOOP_FLOAT + (n & CL_FMASK));
+	int left = (n >> 6) & CL_FMASK, right = n >> 12;
+	if (dst < 0 || (left && x != LOOP_NIL) || (right && y != LOOP_NIL))
+		return 0;
+	if (left)
+		x = loop_read_slot(loop, LOOP_FLOAT + left);
+	if (right)
+		y = loop_read_slot(loop, LOOP_FLOAT + right);
+	if (x < 0 || (!copy && y < 0))
+		return 0;
+	int r;
+	if (copy) {
+		/* A copy of an already boxed input must retain its identity. */
+		if (x < LOOP_INPUTS && !UNBOUNDP(loop->frame->cache[left]))
+			return 0;
+		r = loop_emit(loop, LF_COPY, x, 0, loop->type[x]);
+	} else if ((loop->type[x] == LOOP_SINGLE || loop->type[y] == LOOP_SINGLE) &&
+		   loop->type[x] != LOOP_DOUBLE && loop->type[y] != LOOP_DOUBLE) {
+		/* Preserve binary32 operand conversion and rounding at every
+		   operation, including a fixnum that is not exact in double. */
+		r = loop_emit(loop, LS_ADD + (op - Bcl_fadd), x, y, LOOP_SINGLE);
+	} else {
+		int kind = op == Bcl_fadd ? Bplus : op == Bcl_fsub ? Bdiff :
+			op == Bcl_fmul ? Bmult : Bquo;
+		r = loop_binary(loop, kind, x, y);
+	}
+	if (r < 0 || loop->type[r] != loop->type[dst])
+		return 0;
+	loop->current[dst] = r;
+	stack[(*depth)++] = LOOP_NIL;
+	return 1;
+}
+
+/* The byte optimizer carries the last counter assignment on the stack
+   into the comparison. Accept straight-line arithmetic and conditional
+   selection between constants. A write must consume a fresh arithmetic
+   result so boxing never changes the identity of an existing float. */
+static int
+loop_body(struct numeric_loop *loop, const Opbyte *p, const Opbyte *stop,
+	  Lisp_Object *constants, int counter)
+{
+	int stack[LOOP_OPS], depth = 0, arithmetic = 0;
+	while (p < stop) {
+		int op = *p++, r;
+		if (depth >= LOOP_OPS)
+			return 0;
+		int previous = arithmetic;
+		arithmetic = 0;
+		if ((op == Bcl_iadd || op == Bcl_isub) && p < stop) {
+			int pair = *p++;
+			int dst = loop_slot(loop, pair & 15);
+			int src = pair >> 4 ? loop_read_slot(loop, pair >> 4) : LOOP_ONE;
+			if (dst < 0 || src < 0)
+				return 0;
+			r = loop_binary(loop, op == Bcl_iadd ? Bplus : Bdiff,
+					loop->current[dst], src);
+			if (r < 0)
+				return 0;
+			loop->current[dst] = r;
+			continue;
+		} else if (op == Bcl_iset && p < stop && depth && *p < LOOP_FLOAT) {
+			int dst = loop_slot(loop, *p++);
+			r = stack[--depth];
+			if (dst < 0 || r < LOOP_INPUTS || loop->type[r])
+				return 0;
+			loop->current[dst] = r;
+			continue;
+		} else if (op >= Bcl_fadd && op <= Bcl_fcopy) {
+			if (!loop_float_op(loop, op, stack, &depth))
+				return 0;
+			continue;
+		} else if (op == Bdiscard && depth && stack[depth - 1] == LOOP_NIL) {
+			depth--;
+			continue;
+		} else if (op >= Bvarref && op < Bvarref + LOOP_VARS && !depth &&
+			   SYMBOLP(constants[op - Bvarref]) &&
+			   (VECTORP(XSYMBOL(constants[op - Bvarref])->value) ||
+			    BIT_VECTORP(XSYMBOL(constants[op - Bvarref])->value))) {
+			/* There are no array reads or callbacks. Defer the write
+			   until every arithmetic and range guard has succeeded. */
+			Lisp_Object array = XSYMBOL(constants[op - Bvarref])->value;
+			if (loop->index >= 0 || (VECTORP(array) && XVECTOR_DATA(array) == constants))
+				return 0;
+			int index = loop_operand(loop, &p, stop, constants);
+			int element = loop_operand(loop, &p, stop, constants);
+			if (index < 0 || element < 0 || loop->type[index] || loop->type[element] ||
+			    stop - p < 2 || (p[0] != Baset && p[0] != Bcl_aset) || p[1] != Bdiscard)
+				return 0;
+			loop->array = array;
+			loop->index = index;
+			loop->element = element;
+			p += 2;
+			continue;
+		} else if (op >= Bconstant && NILP(constants[op - Bconstant])) {
+			stack[depth++] = LOOP_NIL;
+			continue;
+		} else if (op >= Bconstant && SYMBOLP(constants[op - Bconstant])) {
+			int bit = loop_bitop(constants[op - Bconstant]);
+			int a = loop_operand(loop, &p, stop, constants);
+			int b = loop_operand(loop, &p, stop, constants);
+			if (bit < 0 || a < 0 || b < 0 || loop->type[a] || loop->type[b] ||
+			    p == stop || *p++ != Bcall + 2)
+				return 0;
+			r = loop_emit(loop, bit, a, b, 0);
+		} else if (op == Bcl_iget || op == Bcl_arg || op >= Bconstant ||
+			   (op >= Bvarref && op < Bvarref + LOOP_VARS)) {
+			p--;
+			r = loop_operand(loop, &p, stop, constants);
+		} else if (op == Bdup && depth) {
+			stack[depth] = stack[depth - 1];
+			depth++;
+			continue;
+		} else if ((op == Badd1 || op == Bsub1 || op == Bcl_inc || op == Bcl_dec) &&
+			   depth && stack[depth - 1] >= 0) {
+			arithmetic = 1;
+			r = loop_binary(loop, op == Badd1 || op == Bcl_inc ? Bplus : Bdiff,
+					stack[--depth], LOOP_ONE);
+		} else if ((op == Bplus || op == Bdiff || op == Bmult || op == Bquo ||
+			    op == Bcl_add || op == Bcl_sub || op == Bcl_mul) && depth >= 2) {
+			arithmetic = 1;
+			int b = stack[--depth], a = stack[--depth];
+			if (a < 0 || b < 0 || (op >= Bcl_add && (loop->type[a] || loop->type[b])))
+				return 0;
+			r = loop_binary(loop, op == Bcl_add ? Bplus : op == Bcl_sub ? Bdiff :
+					op == Bcl_mul ? Bmult : op, a, b);
+		} else if ((op == Beqlsign || op == Bcl_evenp || op == Bcl_oddp) &&
+			   depth >= (op == Beqlsign ? 2 : 1) && stop - p >= 6 &&
+			   p[0] == BRgotoifnil && p[1] == 4 && p[2] >= Bconstant &&
+			   p[3] == BRgoto && p[4] == 2 && p[5] >= Bconstant) {
+			int b = op == Beqlsign ? stack[--depth] : LOOP_ONE;
+			int a = stack[--depth];
+			int yes = loop_input(loop, p[2], constants);
+			int no = loop_input(loop, p[5], constants);
+			if (a < 0 || b < 0 || yes < 0 || no < 0 || loop->type[a] || loop->type[b] ||
+			    loop->type[yes] != loop->type[no])
+				return 0;
+			if (op != Beqlsign) {
+				a = loop_emit(loop, LI_AND, a, LOOP_ONE, 0);
+				if (a < 0)
+					return 0;
+				if (op == Bcl_evenp) {
+					int tmp = yes;
+					yes = no;
+					no = tmp;
+				}
+			}
+			r = loop_emit(loop, LI_EQ_SELECT, a, b, loop->type[yes]);
+			if (r < 0)
+				return 0;
+			loop->code[loop->count - 1].yes = yes;
+			loop->code[loop->count - 1].no = no;
+			p += 6;
+		} else if (op >= Bvarset && op < Bvarset + LOOP_VARS && depth == 1) {
+			int i = op - Bvarset;
+			r = stack[--depth];
+			if (!previous || i == counter || !loop->var[i] ||
+			    loop->current[i] != i || loop->type[i] != loop->type[r])
+				return 0;
+			loop->current[i] = r;
+			continue;
+		} else
+			return 0;
+		if (r < 0)
+			return 0;
+		stack[depth++] = r;
+	}
+	if (counter < 0)
+		return depth == 0;
+	if (depth != 1 || stack[0] < LOOP_INPUTS || loop->type[stack[0]])
+		return 0;
+	loop->current[counter] = stack[0];
+	return 1;
+}
+
+static inline int
+loop_iteration(struct numeric_loop *loop)
+{
+	union loop_number *v = loop->value;
+	for (int k = 0; k < loop->count; k++) {
+		const struct loop_insn *ins = &loop->code[k];
+		int a = ins->a, b = ins->b, dst = LOOP_INPUTS + k;
+		EMACS_INT x;
+		switch (ins->op) {
+		case LI_ADD: x = v[a].i + v[b].i; break;
+		case LI_SUB: x = v[a].i - v[b].i; break;
+		case LI_MUL:
+			if (__builtin_mul_overflow(v[a].i, v[b].i, &x)) return 0;
+			break;
+		case LI_AND: v[dst].i = v[a].i & v[b].i; continue;
+		case LI_OR: v[dst].i = v[a].i | v[b].i; continue;
+		case LI_XOR: v[dst].i = v[a].i ^ v[b].i; continue;
+		case LI_EQ_SELECT: v[dst] = v[v[a].i == v[b].i ? ins->yes : ins->no]; continue;
+		case LS_ADD: case LS_SUB: case LS_MUL: case LS_DIV: {
+			struct cl_float_slot result;
+			struct cl_float_slot x1 = {loop->type[a] ? v[a].f : 0, 1};
+			struct cl_float_slot x2 = {loop->type[b] ? v[b].f : 0, 1};
+			if (!cl_float_compute(Bcl_add + (ins->op - LS_ADD), &result, x1, x2,
+					      loop->type[a] ? Qnil : make_int(v[a].i),
+					      loop->type[b] ? Qnil : make_int(v[b].i)))
+				return 0;
+			v[dst].f = result.value;
+			continue;
+		}
+		case LF_COPY: v[dst].f = v[a].f; continue;
+		case LF_FROM_INT: v[dst].f = v[a].i; continue;
+		case LF_ADD: v[dst].f = v[a].f + v[b].f; goto check_float;
+		case LF_SUB: v[dst].f = v[a].f - v[b].f; goto check_float;
+		case LF_MUL: v[dst].f = v[a].f * v[b].f; goto check_float;
+		case LF_DIV_INT:
+			if (!v[b].i) return 0;
+			v[dst].f = v[a].f / (fpfloat)v[b].i;
+			goto check_float;
+		case LF_DIV:
+			if (v[b].f == 0) return 0;
+			v[dst].f = v[a].f / v[b].f;
+		check_float:
+			if (!isfinite(v[dst].f)) return 0;
+			if (loop->frame && !loop->frame->elisp && v[dst].f == 0 && v[a].f != 0 &&
+			    (ins->op == LF_DIV || ins->op == LF_DIV_INT ||
+			     (ins->op == LF_MUL && v[b].f != 0)))
+				return 0;
+			continue;
+		default: return 0;
+		}
+		if (!NUMBER_FITS_IN_AN_EMACS_INT(x)) return 0;
+		v[dst].i = x;
+	}
+	if (loop->index >= 0) {
+		Lisp_Object a = loop->array;
+		size_t i = v[loop->index].i;
+		EMACS_INT x = v[loop->element].i;
+		if (VECTORP(a)) {
+			if (i >= (size_t)XVECTOR_LENGTH(a))
+				return 0;
+			XVECTOR_DATA(a)[i] = make_int(x);
+		} else {
+			if (i >= bit_vector_length(XBIT_VECTOR(a)) || (x != 0 && x != 1))
+				return 0;
+			set_bit_vector_bit(XBIT_VECTOR(a), i, x);
+		}
+	}
+	return 1;
+}
+
+/* A fixed-stride fill needs no instruction dispatch. Hoist the array
+   representation and element conversion, but keep every bounds and
+   interrupt check. On a failed guard the VM executes the next store. */
+static EMACS_INT
+loop_fill(Lisp_Object array, EMACS_INT element, EMACS_INT index,
+	  EMACS_INT stride, int test, EMACS_INT bound, int counted)
+{
+	Lisp_Bit_Vector *bits = BIT_VECTORP(array) ? XBIT_VECTOR(array) : NULL;
+	Lisp_Object *data = bits ? NULL : XVECTOR_DATA(array);
+	size_t length = bits ? bit_vector_length(bits) : (size_t)XVECTOR_LENGTH(array);
+	if (bits && element != 0 && element != 1)
+		return index;
+	Lisp_Object value = make_int(element);
+	while (!something_happened && NILP(Vquit_flag) && (size_t)index < length) {
+		EMACS_INT next = index + stride;
+		if (!NUMBER_FITS_IN_AN_EMACS_INT(next) ||
+		    !loop_compare(test, counted ? next : index, bound))
+			break;
+		if (bits)
+			set_bit_vector_bit(bits, index, element);
+		else
+			data[index] = value;
+		index = next;
+	}
+	return index;
+}
+
+/* Enter after the existing VM has executed the first trip. A normal
+   back edge targets the test. The fused CL step targets the body and
+   has already tested its first counter. Resume at the same PC either
+   way so the VM can retry a failed iteration without replaying stores. */
+static int __attribute__((noinline))
+run_numeric_loop(const Opbyte *p, const Opbyte *back, Lisp_Object *constants,
+		 Lisp_Object *top, int nconstants, struct loop_frame *frame, int counted)
+{
+	if (!bytecode_call_ready() || back - p < 2)
+		return 0;
+	struct numeric_loop loop = { .next = LOOP_ONE + 1, .index = -1, .frame = frame };
+	loop.value[LOOP_ONE].i = 1;
+	int i, limit = -1, test = 0, carried = -1;
+	const Opbyte *stop = back;
+	int step = 0;
+	if (counted) {
+		if (back - p < 5 || back[-3] != Bcl_istep)
+			return 0;
+		step = back[-2] | (back[-1] << 8);
+		stop -= 3;
+		i = loop_slot(&loop, step & 15);
+	} else {
+		if (back - p < 6)
+			return 0;
+		if (p[0] == Bcl_ilt || p[0] == Bcl_ige) {
+			i = loop_slot(&loop, p[1] & 15);
+			limit = loop_slot(&loop, p[1] >> 4);
+			test = p[0] == Bcl_ilt ? Blss : Bgeq;
+			p += 2;
+		} else {
+			if (*p == Bcl_iget)
+				i = loop_operand(&loop, &p, stop, constants);
+			else {
+				/* Dynamic bytecode carries the assigned counter
+				   through DUP, VARSET and the backward jump. */
+				if (!top || !INTP(*top) || back[-2] != Bdup || back[-1] < Bvarset ||
+				    back[-1] >= Bvarset + LOOP_VARS || back[-1] - Bvarset >= nconstants)
+					return 0;
+				i = loop_input(&loop, Bvarref + back[-1] - Bvarset, constants);
+				if (i < 0 || loop.type[i] || loop.value[i].i != XINT(*top))
+					return 0;
+				carried = i;
+				stop -= 2;
+			}
+			limit = loop_operand(&loop, &p, stop, constants);
+			if (p == stop)
+				return 0;
+			test = *p++;
+		}
+		if (limit < 0 || loop.type[limit] || stop - p < 2 ||
+		    (test != Blss && test != Bgeq && test != Bleq && test != Bgtr) ||
+		    (p[0] != BRgotoifnil && p[0] != BRgotoifnonnil) || p[1] != back + 2 - (p + 1))
+			return 0;
+		if (*p == BRgotoifnonnil)
+			test = test == Blss ? Bgeq : test == Bgeq ? Blss : test == Bleq ? Bgtr : Bleq;
+		p += 2;
+	}
+	if (i < 0 || !loop_body(&loop, p, stop, constants, carried))
+		return 0;
+	/* Peel an invariant stride out of the register program. Checking
+	   the next counter before the body is safe because failed guards
+	   resume at the start of this iteration. Nonlinear updates remain
+	   in the program and replace the zero-stride result at commit. */
+	EMACS_INT stride = 0;
+	if (counted) {
+		int d = (step >> 4) & 15;
+		int delta = d ? loop_slot(&loop, d) : LOOP_ONE;
+		limit = loop_slot(&loop, (step >> 8) & 15);
+		int down = step & 0x1000, inclusive = step & 0x2000;
+		if (delta < 0 || limit < 0 || i == delta || i == limit ||
+		    loop.current[i] != i || loop.current[limit] != limit ||
+		    (d && loop.current[delta] != delta))
+			return 0;
+		stride = down ? -loop.value[delta].i : loop.value[delta].i;
+		test = down ? (inclusive ? Bgeq : Bgtr) : (inclusive ? Bleq : Blss);
+	} else if (loop.count && loop.current[i] == LOOP_INPUTS + loop.count - 1) {
+		const struct loop_insn *last = &loop.code[loop.count - 1];
+		int d = last->b;
+		/* IGET after ISET can forward the new counter to another
+		   slot without emitting a second arithmetic instruction. */
+		int shared = loop.index == loop.current[i] || loop.element == loop.current[i];
+		for (int j = 0; j < loop.next && !shared; j++)
+			shared = j != i && loop.current[j] == loop.current[i];
+		if (!shared && (last->op == LI_ADD || last->op == LI_SUB) && last->a == i &&
+		    d < LOOP_INPUTS && d != i && (d == LOOP_ONE || loop.literal[d] ||
+					      loop.current[d] == d)) {
+			stride = last->op == LI_ADD ? loop.value[d].i : -loop.value[d].i;
+			loop.count--;
+			loop.current[i] = i;
+		}
+	}
+
+	unsigned char updates[LOOP_INPUTS];
+	int count = 0, changed = 0;
+	for (int j = 0; j < loop.next; j++)
+		if ((loop.slot[j] || (j < LOOP_VARS && loop.var[j])) && loop.current[j] != j)
+			updates[count++] = j;
+
+	union loop_number *v = loop.value;
+	if (!loop.count && !count && stride && loop.index == i &&
+	    loop.element != i && limit != i) {
+		EMACS_INT start = v[i].i;
+		v[i].i = loop_fill(loop.array, v[loop.element].i, start, stride,
+				   test, v[limit].i, counted);
+		changed = start != v[i].i;
+	} else while (!something_happened && NILP(Vquit_flag)) {
+		EMACS_INT next = v[i].i + stride;
+		/* CL tests the candidate and leaves the last trip to the VM
+		   so an out-of-range step cannot change the final index. */
+		if (!NUMBER_FITS_IN_AN_EMACS_INT(next) ||
+		    !loop_compare(test, counted ? next : v[i].i, v[limit].i) ||
+		    !loop_iteration(&loop))
+			break;
+		v[i].i = next;
+		for (int k = 0; k < count; k++) {
+			int j = updates[k];
+			v[j] = v[loop.current[j]];
+		}
+		changed = 1;
+	}
+	if (changed) {
+		if (loop.current[i] == i)
+			updates[count++] = i;
+		for (int k = 0; k < count; k++) {
+			int j = updates[k], slot = loop.slot[j];
+			if (slot >= LOOP_FLOAT) {
+				int dest = slot - LOOP_FLOAT;
+				frame->floating[dest] = (struct cl_float_slot){v[j].f, loop.type[j] == LOOP_SINGLE};
+				frame->cache[dest] = Qunbound;
+			} else if (slot)
+				frame->integer[slot] = v[j].i;
+			else
+				loop.var[j]->value = loop.type[j] ? make_float(v[j].f) : make_int(v[j].i);
+		}
+		if (carried >= 0)
+			*top = make_int(v[i].i);
+	}
+	return 1;
+}
+#endif
 
 /* The actual interpreter for byte code.
    This function has been seriously optimized for performance.
@@ -386,13 +1294,45 @@ funcall_compiled_function(Lisp_Object fun, int nargs, Lisp_Object args[])
 
 static Lisp_Object
 execute_optimized_program(const Opbyte *program,
-			  int stack_depth, Lisp_Object *constants_data)
+			  int stack_depth, Lisp_Object *constants_data,
+			  Lisp_Object *frame_args, Lisp_Object self)
 {
 	/* This function can GC */
 	REGISTER const Opbyte *program_ptr = program;
 	/* C99 here we come */
-	Lisp_Object stack_beg[stack_depth + 1];
+	/* Reserve a bounded contiguous operand stack. Recursive children
+	   share its GC registration, but each has a public backtrace and
+	   its own operands. The next segment uses ordinary funcall. */
+	enum { VM_NEST = 16 };
+	struct vm_return {
+		struct backtrace bt;
+		Lisp_Object caller;
+		const Opbyte *pc;
+		Lisp_Object *args;
+		int count;
+#ifdef ERROR_CHECK_BYTE_CODE
+		Lisp_Object *end;
+#endif
+	} *returns = NULL;
+	Lisp_Compiled_Function *body = NILP(self) ? NULL : XCOMPILED_FUNCTION(self);
+	const Opbyte *end = program + (body ? XOPAQUE_SIZE(body->instructions) : 0);
+	int arity = body ? body->flags.frame_arity : 0;
+	int nested_limit = body && body->flags.small_calls ? VM_NEST : 0;
+	int capacity = stack_depth < 8 ? 8 : (stack_depth < 32 ? stack_depth : 32);
+	int level = 0;
+#if defined(HAVE_FPFLOAT) && !defined(BYTE_CODE_METER)
+	const Opbyte *last_loop = NULL;
+#endif
+	Lisp_Object roots[3 + stack_depth + nested_limit * (capacity + 2)];
+	Lisp_Object *const frame = roots + 1;
+	Lisp_Object *const stack_beg = frame + 1;
+	EMACS_INT *integers = NULL;
+	int integer_count = 0, elisp_integers = 0;
 	REGISTER Lisp_Object *stack_ptr = stack_beg;
+#ifdef HAVE_FPFLOAT
+	struct cl_float_slot *float_slots = NULL;
+	int float_count = 0, elisp_floats = 0;
+#endif
 	int speccount = specpdl_depth();
 	struct gcpro gcpro1;
 
@@ -432,7 +1372,10 @@ execute_optimized_program(const Opbyte *program,
 	   return from the interpreter do we need to finalize the struct gcpro
 	   itself, and that's done at case Breturn.
 	*/
-	GCPRO1 (stack_ptr[1]);
+	/* Root integer spills and boxed floats before the operand stack. */
+	frame[0] = frame[1] = Qnil;
+	roots[0] = self;
+	GCPRO1 (roots[0]);
 
 	while (1) {
 		REGISTER Opcode opcode = READ_UINT_1;
@@ -455,6 +1398,7 @@ execute_optimized_program(const Opbyte *program,
 
 		switch ((unsigned int)opcode) {
 			REGISTER int n;
+			int predicate;
 
 		default:
 			if (opcode >= Bconstant)
@@ -485,8 +1429,38 @@ execute_optimized_program(const Opbyte *program,
 					value = Fsymbol_value(symbol);
 				else if (!NILP(Vsxcl_build_watch))
 					sxcl_note_build_use(symbol);
+#ifndef BYTE_CODE_METER
+				else if (INTP(value) && n < 6 && end - program_ptr >= 3) {
+					/* Recognize short, adjacent read/modify/write
+					   sequences. No skipped instruction can call Lisp.
+					   Keep the actual binding up to date and retain the
+					   result on the stack exactly when DUP does. */
+					const Opbyte *p = program_ptr;
+					int op = p[0];
+					if ((op == Badd1 || op == Bsub1) && p[1] == Bdup &&
+					    p[2] == Bvarset + n) {
+						value = make_integer(XINT(value) + (op == Badd1 ? 1 : -1));
+						XSYMBOL(symbol)->value = value;
+						program_ptr += 3;
+					} else if (op >= Bvarref && op < Bvarref + 6 &&
+						   (p[1] == Bplus || p[1] == Bdiff)) {
+						int keep = p[2] == Bdup;
+						if (end - p >= 3 + keep && p[2 + keep] == Bvarset + n) {
+							Lisp_Object other = XSYMBOL(constants_data[op - Bvarref])->value;
+							if (INTP(other)) {
+								EMACS_INT delta = XINT(other);
+								value = make_integer(XINT(value) + (p[1] == Bplus ? delta : -delta));
+								XSYMBOL(symbol)->value = value;
+								program_ptr += 3 + keep;
+								if (!keep)
+									break;
+							}
+						}
+					}
+				}
+#endif
 				PUSH(value);
-				break;
+				goto after_load;
 			}
 
 		case Bvarset:
@@ -574,6 +1548,107 @@ execute_optimized_program(const Opbyte *program,
 					     make_int(XINT(val) + 1));
 			}
 #endif
+			if (level < nested_limit && n <= 5 && SYMBOLP(TOP)) {
+				Lisp_Object target = XSYMBOL(TOP)->function;
+				struct sxcl_closure *closure = NULL;
+				/* Inline only the actual native function. Advice and
+				   redefinition change the cell on the very next call.
+				   No error, allocation or user code is possible here. */
+				if (n == 2 && SUBRP(target) && INTP(stack_ptr[2]) && bytecode_call_ready()) {
+					Lisp_Subr *subr = XSUBR(target);
+					Lisp_Object a = stack_ptr[1], b = stack_ptr[2];
+					if (subr->max_args == MANY && INTP(a)) {
+						if (SUBR_FUNCTION(subr, MANY) == Flogand)
+							TOP = make_int(XINT(a) & XINT(b));
+						else if (SUBR_FUNCTION(subr, MANY) == Flogior)
+							TOP = make_int(XINT(a) | XINT(b));
+						else if (SUBR_FUNCTION(subr, MANY) == Flogxor)
+							TOP = make_int(XINT(a) ^ XINT(b));
+						else
+							goto normal_call;
+						break;
+					}
+					if (subr->max_args == 2 && SUBR_FUNCTION(subr, 2) == Flexical_aref &&
+					    XINT(b) >= 0) {
+						size_t i = XINT(b);
+						if (VECTORP(a) && i < (size_t)XVECTOR_LENGTH(a))
+							TOP = XVECTOR_DATA(a)[i];
+						else if (BIT_VECTORP(a) && i < bit_vector_length(XBIT_VECTOR(a)))
+							TOP = make_int(bit_vector_bit(XBIT_VECTOR(a), i));
+						else
+							goto normal_call;
+						break;
+					}
+					goto normal_call;
+				}
+				if (SXCL_CLOSUREP(target)) {
+					closure = XSXCL_CLOSURE(target);
+					if (!EQ(closure->min_args, make_int(n)) ||
+					    !EQ(closure->max_args, make_int(n)))
+						goto normal_call;
+					target = closure->code;
+				}
+				if (!COMPILED_FUNCTIONP(target))
+					goto normal_call;
+				Lisp_Compiled_Function *callee = XCOMPILED_FUNCTION(target);
+				if (callee->flags.simple_arity != n + 1 ||
+				    callee->stack_depth > capacity ||
+				    !!closure != !!callee->flags.frame_arity)
+					goto normal_call;
+				if (!closure && specpdl_depth() + n >= specpdl_size)
+					goto normal_call;
+				if (!returns)
+					returns = alloca_array(struct vm_return, VM_NEST);
+				struct vm_return *r = &returns[level];
+				if (!bytecode_enter_call(&r->bt, &TOP, n))
+					goto normal_call;
+				r->caller = self;
+				r->args = frame_args;
+				r->pc = program_ptr;
+				r->count = speccount;
+				stack_ptr += n;
+				if (closure) {
+					/* Reuse the caller's arguments. Bias the base by
+					   the two private positions, which Bcl_arg handles
+					   separately. Both are inside roots. Keep the
+					   environment live across GC and redefinition. */
+					frame_args = r->bt.args - 2;
+					PUSH(closure->env);
+				}
+				if (!EQ(target, self)) {
+					/* The symbol may be redefined before a GC. */
+					PUSH(target);
+					self = target;
+					body = callee;
+					program = XOPAQUE_DATA(body->instructions);
+					end = program + XOPAQUE_SIZE(body->instructions);
+					constants_data = XVECTOR_DATA(body->constants);
+					arity = body->flags.frame_arity;
+				}
+				/* Protect the callee before binding a forwarded
+				   variable or executing the first instruction. */
+				GCPRO_STACK;
+				if (!closure && n) {
+					Lisp_Object tail = callee->arglist;
+					SPECBIND_FAST_UNSAFE(XCAR(tail), r->bt.args[0]);
+					for (int j = 1; j < n; j++) {
+						tail = XCDR(tail);
+						SPECBIND_FAST_UNSAFE(XCAR(tail), r->bt.args[j]);
+					}
+				}
+				speccount = specpdl_depth();
+				program_ptr = program;
+				level++;
+#if !defined(BYTE_CODE_METER) && !defined(ERROR_CHECK_BYTE_CODE)
+				goto after_transfer;
+#endif
+#ifdef ERROR_CHECK_BYTE_CODE
+				r->end = stack_end;
+				stack_end = stack_ptr + body->stack_depth;
+#endif
+				break;
+			}
+		      normal_call:
 			TOP = Ffuncall(n + 1, &TOP);
 			break;
 
@@ -628,6 +1703,25 @@ execute_optimized_program(const Opbyte *program,
 			break;
 
 		case BRgoto:
+#if defined(HAVE_FPFLOAT) && !defined(BYTE_CODE_METER)
+		      short_jump:
+			if (PEEK_INT_1 < 0 && last_loop != program_ptr && body &&
+			    program_ptr - program >= -PEEK_INT_1) {
+				struct loop_frame slots = {
+					integers, float_slots,
+					float_count ? XVECTOR_DATA(stack_beg[0]) : NULL, frame_args,
+					integer_count, float_count, elisp_integers || elisp_floats, arity
+				};
+				int supported = run_numeric_loop(program_ptr + PEEK_INT_1, program_ptr - 1,
+					constants_data, stack_ptr > stack_beg ? stack_ptr : NULL,
+					XVECTOR_LENGTH(body->constants), !level && integer_count ? &slots : NULL,
+					opcode == Bcl_istep);
+				/* Successful inner loops can be entered again with
+				   new inputs. Cache only an unsupported back edge. */
+				if (!supported)
+					last_loop = bytecode_call_ready() ? program_ptr : NULL;
+			}
+#endif
 			JUMPR;
 			break;
 
@@ -664,6 +1758,32 @@ execute_optimized_program(const Opbyte *program,
 			break;
 
 		case Breturn:
+#if !defined(BYTE_CODE_METER) && !defined(ERROR_CHECK_BYTE_CODE)
+		      return_value:
+#endif
+			if (level) {
+				struct vm_return *r = &returns[--level];
+				Lisp_Object result = TOP;
+				if (specpdl_depth() != r->bt.pdlcount)
+					UNBIND_TO(r->bt.pdlcount);
+				if (!EQ(self, r->caller)) {
+					self = r->caller;
+					body = XCOMPILED_FUNCTION(self);
+					program = XOPAQUE_DATA(body->instructions);
+					end = program + XOPAQUE_SIZE(body->instructions);
+					constants_data = XVECTOR_DATA(body->constants);
+					arity = body->flags.frame_arity;
+				}
+				program_ptr = r->pc;
+				frame_args = r->args;
+				speccount = r->count;
+				stack_ptr = r->bt.function;
+				TOP = bytecode_leave_call(&r->bt, result);
+#ifdef ERROR_CHECK_BYTE_CODE
+				stack_end = r->end;
+#endif
+				break;
+			}
 			UNGCPRO;
 #ifdef ERROR_CHECK_BYTE_CODE
 			/* Binds and unbinds are supposed to be compiled balanced.  */
@@ -800,7 +1920,7 @@ execute_optimized_program(const Opbyte *program,
 		case Baset: {
 			Lisp_Object arg2 = POP;
 			Lisp_Object arg1 = POP;
-			TOP = Faset(TOP, arg1, arg2);
+			TOP = vm_aset(TOP, arg1, arg2, 0);
 			break;
 		}
 
@@ -819,59 +1939,61 @@ execute_optimized_program(const Opbyte *program,
 		}
 
 		case Bsub1:
-			TOP = Fsub1(TOP);
+			TOP = INTP(TOP) ? make_integer(XINT(TOP) - 1) : Fsub1(TOP);
 			break;
 
 		case Badd1:
-			TOP = Fadd1(TOP);
+			TOP = INTP(TOP) ? make_integer(XINT(TOP) + 1) : Fadd1(TOP);
 			break;
 
-		case Beqlsign: {
-			Lisp_Object arg = POP;
-			if (ent_binrel(ASE_BINARY_REL_EQUALP, TOP, arg))
-				TOP = Qt;
-			else
-				TOP = Qnil;
-			break;
-		}
-
-		case Bgtr: {
-			Lisp_Object arg = POP;
-			if (ent_binrel(ASE_BINARY_REL_GREATERP, TOP, arg))
-				TOP = Qt;
-			else
-				TOP = Qnil;
-			break;
-		}
-
-		case Blss: {
-			Lisp_Object arg = POP;
-			if (ent_binrel(ASE_BINARY_REL_LESSP, TOP, arg))
-				TOP = Qt;
-			else
-				TOP = Qnil;
-			break;
-		}
-
-		case Bleq: {
-			Lisp_Object arg = POP;
-			if (ent_binrel2(ASE_BINARY_REL_LESSP,
-					ASE_BINARY_REL_EQUALP, TOP, arg))
-				TOP = Qt;
-			else
-				TOP = Qnil;
-			break;
-		}
-
+		case Beqlsign:
+		case Bgtr:
+		case Blss:
+		case Bleq:
 		case Bgeq: {
-			Lisp_Object arg = POP;
-			if (ent_binrel2(ASE_BINARY_REL_GREATERP,
-					ASE_BINARY_REL_EQUALP, TOP, arg))
-				TOP = Qt;
-			else
-				TOP = Qnil;
-			break;
+			Lisp_Object b = POP, a = POP;
+			if (INTP(a) && INTP(b)) {
+				EMACS_INT x = XINT(a), y = XINT(b);
+				predicate = opcode == Blss ? x < y : opcode == Beqlsign ? x == y :
+					opcode == Bgtr ? x > y : opcode == Bleq ? x <= y : x >= y;
+			} else if (opcode == Bgeq || opcode == Bleq) {
+				predicate = ent_binrel2(opcode == Bgeq ? ASE_BINARY_REL_GREATERP :
+							ASE_BINARY_REL_LESSP, ASE_BINARY_REL_EQUALP, a, b);
+			} else {
+				predicate = ent_binrel(opcode == Beqlsign ? ASE_BINARY_REL_EQUALP :
+						       opcode == Blss ? ASE_BINARY_REL_LESSP :
+						       ASE_BINARY_REL_GREATERP, a, b);
+			}
+			goto branch_result;
 		}
+
+		/* Fuse a predicate with a consuming short branch. The original
+		   code remains addressable at both PCs. Back edges still poll
+		   for quit and GC, and ELSE-POP branches keep their values. */
+	      branch_result:
+#ifndef BYTE_CODE_METER
+			if (end - program_ptr >= 2 &&
+			    (*program_ptr == BRgotoifnil || *program_ptr == BRgotoifnonnil)) {
+				int positive = READ_UINT_1 == BRgotoifnonnil;
+				if (!!predicate == positive) {
+#ifdef HAVE_FPFLOAT
+					if (opcode == Bcl_istep && positive && predicate)
+						goto short_jump;
+#endif
+					JUMPR;
+					break;
+				}
+				JUMPR_NEXT;
+#ifndef ERROR_CHECK_BYTE_CODE
+				GCPRO_STACK;
+				goto after_transfer;
+#else
+				break;
+#endif
+			}
+#endif
+			PUSH(predicate ? Qt : Qnil);
+			break;
 
 		case Bnegate:
 			TOP = ent_unop_neg(TOP);
@@ -882,23 +2004,372 @@ execute_optimized_program(const Opbyte *program,
 			TOP = bytecode_nconc2(&TOP);
 			break;
 
+#if !defined(BYTE_CODE_METER) && !defined(ERROR_CHECK_BYTE_CODE)
+		/* Short branches and fixed-arity calls often lead directly
+		   to a load. Keep normal argument and variable checks. */
+		      after_transfer:
+			if (program_ptr >= end)
+				break;
+			opcode = *program_ptr;
+			if (opcode >= Bvarref && opcode < Bvarref + 6) {
+				program_ptr++;
+				n = opcode - Bvarref;
+				goto do_varref;
+			}
+			if (opcode != Bcl_arg)
+				break;
+			program_ptr++;
+			/* fall through */
+#endif
+		case Bcl_arg:
+			n = READ_UINT_1;
+			if (n >= arity)
+				invalid_byte_code_error("invalid argument index");
+			/* Only the outer funcall has a contiguous (env, slot,
+			   args...) frame. Direct calls use (args..., env) and
+			   always pass nil for the multiple-value slot. */
+			if (n >= 2 || !level)
+				PUSH(frame_args[n]);
+			else
+				PUSH(n ? Qnil : frame_args[arity]);
+		      after_load:
+#if !defined(BYTE_CODE_METER) && !defined(ERROR_CHECK_BYTE_CODE)
+			if (program_ptr < end && *program_ptr == Breturn) {
+				GCPRO_STACK;
+				goto return_value;
+			}
+#endif
+#ifndef BYTE_CODE_METER
+			/* Consume a literal at its use without another dispatch.
+			   All entry points are still valid branch destinations. */
+			if (end - program_ptr >= 2 && program_ptr[0] >= Bconstant && INTP(TOP)) {
+				int next = program_ptr[1];
+				Lisp_Object k = constants_data[program_ptr[0] - Bconstant];
+				if (next == Bcl_aset || next == Baset) {
+					Lisp_Object index = POP;
+					program_ptr += 2;
+					TOP = vm_aset(TOP, index, k, next == Bcl_aset);
+				} else if (INTP(k)) {
+					if (next == Blss || next == Bgeq) {
+						Lisp_Object x = POP;
+						program_ptr += 2;
+						predicate = next == Blss ? XINT(x) < XINT(k) : XINT(x) >= XINT(k);
+						goto branch_result;
+					} else if (next == Bdiff || next == Bcl_sub ||
+						   next == Bplus || next == Bcl_add) {
+						EMACS_INT d = XINT(k);
+						program_ptr += 2;
+						TOP = make_integer(XINT(TOP) + ((next == Bdiff || next == Bcl_sub) ? -d : d));
+					}
+				}
+			}
+#endif
+			break;
+		case Bcl_istep: {
+			/* Low to high: counter, delta, bound, descending,
+			   inclusive. Only commit an in-range candidate. */
+			n = READ_UINT_2;
+			int i = n & 15, d = (n >> 4) & 15, limit = (n >> 8) & 15;
+			if (!i || !limit || i > integer_count || d > integer_count ||
+			    limit > integer_count || (n & 0xc000))
+				invalid_byte_code_error("invalid integer loop step");
+			EMACS_INT x = integers[i], y = integers[d], z = integers[limit];
+			int down = n & 0x1000, inclusive = n & 0x2000;
+			if (x != CL_SPILL && y != CL_SPILL && z != CL_SPILL) {
+				EMACS_INT next = down ? x - y : x + y;
+				if (NUMBER_FITS_IN_AN_EMACS_INT(next)) {
+					int advance = down ? (inclusive ? next >= z : next > z)
+						: (inclusive ? next <= z : next < z);
+					if (advance)
+						integers[i] = next;
+					predicate = advance;
+					goto branch_result;
+				}
+			}
+			/* The addition may have promoted the counter, or a
+			   previous assignment may have changed its type. */
+			Lisp_Object next = cl_arithmetic(down ? Bcl_sub : Bcl_add,
+				cl_integer_read(x, frame[0], i), cl_integer_read(y, frame[0], d));
+			PUSH(next);
+			GCPRO_STACK;
+			Lisp_Object bound = cl_integer_read(z, frame[0], limit);
+			int rel = down ? ASE_BINARY_REL_LESSP : ASE_BINARY_REL_GREATERP;
+			int stop = inclusive ? ent_binrel(rel, next, bound)
+				: ent_binrel2(rel, ASE_BINARY_REL_EQUALP, next, bound);
+			if (!stop)
+				cl_integer_write(integers, frame, integer_count, i, next);
+			TOP = stop ? Qnil : Qt;
+			break;
+		}
+		case Bcl_iinit:
+			n = READ_UINT_1;
+			elisp_integers = n & 128;
+			n &= 127;
+			if (integers || n < 1 || n > 15)
+				invalid_byte_code_error("invalid integer frame");
+			integer_count = n;
+			integers = alloca_array(EMACS_INT, n + 1);
+			memset(integers, 0, (n + 1) * sizeof(*integers));
+			integers[0] = 1;
+			break;
+		case Bcl_iget:
+		case Bcl_iset:
+			n = READ_UINT_1;
+			if (!n || n > integer_count)
+				invalid_byte_code_error("invalid integer slot");
+			if (opcode == Bcl_iget) {
+				EMACS_INT x = integers[n];
+#ifndef BYTE_CODE_METER
+				/* Consume a native operand directly when possible.
+				   Leave the original PC intact on spill or overflow. */
+				if (x != CL_SPILL && program_ptr < end) {
+					int op = *program_ptr;
+					if (op == Bcl_evenp || op == Bcl_oddp) {
+						program_ptr++;
+						predicate = (x & 1) == (op == Bcl_oddp);
+						goto branch_result;
+					}
+					if (op == Bcl_mul && stack_ptr > stack_beg && INTP(TOP)) {
+						EMACS_INT product;
+						if (!__builtin_mul_overflow(XINT(TOP), x, &product) &&
+						    NUMBER_FITS_IN_AN_EMACS_INT(product)) {
+							program_ptr++;
+							/* Fold the final unit adjustment of an
+							   affine index only after the product fits. */
+							if (program_ptr < end && (*program_ptr == Bcl_inc ||
+										  *program_ptr == Bcl_dec))
+								product += READ_UINT_1 == Bcl_inc ? 1 : -1;
+							TOP = make_integer(product);
+							break;
+						}
+					}
+				}
+#endif
+				PUSH(cl_integer_read(x, frame[0], n));
+				goto after_load;
+			} else {
+				cl_integer_write(integers, frame, integer_count, n, TOP);
+				DISCARD(1);
+			}
+			break;
+		case Bcl_iadd:
+		case Bcl_isub:
+		case Bcl_ilt:
+		case Bcl_ige: {
+			n = READ_UINT_1;
+			int left = n & 15, right = n >> 4;
+			if (!left || left > integer_count || right > integer_count)
+				invalid_byte_code_error("invalid integer operands");
+			EMACS_INT x = integers[left], y = integers[right];
+			if (x != CL_SPILL && y != CL_SPILL) {
+				if (opcode == Bcl_ilt || opcode == Bcl_ige) {
+					predicate = opcode == Bcl_ilt ? x < y : x >= y;
+					goto branch_result;
+				}
+				/* Two fixnums fit in the full signed machine word. */
+				EMACS_INT z = opcode == Bcl_iadd ? x + y : x - y;
+				if (NUMBER_FITS_IN_AN_EMACS_INT(z)) {
+					integers[left] = z;
+#ifndef BYTE_CODE_METER
+					/* A counter update at the loop latch has no
+					   stack result. Poll and branch in this dispatch. */
+					if (end - program_ptr >= 2 && *program_ptr == BRgoto) {
+						program_ptr++;
+#ifdef HAVE_FPFLOAT
+						goto short_jump;
+#else
+						JUMPR;
+#endif
+					}
+#endif
+					break;
+				}
+			}
+			Lisp_Object a = cl_integer_read(x, frame[0], left);
+			Lisp_Object b = cl_integer_read(y, frame[0], right);
+			if (opcode == Bcl_ilt || opcode == Bcl_ige) {
+				int yes = opcode == Bcl_ilt ? ent_binrel(ASE_BINARY_REL_LESSP, a, b)
+					: ent_binrel2(ASE_BINARY_REL_GREATERP, ASE_BINARY_REL_EQUALP, a, b);
+				PUSH(yes ? Qt : Qnil);
+			} else {
+				Lisp_Object z = elisp_integers
+					? ent_binop(opcode == Bcl_iadd ? ASE_BINARY_OP_SUM : ASE_BINARY_OP_DIFF, a, b)
+					: cl_arithmetic(opcode == Bcl_iadd ? Bcl_add : Bcl_sub, a, b);
+				cl_integer_write(integers, frame, integer_count, left, z);
+			}
+			break;
+		}
+
+#ifdef HAVE_FPFLOAT
+		case Bcl_finit:
+			if (float_slots || !INTP(TOP) || XINT(TOP) < 1 || XINT(TOP) > 2 * CL_FMASK + 1 || !(XINT(TOP) & CL_FMASK))
+				invalid_byte_code_error("invalid float frame");
+			elisp_floats = XINT(TOP) > CL_FMASK;
+			float_count = XINT(TOP) & CL_FMASK;
+			float_slots = alloca_array(struct cl_float_slot, float_count + 1);
+			stack_beg[0] = make_vector(float_count + 1, Qnil);
+			TOP = Qnil;
+			break;
+		case Bcl_fcopy: {
+			/* Snapshot an arithmetic operand before evaluating a
+			   form that may overwrite its location. */
+			if (!INTP(TOP) || XINT(TOP) < 1 || XINT(TOP) >= (1 << 12))
+				invalid_byte_code_error("invalid float copy");
+			n = XINT(TOP);
+			int dest = n & CL_FMASK, src = n >> 6;
+			if (!dest || dest > float_count || !src || src > float_count)
+				invalid_byte_code_error("invalid float copy operand");
+			Lisp_Object *cache = XVECTOR_DATA(stack_beg[0]);
+			cache[dest] = cache[src];
+			if (UNBOUNDP(cache[src]))
+				float_slots[dest] = float_slots[src];
+			TOP = Qnil;
+			break;
+		}
+		case Bcl_fset:
+		case Bcl_fbox: {
+			Lisp_Object value = opcode == Bcl_fset ? POP : Qnil;
+			if (!INTP(TOP) || XINT(TOP) < 1 || XINT(TOP) > float_count)
+				invalid_byte_code_error("invalid float slot");
+			n = XINT(TOP);
+			if (opcode == Bcl_fset)
+				TOP = XVECTOR_DATA(stack_beg[0])[n] = value;
+			else
+				TOP = cl_box(float_slots, XVECTOR_DATA(stack_beg[0]), n);
+			break;
+		}
+		case Bcl_fadd:
+		case Bcl_fsub:
+		case Bcl_fmul:
+		case Bcl_fdiv: {
+			Lisp_Object y = POP;
+			Lisp_Object x = POP;
+			/* Three six-bit fields, low to high: destination, left, right. */
+			if (!INTP(TOP) || XINT(TOP) < 1 || XINT(TOP) >= (1 << 18))
+				invalid_byte_code_error("invalid float instruction");
+			n = XINT(TOP);
+		      float_operands:;
+			int dest = n & CL_FMASK, left = (n >> 6) & CL_FMASK, right = n >> 12;
+			if (!dest || dest > float_count || left > float_count || right > float_count)
+				invalid_byte_code_error("invalid float operand");
+			cl_float_binary(elisp_floats, Bcl_add + (opcode - Bcl_fadd), float_slots,
+					XVECTOR_DATA(stack_beg[0]), dest, left, right, x, y);
+#ifndef BYTE_CODE_METER
+			/* A register-only consumer has two nil placeholders in
+			   portable bytecode. Skip their dispatch and stack traffic.
+			   The previous operands stay rooted across the slow path. */
+			if (program_ptr < end && *program_ptr == Bdiscard) {
+				program_ptr++;
+				if (end - program_ptr >= 4 && program_ptr[0] >= Bconstant &&
+				    program_ptr[1] >= Bconstant && program_ptr[2] == Bdup &&
+				    program_ptr[3] >= Bcl_fadd && program_ptr[3] <= Bcl_fdiv) {
+					Lisp_Object bits = constants_data[program_ptr[0] - Bconstant];
+					if (INTP(bits) && XINT(bits) > 0 && XINT(bits) < (1 << 18) &&
+					    (XINT(bits) & (CL_FMASK << 6)) && (XINT(bits) >> 12)) {
+						n = XINT(bits);
+						x = y = Qnil;
+						opcode = program_ptr[3];
+						program_ptr += 4;
+						goto float_operands;
+					}
+				}
+				DISCARD(1);
+				break;
+			}
+#endif
+			TOP = Qnil;
+			break;
+		}
+#endif
+		case Bcl_inc:
+		case Bcl_dec:
+			if (INTP(TOP))
+				TOP = make_integer(XINT(TOP) + (opcode == Bcl_inc ? 1 : -1));
+			else
+				TOP = cl_arithmetic(opcode == Bcl_inc ? Bcl_add : Bcl_sub,
+						    TOP, make_int(1));
+			break;
+		case Bcl_evenp:
+		case Bcl_oddp:
+			if (INTP(TOP))
+				TOP = ((XINT(TOP) & 1) == (opcode == Bcl_oddp)) ? Qt : Qnil;
+			else
+				TOP = opcode == Bcl_evenp ? Fevenp(TOP) : Foddp(TOP);
+			break;
+
+		case Bcl_add:
+		case Bcl_sub:
+		case Bcl_mul:
+		case Bcl_div: {
+			Lisp_Object b = POP;
+			TOP = cl_arithmetic(opcode, TOP, b);
+			break;
+		}
+		case Bcl_num_eq: {
+			Lisp_Object b = POP;
+			if (INTP(TOP) && INTP(b)) {
+				Lisp_Object a = POP;
+				predicate = EQ(a, b);
+				goto branch_result;
+			}
+			TOP = call2(Qcl_num_eq, TOP, b);
+			break;
+		}
+		case Bcl_aref: {
+			Lisp_Object i = POP;
+			TOP = vm_aref(TOP, i, 1);
+			break;
+		}
+		case Bcl_aset: {
+			Lisp_Object value = POP;
+			Lisp_Object i = POP;
+			TOP = vm_aset(TOP, i, value, 1);
+			break;
+		}
+
 		case Bplus: {
 			Lisp_Object arg = POP;
-			TOP = ent_binop(ASE_BINARY_OP_SUM, TOP, arg);
+			TOP = INTP(TOP) && INTP(arg) ? make_integer(XINT(TOP) + XINT(arg))
+				: ent_binop(ASE_BINARY_OP_SUM, TOP, arg);
 			break;
 		}
 		case Bdiff: {
 			Lisp_Object arg = POP;
-			TOP = ent_binop(ASE_BINARY_OP_DIFF, TOP, arg);
+			TOP = INTP(TOP) && INTP(arg) ? make_integer(XINT(TOP) - XINT(arg))
+				: ent_binop(ASE_BINARY_OP_DIFF, TOP, arg);
 			break;
 		}
 		case Bmult: {
 			Lisp_Object arg = POP;
-			TOP = ent_binop(ASE_BINARY_OP_PROD, TOP, arg);
+			EMACS_INT product;
+			if (INTP(TOP) && INTP(arg) &&
+			    !__builtin_mul_overflow(XINT(TOP), XINT(arg), &product))
+				TOP = make_integer(product);
+			else
+				TOP = ent_binop(ASE_BINARY_OP_PROD, TOP, arg);
 			break;
 		}
 		case Bquo: {
 			Lisp_Object arg = POP;
+#ifdef HAVE_FPFLOAT
+			/* Both Elisp slash modes divide a float by a fixnum the
+			   same way. Only the adjacent arithmetic consumer needs
+			   the rounded quotient, so avoid its temporary box. */
+			if (FLOATP(TOP) && INTP(arg) && XINT(arg) != 0) {
+				fpfloat quotient = XFLOAT_DATA(TOP) / XINT(arg);
+#ifndef BYTE_CODE_METER
+				if (program_ptr < end && (*program_ptr == Bplus || *program_ptr == Bdiff) &&
+				    stack_ptr > stack_beg + 1 && FLOATP(stack_ptr[-1]) && isfinite(quotient)) {
+					DISCARD(1);
+					fpfloat x = XFLOAT_DATA(TOP);
+					TOP = make_float(READ_UINT_1 == Bplus ? x + quotient : x - quotient);
+					break;
+				}
+#endif
+				TOP = make_float(quotient);
+				break;
+			}
+#endif
 			/* Like Fent_binop_divquo, consult the dynamic binding. */
 			TOP = ent_binop(common_lisp_slash ? ASE_BINARY_OP_QUO
 					: ASE_BINARY_OP_DIV, TOP, arg);
@@ -933,7 +2404,7 @@ execute_optimized_program(const Opbyte *program,
 
 		case Baref: {
 			Lisp_Object arg = POP;
-			TOP = Faref(TOP, arg);
+			TOP = vm_aref(TOP, arg, 0);
 			break;
 		}
 
@@ -1336,8 +2807,10 @@ static void invalid_byte_code_error(char *error_message, ...)
 /* Check for valid opcodes.  Change this when adding new opcodes.  */
 static void check_opcode(Opcode opcode)
 {
-	if ((opcode < Bvarref) ||
-	    (opcode == 0251) ||
+	if ((opcode < Bcl_iinit) ||
+#ifndef HAVE_FPFLOAT
+	    (opcode >= Bcl_finit && opcode <= Bcl_fcopy) ||
+#endif
 	    (opcode > BLAST_BEFORE_THREE_O_O && opcode < Bconstant))
 		invalid_byte_code_error
 		    ("invalid opcode %d in instruction stream", opcode);
@@ -1442,7 +2915,7 @@ static void optimize_byte_code(
 	/* out */
 	Opbyte * const program,
 	int *const program_length,
-	int *const varbind_count)
+	int *const varbind_count, int *const required_args, int *can_reenter)
 {
 	size_t instructions_length = XSTRING_LENGTH(instructions);
 	size_t comfy_size = 2 * instructions_length;
@@ -1465,6 +2938,8 @@ static void optimize_byte_code(
 	const Bufbyte *const end = ptr + instructions_length;
 
 	*varbind_count = 0;
+	*required_args = 0;
+	*can_reenter = 0;
 
 	while (ptr < end) {
 		Opcode opcode;
@@ -1472,6 +2947,12 @@ static void optimize_byte_code(
 		int argsize = 0;
 		READ_OPCODE;
 		WRITE_OPCODE;
+		/* Call sites and target eligibility are independent. An outer
+		   frame may own slots. A nested frame cannot overwrite them. */
+		if (opcode == Bcl_iinit || opcode == Bcl_finit || opcode == Bunbind_all)
+			*can_reenter |= 2;
+		if (opcode >= Bcall && opcode <= Bcall + 5)
+			*can_reenter |= 1;
 
 		switch ((unsigned int)opcode) {
 			Lisp_Object val;
@@ -1639,6 +3120,23 @@ static void optimize_byte_code(
 			WRITE_CONSTANT;
 			break;
 
+		case Bcl_arg:
+			READ_OPERAND_1;
+			if (*required_args <= arg)
+				*required_args = arg + 1;
+			WRITE_INT8(arg, program_ptr);
+			break;
+		case Bcl_istep:
+			READ_OPERAND_2;
+			WRITE_INT16(arg, program_ptr);
+			break;
+		case Bcl_iinit:
+		case Bcl_iget:
+		case Bcl_iset:
+		case Bcl_iadd:
+		case Bcl_isub:
+		case Bcl_ilt:
+		case Bcl_ige:
 		case BlistN:
 		case BconcatN:
 		case BinsertN:
@@ -1762,9 +3260,26 @@ void optimize_compiled_function(Lisp_Object compiled_function)
 		program =
 		    alloca_array(Opbyte,
 				 1 + 2 * XSTRING_LENGTH(f->instructions));
+		int reentry, required, arity = XINT(Flength(f->arglist));
 		optimize_byte_code(f->instructions, f->constants, program,
-				   &program_length, &varbind_count);
-		f->specpdl_depth = XINT(Flength(f->arglist)) + varbind_count;
+				   &program_length, &varbind_count, &required, &reentry);
+		/* A direct read marks a fixed-arity body whose private
+		   parameters have no dynamic bindings. Validate once here. */
+		if (required && (required > arity || arity > UCHAR_MAX ||
+				 !NILP(Fmemq(Qand_rest, f->arglist)) ||
+				 !NILP(Fmemq(Qand_optional, f->arglist))))
+			invalid_byte_code_error("invalid argument frame");
+		f->flags.frame_arity = required ? arity : 0;
+		f->specpdl_depth = (required ? 0 : arity) + varbind_count;
+		f->flags.small_calls = (reentry & 1) != 0;
+		int public_args = required ? arity - 2 : arity;
+		if (!(reentry & 2) && !varbind_count && f->stack_depth <= 32 &&
+		    public_args >= 0 && public_args <= 5 &&
+		    NILP(Fmemq(Qand_optional, f->arglist)) &&
+		    NILP(Fmemq(Qand_rest, f->arglist)))
+			f->flags.simple_arity = public_args + 1;
+		else
+			f->flags.simple_arity = 0;
 		f->instructions =
 		    make_opaque(program, program_length * sizeof(Opbyte));
 	}
@@ -1945,6 +3460,7 @@ Lisp_Object compiled_function_instructions(Lisp_Compiled_Function * f)
 			case Bvarbind + 7:
 			case Bcall + 7:
 			case Bunbind + 7:
+			case Bcl_istep:
 			case Bconstant2:
 				bp += set_charptr_emchar(bp, READ_UINT_1);
 				bp += set_charptr_emchar(bp, READ_UINT_1);
@@ -1955,6 +3471,14 @@ Lisp_Object compiled_function_instructions(Lisp_Compiled_Function * f)
 			case Bvarbind + 6:
 			case Bcall + 6:
 			case Bunbind + 6:
+			case Bcl_arg:
+			case Bcl_iinit:
+			case Bcl_iget:
+			case Bcl_iset:
+			case Bcl_iadd:
+			case Bcl_isub:
+			case Bcl_ilt:
+			case Bcl_ige:
 			case BlistN:
 			case BconcatN:
 			case BinsertN:
@@ -2321,12 +3845,15 @@ If STACK-DEPTH is incorrect, Emacs may crash.
 	   regular compiled function, but don't save it for later since this is
 	   likely to only be executed once. */
 	program = alloca_array(Opbyte, 1 + 2 * XSTRING_LENGTH(instructions));
+	int required, reentry;
 	optimize_byte_code(instructions, constants, program,
-			   &program_length, &varbind_count);
+			   &program_length, &varbind_count, &required, &reentry);
+	if (required)
+		invalid_byte_code_error("direct argument outside a function");
 	SPECPDL_RESERVE(varbind_count);
 	return execute_optimized_program(program,
 					 XINT(stack_depth),
-					 XVECTOR_DATA(constants));
+					 XVECTOR_DATA(constants), NULL, Qnil);
 }
 
 void syms_of_bytecode(void)
@@ -2335,6 +3862,14 @@ void syms_of_bytecode(void)
 
 	DEFERROR_STANDARD(Qinvalid_byte_code, Qinvalid_state);
 	defsymbol(&Qbyte_code, "byte-code");
+	defsymbol(&Qcl_add, "sxcl--cl-add");
+	defsymbol(&Qcl_sub, "sxcl--cl-subtract");
+	defsymbol(&Qcl_mul, "sxcl--cl-multiply");
+	defsymbol(&Qcl_div, "sxcl--divide");
+	defsymbol(&Qlexical_divide, "lexical--divide");
+	defsymbol(&Qcl_num_eq, "sxcl--cl-numeric-equal");
+	defsymbol(&Qcl_aref, "sxcl--cl-aref");
+	defsymbol(&Qcl_aset, "sxcl--store-aref");
 	defsymbol(&Qcompiled_functionp, "compiled-function-p");
 
 	DEFSUBR(Fbyte_code);

@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+base=$(cd "$(dirname "$0")/../.." && pwd)
+port=$base/runtime
+root=${SXCL_BUILD_ROOT:-$port/.build}
+out=$root/consult
+export SXCL_SEARCH_PROJECT="$out/project"
+mkdir -p "$SXCL_SEARCH_PROJECT/child"
+git init -q "$SXCL_SEARCH_PROJECT"
+printf 'one\nuniquezig\nthree\n' >"$SXCL_SEARCH_PROJECT/target.txt"
+git -C "$SXCL_SEARCH_PROJECT" add target.txt
+gnu=(guix shell emacs-minimal -- emacs)
+if [[ -n ${GNU_EMACS:-} ]]; then gnu=("$GNU_EMACS"); fi
+cp "$base/tests/symacs/consult-tests.el" "$out/client.el"
+reference="$root/gnu-editor/consult.el"
+if [[ -n ${SXCL_TEST_EXECUTABLE:-} ]]; then
+    reference="$(dirname "$SXCL_TEST_EXECUTABLE")/../libexec/sxcl/runtime/.build/gnu-editor/consult.el"
+fi
+compat=${SXCL_GNU_COMPAT:-$(guix build emacs-compat)/share/emacs/site-lisp}
+"${gnu[@]}" -Q --batch -L "$compat"/compat-*/ -l "$reference" \
+    -l "$out/client.el" -f sxcl-test-consult </dev/null >"$out/gnu.txt"
+test -s "$out/gnu.txt"
+sx=("${SXCL_TEST_EXECUTABLE:-$base/symacs}" -Q --batch)
+"${sx[@]}" -f batch-byte-compile "$out/client.el" </dev/null
+for ext in el elc; do
+    "${sx[@]}" -l "$out/client.$ext" -eval '
+        (progn (load (expand-file-name "native.el" sxcl-directory) nil t)
+               (console-disable-input (selected-console))
+               (unless (and (not (featurep (quote consult))) (commandp (quote consult-line)))
+                 (error "Missing consult-line autoload"))
+               (sxcl-test-consult-session)
+               (sxcl-test-consult-project))' </dev/null
+    "${sx[@]}" -l "$out/client.$ext" -eval '
+        (progn (load (expand-file-name "native.el" sxcl-directory) nil t)
+               (load (expand-file-name "sxcl-consult.el" sxcl-directory) nil t)
+               (sxcl-test-consult))' </dev/null >"$out/$ext.txt"
+    diff -u "$out/gnu.txt" "$out/$ext.txt"
+done
+echo 'Consult candidate identity, marker motion, buffer queries and process output agree.'

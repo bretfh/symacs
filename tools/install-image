@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Private runtime layout for the Guix package. Build from the source root.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+prefix=${1:?expected output prefix}
+build=${SXCL_BUILD_ROOT:?expected build tree}
+root=$prefix/libexec/sxcl
+port=$root/runtime
+tty=$port/.build/tty
+mkdir -p "$prefix/bin" "$port/wayland" "$port/lge" "$port/.build/wayland" "$tty"/{src,lib-src,modules}
+mkdir -p "$port/.build/gnu-dired"
+install -m644 "$build"/gnu-dired/*.el "$port/.build/gnu-dired/"
+mkdir -p "$port/.build/gnu-editor" "$port/vendor"
+install -m644 "$build"/gnu-editor/*.el "$port/.build/gnu-editor/"
+install -m644 runtime/vendor/{*.el,README.org} "$port/vendor/"
+cp -R "$build/org-runtime" "$build/magit-runtime" "$port/.build/"
+bash tools/make-image "$build/tty/src" "$tty/src/sxcl" "$port" "$port/.build" \
+    "$(basename "$prefix")" "${2:?LGE sources}" "${3:?runtime tools path}"
+# Keep the editor's in-tree lookup of DOC, lisp and lib-src.
+ln -s ../libexec/sxcl/runtime/.build/tty/src/sxcl "$prefix/bin/symacs"
+ln -s symacs "$prefix/bin/sxcl"
+install -m644 runtime/{*.el,*.lisp} "$port/"
+install -m644 runtime/wayland/{view,paint,menu}.el "$port/wayland/"
+install -m644 runtime/lge/{data,scene,controls,pane}.lisp runtime/lge/{library,import}.el "$port/lge/"
+install -m644 "$build/wayland/paint.elc" "$port/.build/wayland/"
+install -m755 "$build/wayland/sxview.so" "$build/wayland/sxtreesit.so" "$port/.build/wayland/"
+install -m644 "$build"/tty/src/{DOC,config.values} "$tty/src/"
+install -m644 "$build"/tty/modules/auto-autoloads.el{,c} "$tty/modules/"
+install -m755 "$build"/tty/lib-src/{etags,hexl,movemail,gnuserv,gnuclient,wakeup} "$tty/lib-src/"
+cp -R etc "$tty/"
+# Keep a readable Info directory even when the user's INFOPATH is empty.
+mkdir -p "$tty/info" "$prefix/share/info"
+install -m644 "$build/tty/info/sxcl.info" "$tty/info/"
+install-info "$tty/info/sxcl.info" "$tty/info/dir"
+# Guix compresses public manuals. Keep its copy independent of the
+# uncompressed one that the built-in Info reader opens directly.
+install -m644 "$build/tty/info/sxcl.info" "$prefix/share/info/"
+# Merge shipped source with the bytecode for this exact executable.
+mkdir -p "$tty/lisp"
+(cd lisp && find . -type f -name '*.el' -exec cp --parents -t "$tty/lisp/" {} +)
+(cd "$build/tty/lisp" && find . -type f \( -name '*.elc' -o -name '*.el' \) -exec cp --parents -t "$tty/lisp/" {} +)
+ln -s runtime/.build/tty/lisp "$root/lisp"
+install -m644 runtime/MISER-LICENSE "$port/"
+install -m644 README.md BUGS PROBLEMS INSTALL SXCL.org COPYING "$root/"
+
+# Compile with the final installation paths, then embed that exact
+# generation alongside the bootstrap heap used by --source.
+install -m644 "$build/asdf.lisp" "$port/.build/"
+"$prefix/bin/symacs" --batch -f sxcl-compile-library
+"$prefix/bin/symacs" -Q --compiled --batch -l "$PWD/tools/compile-asdf.el"
+bash tools/save-image --install "$prefix" "$2" "$3"

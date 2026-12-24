@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+# Optional upstream client. No Miser image or second heap.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+base=$(cd "$(dirname "$0")/../.." && pwd)
+port=$base/runtime
+export MISER_SOURCE=${1:-$port/../../../cl/miser}
+out=${SXCL_BUILD_ROOT:-$port/.build}/miser-ir
+mkdir -p "$out/home"
+export HOME=$out/home SXCL_MISSING=$out/missing.txt SXCL_IR_OUTPUT=$out
+test -r "$MISER_SOURCE/src/compiler/ir.lisp" || { echo "usage: tests/symacs/check-miser [miser-checkout]" >&2; exit 2; }
+editor=("${SXCL_TEST_EXECUTABLE:-$base/symacs}" -Q --batch)
+"${editor[@]}" -l "$base/tests/symacs/miser-surface.el"
+# Omit groups requiring Miser's private runtime extensions.
+# Select complete top-level forms verbatim, in a CL-only test package.
+awk '
+    BEGIN {
+        print "(defpackage :sxcl-integer-tests (:use :cl :miser-internal/tests/lisp/harness))"
+        print "(in-package :sxcl-integer-tests)"
+    }
+    /^\(/ { take = 0 }
+    /^\(deftest complex-float-arithmetic$/ { take = 1; complex++ }
+    /^\(deftest float-comparisons$/ { take = 1; comparisons++ }
+    /^\(deftest public-numeric-bindings$/ { take = 1; bindings++ }
+    /^\(deftest integer-logic-and-fields$/ { take = 1; logic++ }
+    /^\(deftest byte-field-evaluation$/ { take = 1; fields++ }
+    /^\(deftest float-rounding-by-one$/ { take = 1; rounding++ }
+    /^\(deftest integer-roots-and-divisors$/ { take = 1; roots++ }
+    /^\(deftest numeric-errors$/ { take = 1; errors++ }
+    /^\(deftest ratio-arithmetic-in-lowest-terms$/ { take = 1; ratios++ }
+    take { print }
+    END { if (logic != 1 || fields != 1 || bindings != 1 || rounding != 1 ||
+              complex != 1 || comparisons != 1 || roots != 1 || errors != 1 || ratios != 1) exit 1 }
+' "$MISER_SOURCE/tests/lisp/numbers.lisp" > "$out/integer-tests.lisp"
+# The other two array groups require Miser's type upgrader or VM counters.
+awk '
+    BEGIN {
+        print "(defpackage :sxcl-array-tests (:use :cl :miser-internal/tests/lisp/harness))"
+        print "(in-package :sxcl-array-tests)"
+    }
+    /^\(defun / { take = 1 }
+    /^\(deftest / { take = ($2 != "specialized-vectors" && $2 != "two-subscripts"); count += take }
+    take { print }
+    END { if (count != 6) exit 1 }
+' "$MISER_SOURCE/tests/lisp/arrays.lisp" > "$out/array-tests.lisp"
+# No VM-specific hash functions, finalizers or iteration order assumptions.
+awk '
+    BEGIN {
+        print "(defpackage :sxcl-hash-tests (:use :cl :miser-internal/tests/lisp/harness))"
+        print "(in-package :sxcl-hash-tests)"
+    }
+    /^\(deftest / { take = ($2 == "tests-and-growth" || $2 == "keys" || $2 == "iteration"); count += take }
+    take { print }
+    END { if (count != 3) exit 1 }
+' "$MISER_SOURCE/tests/lisp/hash-tables.lisp" > "$out/hash-tests.lisp"
+# Use SXCL's explicit debugger entry hook. Keep the definitions, handlers,
+# shared conditions and restart tests together in their original package.
+sed -e 's/:import-from #:miser-ext /:import-from #:sxcl /' \
+    -e '/^(defvar \*compiled-condition-known\*/,/^(deftest handlers$/{ /^(deftest handlers$/!d; }' \
+    -e '/^(defvar \*unbound\*/,$d' \
+    "$MISER_SOURCE/tests/lisp/conditions.lisp" > "$out/condition-tests.lisp"
+test "$(grep -c '^(deftest ' "$out/condition-tests.lisp")" = 4
+# Keep the original package and four complete character and string groups.
+awk '
+    /^\(deftest printing$/ { stop=1 }
+    !stop { print }
+    !stop && /^\(deftest / { count++ }
+    END { if (!stop || count != 4) exit 1 }
+' "$MISER_SOURCE/tests/lisp/strings.lisp" > "$out/string-tests.lisp"
+# Run complete upstream groups against the editor's MOP. The remaining
+# storage tests use Miser's private wrappers, counters or VM primitives.
+awk '
+    BEGIN {
+        print "(defpackage :sxcl-clos-tests (:use :cl :miser-internal/tests/lisp/harness))"
+        print "(in-package :sxcl-clos-tests)"
+    }
+    /^\(define-condition %made-condition/ { take = 1 }
+    /^\(defun %note|^\(defvar \*reads\*/ { print }
+    /^\(deftest (unregistered-class-type-of|properly-named-class-redefinition)$/ { take = 1 }
+    /^  \(deftest |^    \(deftest / {
+        take = ($2 ~ /^(eql-method-lookup|typep-during-finalization|class-finalization-order|metaclass-slot-access|computed-slot-locations|custom-discriminator|value-sensitive-applicability|generic-definition-options|defclass-options|modified-method-lambda|modified-method-parameters|method-lambda-initargs)$/)
+    }
+    take && /^$/ && count { take = 0 }
+    take { print }
+    take && /^ *\(deftest / { count++ }
+    END { if (count != 15) exit 1 }
+' "$MISER_SOURCE/tests/lisp/clos.lisp" > "$out/clos-tests.lisp"
+# Only public CL operations. The other groups use Miser's type expanders,
+# representation of float formats or private class descriptors.
+awk '
+    BEGIN {
+        print "(defpackage :sxcl-type-tests (:use :cl :miser-internal/tests/lisp/harness))"
+        print "(in-package :sxcl-type-tests)"
+    }
+    /^\(/ { take = 0 }
+    /^\(defstruct type-test-parent/ { take = 1 }
+    /^\(defun %signals-p/ { take = 1 }
+    /^\(deftest / {
+        take = ($2 == "typep-arrays-and-sequences" || $2 == "typep-class-binding" ||
+                $2 == "typep-late-deftype" || $2 == "case-keys" ||
+                $2 == "eql-member-identity-in-subtypep" || $2 == "builtin-class-metaobject-subtypep" ||
+                $2 == "complex-part-upgrading-and-typep" || $2 == "subtypep-of-undefined-types" ||
+                $2 == "shared-and-circular-cons-eql-subtypep")
+        count += take
+    }
+    take { print }
+    END { if (count != 9) exit 1 }
+' "$MISER_SOURCE/tests/lisp/types.lisp" > "$out/type-tests.lisp"
+# DEFSTRUCT and SETF assertions in the original package. Later layout
+# and tape cases inspect Miser's private storage and compiler protocols.
+awk '
+    /^  \(:local-nicknames / { next }
+    /^\(defun %redefine/ { skip = 1 }
+    /^\(defun \(setf thing-value\)/ { skip = 0 }
+    /^\(deftest load-forms/ { exit }
+    !skip { print }
+    !skip && /^\(deftest / { count++ }
+    END { if (count != 8) exit 1 }
+' "$MISER_SOURCE/tests/lisp/structures.lisp" > "$out/structure-tests.lisp"
+# The group writes and deletes *file*. Give it a private directory.
+fixture=$(mktemp -d "$out/stream-XXXXXX")
+export SXCL_STREAM_FILE=$fixture/bytes
+awk '
+    BEGIN {
+        print "(defpackage :sxcl-stream-tests (:use :cl :miser-internal/tests/lisp/harness) (:import-from :sxcl :stream-column))"
+        print "(in-package :sxcl-stream-tests)"
+        print "(defparameter *file* (elisp:getenv \"SXCL_STREAM_FILE\"))"
+    }
+    /^\(/ { take = 0 }
+    /^\(defun %bytes / { take = 1; helper++ }
+    /^\(deftest (composite-streams|string-stream-positions|string-stream-states|sequence-bounds|byte-vectors|stream-columns)$/ { take = 1; group++ }
+    take { print }
+    END { if (helper != 1 || group != 6) exit 1 }
+' "$MISER_SOURCE/tests/lisp/streams.lisp" > "$out/stream-tests.lisp"
+awk '
+    BEGIN {
+        print "(defpackage :sxcl-path-tests (:use :cl :miser-internal/tests/lisp/harness))"
+        print "(in-package :sxcl-path-tests)"
+    }
+    /^\(defun %posix / { take = 1 }
+    /^\(defun %windows / { take = 0 }
+    /^\(deftest wild-pathnames$/ { take = 1 }
+    take { print }
+    END { if (!take) exit 1 }
+' "$MISER_SOURCE/tests/lisp/pathnames.lisp" > "$out/path-tests.lisp"
+# Bind Miser's two internal digit helpers to the corresponding Symacs
+# implementations. Keep all FORMAT assertions, including both precisions.
+sed -e '/(:local-nicknames /d' \
+    -e 's/digits:shortest-digits/elisp:sxcl--shortest-digits/g' \
+    -e 's/digits:fixed-digits/elisp:sxcl--fixed-digits/g' \
+    "$MISER_SOURCE/tests/lisp/format.lisp" > "$out/format-tests.lisp"
+# Skip the host cross-compiler setup and call SXCL's public CL entry points.
+{
+    echo '(defpackage :sxcl-pprint-tests (:use :cl))'
+    echo '(in-package :sxcl-pprint-tests)'
+    sed -n '/^(defvar \*checks\*/,$ {
+        s/miser-internal\/pprint\/pprint:write-object/prin1/g
+        s/miser-internal\/pprint\/pprint://g
+        p
+    }' "$MISER_SOURCE/tests/pprint.lisp"
+} > "$out/pprint-tests.lisp"
+for mode in source compile reload; do
+    SXCL_IR_MODE=$mode "${editor[@]}" -l "$base/tests/symacs/miser-tests.el"
+    SXCL_IR_MODE=$mode "${editor[@]}" -l "$base/tests/symacs/miser-library-tests.el"
+done

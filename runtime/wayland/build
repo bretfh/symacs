@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+inc=${SXCL_BUILD_ROOT:-$PWD/runtime/.build}
+out=$inc/wayland
+src=$PWD/runtime/wayland
+test -x "$inc/tty/src/sxemacs" || tools/build --tty
+module_current() {
+  [[ $out/paint.elc -nt $src/paint.el && -f $out/sxview.so && $out/sxtreesit.so -nt $src/../treesit.c ]] || return 1
+  for file in "$src"/{build,clipboard.c,clipboard.h,draw.c,icons.awk,module.c,view.h,view.c} \
+              etc/toolbar/*-up.xpm "$inc"/tty/src/{config.h,sxemacs}; do
+    [[ $out/sxview.so -nt $file ]] || return 1
+  done
+}
+if [[ ${1-} == --if-needed ]] && module_current; then exit 0; fi
+if [[ ${1-} != --inside ]]; then
+  exec guix shell gcc-toolchain gmp ncurses pkg-config tree-sitter cairo pango fontconfig font-gnu-unifont wayland wayland-protocols libxkbcommon libunistring -- bash "$src/build" --inside
+fi
+mkdir -p "$out"
+exec 9<"$out"
+flock 9
+# Compile the hot per-glyph and per-span Elisp against this editor.
+SXCL_PAINT_SOURCE="$src/paint.el" SXCL_PAINT_OUTPUT="$out/paint.elc.tmp" \
+  "$inc/tty/src/sxemacs" -vanilla -batch -eval \
+  '(progn (require (quote bytecomp))
+          (let ((byte-compile-warnings nil))
+            (flet ((byte-compile-dest-file (file) (getenv "SXCL_PAINT_OUTPUT")))
+              (unless (byte-compile-file (getenv "SXCL_PAINT_SOURCE")) (kill-emacs 1)))))'
+mv -f "$out/paint.elc.tmp" "$out/paint.elc"
+gcc -std=gnu17 -O2 -Wall -fno-strict-aliasing -fPIC -shared -I"$inc/tty/src" -I"$inc/tty" \
+  -I"$inc/source/src" -I"$inc/source" -o "$out/sxtreesit.so.tmp" "$src/../treesit.c" \
+  -ldl -lunistring $(pkg-config --cflags --libs tree-sitter)
+mv -f "$out/sxtreesit.so.tmp" "$out/sxtreesit.so"
+LC_ALL=C awk -f "$src/icons.awk" etc/toolbar/*-up.xpm > "$out/icons.h"
+protocols=$(pkg-config --variable=pkgdatadir wayland-protocols)
+xdg=$protocols/stable/xdg-shell/xdg-shell.xml
+activation=$protocols/staging/xdg-activation/xdg-activation-v1.xml
+wayland-scanner client-header "$activation" "$out/activation.h"
+wayland-scanner private-code "$activation" "$out/activation.c"
+input=$protocols/unstable/text-input/text-input-unstable-v3.xml
+wayland-scanner client-header "$input" "$out/text-input.h"
+wayland-scanner private-code "$input" "$out/text-input.c"
+primary=$protocols/unstable/primary-selection/primary-selection-unstable-v1.xml
+fractional=$protocols/staging/fractional-scale/fractional-scale-v1.xml
+viewporter=$protocols/stable/viewporter/viewporter.xml
+wayland-scanner client-header "$fractional" "$out/fractional.h"
+wayland-scanner private-code "$fractional" "$out/fractional.c"
+wayland-scanner client-header "$viewporter" "$out/viewporter.h"
+wayland-scanner private-code "$viewporter" "$out/viewporter.c"
+wayland-scanner client-header "$primary" "$out/primary.h"
+wayland-scanner private-code "$primary" "$out/primary.c"
+decoration=$protocols/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml
+wayland-scanner client-header "$decoration" "$out/decoration.h"
+wayland-scanner private-code "$decoration" "$out/decoration.c"
+wayland-scanner client-header "$xdg" "$out/xdg.h"
+wayland-scanner private-code "$xdg" "$out/xdg.c"
+gcc -std=gnu17 -O2 -Wall -fno-strict-aliasing -fPIC -I"$inc/tty/src" -I"$inc/tty" \
+  -I"$inc/source/src" -I"$inc/source" -c "$src/module.c" -o "$out/module.o"
+fonts=${SXCL_UNIFONT:-$GUIX_ENVIRONMENT/share/fonts/opentype}
+unifont=$(realpath "$fonts/unifont.otf")
+upper=$(realpath "$fonts/unifont_upper.otf")
+gcc -std=gnu17 -O2 -Wall -Wextra -fPIC -shared -I"$out" \
+  -DSXCL_UNIFONT="\"$unifont\"" -DSXCL_UNIFONT_UPPER="\"$upper\"" -o "$out/sxview.so.tmp" \
+  "$out/module.o" "$out/text-input.c" "$src/draw.c" "$src/view.c" "$src/clipboard.c" "$out/primary.c" "$out/xdg.c" "$out/decoration.c" \
+  "$out/fractional.c" "$out/viewporter.c" "$out/activation.c" \
+  -lunistring $(pkg-config --cflags --libs wayland-client wayland-cursor xkbcommon cairo pangocairo fontconfig)
+mv -f "$out/sxview.so.tmp" "$out/sxview.so"

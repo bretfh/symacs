@@ -201,7 +201,8 @@ down."
   (let ((info-path-envval (getenv "INFOPATH")))
     (paths-uniq-append
      (append
-      (list (paths-find-emacs-directory roots "share/" "info" nil configure-info-directory))
+      (let ((shared (paths-find-emacs-directory roots "share/" "info" nil configure-info-directory)))
+        (and shared (list shared)))
       (let ((info-directory
 	     (or (paths-find-version-archindep-directory
 		  roots "info" nil configure-info-directory)

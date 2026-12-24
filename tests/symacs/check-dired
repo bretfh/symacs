@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Run the same Dired and WDired client in separate disposable directories.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+base=$(cd "$(dirname "$0")/../.." && pwd)
+port=$base/runtime
+root=${SXCL_BUILD_ROOT:-$port/.build}
+out=$root/dired
+mkdir -p "$out/home"
+export HOME=$out/home
+gnu=(guix shell emacs-minimal -- emacs)
+if [[ -n ${GNU_EMACS:-} ]]; then gnu=("$GNU_EMACS"); fi
+
+# Use the real startup path with a private staged source set.
+"$base/tools/stage-dired" "$out/gnu-dired"
+if [[ ! -e $out/tty ]]; then ln -s ../tty "$out/tty"; fi
+export SXCL_BUILD_ROOT=$out
+sx=("$base/tools/run" --source -batch)
+cp "$base/tests/symacs/dired-tests.el" "$out/client.el"
+check_directory() {
+    local name=$1 ext=$2
+    shift 2
+    SXCL_FIXTURE=$(mktemp -d "$out/$name.XXXXXX")
+    export SXCL_FIXTURE
+    mkdir "$SXCL_FIXTURE/sub"
+    printf 'sample\n' > "$SXCL_FIXTURE/file 2"
+    touch "$SXCL_FIXTURE/file 10" "$SXCL_FIXTURE/.hidden"
+    "$@" -l "$out/client.$ext" -f sxcl-test-dired </dev/null >"$out/$name.txt"
+    test -s "$out/$name.txt"
+}
+check_directory gnu el "${gnu[@]}" -Q --batch
+check_directory sxcl el "${sx[@]}"
+diff -uB "$out/gnu.txt" "$out/sxcl.txt"
+"${sx[@]}" -eval "(progn (require 'dired) (require 'wdired))" -f batch-byte-compile "$out/client.el" </dev/null
+test "$out/client.elc" -nt "$out/client.el"
+check_directory compiled elc "${sx[@]}"
+diff -uB "$out/gnu.txt" "$out/compiled.txt"
+# Test the SXCL command against the very same buffer, marks and kill ring.
+"${sx[@]}" -eval '
+  (let* ((dir (file-name-as-directory (getenv "SXCL_FIXTURE")))
+         (dired-listing-switches "-AFhlv --group-directories-first")
+         (first (expand-file-name "file 10" dir))
+         (second (expand-file-name ".hidden" dir)))
+    (dired dir)
+    (dolist (file (list second first))
+      (unless (dired-goto-file file) (error "Missing %s" file))
+      (dired-mark 1))
+    (let ((files (dired-get-marked-files)))
+      (unless (= (length files) 2) (error "Expected two marked files"))
+      (dolist (compiled (list nil t))
+        (when compiled
+          (sxcl-load-file (expand-file-name "directory.lisp" sxcl-directory) t))
+        (garbage-collect)
+        (let ((expected (mapconcat (function identity) files "\n")))
+          (unless (equal (sxcl-eval-string "(directory:copy-paths)" compiled)
+                         (list expected 2))
+            (error "Lost Dired selection"))
+          (setq kill-ring nil)
+          (call-interactively (quote directory:copy-paths))
+          (unless (equal (car kill-ring) expected)
+            (error "Lost interactive Dired paths"))))))' </dev/null
+printf '\nGNU Dired and WDired match for directory visits, marks, refresh, copy, rename and abort\n'

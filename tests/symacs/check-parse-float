@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Test an unmodified library that uses Alexandria during compilation.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+base=$(cd "$(dirname "$0")/../.." && pwd)
+port=$base/runtime
+export ALEXANDRIA_SOURCE=${1:-${ALEXANDRIA_SOURCE:-}}
+export PARSE_FLOAT_SOURCE=${2:-${PARSE_FLOAT_SOURCE:-}}
+if [[ ! -r "$ALEXANDRIA_SOURCE/alexandria.asd" || ! -r "$PARSE_FLOAT_SOURCE/tests/parse-float.lisp" ]]; then
+    echo "usage: tests/symacs/check-parse-float /path/to/alexandria /path/to/parse-float" >&2
+    exit 2
+fi
+export SXCL_PARSE_OUTPUT=${SXCL_BUILD_ROOT:-$port/.build}/parse-float
+if [[ -n ${SXCL_TEST_EXECUTABLE:-} ]]; then SXCL_PARSE_OUTPUT+=-external; fi
+mkdir -p "$SXCL_PARSE_OUTPUT"
+work=$(mktemp -d "$SXCL_PARSE_OUTPUT/test.XXXXXXXX")
+export HOME=$work XDG_CACHE_HOME=$work/cache
+export CL_SOURCE_REGISTRY='(:source-registry :ignore-inherited-configuration)'
+export ASDF_OUTPUT_TRANSLATIONS='(:output-translations :ignore-inherited-configuration)'
+cp -R "$ALEXANDRIA_SOURCE"/. "$work/alexandria"
+export ALEXANDRIA_SOURCE=$work/alexandria
+PARSE_FLOAT_SOURCE=$(realpath "$PARSE_FLOAT_SOURCE")
+dependency=$ALEXANDRIA_SOURCE/alexandria-1/definitions.lisp
+chmod u+w "$dependency"
+compiled_files() {
+    find "$XDG_CACHE_HOME" -name '*.sxclc' -printf '%p %T@\n' | sort
+}
+for mode in source build cached change load; do
+    if [[ $mode == change ]]; then
+        printf '\n;; changed input\n' >>"$dependency"
+    fi
+    SXCL_PARSE_MODE=$mode "${SXCL_TEST_EXECUTABLE:-$base/symacs}" -Q --batch \
+        -l "$base/tests/symacs/parse-float-tests.el" </dev/null
+    case $mode in
+        build)
+            compiled_files >"$work/before"
+            test "$(wc -l <"$work/before")" = 24 ;;
+        cached) compiled_files | cmp "$work/before" - ;;
+        change)
+            compiled_files >"$work/after"
+            for unit in definitions parse-float; do
+                grep "/$unit.sxclc " "$work/after" | grep -Fvx -f "$work/before"
+            done ;;
+        load) compiled_files | cmp "$work/after" - ;;
+    esac
+done

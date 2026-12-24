@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Only package source belongs on SXCL's load path. Magit Section, Llama
+# and Transient already ship with the compiler browser and command menu.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+base=$(cd "$(dirname "$0")/.." && pwd)
+out=${1:?destination directory}
+mkdir -p "$out"
+sources=("${@:2}")
+if [[ ${#sources[@]} == 0 ]]; then
+    stores=$(guix build emacs-magit emacs-with-editor emacs-dash)
+    readarray -t sources <<< "$stores"
+fi
+for store in "${sources[@]}"; do
+    for lib in "$store"/share/emacs/site-lisp/*/*.el; do
+        case ${lib##*/} in
+            magit-section.el|*-pkg.el|*-autoloads.el) continue ;;
+            magit*.el|git-*.el|with-editor.el|dash.el) install -m644 "$lib" "$out/" ;;
+        esac
+    done
+done
+for lib in magit magit-status git-commit with-editor dash; do
+    test -s "$out/$lib.el" || { echo "Missing $lib.el in Guix sources" >&2; exit 1; }
+done
+# Magit 4.5.0 tests a GNU Emacs release number. Keep its Git and
+# environment checks and use the editor's capability check for this build.
+# A future release needs its own review before taking this path.
+if grep -qxF ';; Package-Version: 4.5.0' "$out/magit.el"; then
+    guard='  (when (version< emacs-version magit--minimal-emacs)'
+    grep -qxF "$guard" "$out/magit.el" || {
+        echo "Magit 4.5.0 startup checks changed" >&2
+        exit 1
+    }
+    sed -i 's/^  (when (version< emacs-version magit--minimal-emacs)$/  (when (if (fboundp (quote sxcl-magit-check-commands))\n            (sxcl-magit-check-commands)\n          (version< emacs-version magit--minimal-emacs))/' "$out/magit.el"
+fi
+exec bash "$base/tools/stage-gnu" "$out" \
+    add-log autorevert diff diff-mode elp filenotify imenu log-edit newcomment \
+    pcvs-util server smerge-mode track-changes uniquify vc vc-dir vc-dispatcher \
+    vc-git vc-hooks which-func

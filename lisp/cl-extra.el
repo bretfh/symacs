@@ -802,7 +802,10 @@ This also does some trivial optimizations to make the form prettier."
 			 (lambda (x)
 			   (cons (car x) (cl-macroexpand-body (cdr x) env))))
 			(cdddr form))))
-	((memq (car form) '(quote function))
+	;; A quoted lambda is data. In particular its load-time forms
+	;; must never run while expanding the enclosing definition.
+	((eq (car form) 'quote) form)
+	((eq (car form) 'function)
 	 (if (eq (car-safe (nth 1 form)) 'lambda)
 	     (let ((body (cl-macroexpand-body (cddadr form) env)))
 	       (if (and cl-closure-vars (eq (car form) 'function)

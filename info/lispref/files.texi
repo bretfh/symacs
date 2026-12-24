@@ -380,7 +380,9 @@ against I/O errors while saving by writing the new file to a temporary
 name instead of the name it is supposed to have, and then renaming it to
 the intended name after it is clear there are no errors.  This procedure
 prevents problems such as a lack of disk space from resulting in an
-invalid file.
+invalid file.  The buffer stays modified if writing the temporary file
+or renaming it fails.  For a symbolic link, SXCL replaces the target
+and preserves the link.
 
 As a side effect, backups are necessarily made by copying.  @xref{Rename
 or Copy}.  Yet, at the same time, saving a precious file always breaks
@@ -495,9 +497,9 @@ If @var{visit} is a string, it specifies the file name to visit.  This
 way, you can write the data to one file (@var{filename}) while recording
 the buffer as visiting another file (@var{visit}).  The argument
 @var{visit} is used in the echo area message and also for file locking;
-@var{visit} is stored in @code{buffer-file-name}.  This feature is used
-to implement @code{file-precious-flag}; don't use it yourself unless you
-really know what you're doing.
+@var{visit} is stored in @code{buffer-file-name}.  A successful write
+marks the buffer unmodified immediately, even if you plan to rename
+the output file later.
 
 The function @code{write-region} converts the data which it writes to
 the appropriate file formats specified by @code{buffer-file-format}.

@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Exercise a real Slynk connection and SBCL's ASDF, separate from check-asdf.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+src=$(realpath "${1:?usage: tests/symacs/check-sly SLY-SOURCE}")
+cd "$(dirname "$0")/../.."
+work=$(mktemp -d "$PWD/runtime/.build/sly-test.XXXXXXXX")
+tools/stage-sly "$src" "$work/client"
+export SYMACS_SLY_TEST="$work"
+export HOME="$work" XDG_CONFIG_HOME="$work/config" XDG_CACHE_HOME="$work/cache"
+export CL_SOURCE_REGISTRY='(:source-registry :ignore-inherited-configuration)'
+cat > "$work/symacs-probe.asd" <<'LISP'
+(asdf:defsystem "symacs-probe"
+  :components ((:file "probe"))
+  :perform (test-op (op system)
+             (assert (= 42 (uiop:symbol-call :symacs-probe :answer)))
+             (setf (symbol-value (find-symbol "*TESTED*" :symacs-probe)) t)))
+LISP
+cat > "$work/probe.lisp" <<'LISP'
+(defpackage :symacs-probe (:use :cl) (:export :answer :*tested*))
+(in-package :symacs-probe)
+(defvar *tested* nil)
+(defun answer () (* 6 7))
+LISP
+cat > "$work/check.el" <<'ELISP'
+(setq inferior-lisp-program "sbcl")
+(call-interactively 'sly)
+(let ((attempt 0))
+  (while (and (< attempt 300) (not (sly-connected-p)))
+    (accept-process-output nil 0 100)
+    (setq attempt (1+ attempt))))
+(unless (sly-connected-p) (error "SLY did not connect"))
+(defun check-sly-eval (form expected)
+  (let ((result (sly-eval (list 'slynk:eval-and-grab-output form) "CL-USER")))
+    (unless (equal (cadr result) expected)
+      (error "For %s expected %s, received %S" form expected result))))
+(check-sly-eval "(list (lisp-implementation-type) (+ 20 22))" "(\"SBCL\" 42)")
+(check-sly-eval
+ (format "(progn (asdf:load-asd #P%S)
+                 (asdf:load-system :symacs-probe)
+                 (asdf:test-system :symacs-probe)
+                 (list (uiop:symbol-call :symacs-probe :answer)))"
+         (expand-file-name "symacs-probe.asd" (getenv "SYMACS_SLY_TEST")))
+ "(42)")
+(check-sly-eval "(list symacs-probe:*tested* (symacs-probe:answer))" "(T 42)")
+(with-temp-buffer
+  (lisp-mode)
+  (sly-mode 1)
+  (insert "(defun symacs-probe:answer () 43)")
+  (let ((command (key-binding "\C-x\C-e")))
+    (unless (eq command 'sly-eval-last-expression)
+      (error "Unexpected SLY binding: %S" command))
+    (command-execute command))
+  ;; The editor command sends its request asynchronously.
+  (let ((attempt 0) result)
+    (while (and (< attempt 50) (not (equal result "(43)")))
+      (accept-process-output nil 0 100)
+      (setq result (cadr (sly-eval '(slynk:eval-and-grab-output
+                                     "(list (symacs-probe:answer))") "CL-USER")))
+      (setq attempt (1+ attempt)))
+    (unless (equal result "(43)") (error "Stale definition: %S" result))))
+(princ "SLY, SBCL, ASDF load/test and live buffer redefinition passed\n")
+ELISP
+timeout 60 ./symacs -Q --compiled --batch -l "$work/client/activate.el" \
+    -l "$work/check.el" 2>&1 | tee "$work/client.log"
+if grep -q 'Error in process filter' "$work/client.log"; then exit 1; fi

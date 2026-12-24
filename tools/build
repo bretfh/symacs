@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# A separate source snapshot keeps autoreconf and generated Lisp out of Git.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+case ${1:-} in
+    --wayland)
+        [[ $# == 1 ]] || { echo 'usage: tools/build [--tty|--wayland]' >&2; exit 2; }
+        tools/build --tty
+        exec runtime/wayland/build --if-needed ;;
+    --tty) shift ;;
+esac
+if [ "${1:-}" != --inside ]; then
+    [[ $# == 0 ]] || { echo 'usage: tools/build [--tty|--wayland]' >&2; exit 2; }
+    exec guix shell gcc-toolchain make patch libtool autoconf automake pkg-config rsync \
+        texinfo@6.8 ncurses bison flex gmp libunistring nettle -- bash tools/build --inside
+fi
+base=$PWD
+port=$base/runtime
+if [[ -f SXCL-SOURCES ]]; then
+    read -r rev < SXCL-SOURCES
+    rev=${rev:0:12}
+else
+    rev=$(git rev-parse --short HEAD)
+fi
+out=${SXCL_BUILD_ROOT:-$port/.build}
+mapfile -t options < tools/configure-flags
+mkdir -p "$out/source" "$out/tty"
+out=$(cd "$out" && pwd)
+exec 9<"$out/source"
+flock 9
+tools/stage-dired "$out/gnu-dired"
+tools/stage-editor "$out/gnu-editor"
+tools/stage-org "$out/org-runtime"
+tools/stage-magit "$out/magit-runtime"
+unset PHAMMER HAMMER EMACSLOADPATH EMACSNATIVELOADPATH
+stage() {
+    local log="$out/$1.log"
+    shift
+    echo "Building Symacs ($log)" >&2
+    "$@" >"$log" 2>&1 || { tail -n 25 "$log" >&2; exit 1; }
+}
+# Use working files, including unstaged edits. Leave generated files and
+# unchanged timestamps alone so make can do its own dependency tracking.
+source_files() {
+    if [[ ! -f SXCL-SOURCES ]]; then
+        if [[ $1 == bootstrap ]]; then
+            git ls-files -z -- autogen.sh configure.ac '*.am' 'm4/*' configgmp.*
+        else
+            git ls-files -z -- . ':!runtime' ':!tools' ':!tests/symacs' ':!examples' ':!tests/wayland'
+        fi
+        return
+    fi
+    local path
+    while IFS= read -r path; do
+        case $path in
+            runtime/*) continue ;;
+            /*|../*|*/../*|..|*/..) echo "Invalid source path $path" >&2; return 1 ;;
+        esac
+        [[ ! -d $path ]] || continue
+        if [[ $1 == bootstrap ]]; then
+            case $path in
+                autogen.sh|configure.ac|*.am|m4/*|configgmp.*) ;;
+                *) continue ;;
+            esac
+        fi
+        printf '%s\0' "$path"
+    done < <(tail -n +2 SXCL-SOURCES)
+}
+source_files runtime | rsync -clp --from0 --files-from=- ./ "$out/source/"
+bootstrap=$({
+    source_files bootstrap | xargs -0 sha256sum --
+    readlink -f "$(command -v autoreconf)" "$(command -v automake)" "$(command -v libtoolize)"
+} | sha256sum)
+cd "$out/source"
+if [[ ! -x configure || ! -f .bootstrap-key || $(<.bootstrap-key) != "$bootstrap" || ${SXCL_RECONFIGURE:-} == 1 ]]; then
+    stage bootstrap env GIT=false bash autogen.sh
+    echo "$bootstrap" > .bootstrap-key
+fi
+cd "$out/tty"
+config=$(printf '%s\0' "$bootstrap" "$GUIX_ENVIRONMENT" "${options[@]}" \
+    "${CC:-}" "${CFLAGS:-}" "${CPPFLAGS:-}" "${LDFLAGS:-}" | sha256sum)
+if [[ ! -f Makefile || ! -f config.status || ! -f src/config.h || ! -f .configure-key ||
+      $(<.configure-key) != "$config" || ${SXCL_RECONFIGURE:-} == 1 ]]; then
+    stage "configure" bash ../source/configure "${options[@]}"
+    echo "$config" > .configure-key
+fi
+stage "make" make -j"${JOBS:-6}"
+# C-h i needs a local directory node even without a system INFOPATH.
+# install-info replaces a menu label by name. A renamed manual can
+# otherwise leave two entries pointing at the same Info file.
+if [[ ! -e info/dir || info/sxcl.info -nt info/dir ]] || grep -qF '* SXCL: (sxcl)' info/dir; then
+    if [[ -e info/dir ]]; then
+        install-info --remove info/sxcl.info info/dir
+    fi
+    install-info info/sxcl.info info/dir
+fi
+# An incremental dump can regenerate even the empty module autoload file
+# after the normal compilation pass. Keep batch output free of stale-file
+# diagnostics and ensure the editor reads the current generated source.
+if [[ modules/auto-autoloads.el -nt modules/auto-autoloads.elc ]]; then
+    src/sxemacs -vanilla -batch -f batch-byte-compile \
+        "$PWD/modules/auto-autoloads.el" >> "$out/make.log" 2>&1 </dev/null
+fi
+bash "$base/tools/make-image" "$PWD/src" "$PWD/src/sxcl" "$port" "$out" "$rev"
+if [[ ! -f "$out/asdf.sxclc" || "$base/tools/asdf.patch" -nt "$out/asdf.lisp" ||
+      "$base/tools/stage-asdf" -nt "$out/asdf.lisp" || "$out/asdf.lisp" -nt "$out/asdf.sxclc" ||
+      "$port/sxcl-compile.el" -nt "$out/asdf.sxclc" || src/sxemacs -nt "$out/asdf.sxclc" ]]; then
+    stage asdf-source bash "$base/tools/stage-asdf" "$out"
+    stage asdf "$out/tty/src/sxcl" -Q --source --batch -l "$base/tools/compile-asdf.el"
+fi
+echo "$out/tty/src/sxcl"

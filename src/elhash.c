@@ -32,7 +32,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
 #include "ent/ent.h"
 
 Lisp_Object Qhash_tablep;
-static Lisp_Object Qhashtable, Qhash_table, Qsxcl_eql, Qsxcl_complex;
+static Lisp_Object Qhashtable, Qhash_table, Qsxcl_eql, Qsxcl_equal, Qsxcl_complex;
 static Lisp_Object Qweakness, Qvalue, Qkey_or_value, Qkey_and_value;
 static Lisp_Object Vall_weak_hash_tables;
 static Lisp_Object Qrehash_size, Qrehash_threshold;
@@ -147,7 +147,8 @@ static int sxcl_real_equal(Lisp_Object a, Lisp_Object b)
 	if (EQ(a, b))
 		return 1;
 	if (FLOATP(a) && FLOATP(b))
-		return XFLOAT_DATA(a) == XFLOAT_DATA(b)
+		return XFLOAT(a)->single == XFLOAT(b)->single
+			&& XFLOAT_DATA(a) == XFLOAT_DATA(b)
 			&& signbit(XFLOAT_DATA(a)) == signbit(XFLOAT_DATA(b));
 	return (BIGZP(a) || BIGQP(a)) && internal_equal(a, b, 0);
 }
@@ -182,6 +183,35 @@ Compare A and B by Common Lisp EQL, as in SXCL hash tables.
       (a, b))
 {
 	return sxcl_eql(a, b) ? Qt : Qnil;
+}
+
+/* The editor's EQUAL collapses equal-valued floats of different
+   formats. CL uses EQL at numeric leaves, also within list keys. */
+static int sxcl_equal_key(Lisp_Object a, Lisp_Object b, int depth)
+{
+	if (depth > 200)
+		error("Stack overflow in equal");
+	while (CONSP(a) && CONSP(b)) {
+		QUIT;
+		if (EQ(a, b))
+			return 1;
+		if (!sxcl_equal_key(XCAR(a), XCAR(b), depth + 1))
+			return 0;
+		a = XCDR(a);
+		b = XCDR(b);
+	}
+	if (EQ(a, b))
+		return 1;
+	if (FLOATP(a) || FLOATP(b) || sxcl_complex_p(a) || sxcl_complex_p(b))
+		return sxcl_eql(a, b);
+	if (VECTORP(a) || HASH_TABLEP(a))
+		return 0;
+	return internal_equal(a, b, depth);
+}
+
+static int sxcl_equal(Lisp_Object a, Lisp_Object b)
+{
+	return sxcl_equal_key(a, b, 0);
 }
 
 static int lisp_object_equal_equal(Lisp_Object obj1, Lisp_Object obj2)
@@ -322,6 +352,8 @@ print_hash_table(Lisp_Object obj, Lisp_Object printcharfun, int escapeflag)
 		write_c_string(" test eq", printcharfun);
 	else if (ht->test_function == lisp_object_equal_equal)
 		write_c_string(" test equal", printcharfun);
+	else if (ht->test_function == sxcl_equal)
+		write_c_string(" test sxcl-equal", printcharfun);
 	else if (ht->test_function == sxcl_eql)
 		write_c_string(" test sxcl-eql", printcharfun);
 	else if (ht->test_function == lisp_object_eql_equal)
@@ -427,6 +459,11 @@ make_standard_lisp_hash_table(
 	case HASH_TABLE_EQ:
 		test_function = 0;
 		hash_function = 0;
+		break;
+
+	case HASH_TABLE_SXCL_EQUAL:
+		test_function = sxcl_equal;
+		hash_function = lisp_object_equal_hash;
 		break;
 
 	case HASH_TABLE_SXCL_EQL:
@@ -624,7 +661,7 @@ hash_table_test_validate(Lisp_Object keyword, Lisp_Object value,
 		return 1;
 	if (EQ(value, Qeq))
 		return 1;
-	if (EQ(value, Qequal))
+	if (EQ(value, Qequal) || EQ(value, Qsxcl_equal))
 		return 1;
 	if (EQ(value, Qeql) || EQ(value, Qsxcl_eql))
 		return 1;
@@ -642,6 +679,8 @@ static enum hash_table_test decode_hash_table_test(Lisp_Object obj)
 		return HASH_TABLE_EQ;
 	if (EQ(obj, Qequal))
 		return HASH_TABLE_EQUAL;
+	if (EQ(obj, Qsxcl_equal))
+		return HASH_TABLE_SXCL_EQUAL;
 	if (EQ(obj, Qsxcl_eql))
 		return HASH_TABLE_SXCL_EQL;
 	if (EQ(obj, Qeql))
@@ -1182,13 +1221,14 @@ Return the number of entries in HASH-TABLE.
 
 DEFUN("hash-table-test", Fhash_table_test, 1, 1, 0,	/*
 Return the test function of HASH-TABLE.
-This can be one of `eq', `eql', `sxcl-eql' or `equal'.
+The native tests are eq, eql, equal, sxcl-eql and sxcl-equal.
 */
       (hash_table))
 {
 	hash_table_test_f fun = xhash_table(hash_table)->test_function;
 
-	return (fun == sxcl_eql ? Qsxcl_eql :
+	return (fun == sxcl_equal ? Qsxcl_equal :
+		fun == sxcl_eql ? Qsxcl_eql :
 		fun == lisp_object_eql_equal ? Qeql :
 		fun == lisp_object_equal_equal ? Qequal : Qeq);
 }
@@ -1772,6 +1812,7 @@ void syms_of_elhash(void)
 
 	DEFSUBR(Fsxcl_eql);
 	defsymbol(&Qsxcl_eql, "sxcl-eql");
+	defsymbol(&Qsxcl_equal, "sxcl-equal");
 	defsymbol(&Qsxcl_complex, "sxcl-complex");
 	DEFSUBR(Fhash_table_p);
 	DEFSUBR(Fmake_hash_table);

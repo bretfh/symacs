@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Bootstrap all compiler modules together, then rebuild the whole library twice.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+base=$(cd "$(dirname "$0")/../.." && pwd)
+port=$base/runtime
+root=${SXCL_BUILD_ROOT:-$port/.build}
+out=$root/compiler-chain
+mkdir -p "$out"/{home,a,b,c}
+export HOME=$out/home
+unset EMACSLOADPATH EMACSNATIVELOADPATH SXCL_COMPILED_LIBRARY
+editor=("$root/tty/src/sxemacs" -vanilla -batch -l "$port/sxcl.el")
+build_stage() {
+    SXCL_BUILD_ROOT=$out/$1 SXCL_OUTPUT=$out/$2 "${editor[@]}" -eval '
+      (let ((*gensym-counter* 0))
+        (if sxcl-compiled-library
+            (dolist (name (quote (sxcl--parse-parameters sxcl--expand sxcl--emit-form)))
+              (unless (eq (type-of (symbol-function name)) (quote sxcl-closure))
+                (error "Missing compiler function %S" name)))
+          ;; Restore all three Elisp seeds together for the first generation.
+          (dolist (module (quote ("lambda" "expand" "emit")))
+            (load (sxcl--library-file module nil) nil t t)))
+        (let ((process-environment
+               (cons (concat "SXCL_BUILD_ROOT=" (getenv "SXCL_OUTPUT")) process-environment)))
+          (sxcl-compile-library))
+        (dolist (module sxcl-library) (princ module) (terpri))
+        (dolist (entry sxcl-lge-modules)
+          (princ (concat "lge/" (car entry))) (terpri)))' </dev/null |
+        sed '/^$/d' >"$out/$2.list"
+    test -s "$out/$2.list"
+}
+build_stage a a
+export SXCL_COMPILED_LIBRARY=1
+build_stage a b
+build_stage b c
+cmp "$out/a.list" "$out/b.list"
+cmp "$out/b.list" "$out/c.list"
+while read -r module; do
+    # The interpreted seeds allocate extra temporary symbols. Only ignore
+    # the decimal suffix in the reader's definition of a private #:G symbol.
+    # Keep every #N= identity, #N# reference and instruction byte intact.
+    for stage in a b; do
+        LC_ALL=C sed -E 's/(#[0-9]+=#:G)[0-9]+\b/\1/g' "$out/$stage/$module.sxclc" \
+            > "$out/$stage/$module.normalized"
+    done
+    cmp "$out/a/$module.normalized" "$out/b/$module.normalized"
+    cmp "$out/b/$module.sxclc" "$out/c/$module.sxclc"
+done <"$out/c.list"
+SXCL_BUILD_ROOT=$out/c "${editor[@]}" -l "$base/tests/symacs/fixtures/load.el" -l "$base/tests/symacs/check.el" -l "$base/tests/symacs/semantics.el" \
+    -l "$base/tests/symacs/workspace-tests.el" -l "$base/tests/symacs/package-tests.el" -l "$base/tests/symacs/object-tests.el" </dev/null
+SXCL_BUILD_ROOT=$out/c "${editor[@]}" -l "$port/lge/import.el" -l "$base/tests/symacs/lge/library-tests.el" </dev/null
+echo "All $(wc -l < "$out/c.list") units match the seed modulo gensym suffixes and match byte for byte across fresh SXCL builds."

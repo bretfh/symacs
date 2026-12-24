@@ -89,6 +89,9 @@ struct buffer_text {
 				   changed.  */
 	long save_modiff;	/* Previous value of modiff, as of last
 				   time buffer visited or saved a file.  */
+	/* Undo must distinguish saves even on coarse timestamp filesystems.
+	   All indirect buffers edit this same text. */
+	unsigned int save_generation;
 
 #ifdef MULE
 	/* We keep track of a "known" region for very fast access.
@@ -198,7 +201,13 @@ struct buffer {
 	   -1 means visited file was nonexistent.
 	   0  means visited file modtime unknown; in no case complain
 	   about any mismatch on next save attempt.  */
-	int modtime;
+	time_t modtime;
+	/* Local visits retain the stat details that the two-word Lisp
+	   time representation cannot express.  -1 means seconds only. */
+	int modtime_nsec;
+	dev_t visited_device;
+	ino_t visited_inode;
+	off_t visited_size;
 
 	/* the value of text->modiff at the last auto-save.  */
 	long auto_save_modified;

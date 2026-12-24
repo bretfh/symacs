@@ -2592,38 +2592,28 @@ After saving the buffer, run `after-save-hook'."
     (let ((dir (file-name-directory buffer-file-name)))
       (if (and file-precious-flag
 	       (file-writable-p dir))
-	  ;; If file is precious, write temp name, then rename it.
-	  ;; This requires write access to the containing dir,
-	  ;; which is why we don't try it if we don't have that access.
-	  (let ((realname buffer-file-name)
-		tempname nogood i succeed
-		(old-modtime (visited-file-modtime)))
-	    (setq i 0)
-	    (setq nogood t)
-	    ;; Find the temporary name to write under.
-	    (while nogood
-	      (setq tempname (format "%s#tmp#%d" dir i))
-	      (setq nogood (file-exists-p tempname))
-	      (setq i (1+ i)))
+	  ;; Publish beside the target so rename is on the same filesystem.
+	  ;; Until it succeeds, keep the old visit and all unsaved edits.
+	  (let* ((target (file-chase-links buffer-file-name))
+		 (modes (or (file-modes target)
+			    (logand (default-file-modes) #o666)))
+		 (tick (buffer-modified-tick))
+		 (tempname (make-temp-file
+			    (expand-file-name ".sxcl-save-" (file-name-directory target)))))
 	    (unwind-protect
-		(progn (clear-visited-file-modtime)
-		       (write-region (point-min) (point-max)
-				     tempname nil realname
-				     buffer-file-truename)
-		       (setq succeed t))
-	      ;; If writing the temp file fails,
-	      ;; delete the temp file.
-	      (or succeed
-		  (progn
-		    (delete-file tempname)
-		    (set-visited-file-modtime old-modtime))))
-	    ;; Since we have created an entirely new file
-	    ;; and renamed it, make sure it gets the
-	    ;; right permission bits set.
-	    (setq setmodes (file-modes buffer-file-name))
-	    ;; We succeeded in writing the temp file,
-	    ;; so rename it.
-	    (rename-file tempname buffer-file-name t))
+		(progn
+		  (write-region (point-min) (point-max) tempname nil 'silent
+				buffer-file-truename)
+		  (unless (= tick (buffer-modified-tick))
+		    (error "Buffer changed while saving %s" target))
+		  (when (file-directory-p target)
+		    (error "Cannot replace directory %s" target))
+		  (set-file-modes tempname (logand modes #o777))
+		  (rename-file tempname target t)
+		  (setq tempname nil)
+		  (record-visited-file-save)
+		  (message "Wrote %s" buffer-file-name))
+	      (when tempname (delete-file tempname))))
 	;; If file not writable, see if we can make it writable
 	;; temporarily while we write it.
 	;; But no need to do so if we have just backed it up
@@ -3152,16 +3142,23 @@ Return nil if identical, and the new buffer if different."
 		   (save-excursion
 		     (set-buffer "*Directory*")
 		     (setq default-directory (file-name-directory file))
-		     (insert-directory file
-				       (if (file-symlink-p file) "-lL" "-l"))
+		     (when (file-exists-p file)
+		       (insert-directory file
+					 (if (file-symlink-p file) "-lL" "-l")))
 		     (setq default-directory (file-name-directory file-name))
 		     (insert-directory file-name "-l")))
 		 (yes-or-no-p (format "Recover auto save file %s? " file-name)))
-	       (switch-to-buffer (find-file-noselect file t))
-	       (let ((buffer-read-only nil))
-		 (erase-buffer)
-		 (insert-file-contents file-name nil))
-	       (after-find-file nil nil t))
+	       ;; A failed read must leave the user's live edits untouched.
+	       (let ((contents (with-temp-buffer
+				 (insert-file-contents file-name)
+				 (buffer-string))))
+		 (switch-to-buffer (find-file-noselect file t))
+		 (let ((buffer-read-only nil))
+		   (erase-buffer)
+		   (insert contents)
+		   (goto-char (point-min))
+		   (set-buffer-modified-p t))
+		 (after-find-file nil nil t)))
 	      (t (error "Recover-file cancelled.")))))))
 
 (defun recover-session ()

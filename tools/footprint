@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""Linux process tree snapshots and physical source lines for SXCL and peers."""
+# SPDX-License-Identifier: GPL-3.0-or-later
+import argparse
+import collections
+import json
+import os
+from pathlib import Path
+import select
+import shutil
+import statistics
+import subprocess as sp
+import sys
+import tarfile
+import time
+
+port = Path(__file__).resolve().parent
+root = port.parent
+build = Path(os.environ.get("SXCL_BUILD_ROOT", port / ".build")).resolve()
+out = build / "footprint"
+editor = build / "tty/src/sxemacs"
+
+
+def output(*cmd):
+    return sp.check_output(cmd, text=True).strip()
+
+
+def memory(pid):
+    """Sum actual residents, proportional share and private pages in KiB."""
+    result = collections.Counter()
+    pending = [pid]
+    while pending:
+        proc = Path('/proc') / str(pending.pop())
+        for task in (proc / 'task').iterdir():
+            try:
+                pending.extend((task / 'children').read_text().split())
+            except FileNotFoundError:
+                continue
+        result['processes'] += 1
+        for line in (proc / 'smaps_rollup').read_text().splitlines():
+            name, _, value = line.partition(':')
+            if name in ('Rss', 'Pss', 'Private_Clean', 'Private_Dirty', 'Swap'):
+                result[name] += int(value.split()[0])
+    result['USS'] = result['Private_Clean'] + result['Private_Dirty']
+    return dict(result)
+
+
+def sample(cmd, checkpoints):
+    """Process waits on stdin, so the measurement does not race process exit."""
+    start = time.monotonic()
+    p = sp.Popen(cmd, stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.STDOUT)
+    data = b''
+    result = {}
+    try:
+        for phase in checkpoints:
+            marker = ('@' + phase + '@').encode()
+            until = time.monotonic() + 20
+            while marker not in data:
+                if not select.select([p.stdout], [], [], max(0, until-time.monotonic()))[0]:
+                    raise TimeoutError((cmd[0], phase, data[-500:]))
+                chunk = os.read(p.stdout.fileno(), 4096)
+                if not chunk:
+                    raise RuntimeError((cmd[0], phase, data[-500:]))
+                data += chunk
+            data = data.split(marker, 1)[1]
+            if phase == 'ready':
+                result['ready_ms'] = round((time.monotonic() - start) * 1000, 2)
+                result['exe'] = os.readlink('/proc/%d/exe' % p.pid)
+            result[phase] = memory(p.pid)
+            p.stdin.write(b'ok\n')
+            p.stdin.flush()
+        msg, _ = p.communicate(timeout=10)
+        if p.returncode:
+            raise RuntimeError((cmd[0], msg[-500:]))
+        return result
+    finally:
+        if not p.stdin.closed:
+            p.stdin.close()
+        p.wait(timeout=10)
+
+
+def ram(rounds):
+    (out/'home').mkdir(exist_ok=True)
+    os.environ['HOME'] = str(out/'home')
+    for key in ('EMACSLOADPATH','EMACSNATIVELOADPATH','SXCL_COMPILED_LIBRARY'):
+        os.environ.pop(key, None)
+    gnu = Path(shutil.which('emacs')).resolve()
+    sbcl = Path(shutil.which('sbcl')).resolve()
+    miser = Path(os.environ['MISER']).resolve()
+    # Measure before collection, after collection, then with a verified
+    # extra MiB in a live buffer. Never compare editor buffers to CL strings.
+    elisp = '''(progn
+      (read-string "@ready@")
+      (garbage-collect)
+      (read-string "@collected@")
+      (with-temp-buffer
+        (insert (make-string 1048576 ?x))
+        (unless (= (buffer-size) 1048576) (error "incorrect size"))
+        (garbage-collect)
+        (read-string "@buffer@")))'''
+    lisp = out/'ready.lisp'
+    lisp.write_text('(format t "@ready@~%") (finish-output) (read-line)\n')
+    sx = [editor, '-vanilla', '-batch']
+    scratch = ['-batch','-l',port/'native.el','-f','sxcl-scratch']
+    cmds = {
+        'fork': sx,
+        'sxcl-source': [port/'run'] + scratch,
+        'sxcl-compiled': [port/'run','--compiled'] + scratch,
+        'gnu': [gnu, '-Q', '--batch'],
+        'miser': [miser, lisp],
+        'sbcl': [sbcl, '--noinform', '--no-sysinit', '--no-userinit', '--script', lisp]
+    }
+    rows = {name: [] for name in cmds}
+    for i in range(rounds):
+        order = list(cmds)
+        for name in order[i % len(order):] + order[:i % len(order)]:
+            cmd = cmds[name]
+            if name in ('miser','sbcl'):
+                row = sample(cmd, ['ready'])
+            else:
+                row = sample(cmd + ['-eval', elisp], ['ready','collected','buffer'])
+            rows[name].append(row)
+    images = {'gnu': list(gnu.parents[1].glob('libexec/emacs/*/*/*.pdmp')),
+              'sbcl': [sbcl.parents[1]/'lib/sbcl/sbcl.core'], 'miser': []}
+    if len(images['gnu']) != 1:
+        raise RuntimeError(('expected one emacs-minimal dump', images['gnu']))
+    files = {}
+    print('Medians in MiB. Buffer delta is paired with the collected baseline.')
+    print('runtime           ready ms    RSS    PSS    USS   PSS after GC   +1 MiB   exe+image')
+    for name, data in rows.items():
+        paths = [Path(data[0]['exe'])] + images.get(name, [editor.with_suffix('.dmp')])
+        files[name] = {str(f): f.stat().st_size for f in paths}
+        ms = statistics.median(r['ready_ms'] for r in data)
+        mem = [statistics.median(r['ready'][key] for r in data)/1024 for key in ('Rss','Pss','USS')]
+        extra = '       -        -'
+        if 'buffer' in data[0]:
+            post = statistics.median(r['collected']['Pss'] for r in data)/1024
+            delta = statistics.median(r['buffer']['Pss']-r['collected']['Pss'] for r in data)/1024
+            extra = f'{post:8.2f} {delta:8.2f}'
+        print(f'{name:16} {ms:9.1f}', *(f'{x:6.2f}' for x in mem), '   ', extra,
+              f'{sum(files[name].values())/1048576:10.2f}')
+    modules = output(port/'run', '--compiled', '-batch', '-eval',
+                     '(princ (mapconcat (quote identity) sxcl-library " "))').split()
+    units = {m: (build/(m+'.sxclc')).stat().st_size for m in modules}
+    view = build/'wayland/sxview.so'
+    wayland = view.stat().st_size if view.exists() else None
+    print(f'{len(units)} compiled units: {sum(units.values())} bytes. sxview.so: {wayland} bytes.')
+    report = {'head': output('git','rev-parse','HEAD'), 'samples': rows, 'image_bytes': files,
+              'compiled_bytes': units, 'sxview_bytes': wayland}
+    (out/'memory.json').write_text(json.dumps(report,indent=2)+'\n')
+
+
+def source_lines(gnu_source, sbcl_repo, miser_repo):
+    counts = {}
+    port_lines = {}
+    # Counts are physical lines including comments and blank lines.
+    # Read Git objects, not generated or ignored files in the working tree.
+    for label, command, dirs in [
+        ('SXEmacs b4fd747', ['git','archive','b4fd747','src','lisp'], ['src','lisp']),
+        ('SXCL', ['git','archive','HEAD','src','lisp','runtime'], ['src','lisp','runtime']),
+        ('GNU Emacs', ['zstd','-dc',gnu_source], ['src','lisp']),
+        ('SBCL 2.6.4', ['git','-C',sbcl_repo,'archive','sbcl-2.6.4','src'], ['src']),
+        ('Miser bd780c8', ['git','-C',miser_repo,'archive','bd780c8','src'], ['src'])]:
+        stats = collections.Counter()
+        with sp.Popen(command, stdout=sp.PIPE) as runner:
+            with tarfile.open(fileobj=runner.stdout, mode='r|') as archive:
+                for member in archive:
+                    parts = Path(member.name).parts
+                    if label == 'GNU Emacs':
+                        parts = parts[1:]
+                    if not member.isfile() or not parts or parts[0] not in dirs:
+                        continue
+                    ext = Path(member.name).suffix
+                    if ext not in ('.c','.h','.el','.lisp','.lisp'):
+                        continue
+                    lines = sum(1 for line in archive.extractfile(member))
+                    stats[parts[0]+':'+ext] += lines
+                    if parts[0] == 'runtime':
+                        port_lines[member.name] = lines
+            runner.stdout.read()
+            if runner.wait():
+                raise RuntimeError(command)
+        counts[label] = dict(stats)
+        print(label, sum(stats.values()), dict(sorted(stats.items())))
+    report = {'head': output('git','rev-parse','HEAD'), 'gnu_source': str(gnu_source),
+              'counts': counts, 'runtime': port_lines}
+    (out/'lines.json').write_text(json.dumps(report,indent=2)+'\n')
+
+
+if __name__ == '__main__':
+    os.chdir(root)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--rounds', type=int, default=7)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--lines', action='store_true', help='compare Git sources and GNU release')
+    mode.add_argument('--pid', type=int, help='sample one running process and its children in KiB')
+    parser.add_argument('--inside', action='store_true', help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if args.rounds < 1:
+        parser.error('expected at least one round')
+    if args.pid is not None:
+        print(json.dumps(memory(args.pid), indent=2))
+        sys.exit()
+    out.mkdir(parents=True, exist_ok=True)
+    if args.lines:
+        source_lines(os.environ.get('GNU_SOURCE') or output('guix','build','--source','emacs-minimal'),
+                     os.environ.get('SBCL_SOURCE','../../cl/sbcl'),
+                     os.environ.get('MISER_SOURCE','../../cl/miser'))
+    elif not args.inside:
+        if 'MISER' not in os.environ:
+            os.environ['MISER'] = output('guix','build','-f',port/'miser.scm')+'/bin/miser'
+        os.execvp('guix', ['guix','shell','emacs-minimal','sbcl','--',sys.executable,
+                            __file__,'--inside','--rounds',str(args.rounds)])
+    else:
+        ram(args.rounds)

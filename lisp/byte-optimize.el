@@ -1326,7 +1326,10 @@
   ;; return NIL if this opcode has no offset
   ;; OP, PTR and BYTES are used and set dynamically
   (declare (special op ptr bytes))
-  (cond ((< op byte-nth)
+  (cond ((or (= op byte-cl-arg) (and (> op 0) (< op byte-varref)))
+         (setq ptr (1+ ptr))
+         (char-to-int (aref bytes ptr)))
+        ((< op byte-cl-finit)
 	 (let ((tem (logand op 7)))
 	   (setq op (logand op 248))
 	   (cond ((eq tem 6)
@@ -1345,7 +1348,7 @@
 	((>= op byte-constant)
 	 (prog1 (- op byte-constant)	;offset in opcode
 	   (setq op byte-constant)))
-	((and (>= op byte-constant2)
+	((and (>= op byte-cl-istep)
 	      (<= op byte-goto-if-not-nil-else-pop))
 	 (setq ptr (1+ ptr))		;offset in next 2 bytes
 	 (+ (aref bytes ptr)

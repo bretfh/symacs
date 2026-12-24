@@ -1,0 +1,58 @@
+Symacs development history
+==========================
+
+2026-12-24   Unreleased
+
+  Add an optional SLY client for external SBCL sessions. Exercise
+  evaluation and ASDF operations over a live Slynk connection. Clamp
+  overlay endpoints to the underlying buffer, including when narrowed.
+
+  Connect the editor to Tree-sitter and exercise Wayland editing with
+  LGE Studio. Handle clipboard paste, Org heading visibility and local
+  file navigation in Evil.
+
+  Share arithmetic and control flow analysis across Common Lisp and
+  lexical Elisp. Specialize numeric loops in both languages and in
+  dynamic Elisp. Keep eligible locals unboxed and reuse stack space for
+  small calls. Preserve live bindings across callbacks and nonlocal exits.
+
+  Separate CL and Elisp function cells. Preserve package identities,
+  single and double precision and large integer literals across compiled
+  files. Report floating-point errors with their operators and operands.
+
+  Support metaclasses, slot access and generic dispatch via SYMACS-MOP.
+  Give methods and generic functions native instance storage and restore
+  class layouts after rejected updates.
+
+  Build upstream ASDF 3.3.7 with Symacs. Test system loading, test
+  operations and recompilation after macro changes.
+
+2026-12-21
+
+  Symacs can rebuild its Common Lisp compiler inside a running session.
+  Compiled startup no longer executes the three compiler seed sources.
+
+2026-12-20
+
+  The Guix editor starts with its compiler and closures in a saved
+  image (a28b396).  Each Wayland frame has its own surface (6c9b58d).
+  Symbol coverage now distinguishes Common Lisp and Elisp (b2446bc).
+
+2026-12-19
+
+  Projects gained incremental builds across libraries (a2c2c2b) and
+  live class and method updates (dfdadcb).  The editor can build local
+  systems by name (9b2c1de) and complete a Git commit through Magit
+  and With-Editor (985326e).
+
+2026-12-18
+
+  The fork began at SXEmacs b4fd747.  The first integration test passed
+  a marker through a Lisp hook and checked that Elisp received the very
+  same object (a68e891).
+
+Earlier history
+---------------
+
+See info/history/ for the original SXEmacs release logs, installation
+notes and XEmacs ChangeLog. Earlier XEmacs news is in etc/NEWS.XEmacs.

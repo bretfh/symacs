@@ -624,6 +624,7 @@ FEATURE is the feature this theme provides.  This symbol is created
 from THEME by `custom-make-theme-feature'."
   (add-to-list 'custom-known-themes theme)
   (put theme 'theme-feature feature)
+  (put theme 'theme-properties args)
   (when doc
     (put theme 'theme-documentation doc))
   (while args
@@ -1005,6 +1006,53 @@ Return non-nil iff the `customized-value' property actually changed."
 (defun custom-theme-loaded-p (theme)
   "Return non-nil when THEME has been loaded."
   (memq theme custom-loaded-themes))
+
+(defvar custom-enabled-themes nil "Active color themes, highest priority first.")
+(defvar custom-theme-load-path nil "Directories to search before load-path for themes.")
+(defvar custom-theme-revision 0 "Display generation of the enabled color themes.")
+
+(defun enable-theme (theme)
+  "Enable the loaded color theme THEME."
+  (custom-check-theme theme)
+  (setq custom-enabled-themes (cons theme (remq theme custom-enabled-themes))
+        custom-theme-revision (1+ custom-theme-revision))
+  t)
+
+(defun disable-theme (theme)
+  "Remove THEME from the active color themes."
+  (setq custom-enabled-themes (remq theme custom-enabled-themes)
+        custom-theme-revision (1+ custom-theme-revision))
+  t)
+
+(defun load-theme (theme &optional no-confirm no-enable)
+  "Load THEME, asking before evaluating code unless NO-CONFIRM is set.
+With NO-ENABLE leave the loaded color scheme inactive."
+  (unless (or no-confirm (yes-or-no-p (format "Load Lisp code for theme %s? " theme)))
+    (user-error "Theme load cancelled"))
+  (let ((load-path (append (delq nil (mapcar (lambda (dir) (and (stringp dir) dir))
+                                             custom-theme-load-path))
+                           load-path)))
+    (require-theme theme))
+  (unless no-enable (enable-theme theme))
+  t)
+
+(defun custom-enabled-face-attribute (face attribute &optional inherit seen)
+  "Find ATTRIBUTE in enabled themes, following face inheritance when requested."
+  (when (and custom-enabled-themes (symbolp face) face (not (memq face seen)))
+    (let ((themes custom-enabled-themes) value parents)
+      (while (and themes (not value))
+        (let* ((spec (custom-theme-face-value face (car themes)))
+               (attrs (cdr (assq t spec))))
+          (when (consp (car attrs)) (setq attrs (car attrs)))
+          (setq value (plist-get attrs attribute)
+                parents (or parents (plist-get attrs :inherit))
+                themes (cdr themes))))
+      (when (and inherit (not value) parents)
+        (unless (listp parents) (setq parents (list parents)))
+        (while (and parents (not value))
+          (setq value (custom-enabled-face-attribute (car parents) attribute t (cons face seen))
+                parents (cdr parents))))
+      value)))
 
 (defun provide-theme (theme)
   "Indicate that this file provides THEME.

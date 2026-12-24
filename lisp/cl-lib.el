@@ -254,6 +254,173 @@ KEYS may include :test, :test-not and :key."
   ;; The editor's dotimes already establishes the unnamed block.
   (cons 'dotimes (cons spec body)))
 
+(defun cl-equalp (left right)
+  "Compare LEFT and RIGHT recursively, ignoring string case and numeric type."
+  (equalp left right))
+
+(defun cl-functionp (object)
+  "Recognize function objects, excluding symbols and quoted lambda lists."
+  (and (not (symbolp object)) (functionp object)
+       (or (not (consp object))
+           (and (boundp 'lexical--closed-functions)
+                (gethash object lexical--closed-functions)))))
+
+(defun cl-random-state-p (object)
+  "Return non-nil if OBJECT is a random state."
+  (random-state-p object))
+
+(defun cl-random (limit &optional state)
+  "Draw a nonnegative number below LIMIT, advancing STATE."
+  (random* limit state))
+
+(defun cl-gentemp (&optional prefix)
+  "Intern a fresh symbol starting with PREFIX, which defaults to T."
+  (gentemp (or prefix "T")))
+
+(defun cl-fresh-line (&optional stream)
+  "Write a newline to STREAM unless already at the start of a line."
+  (let ((dest (or stream standard-output)))
+    (unless (cond ((bufferp dest) (with-current-buffer dest (bolp)))
+                  ((markerp dest)
+                   (with-current-buffer (marker-buffer dest)
+                     (save-excursion (goto-char dest) (bolp)))))
+      (terpri dest)
+      t)))
+
+(defun cl-compiler-macroexpand (form)
+  "Expand compiler macros on FORM until the outermost form stops changing."
+  (compiler-macroexpand form))
+
+(defun cl-proclaim (spec)
+  "Record the declaration SPEC globally."
+  (proclaim spec))
+
+(defmacro cl-declare (&rest specs)
+  "Declare SPECS in the current compilation environment."
+  (cons 'declare specs))
+
+(defmacro cl-locally (&rest body)
+  "Evaluate BODY in order with its local declarations."
+  (cons 'locally body))
+
+(defmacro cl-load-time-value (form &optional read-only)
+  "Compute FORM when loading compiled code.  READ-ONLY is advisory."
+  (if (and (cl-compiling-file) (fboundp 'byte-compile-queue-load-form))
+      ;; Independent compiler processes can start with the same gentemp
+      ;; counter. Keep their load cells separate when both files are loaded.
+      (let* ((file (and (boundp 'byte-compile-current-file)
+                        (symbol-value 'byte-compile-current-file)))
+             (cell (cl-gentemp (format "--cl-load-time-%s-"
+                                       (sxhash (if (stringp file) file ""))))))
+        ;; Declare the cell to the compiler and reinitialize it on reload.
+        (byte-compile-queue-load-form (list 'defconst cell form))
+        (list 'symbol-value (list 'quote cell)))
+    (list 'quote (eval form))))
+
+(defmacro cl-with-gensyms (names &rest body)
+  "Bind NAMES to distinct uninterned symbols for BODY."
+  (list* 'let (mapcar (lambda (name) (list name (list 'cl-gensym (symbol-name name))))
+                      names)
+         body))
+
+(defmacro cl-once-only (names &rest body)
+  "Build a macro expansion which evaluates the inputs in NAMES exactly once.
+Each entry is either a variable or a pair (VARIABLE FORM)."
+  (let (temps bindings replacements)
+    (dolist (spec names)
+      (let ((name (if (consp spec) (car spec) spec))
+            (form (if (consp spec) (cadr spec) spec))
+            (temp (make-symbol "once")))
+        (push (list temp '(cl-gensym)) temps)
+        (push (list 'list temp form) bindings)
+        (push (list name temp) replacements)))
+    (list 'let (nreverse temps)
+          (list 'list ''let (cons 'list (nreverse bindings))
+                (list* 'let (nreverse replacements) body)))))
+
+(defmacro cl-psetf (&rest pairs)
+  "Evaluate place and value forms in order, then store all the values."
+  (cons 'psetf pairs))
+
+(defmacro cl-psetq (&rest pairs)
+  "Assign the variables in PAIRS in parallel."
+  (cons 'cl-psetf pairs))
+
+(defmacro cl-do (steps end &rest body)
+  "Iterate BODY until END succeeds, initializing and stepping in parallel."
+  (list* 'do steps end body))
+
+(defmacro cl-do* (steps end &rest body)
+  "Like cl-do, but initialize and step the variables sequentially."
+  (list* 'do* steps end body))
+
+(defmacro cl-do-symbols (spec &rest body)
+  "Evaluate BODY for symbols in the obarray specified by SPEC."
+  (list* 'do-symbols spec body))
+
+(defmacro cl-do-all-symbols (spec &rest body)
+  "Evaluate BODY for symbols in the default obarray."
+  (list* 'do-all-symbols spec body))
+
+;; Resolve GO while expanding the body. Each jump names a lexical catch
+;; variable, so a jump out of a nested body reaches the right invocation.
+(defvar cl-lib--go-targets nil)
+
+(defun cl-lib--expand-go (label)
+  (let ((target (assq label cl-lib--go-targets)))
+    (unless target (error "Unknown go label %S" label))
+    (list 'throw (cadr target) (caddr target))))
+
+(defmacro cl-tagbody (&rest statements)
+  "Run STATEMENTS with lexical symbol and integer labels for (go LABEL)."
+  (let ((tag (make-symbol "tag")) (pc (make-symbol "pc"))
+        (cl-lib--go-targets cl-lib--go-targets)
+        (index 0) labels blocks body clauses)
+    (dolist (item statements)
+      (if (consp item)
+          (push item body)
+        (unless (or (symbolp item) (integerp item))
+          (error "Invalid tagbody label %S" item))
+        (when (memq item labels) (error "Duplicate tagbody label %S" item))
+        (push item labels)
+        (push (nreverse body) blocks)
+        (setq body nil index (1+ index))
+        (push (list item tag index) cl-lib--go-targets)))
+    (push (nreverse body) blocks)
+    (while blocks
+      (push (cons (list '= pc index)
+                  (append (pop blocks) (list (and clauses (1+ index))))) clauses)
+      (setq index (1- index)))
+    (cl-macroexpand-all
+     (list 'let (list (list tag '(make-symbol "tagbody")) (list pc 0))
+           (list 'while pc
+                 (list 'setq pc (list 'catch tag (cons 'cond clauses)))))
+     (cons '(go lambda (label) (cl-lib--expand-go label)) cl-macro-environment))))
+
+(defmacro cl-prog (bindings &rest body)
+  "Run BODY as a tagbody with parallel BINDINGS and an unnamed exit."
+  (list 'cl-block nil (list 'let bindings (cons 'cl-tagbody body))))
+
+(defmacro cl-prog* (bindings &rest body)
+  "Run BODY as a tagbody with sequential BINDINGS and an unnamed exit."
+  (list 'cl-block nil (list 'let* bindings (cons 'cl-tagbody body))))
+
+(defmacro cl-iter-defun (name args &rest body)
+  "Define a generator with a CL argument list and a named block."
+  (require 'generator)
+  (require 'cl-macs)
+  (let* ((lambda-body (cl-transform-lambda (cons args body) name))
+         (definition (list* 'iter-defun name (cdr lambda-body))))
+    (if (car lambda-body) (list 'progn (car lambda-body) definition) definition)))
+
+(put 'cl-tagbody 'lisp-indent-function 0)
+(dolist (name '(cl-with-gensyms cl-once-only cl-do-symbols cl-do-all-symbols
+                cl-prog cl-prog*))
+  (put name 'lisp-indent-function 1))
+(put 'cl-do 'lisp-indent-function 2)
+(put 'cl-do* 'lisp-indent-function 2)
+(put 'cl-iter-defun 'lisp-indent-function 'defun)
+
 (defmacro cl-loop (&rest clauses)
   "Iterate using the editor's Elisp loop clauses."
   (cons 'loop clauses))
@@ -366,8 +533,12 @@ KEYS may include :test, :test-not and :key."
            (mapcar #'cl-lib--input sequences))))
 
 (defun cl-make-random-state (&optional state)
-  "Make an independent random state, optionally copying STATE."
-  (make-random-state state))
+  "Copy STATE, or initialize a random state from a seed or the current time."
+  ;; GNU copies the record, including the reference to its initialized
+  ;; table. The native make-random-state deep-copies the table instead.
+  (let ((source (or state *random-state*)))
+    (if (random-state-p source) (copy-sequence source)
+      (make-random-state source))))
 
 (defun cl-search (pattern sequence &rest keys)
   "Find PATTERN in SEQUENCE, returning its start index or nil."
@@ -387,11 +558,60 @@ KEYS may include :test, :test-not and :key."
          keys))
 
 (defun cl-nsubstitute (new old sequence &rest keys)
-  "Destructively replace OLD by NEW in SEQUENCE."
-  (if (stringp sequence)
-      (cl-replace sequence (apply #'nsubstitute new (cl-lib--item old sequence)
-                                   (cl-lib--input sequence) keys))
-    (apply #'nsubstitute new old sequence keys)))
+  "Replace OLD with NEW, reusing list and vector storage when possible."
+  (cl-lib--result sequence
+                  (apply #'nsubstitute (cl-lib--item new sequence)
+                         (cl-lib--item old sequence) (cl-lib--input sequence) keys)))
+
+(defun cl-sort (sequence predicate &rest keys)
+  "Sort SEQUENCE by PREDICATE and optional :key.  Return a copy for strings."
+  (cl-lib--result sequence (apply #'sort* (cl-lib--input sequence) predicate keys)))
+
+(defun cl-stable-sort (sequence predicate &rest keys)
+  "Sort SEQUENCE without reordering elements that compare equal."
+  ;; The editor's list merge sort is stable. Only vectors need copy-back.
+  (apply #'cl-sort sequence predicate keys))
+
+(defun cl-merge (type left right predicate &rest keys)
+  "Merge sorted LEFT and RIGHT into a sequence of TYPE, preferring LEFT on ties."
+  (let ((result (apply #'merge (if (eq type 'string) 'list type)
+                       (cl-lib--input left) (cl-lib--input right) predicate keys)))
+    (if (eq type 'string) (concat (cl-lib--chars result)) result)))
+
+(defun cl-nunion (left right &rest keys)
+  "Return the union of LEFT and RIGHT, possibly reusing their storage."
+  (apply #'nunion left right keys))
+
+(defun cl-nintersection (left right &rest keys)
+  "Return the intersection of LEFT and RIGHT, possibly reusing their storage."
+  (apply #'nintersection left right keys))
+
+(defun cl-set-exclusive-or (left right &rest keys)
+  "Return items in exactly one of LEFT and RIGHT, retaining input order."
+  (cond ((equal left right) nil)
+        ((null left) right) ((null right) left)
+        (t (nconc (apply #'cl-set-difference left right keys)
+                  (apply #'cl-set-difference right left keys)))))
+
+(defun cl-nset-exclusive-or (left right &rest keys)
+  "Return the symmetric difference of LEFT and RIGHT, possibly sharing data."
+  (apply #'cl-set-exclusive-or left right keys))
+
+(defun cl-substitute-if (new predicate sequence &rest keys)
+  "Replace elements satisfying PREDICATE without changing SEQUENCE."
+  (apply #'cl-substitute new nil sequence :if predicate keys))
+
+(defun cl-substitute-if-not (new predicate sequence &rest keys)
+  "Replace elements failing PREDICATE without changing SEQUENCE."
+  (apply #'cl-substitute new nil sequence :if-not predicate keys))
+
+(defun cl-nsubstitute-if (new predicate sequence &rest keys)
+  "Destructively replace elements satisfying PREDICATE in SEQUENCE."
+  (apply #'cl-nsubstitute new nil sequence :if predicate keys))
+
+(defun cl-nsubstitute-if-not (new predicate sequence &rest keys)
+  "Destructively replace elements failing PREDICATE in SEQUENCE."
+  (apply #'cl-nsubstitute new nil sequence :if-not predicate keys))
 
 (defun cl-ldiff (list tail)
   "Copy LIST up to the sublist identical to TAIL."
@@ -918,6 +1138,27 @@ work with structures.  The underlying representation is SXEmacs's."
 (defun cl-struct-p (object)
   (and (recordp object) (symbolp (type-of object))
        (get (type-of object) 'cl--record-layout)))
+
+(defun cl-describe-type (type &optional buffer frame)
+  "Show the documentation and class ancestry of TYPE in the help buffer."
+  (interactive
+   (list (intern (completing-read "Describe type: " obarray #'cl-find-class t))))
+  (let ((descriptor (cl-find-class type)))
+    (unless descriptor (user-error "Unknown type %S" type))
+    (with-output-to-temp-buffer "*Help*"
+      (princ (format "Type %S\n\n" type))
+      (let ((doc (or (cl--class-docstring descriptor)
+                     (get type 'structure-documentation)
+                     (get type 'type-documentation))))
+        (when doc (princ doc) (terpri) (terpri)))
+      (princ "Class precedence\n")
+      (dolist (parent (cl--class-allparents descriptor))
+        (princ (format "  %S\n" parent)))
+      (when (get type 'cl--record-layout)
+        (princ "\nSlots\n")
+        (dolist (slot (cl-struct-slot-info type))
+          (princ (format "  %S\n" (car slot))))))
+    (with-current-buffer "*Help*" (buffer-string))))
 
 (defun cl-type-of (object)
   "Return the Elisp type used to select generic methods for OBJECT."

@@ -65,6 +65,10 @@ static Lisp_Object Qread_symbol_shorthands, Qlexical_shorthands;
 static Lisp_Object Qlexical_raw_characters;
 static Lisp_Object Qlexical_binding, Qlexical_header, Qlexical_buffer_p;
 static Lisp_Object Qmacroexp_dynvars, Qlexical_eval_top;
+static Lisp_Object Qcl_load_time_value, Qcl_macroexpand_all;
+/* A dynamic source form normally goes straight to Feval. Remember which
+   reads encountered a load-time macro without walking every form twice. */
+static unsigned long load_time_forms_read;
 Lisp_Object Qfset;
 Lisp_Object Vload_suppress_alist;
 
@@ -1543,6 +1547,7 @@ readevalloop(Lisp_Object readcharfun,
 	LOADHIST_ATTACH(sourcename);
 
 	while (1) {
+		unsigned long before = load_time_forms_read;
 		QUIT;
 
 		if (b != 0 && !BUFFER_LIVE_P(b))
@@ -1580,6 +1585,11 @@ readevalloop(Lisp_Object readcharfun,
 				val = call1(Vload_read_function, readcharfun);
 		}
 #endif
+		/* Lexical lowering already expands the body. Dynamic defuns
+		   otherwise expand their macros anew on every invocation. */
+		if (!lexical && !compiled && before != load_time_forms_read &&
+		    !NILP(Ffboundp(Qcl_load_time_value)))
+			val = call1(Qcl_macroexpand_all, val);
 		val = lexical ? call1(Qlexical_eval_top, val) : Feval(val);
 		if (printflag) {
 			Vvalues = Fcons(val, Vvalues);
@@ -2153,7 +2163,9 @@ done:
 
 static int sxcl_source_p(Lisp_Object stream);
 static Lisp_Object Vsxcl_reader_macros, Vsxcl_token_case, Vsxcl_token_base;
-static Lisp_Object Qsxcl_read_suppress;
+static Lisp_Object Vsxcl_single_input;
+Lisp_Object Vsxcl_bytecode_io;
+static Lisp_Object Qsxcl_read_suppress, Qsxcl_package_symbol;
 
 /* A discarded feature branch can bind this while a recursive call to
    the native reader is already in progress. Consult the live binding. */
@@ -2325,18 +2337,27 @@ read_atom(Lisp_Object readcharfun, Emchar firstchar, int uninterned_symbol)
 			}
 		}
 #ifdef HAVE_FPFLOAT
-		/* CL permits an exponent marker to select the float format.
-		   SXCL currently has one native floating point representation.
-		   Restore the spelling if the entire token isn't numeric. */
-		if (sxcl_source_p(readcharfun)) {
+		/* strtof rounds the decimal directly, even just off a binary32
+		   midpoint. Elisp source keeps its own token grammar. */
+		if (sxcl_source_p(readcharfun) || !NILP(Vsxcl_bytecode_io)) {
 			char *exponent = strpbrk(read_ptr, "dDfFlLsS");
+			int single = NILP(Vsxcl_bytecode_io) && !NILP(Vsxcl_single_input);
+			char marker = exponent ? *exponent : 0;
 			if (exponent && exponent != read_ptr) {
-				char marker = *exponent;
+				single = strchr("fFsS", marker) != NULL;
 				*exponent = 'e';
-				if (isfloat_string(read_ptr))
-					return make_float(str_to_fpfloat(read_ptr));
-				*exponent = marker;
 			}
+			if (isfloat_string(read_ptr)) {
+				Lisp_Object value = single
+					? make_single_float(strtof(read_ptr, NULL))
+					: make_float(str_to_fpfloat(read_ptr));
+				if (!FLOATP(value))
+					return Fsignal(Qinvalid_read_syntax,
+						       list1(build_string("Float literal out of range")));
+				return value;
+			}
+			if (exponent)
+				*exponent = marker;
 		}
 #endif
 #if defined HAVE_MPQ && defined WITH_GMP
@@ -2396,8 +2417,16 @@ symbol:
 		else {
 			Lisp_Object name =
 			    make_string((Bufbyte *) read_ptr, len);
-			sym = uninterned_symbol == 2 || sxcl_source_p(readcharfun)
-				? intern_literal(name, Qnil) : Fintern(name, Qnil);
+			if (sxcl_source_p(readcharfun)) {
+				/* Package resolution follows the read. Keep new
+				   spellings out of the Elisp obarray until then.
+				   INTERN-SOFT also returns nil for a missing name. */
+				sym = Fintern_soft(name, Qnil);
+				if (NILP(sym) && !(len == 3 && !memcmp(read_ptr, "nil", 3)))
+					return call1(intern("sxcl--source-token"), name);
+			} else
+				sym = uninterned_symbol == 2
+					? intern_literal(name, Qnil) : Fintern(name, Qnil);
 		}
 		return sym;
 	}
@@ -2423,7 +2452,6 @@ parse_integer(const Bufbyte * buf, Bytecount len, int base)
 
 	for (; (p < lim) && (*p != '\0'); p++) {
 		int c = *p;
-		EMACS_UINT onum;
 
 		if (isdigit(c))
 			c = c - '0';
@@ -2437,10 +2465,11 @@ parse_integer(const Bufbyte * buf, Bytecount len, int base)
 		if (c < 0 || c >= base)
 			goto loser;
 
-		onum = num;
-		num = num * base + c;
-		if (num < onum)
+		/* Checking after unsigned multiplication misses wraparound
+		   when the wrapped value is still larger than the prefix. */
+		if (num > ((EMACS_UINT)EMACS_INT_MAX + negativland - c) / base)
 			goto overflow;
+		num = num * base + c;
 	}
 
 	{
@@ -3961,6 +3990,8 @@ read_list(Lisp_Object readcharfun,
 	GCPRO2(s.head, s.tail);
 
 	sequence_reader(readcharfun, terminator, &s, read_list_conser);
+	if (CONSP(s.head) && EQ(XCAR(s.head), Qcl_load_time_value))
+		load_time_forms_read++;
 #ifdef COMPILED_FUNCTION_ANNOTATION_HACK
 	Vcurrent_compiled_function_annotation =
 	    old_compiled_function_annotation;
@@ -4200,6 +4231,7 @@ void syms_of_lread(void)
 
 	defsymbol(&Qstandard_input, "standard-input");
 	defsymbol(&Qsxcl_read_suppress, "*read-suppress*");
+	defsymbol(&Qsxcl_package_symbol, "sxcl-package-symbol");
 	defsymbol(&Qread_char, "read-char");
 	defsymbol(&Qcurrent_load_list, "current-load-list");
 	defsymbol(&Qload, "load");
@@ -4216,6 +4248,8 @@ void syms_of_lread(void)
 	defsymbol(&Qlexical_buffer_p, "lexical--buffer-p");
 	defsymbol(&Qmacroexp_dynvars, "macroexp--dynvars");
 	defsymbol(&Qlexical_eval_top, "lexical--eval-top");
+	defsymbol(&Qcl_load_time_value, "cl-load-time-value");
+	defsymbol(&Qcl_macroexpand_all, "cl-macroexpand-all");
 	defsymbol(&Qfset, "fset");
 
 #ifdef LISP_BACKQUOTES
@@ -4232,9 +4266,21 @@ void syms_of_lread(void)
 	defsymbol(&Qexecutable, "executable");
 }
 
+/* Package links in compiled Elisp must be resolved before bytecode
+   constants are installed, including lazily loaded function bodies. */
+static Lisp_Object sxcl_package_symbol_instantiate(Lisp_Object plist)
+{
+	return call1(intern("sxcl--read-package-link"), Fcar(Fcdr(plist)));
+}
+
 void structure_type_create(void)
 {
+	struct structure_type *st;
+
 	the_structure_type_dynarr = Dynarr_new(structure_type);
+	st = define_structure_type(Qsxcl_package_symbol, 0,
+				   sxcl_package_symbol_instantiate);
+	define_structure_type_keyword(st, Qdata, 0);
 }
 
 void reinit_vars_of_lread(void)
@@ -4255,6 +4301,14 @@ Case conversion for SXCL tokens. Nil selects the default uppercase reader.
 Input base while reading an SXCL form.
 */ );
 	Vsxcl_token_base = make_int(10);
+	DEFVAR_LISP("sxcl--single-input", &Vsxcl_single_input /*
+Non-nil if the CL reader defaults to binary32.
+*/ );
+	Vsxcl_single_input = Qt;
+	DEFVAR_LISP("sxcl--bytecode-io", &Vsxcl_bytecode_io /*
+Use explicit float formats when transferring Symacs bytecode.
+*/ );
+	Vsxcl_bytecode_io = Qnil;
 	DEFVAR_LISP("sxcl--reader-macros", &Vsxcl_reader_macros /*
 Custom syntax entries for the active SXCL input buffer.
 */ );

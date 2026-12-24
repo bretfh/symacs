@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Compare the same process and live pipe exercises with SBCL's UIOP.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+base=$(cd "$(dirname "$0")/../.." && pwd)
+port=$base/runtime
+export SXCL_PIPE_CASES=$base/tests/symacs/uiop-tests.lisp
+out=${SXCL_BUILD_ROOT:-$port/.build}/uiop
+mkdir -p "$out"
+export SXCL_PIPE_UNIT=$out/tests.sxclc
+sbcl=(guix shell sbcl -- sbcl)
+if [[ -n ${SBCL:-} ]]; then sbcl=("$SBCL"); fi
+timeout 90 "${sbcl[@]}" --noinform --non-interactive --eval '(require :asdf)' \
+    --load "$SXCL_PIPE_CASES" --eval '(assert (sxcl-test-programs))'
+for stage in source build reload; do
+    SXCL_PIPE_STAGE=$stage timeout 60 "${SXCL_TEST_EXECUTABLE:-$base/symacs}" -Q --eval '
+      (require :asdf)
+      (let ((src (elisp:getenv "SXCL_PIPE_CASES")) (unit (elisp:getenv "SXCL_PIPE_UNIT"))
+            (stage (elisp:getenv "SXCL_PIPE_STAGE")))
+        (cond ((equal stage "source") (load src))
+              ((equal stage "build") (load (compile-file src :output-file unit)))
+              (t (load unit))))
+      (assert (sxcl-test-programs))' </dev/null
+done
+echo 'UIOP subprocess and live stream checks passed in SBCL and three SXCL processes.'

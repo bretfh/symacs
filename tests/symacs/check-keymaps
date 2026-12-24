@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Compare bindings produced by the same declarations in GNU Emacs and SXCL.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+gnu=(guix shell emacs-minimal -- emacs)
+if [[ -n ${GNU_EMACS:-} ]]; then gnu=("$GNU_EMACS"); fi
+check=$(cat <<'ELISP'
+(progn
+  ;; Read in the modern lexical dialect. SXEmacs keeps plain characters
+  ;; distinct from key event integers.
+  (let ((lexical-binding t))
+    (dolist (key '("A-\\0" "C-\\0" "H-\\0" "M-\\0" "s-\\0" "S-\\0"
+                   "C-?" "C-1" "C-a" "C-@" "C-\\M-a" "M-\\C-a" "S-a" "s"))
+      (let ((code (read (concat "?\\" key))))
+        (prin1 (if (integerp code) code (char-int code))))))
+  (terpri)
+  (let ((map (make-sparse-keymap)))
+    (dolist (binding '(("TAB" . cycle) ("S-TAB" . global-cycle)
+                       ("RET" . newline) ("S-RET" . insert-heading)))
+      (define-key map (kbd (car binding)) (cdr binding)))
+    (dolist (key '("TAB" "S-TAB" "RET" "S-RET"))
+      (prin1 (lookup-key map (kbd key))))
+    (terpri))
+  (defun sxcl-test-insert () (interactive) (insert "ok"))
+  (defvar-keymap sxcl-test-base
+    :doc "Parent documentation."
+    "i" (define-keymap "+" #'sxcl-test-insert "-" #'sxcl-test-minus)
+    "C-<mouse-5>" #'sxcl-test-click
+    "C-<wheel-down>" #'sxcl-test-wheel)
+  (defvar-keymap sxcl-test-child
+    :parent sxcl-test-base :name "Picture" :doc "Child documentation."
+    "i" (define-keymap "r" #'sxcl-test-rotate "-" #'sxcl-test-alt)
+    "C-c t" #'sxcl-test-other)
+  (defvar-keymap sxcl-test-child "q" #'sxcl-test-overwrite)
+  (dolist (map (list sxcl-test-base sxcl-test-child))
+    (dolist (key '("i +" "i -" "i r" "C-<mouse-5>" "C-<wheel-down>" "q"))
+      (prin1 (list key (lookup-key map (kbd key))))
+      (terpri)))
+  (with-temp-buffer
+    (use-local-map sxcl-test-child)
+    (call-interactively (key-binding (kbd "i +")))
+    (prin1 (buffer-string))
+    (terpri))
+  (prin1 (list (eq (keymap-parent sxcl-test-child) sxcl-test-base)
+               (keymap-prompt sxcl-test-child)
+               (get 'sxcl-test-base 'variable-documentation)
+               (lookup-key sxcl-test-child (kbd "C-c t"))
+               (eq (define-keymap :keymap sxcl-test-child "x" "C-x C-s")
+                   sxcl-test-child)
+               (equal (vconcat (lookup-key sxcl-test-child (kbd "x")))
+                      (vconcat (kbd "C-x C-s")))))
+  (terpri)
+  (let ((prefix (define-keymap :prefix 'sxcl-test-prefix "a" #'sxcl-test-foo))
+        (map (define-keymap :full t :suppress t)))
+    (prin1 (list prefix (lookup-key prefix (kbd "a"))
+                 (lookup-key map (kbd "8"))))
+    (terpri))
+  (defvar-keymap sxcl-test-repeat
+    :repeat (:enter (sxcl-enter) :exit (sxcl-quit) :hints ((sxcl-go . "go")))
+    "g" #'sxcl-go "q" #'sxcl-quit)
+  (prin1 (list (get 'sxcl-go 'repeat-map) (get 'sxcl-go 'repeat-hint)
+               (get 'sxcl-enter 'repeat-map) (get 'sxcl-quit 'repeat-map)))
+  (terpri)
+  (dolist (args '((:unknown t) (:full) ("a") ("abc" ignore)
+                  ("C-c  a" ignore) (:full t :prefix foo)))
+    (prin1 (condition-case nil (progn (apply #'define-keymap args) t)
+             (error nil))))
+  (terpri))
+ELISP
+)
+expected=$("${gnu[@]}" -Q --batch --eval "$check")
+actual=$(tools/run -batch -eval "$check")
+diff -u <(printf '%s\n' "$expected") <(printf '%s\n' "$actual")
+tools/run -batch -eval '
+  (let ((map (make-sparse-keymap)))
+    (define-key map [C-down-mouse-1] (quote press))
+    (define-key map [(control button1up)] (quote release))
+    (define-key map [C-M-down-mouse-12] (quote other))
+    (unless (and (eq (lookup-key map [(control button1)]) (quote press))
+                 (eq (lookup-key map [C-mouse-1]) (quote release))
+                 (eq (lookup-key map [(control meta button12)]) (quote other))
+                 (null (lookup-key map [down-mouse-1])))
+      (error "Modified mouse events lost their native binding")))'
+echo "Keymap declarations and interactive bindings agree with GNU Emacs."

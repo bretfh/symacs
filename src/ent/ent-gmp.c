@@ -851,20 +851,22 @@ _ent_lift_FLOAT_T_BIGZ_T(Lisp_Object number, ent_lift_args_t SXE_UNUSED(la))
 }
 
 static Lisp_Object
-rounded_float(double value, mpz_srcptr numerator, mpz_srcptr denominator)
+rounded_float(double value, mpz_srcptr numerator, mpz_srcptr denominator, int single)
 {
 	/* GMP truncates toward zero. Round the significand from
 	   the exact quotient and remainder, including halfway cases and
-	   subnormals, before scaling it back to a double. */
+	   subnormals, before scaling to the selected format. */
 	int exponent, shift, cmp;
+	const int min_exp = single ? FLT_MIN_EXP : DBL_MIN_EXP;
+	const int precision = single ? FLT_MANT_DIG : DBL_MANT_DIG;
 	mpz_t n, d, q, r;
 
 	if (!isfinite(value) || !mpz_sgn(numerator))
-		return make_float(value);
+		return single ? make_single_float((float)value) : make_float(value);
 	frexp(value, &exponent);
-	if (!value || exponent < DBL_MIN_EXP)
-		exponent = DBL_MIN_EXP;
-	shift = DBL_MANT_DIG - exponent;
+	if (!value || exponent < min_exp)
+		exponent = min_exp;
+	shift = precision - exponent;
 	mpz_inits(n, d, q, r, NULL);
 	mpz_abs(n, numerator);
 	if (denominator)
@@ -882,7 +884,9 @@ rounded_float(double value, mpz_srcptr numerator, mpz_srcptr denominator)
 		mpz_add_ui(q, q, 1);
 	value = ldexp(mpz_get_d(q), -shift);
 	mpz_clears(n, d, q, r, NULL);
-	return make_float(mpz_sgn(numerator) < 0 ? -value : value);
+	if (mpz_sgn(numerator) < 0)
+		value = -value;
+	return single ? make_single_float((float)value) : make_float(value);
 }
 
 static Lisp_Object
@@ -892,7 +896,7 @@ _ent_lift_BIGZ_T_FLOAT_T(Lisp_Object number, ent_lift_args_t SXE_UNUSED(la))
 	double value = mpz_get_d(z);
 	if (mpz_sizeinbase(z, 2) <= DBL_MANT_DIG)
 		return make_float(value);
-	return rounded_float(value, z, NULL);
+	return rounded_float(value, z, NULL, 0);
 }
 #endif
 
@@ -1470,7 +1474,19 @@ static inline Lisp_Object
 _ent_lift_BIGQ_T_FLOAT_T(Lisp_Object number, ent_lift_args_t SXE_UNUSED(la))
 {
 	mpq_srcptr ratio = XBIGQ_DATA(number);
-	return rounded_float(mpq_get_d(ratio), mpq_numref(ratio), mpq_denref(ratio));
+	return rounded_float(mpq_get_d(ratio), mpq_numref(ratio), mpq_denref(ratio), 0);
+}
+
+/* Round the exact quotient once. A detour via a rounded double loses
+   which side of a binary32 midpoint the original rational was on. */
+Lisp_Object sxcl_gmp_single_float(Lisp_Object number)
+{
+	if (BIGZP(number)) {
+		mpz_srcptr z = XBIGZ_DATA(number);
+		return rounded_float(mpz_get_d(z), z, NULL, 1);
+	}
+	mpq_srcptr r = XBIGQ_DATA(number);
+	return rounded_float(mpq_get_d(r), mpq_numref(r), mpq_denref(r), 1);
 }
 #endif
 

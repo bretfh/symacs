@@ -290,6 +290,9 @@ You may want to redefine `byte-compile-dest-file' if you change this.")
   (not (emacs-version>= 20))
   "*Non-nil means generate output that can run in Emacs 19.")
 
+(defvar byte-compile-print-functions nil
+  "Additional custom printers for constants written to compiled Elisp.")
+
 (defvar byte-compile-print-gensym t
   "*Non-nil means generate code that creates unique symbols at run-time.
 This is achieved by printing uninterned symbols using the `#:SYMBOL'
@@ -566,7 +569,15 @@ Each element is (INDEX . VALUE)")
     (remprop 'byte-stack+-info 'tmp-compile-time-value)))
 
 
-;; unused: 0-7
+;; Integer slots use one immediate operand. Arithmetic updates the
+;; low nibble's slot from the high nibble's slot (zero denotes one).
+(byte-defop   1  0 byte-cl-iinit)
+(byte-defop   2  1 byte-cl-iget)
+(byte-defop   3 -1 byte-cl-iset)
+(byte-defop   4  0 byte-cl-iadd)
+(byte-defop   5  0 byte-cl-isub)
+(byte-defop   6  1 byte-cl-ilt)
+(byte-defop   7  1 byte-cl-ige)
 
 ;; These opcodes are special in that they pack their argument into the
 ;; opcode word.
@@ -578,7 +589,15 @@ Each element is (INDEX . VALUE)")
 (byte-defop  40  0 byte-unbind	"for unbinding special bindings")
 ;; codes 8-47 are consumed by the preceding opcodes
 
-;; unused: 48-55
+;; Native floating-point slots in a Common Lisp activation.
+(byte-defop  48  0 byte-cl-finit)
+(byte-defop  49  0 byte-cl-fbox)
+(byte-defop  50 -1 byte-cl-fset)
+(byte-defop  51 -2 byte-cl-fadd)
+(byte-defop  52 -2 byte-cl-fsub)
+(byte-defop  53 -2 byte-cl-fmul)
+(byte-defop  54 -2 byte-cl-fdiv)
+(byte-defop  55  0 byte-cl-fcopy)
 
 (byte-defop  56 -1 byte-nth)
 (byte-defop  57  0 byte-symbolp)
@@ -656,7 +675,7 @@ Each element is (INDEX . VALUE)")
 (byte-defop 126  1 byte-widen)
 (byte-defop 127  0 byte-end-of-line)
 
-;; unused: 128
+(byte-defop 128 1 byte-cl-istep)
 
 ;; These store their argument in the next two bytes
 (byte-defop 129  1 byte-constant2
@@ -730,7 +749,7 @@ otherwise pop it")
 (byte-defop 167  0 byte-numberp)
 (byte-defop 168  0 byte-integerp)
 
-;; unused: 169
+(byte-defop 169 1 byte-cl-arg)
 
 ;; These are not present in FSF.
 ;;
@@ -744,14 +763,25 @@ otherwise pop it")
 (byte-defop 176 nil byte-concatN)
 (byte-defop 177 nil byte-insertN)
 
-;; unused: 178-181
+(byte-defop 178 0 byte-cl-inc)
+(byte-defop 179 0 byte-cl-dec)
+(byte-defop 180 0 byte-cl-evenp)
+(byte-defop 181 0 byte-cl-oddp)
 
 ;; these ops are new to v20
 (byte-defop 182 -1 byte-member)
 (byte-defop 183 -1 byte-assq)
 
-;; unused: 184-191
-(byte-defop #o0270 0 byte-cl:macro)     ;; think 184 is used now
+(byte-defop #o0270 0 byte-cl:macro)
+
+;; Symacs CL operations have their own overflow, division and array rules.
+(byte-defop 185 -1 byte-cl-add)
+(byte-defop 186 -1 byte-cl-sub)
+(byte-defop 187 -1 byte-cl-mul)
+(byte-defop 188 -1 byte-cl-div)
+(byte-defop 189 -1 byte-cl-num-eq)
+(byte-defop 190 -1 byte-cl-aref)
+(byte-defop 191 -2 byte-cl-aset)
 
 (byte-defop 192  1 byte-constant	"for reference to a constant")
 ;; codes 193-255 are consumed by byte-constant.
@@ -841,8 +871,12 @@ otherwise pop it")
 				 (cons (lsh off -8)
 				       (cons (logand off 255)
 					     (cons byte-constant2 bytes))))))
-			 ((and (<= byte-listN (symbol-value op))
-			       (<= (symbol-value op) byte-insertN))
+			 ((eq op 'byte-cl-istep)
+			  (setq pc (+ pc 3))
+			  (cons (lsh off -8) (cons (logand off 255) (cons byte-cl-istep bytes))))
+                         ((or (eq op 'byte-cl-arg) (< (symbol-value op) byte-varref)
+			      (and (<= byte-listN (symbol-value op))
+				   (<= (symbol-value op) byte-insertN)))
 			  (setq pc (+ 2 pc))
 			  (cons off (cons (symbol-value op) bytes)))
 			 ((< off 6)
@@ -1687,6 +1721,8 @@ With argument, insert value in current buffer after the form."
 	    ((message "%s" (prin1-to-string value)))))))
 
 (defvar byte-compile-inbuffer)
+(defvar byte-compile--load-forms nil
+  "Initializers discovered while expanding the current file form.")
 (defvar byte-compile-outbuffer)
 (defvar lexical-binding)
 (defvar macroexp--dynvars)
@@ -1700,7 +1736,7 @@ With argument, insert value in current buffer after the form."
 
 (defun byte-compile-from-buffer (byte-compile-inbuffer filename &optional eval)
   ;; buffer --> output-buffer, or buffer --> eval form, return nil
-  (let (byte-compile-outbuffer
+  (let (byte-compile-outbuffer byte-compile--load-forms
         (byte-compile--source-shorthands
          (when (fboundp 'lexical--shorthands)
            (lexical--shorthands byte-compile-inbuffer)))
@@ -1907,7 +1943,8 @@ With argument, insert value in current buffer after the form."
     (let ((print-escape-newlines t)
 	  (print-length nil)
 	  (print-level nil)
-	  (print-readably t)	; print #[] for bytecode, 'x for (quote x)
+	  (custom-print-functions (append byte-compile-print-functions custom-print-functions))
+          (print-readably t)	; print #[] for bytecode, 'x for (quote x)
 	  (print-gensym (if (and byte-compile-print-gensym
 				 (not byte-compile-emacs19-compatibility))
 			    t nil)))
@@ -1957,7 +1994,8 @@ list that represents a doc string reference.
 	       (prin1 name byte-compile-outbuffer)))
 	 (insert (car info))
 	 (let ((print-escape-newlines t)
-	       (print-readably t)	; print #[] for bytecode, 'x for (quote x)
+	       (custom-print-functions (append byte-compile-print-functions custom-print-functions))
+               (print-readably t)	; print #[] for bytecode, 'x for (quote x)
 	       ;; Use a cons cell to say that we want
 	       ;; print-gensym-alist not to be cleared between calls
 	       ;; to print functions.
@@ -1997,6 +2035,18 @@ list that represents a doc string reference.
 
 (defvar for-effect) ; ## Kludge!  This should be an arg, not a special.
 
+(defun byte-compile-queue-load-form (form)
+  "Run FORM once at load time, before the enclosing file form."
+  (push form byte-compile--load-forms))
+
+(defun byte-compile--emit-load-forms ()
+  ;; Macro expansion can happen in a nested lambda compiler. Only emit
+  ;; initializers after returning to the file's instruction stream.
+  (when byte-compile--load-forms
+    (let ((forms (nreverse byte-compile--load-forms)))
+      (setq byte-compile--load-forms nil)
+      (mapc 'byte-compile-file-form forms))))
+
 (defun byte-compile-keep-pending (form &optional handler)
   (if (memq byte-optimize '(t source))
       (setq form (byte-optimize-form form t)))
@@ -2010,10 +2060,18 @@ list that represents a doc string reference.
 	(funcall handler form)
 	(when for-effect
 	  (byte-compile-discard)))
-    (byte-compile-form form t))
+    ;; Dynamic Elisp can expand a macro in the middle of this form.
+    ;; Keep its reversed instructions separate until we have emitted
+    ;; any initializers, sharing the file's constants and variables.
+    (let ((code (let (byte-compile-output)
+                  (byte-compile-form form t)
+                  byte-compile-output)))
+      (byte-compile--emit-load-forms)
+      (setq byte-compile-output (nconc code byte-compile-output))))
   nil)
 
 (defun byte-compile-flush-pending ()
+  (byte-compile--emit-load-forms)
   (if byte-compile-output
       (let ((form (byte-compile-out-toplevel t 'file)))
 	(cond ((eq (car-safe form) 'progn)
@@ -2027,6 +2085,8 @@ list that represents a doc string reference.
 	      byte-compile-output nil))))
 
 (defun byte-compile-file-form (form)
+  ;; Lexical lowering expands macros before handing us the file form.
+  (byte-compile--emit-load-forms)
   (let ((byte-compile-current-form nil)	; close over this for warnings.
 	handler)
     (cond
@@ -2184,7 +2244,8 @@ list that represents a doc string reference.
   ;; Much better than creating them and then "uncreating" them
   ;; like this.
   (read (concat "("
-		(substring (let ((print-readably t)
+		(substring (let ((custom-print-functions (append byte-compile-print-functions custom-print-functions))
+                                 (print-readably t)
 				 (print-gensym
 				  (if (and byte-compile-print-gensym
 					   (not byte-compile-emacs19-compatibility))
@@ -2563,7 +2624,12 @@ Compile other expressions for evaluation without executing them."
 		 ((cdr int)
 		  (byte-compile-warn "malformed interactive spec: %s"
 				     (prin1-to-string int))))))
-    (let ((compiled (byte-compile-top-level (cons 'progn body) nil 'lambda)))
+    (let* ((code (cons 'progn body))
+           (compiled (byte-compile-top-level
+                      (if (and (memq byte-optimize '(t byte))
+                               (fboundp 'byte-ir--elisp-body))
+                          (byte-ir--elisp-body code) code)
+                      nil 'lambda)))
       (if (memq 'unused-vars byte-compile-warnings)
 	  ;; done compiling in this scope, warn now.
 	  (byte-compile-warn-about-unused-variables))
@@ -3272,6 +3338,50 @@ Compile other expressions for evaluation without executing them."
 (byte-defop-compiler-1 function byte-compile-function-form)
 (byte-defop-compiler max)
 (byte-defop-compiler min)
+(defun byte-compile-cl-local (form)
+  (let ((op (get (car form) 'byte-opcode))
+        (index (cadr form)))
+    (unless (and (integerp index) (>= index (if (eq op 'byte-cl-arg) 0 1))
+                 (< index (if (eq op 'byte-cl-istep) 16384 256))
+                 (= (length form) (if (eq op 'byte-cl-iset) 3 2)))
+      (error "Invalid integer instruction %S" form))
+    (when (eq op 'byte-cl-iset) (byte-compile-form (nth 2 form)))
+    (byte-compile-out op index)
+    (when (memq op '(byte-cl-iinit byte-cl-iset byte-cl-iadd byte-cl-isub))
+      (unless for-effect
+        (if (eq op 'byte-cl-iinit) (byte-compile-constant nil)
+          (byte-compile-out 'byte-cl-iget (logand index 15))))
+      (setq for-effect nil))))
+
+(byte-defop-compiler (sxcl--op-arg byte-cl-arg) byte-compile-cl-local)
+(byte-defop-compiler (sxcl--op-istep byte-cl-istep) byte-compile-cl-local)
+(byte-defop-compiler (sxcl--op-iinit byte-cl-iinit) byte-compile-cl-local)
+(byte-defop-compiler (sxcl--op-iget byte-cl-iget) byte-compile-cl-local)
+(byte-defop-compiler (sxcl--op-iset byte-cl-iset) byte-compile-cl-local)
+(byte-defop-compiler (sxcl--op-iadd byte-cl-iadd) byte-compile-cl-local)
+(byte-defop-compiler (sxcl--op-isub byte-cl-isub) byte-compile-cl-local)
+(byte-defop-compiler (sxcl--op-ilt byte-cl-ilt) byte-compile-cl-local)
+(byte-defop-compiler (sxcl--op-ige byte-cl-ige) byte-compile-cl-local)
+(byte-defop-compiler (sxcl--op-finit byte-cl-finit) 1)
+(byte-defop-compiler (sxcl--op-fbox byte-cl-fbox) 1)
+(byte-defop-compiler (sxcl--op-fset byte-cl-fset) 2)
+(byte-defop-compiler (sxcl--op-fadd byte-cl-fadd) 3)
+(byte-defop-compiler (sxcl--op-fsub byte-cl-fsub) 3)
+(byte-defop-compiler (sxcl--op-fmul byte-cl-fmul) 3)
+(byte-defop-compiler (sxcl--op-fdiv byte-cl-fdiv) 3)
+(byte-defop-compiler (sxcl--op-fcopy byte-cl-fcopy) 1)
+(byte-defop-compiler (sxcl--op-inc byte-cl-inc) 1)
+(byte-defop-compiler (sxcl--op-dec byte-cl-dec) 1)
+(byte-defop-compiler (sxcl--op-evenp byte-cl-evenp) 1)
+(byte-defop-compiler (sxcl--op-oddp byte-cl-oddp) 1)
+(byte-defop-compiler (sxcl--op-add byte-cl-add) 2)
+(byte-defop-compiler (sxcl--op-sub byte-cl-sub) 2)
+(byte-defop-compiler (sxcl--op-mul byte-cl-mul) 2)
+(byte-defop-compiler (sxcl--op-div byte-cl-div) 2)
+(byte-defop-compiler (sxcl--op-num-eq byte-cl-num-eq) 2)
+(byte-defop-compiler (sxcl--op-aref byte-cl-aref) 2)
+(byte-defop-compiler (sxcl--op-aset byte-cl-aset) 3)
+
 (byte-defop-compiler (+ byte-plus)	byte-compile-plus)
 (byte-defop-compiler-1 -		byte-compile-minus)
 (byte-defop-compiler (* byte-mult)	byte-compile-mult)
@@ -4450,7 +4560,7 @@ For example, invoke `xemacs -batch -f batch-byte-recompile-directory .'."
 		(progn
 		  (setq op i)
 		  (setq off nil)
-		  (cond ((< op byte-nth)
+		  (cond ((and (>= op byte-varref) (< op byte-cl-finit))
 			 (setq off (logand op 7))
 			 (setq op (logand op 248)))
 			((>= op byte-constant)

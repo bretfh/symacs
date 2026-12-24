@@ -54,6 +54,11 @@ struct Lisp_Compiled_Function {
 		/* Non-zero if this bytecode came from a v18 or v19 file.
 		   We need to Ebolify the `assoc', `delq', etc. functions. */
 		unsigned int ebolified:1;
+		/* Validated fixed arity for bytecode with direct argument reads. */
+		unsigned int frame_arity:8;
+		/* Public arity plus one, zero for a general callee. */
+		unsigned int simple_arity:3;
+		unsigned int small_calls:1;
 	} flags;
 	Lisp_Object instructions;
 	Lisp_Object constants;
@@ -84,6 +89,10 @@ void set_compiled_function_documentation(Lisp_Compiled_Function * f,
 Lisp_Object funcall_compiled_function(Lisp_Object fun,
 				      int nargs, Lisp_Object args[]);
 void optimize_compiled_function(Lisp_Object compiled_function);
+struct backtrace;
+int bytecode_call_ready(void);
+int bytecode_enter_call(struct backtrace *, Lisp_Object *, int);
+Lisp_Object bytecode_leave_call(struct backtrace *, Lisp_Object);
 
 DECLARE_LRECORD(compiled_function, Lisp_Compiled_Function);
 #define XCOMPILED_FUNCTION(x) XRECORD (x, compiled_function, \

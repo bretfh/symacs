@@ -966,14 +966,6 @@ Return the argument, without evaluating it.  `(quote x)' yields `x'.
 /* A closure uses the editor's ordinary callable representation for CODE.
    Its two private arguments are a vector of captured bindings and the
    caller's result destination.  Neither is visible in its public arity. */
-struct sxcl_closure {
-	struct lcrecord_header header;
-	Lisp_Object code, env, min_args, max_args, properties, documentation;
-};
-
-DECLARE_LRECORD(sxcl_closure, struct sxcl_closure);
-#define XSXCL_CLOSURE(x) XRECORD(x, sxcl_closure, struct sxcl_closure)
-#define SXCL_CLOSUREP(x) RECORDP(x, sxcl_closure)
 
 /* The ordinary lambda or compiled function carries the documentation
    and interactive spec. Keep the closure itself for the actual call. */
@@ -1023,6 +1015,8 @@ Lisp_Object eval_interactive_spec(Lisp_Object fun, Lisp_Object specs)
 static Lisp_Object mark_sxcl_closure(Lisp_Object object)
 {
 	struct sxcl_closure *c = XSXCL_CLOSURE(object);
+	mark_object(c->base.klass);
+	mark_object(c->base.storage);
 	mark_object(c->code);
 	mark_object(c->min_args);
 	mark_object(c->max_args);
@@ -1032,6 +1026,8 @@ static Lisp_Object mark_sxcl_closure(Lisp_Object object)
 }
 
 static const struct lrecord_description sxcl_closure_description[] = {
+	{XD_LISP_OBJECT, offsetof(struct sxcl_closure, base.klass)},
+	{XD_LISP_OBJECT, offsetof(struct sxcl_closure, base.storage)},
 	{XD_LISP_OBJECT, offsetof(struct sxcl_closure, code)},
 	{XD_LISP_OBJECT, offsetof(struct sxcl_closure, env)},
 	{XD_LISP_OBJECT, offsetof(struct sxcl_closure, min_args)},
@@ -1112,6 +1108,7 @@ Optional DOCUMENTATION is a string computed when the closure was built.
 	}
 	if (!NILP(documentation)) CHECK_STRING(documentation);
 	c = alloc_lcrecord_type(struct sxcl_closure, &lrecord_sxcl_closure);
+	c->base.klass = c->base.storage = Qnil;
 	c->code = code;
 	c->env = env;
 	c->min_args = min_args;
@@ -1142,6 +1139,12 @@ The result shares captured cells with FUNCTION and its sibling closures.
 	code = call1(intern("byte-compile"), c->code);
 	if (!COMPILED_FUNCTIONP(code))
 		error("Could not compile lexical function");
+	/* Compiling a generic must preserve its identity, slots and method
+	   associations, including references held by application code. */
+	if (!NILP(c->base.klass)) {
+		c->code = code;
+		RETURN_UNGCPRO(function);
+	}
 	arity = Fcons(c->min_args, c->max_args);
 	RETURN_UNGCPRO(Fsxcl_make_closure(code, c->env, arity, c->properties,
 					 c->documentation));
@@ -1149,7 +1152,7 @@ The result shares captured cells with FUNCTION and its sibling closures.
 
 /* A caller asking for multiple values supplies its own destination.
    Adapted from Miser 0.1.0 src/vm/interp.c (VALUES and values_to_list).
-   Copyright (c) 2026 Robert Smith. See cl-port/MISER-LICENSE.
+   Copyright (c) 2026 Robert Smith. See runtime/MISER-LICENSE.
    Here the primary travels as the usual Lisp_Object return. The destination
    is a rooted cons, (no-values-p . secondary-vector), never a VM pointer.
    A nested call, throw or signal cannot leave stale thread-global values. */
@@ -3020,13 +3023,27 @@ funcall_sxcl_closure(Lisp_Object fun, Lisp_Object slot, int nargs, Lisp_Object *
 		}
 	}
 
-	Lisp_Object frame[nargs + 3];
+	/* Most calls fit in a small fixed frame. Keep the code and
+	   environment live even if the body redefines its own function. */
+	Lisp_Object small[6];
+	Lisp_Object *frame = nargs <= 3 ? small : alloca_array(Lisp_Object, nargs + 3);
 	frame[0] = c->code;
 	frame[1] = c->env;
 	frame[2] = slot;
-	if (nargs)
+	if (nargs > 3)
 		memcpy(frame + 3, args, nargs * sizeof(*args));
+	else {
+		if (nargs >= 1) frame[3] = args[0];
+		if (nargs >= 2) frame[4] = args[1];
+		if (nargs >= 3) frame[5] = args[2];
+	}
 	GCPROn(frame, nargs + 3);
+	/* The caller already installed the public closure's backtrace,
+	   checked depth, GC and quit, and resolved its current definition.
+	   Avoid another complete dispatch for the private bytecode body.
+	   Keep the observable inner call when profiling or stepping. */
+	if (COMPILED_FUNCTIONP(frame[0]) && !profiling_active && !debug_on_next_call)
+		RETURN_UNGCPRO(funcall_compiled_function(frame[0], nargs + 2, frame + 1));
 	RETURN_UNGCPRO(Ffuncall(nargs + 3, frame));
 }
 
@@ -3764,6 +3781,46 @@ retry:
 }
 
 
+/* A direct bytecode call is only safe when nothing can intervene between
+   resolving the live function cell and installing its public frame.
+   Let normal funcall handle interrupts, GC, watches and depth errors. */
+int bytecode_call_ready(void)
+{
+	if (UNLIKELY(something_happened || !NILP(Vquit_flag) ||
+		     debug_on_next_call || profiling_active ||
+		     !NILP(Vsxcl_build_watch) || !NILP(Vsxcl_trace_table) ||
+		     lisp_eval_depth >= max_lisp_eval_depth))
+		return 0;
+#if !defined HAVE_BDWGC || !defined EF_USE_BDWGC
+	if (UNLIKELY(consing_since_gc > gc_cons_threshold || always_gc))
+		return 0;
+#endif
+	return 1;
+}
+
+int bytecode_enter_call(struct backtrace *bt, Lisp_Object *args, int n)
+{
+	if (!bytecode_call_ready())
+		return 0;
+	++lisp_eval_depth;
+	bt->pdlcount = specpdl_depth();
+	bt->function = args;
+	bt->args = args + 1;
+	bt->nargs = n;
+	bt->evalargs = bt->debug_on_exit = 0;
+	PUSH_BACKTRACE(*bt);
+	return 1;
+}
+
+Lisp_Object bytecode_leave_call(struct backtrace *bt, Lisp_Object value)
+{
+	--lisp_eval_depth;
+	if (UNLIKELY(bt->debug_on_exit))
+		value = do_debug_on_exit(value);
+	POP_BACKTRACE(*bt);
+	return value;
+}
+
 static Lisp_Object funcall_with_slot(int, Lisp_Object *, Lisp_Object);
 
 DEFUN("sxcl--invoke", Fsxcl_invoke, 2, MANY, 0, /*

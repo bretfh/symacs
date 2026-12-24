@@ -1,11 +1,1 @@
-#!/bin/sh
-# Development checkout only. Guix installs the native editor directly.
-# SPDX-License-Identifier: GPL-3.0-or-later
-set -eu
-root=$(dirname "$(realpath "$0")")
-image=${SXCL_BUILD_ROOT:-$root/cl-port/.build}/tty/src/sxcl
-if [ ! -x "$image" ]; then
-    echo "sxcl: build the editor with $root/cl-port/build --wayland" >&2
-    exit 1
-fi
-exec "$image" "$@"
+symacs

@@ -3376,6 +3376,22 @@ Lisp_Object intern_literal(Lisp_Object, Lisp_Object);
 Lisp_Object oblookup(Lisp_Object, const Bufbyte *, Bytecount);
 void map_obarray(Lisp_Object, int (*)(Lisp_Object, void *), void *);
 Lisp_Object indirect_function(Lisp_Object, int);
+/* Ordinary instances, class objects, methods and funcallable
+   instances use the same layout and migration protocol. */
+struct sxcl_instance {
+	struct lcrecord_header header;
+	Lisp_Object klass, storage;
+};
+
+struct sxcl_closure {
+	struct sxcl_instance base;
+	Lisp_Object code, env, min_args, max_args, properties, documentation;
+};
+
+DECLARE_LRECORD(sxcl_closure, struct sxcl_closure);
+#define XSXCL_CLOSURE(x) XRECORD(x, sxcl_closure, struct sxcl_closure)
+#define SXCL_CLOSUREP(x) RECORDP(x, sxcl_closure)
+
 Lisp_Object sxcl_function_code(Lisp_Object);
 extern Lisp_Object Vsxcl_build_watch;
 void sxcl_note_build_use(Lisp_Object key);

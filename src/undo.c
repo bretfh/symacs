@@ -84,11 +84,11 @@ static int undo_prelude(struct buffer *b, int hack_pending_boundary)
 		   Record the file modification date so that when undoing this
 		   entry we can tell whether it is obsolete because the file was
 		   saved again.  */
-		b->undo_list
-		    = Fcons(Fcons(Qt,
-				  Fcons(make_int((b->modtime >> 16) & 0xffff),
-					make_int(b->modtime & 0xffff))),
-			    b->undo_list);
+		b->undo_list = Fcons(list4(Qt,
+					   make_int((b->modtime >> 16) & 0xffff),
+					   make_int(b->modtime & 0xffff),
+					   make_int(b->text->save_generation)),
+				     b->undo_list);
 	}
 	return 1;
 }
@@ -382,21 +382,25 @@ Return what remains of the list.
 				Lisp_Object cdr = XCDR(next);
 
 				if (EQ(car, Qt)) {
-					/* Element (t high . low) records previous modtime.  */
+					/* Also accept the old (t high . low) form. */
 					Lisp_Object high, low;
-					int mod_time;
 					if (!CONSP(cdr))
 						goto rotten;
 					high = XCAR(cdr);
 					low = XCDR(cdr);
+					if (CONSP(low)) {
+						Lisp_Object tail = XCDR(low);
+						if (!CONSP(tail) || !INTP(XCAR(tail))
+						    || !NILP(XCDR(tail)))
+							goto rotten;
+						if (XINT(XCAR(tail)) != current_buffer->text->save_generation)
+							break;
+						low = XCAR(low);
+					}
 					if (!INTP(high) || !INTP(low))
 						goto rotten;
-					mod_time =
-					    (XINT(high) << 16) + XINT(low);
-					/* If this records an obsolete save
-					   (not matching the actual disk file)
-					   then don't mark unmodified.  */
-					if (mod_time != current_buffer->modtime)
+					if (XINT(high) != ((current_buffer->modtime >> 16) & 0xffff)
+					    || XINT(low) != (current_buffer->modtime & 0xffff))
 						break;
 #ifdef CLASH_DETECTION
 					Funlock_buffer();

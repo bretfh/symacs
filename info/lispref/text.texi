@@ -1010,13 +1010,16 @@ This kind of element indicates how to reinsert text that was deleted.
 The deleted text itself is the string @var{text}.  The place to
 reinsert it is @code{(abs @var{position})}.
 
-@item (t @var{high} . @var{low})
-This kind of element indicates that an unmodified buffer became
-modified.  The elements @var{high} and @var{low} are two integers, each
-recording 16 bits of the visited file's modification time as of when it
-was previously visited or saved.  @code{primitive-undo} uses those
-values to determine whether to mark the buffer as unmodified once again;
-it does so only if the file's modification time matches those numbers.
+@item (t @var{high} @var{low} @var{generation})
+This entry records the first change to an unmodified buffer.
+@var{high} and @var{low} each hold 16 bits of the visited file's
+modification time in seconds.  @var{generation} counts visits and
+saves of the shared buffer text.  @code{primitive-undo} marks the
+buffer unmodified only when both the time and the generation still
+match.  This distinguishes successive saves within the same second.
+
+@code{primitive-undo} also accepts older entries of the form
+@code{(t @var{high} . @var{low})} and checks their time alone.
 
 @item (nil @var{property} @var{value} @var{start} . @var{end})
 This kind of element records a change in a text property.

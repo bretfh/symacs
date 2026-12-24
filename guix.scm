@@ -1,57 +1,66 @@
 ;;; Build the working tree with "guix build -f guix.scm".
 ;;; SPDX-License-Identifier: GPL-3.0-or-later
-(use-modules (ice-9 rdelim) (guix packages) (guix gexp) (guix git-download)
+(use-modules (ice-9 rdelim) (ice-9 popen) (guix packages) (guix gexp)
              (guix build-system gnu) (gnu packages)
              ((guix licenses) #:prefix license:))
 
 (define root (canonicalize-path (dirname (current-filename))))
 
-(define (archive-predicate manifest)
-  ;; Include only the tree recorded by source-archive. Never recursively
-  ;; import an unpacked directory with local builds or untracked files.
+(define (source-predicate port delimiter)
+  ;; local-file visits directories before their children. Include parents
+  ;; of listed files, but never recursively import an entire directory.
   (let ((paths (make-hash-table)))
+    (define (include! file)
+      (unless (hash-ref paths file)
+        (hash-set! paths file #t)
+        (include! (dirname file))))
     (hash-set! paths root #t)
-    (call-with-input-file manifest
-      (lambda (port)
-        (read-line port)                ; commit
-        (let loop ((path (read-line port)))
-          (unless (eof-object? path)
-            (hash-set! paths (string-append root "/" path) #t)
-            (loop (read-line port))))))
+    (let loop ((path (read-delimited delimiter port)))
+      (unless (eof-object? path)
+        (include! (string-append root "/" path))
+        (loop (read-delimited delimiter port))))
     (lambda (file stat) (hash-ref paths file))))
 
 (define select-source
   (let ((manifest (string-append root "/SXCL-SOURCES")))
     (if (file-exists? manifest)
-        (archive-predicate manifest)
-        (or (git-predicate root)
-            (error "Use a Git checkout or a cl-port/source-archive release")))))
+        (call-with-input-file manifest
+          (lambda (port)
+            (read-line port)            ; commit
+            (source-predicate port (string #\newline))))
+        ;; Match tools/build, including new sources in the index.
+        ;; The Guix git-predicate consults HEAD and omits those sources.
+        (let* ((port (open-pipe* OPEN_READ "git" "-C" root "ls-files" "-z"))
+               (select (source-predicate port (string #\nul))))
+          (unless (zero? (close-pipe port))
+            (error "Use a Git checkout or a tools/source-archive release"))
+          select))))
 
-(define harbor
-  ;; Import only the sources read by cl-port/harbor/import.el. Edits
-  ;; elsewhere in the desktop checkout need not invalidate this package.
-  (let ((path (or (getenv "SXCL_HARBOR") (string-append root "/cl-port/vendor/harbor"))))
-    (file-union "harbor-pane-sources"
+(define lge
+  ;; Keep the installed scene independent of the Studio checkout.
+  (let ((path (or (getenv "SXCL_LGE") (string-append root "/runtime/vendor/lge2"))))
+    (file-union "lge-ui-sources"
                 (map (lambda (name)
                        (list name (local-file (canonicalize-path
                                                (string-append path "/" name)))))
-                     '("src/ui/layout.lisp" "src/ui/widget.lisp"
-                       "src/menu/menu.lisp" "src/wayland/pane.lisp")))))
+                     '("src/core.lisp" "src/run/fault.lisp" "src/gl/registry.lisp"
+                       "src/ui/metrics.lisp" "src/ui/widget.lisp" "src/ui/layout.lisp"
+                       "src/ui/runtime.lisp" "src/ui/input.lisp" "src/ui/presentation.lisp")))))
 
 (package
-  (name "sxcl")
-  (version "22.1.17-sxcl")
-  (source (local-file root "sxcl-source" #:recursive? #t
+  (name "symacs")
+  (version "22.1.17-symacs")
+  (source (local-file root "symacs-source" #:recursive? #t
                       #:select? select-source))
   (build-system gnu-build-system)
   (native-inputs
    (map specification->package
         '("autoconf" "automake" "libtool" "pkg-config" "texinfo@6.8"
-          "emacs-minimal" "git-minimal" "gzip" "flex" "bison" "wayland-protocols" "perl" "util-linux")))
+          "emacs-minimal" "patch" "git-minimal" "gzip" "flex" "bison" "wayland-protocols" "perl" "util-linux")))
   (inputs
    (map specification->package
         '("bash" "coreutils" "ncurses" "gmp" "zlib" "libunistring" "nettle"
-          "wayland" "libxkbcommon" "cairo" "pango" "fontconfig")))
+          "tree-sitter" "wayland" "libxkbcommon" "cairo" "pango" "fontconfig")))
   (arguments
    (list
     #:phases
@@ -75,7 +84,7 @@
               (symlink (getcwd) (string-append build "/source"))
               (with-directory-excursion (string-append build "/tty")
                 (invoke "bash" "-ec"
-                        "mapfile -t flags < ../source/cl-port/configure-flags
+                        "mapfile -t flags < ../source/tools/configure-flags
                          exec bash ../source/configure --prefix=$1 \"${flags[@]}\""
                         "configure" #$output)))))
         (replace 'build
@@ -83,17 +92,19 @@
             (invoke "make" "-C" (string-append (getenv "SXCL_BUILD_ROOT") "/tty")
                     "-j" (number->string (min 6 (parallel-job-count))))
             (setenv "GNU_EMACS" (which "emacs"))
-            (invoke "bash" "cl-port/stage-dired"
+            (invoke "bash" "tools/stage-asdf" (getenv "SXCL_BUILD_ROOT")
+                    #$(package-source (specification->package "cl-asdf")))
+            (invoke "bash" "tools/stage-dired"
                     (string-append (getenv "SXCL_BUILD_ROOT") "/gnu-dired"))
-            (invoke "bash" "cl-port/stage-editor"
+            (invoke "bash" "tools/stage-editor"
                     (string-append (getenv "SXCL_BUILD_ROOT") "/gnu-editor")
                     #$(specification->package "emacs-consult"))
-            (invoke "bash" "cl-port/stage-org"
+            (invoke "bash" "tools/stage-org"
                     (string-append (getenv "SXCL_BUILD_ROOT") "/org-runtime")
                     #$(specification->package "emacs-org"))
             ;; Guix Magit names its Git executable. GNU VC also runs
             ;; git by name when the commit message buffer is saved.
-            (invoke "bash" "cl-port/stage-magit"
+            (invoke "bash" "tools/stage-magit"
                     (string-append (getenv "SXCL_BUILD_ROOT") "/magit-runtime")
                     #$(specification->package "emacs-magit")
                     #$(specification->package "emacs-with-editor")
@@ -101,18 +112,18 @@
             (setenv "SXCL_UNIFONT"
                     (string-append #$(specification->package "font-gnu-unifont")
                                    "/share/fonts/opentype"))
-            (invoke "bash" "cl-port/harbor/build" "--inside")))
+            (invoke "bash" "runtime/wayland/build" "--inside")))
         (replace 'check
           (lambda* (#:key tests? #:allow-other-keys)
             (when tests?
-              (invoke "bash" "cl-port/check")
-              (invoke "bash" "cl-port/run" "-batch" "-l"
-                      (string-append (getcwd) "/cl-port/extension-tests.el"))
-              (invoke "bash" "cl-port/check-org")
-              (invoke "bash" "cl-port/check-magit"))))
+              (invoke "bash" "tests/symacs/check")
+              (invoke "bash" "tools/run" "-batch" "-l"
+                      (string-append (getcwd) "/tests/symacs/extension-tests.el"))
+              (invoke "bash" "tests/symacs/check-org")
+              (invoke "bash" "tests/symacs/check-magit"))))
         (replace 'install
           (lambda* (#:key inputs #:allow-other-keys)
-            (invoke "bash" "cl-port/install-image" #$output #$harbor
+            (invoke "bash" "tools/install-image" #$output #$lge
                     ;; Support With-Editor and GNU VC with an empty profile.
                     (string-append (dirname (search-input-file inputs "/bin/realpath"))
                                    ":" (dirname (search-input-file inputs "/bin/sh"))
@@ -123,12 +134,15 @@
         (add-after 'install 'test-installed-editor
           (lambda _
             (setenv "SXCL_TEST_EXECUTABLE" (string-append #$output "/bin/sxcl"))
-            (invoke "bash" "cl-port/check-ert")
+            (invoke "bash" "tests/symacs/check-ert")
+            (invoke "bash" "tests/symacs/check-asdf")
             (with-directory-excursion "/tmp"
               (invoke (string-append #$output "/bin/sxcl") "--compiled" "--batch"
-                      "-eval" "(progn (unless sxcl-restored-p (error \"Missing saved CL heap\")) (require 'timer) (load (expand-file-name \"harbor/import.el\" sxcl-directory) nil t) (unless (equal (sxcl-eval-string \"(+ 40 2)\") '(42)) (error \"SXCL startup failed\")))")))))))
-  (synopsis "SXCL programmable editor with a shared Lisp runtime")
-  (description "SXCL runs Common Lisp and Emacs Lisp code against the same
-editor objects, with a terminal frontend and a Wayland view using Harbor.")
-  (home-page "https://www.sxemacs.org/")
+                      "-eval" "(progn (unless sxcl-restored-p (error \"Missing saved CL heap\")) (require 'timer) (load (expand-file-name \"lge/import.el\" sxcl-directory) nil t) (unless (equal (sxcl-eval-string \"(+ 40 2)\") '(42)) (error \"SXCL startup failed\")))")))))))
+  (synopsis "Emacs editor extensible in Common Lisp and Emacs Lisp")
+  (description "Symacs is a standalone editor for Wayland and terminals.
+Its Common Lisp and Emacs Lisp compilers share a bytecode VM, buffers, markers
+and commands.  You can load Common Lisp systems with ASDF and redefine
+commands while editing.  Symacs is a development fork of SXEmacs.")
+  (home-page "https://github.com/bretfh/symacs")
   (license license:gpl3+))

@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Build an unmodified local library, then exercise it from bytecode alone.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+port=$(cd "$(dirname "$0")/../../runtime" && pwd)
+if [[ $# != 1 || ! -f "$1/trivial-mimes.asd" || ! -f "$1/mime.types" ]]; then
+    echo 'usage: check-trivial-mimes TRIVIAL-MIMES-DIRECTORY' >&2
+    exit 2
+fi
+editor=${SXCL_TEST_EXECUTABLE:-$port/../symacs}
+export MIME_SYSTEM=$(realpath "$1/trivial-mimes.asd")
+export MIME_OUTPUT=${SXCL_BUILD_ROOT:-$port/.build}/trivial-mimes
+export CL_SOURCE_REGISTRY='(:source-registry :ignore-inherited-configuration)'
+export ASDF_OUTPUT_TRANSLATIONS='(:output-translations :ignore-inherited-configuration)'
+export XDG_CACHE_HOME="$MIME_OUTPUT"
+mkdir -p "$MIME_OUTPUT"
+"$editor" -Q --batch -eval '
+  (let ((*read-eval* t))
+    (sxcl-eval-string "(require :asdf) (asdf:load-asd (elisp:getenv \"MIME_SYSTEM\"))
+                       (asdf:load-system :trivial-mimes :force t)"))' </dev/null
+"$editor" -Q --batch -eval '
+  (progn
+    (sxcl-eval-string "(require :asdf) (asdf:load-asd (elisp:getenv \"MIME_SYSTEM\"))
+                       (asdf:load-system :trivial-mimes)")
+    (let* ((source (file-name-directory (getenv "MIME_SYSTEM")))
+           (values (sxcl-eval-string
+                    "(values (namestring trivial-mimes::*here*)
+                             (mimes:mime #P\"doc.PNG\")
+                             (mimes:mime-case #p\"index.html\" (\"text/*\" :text) (t :other))
+                             (mimes:mime-equal \"image/*\" \"image/png;charset=utf8\"))" t)))
+      (unless (and (file-equal-p (car values) source)
+                   (equal (cdr values) (list "image/png" :text t)))
+        (error "MIME lookup or source path changed across reload %S" values))
+      (princ (format "trivial-mimes passed from disk %S\n" (cdr values)))))' </dev/null

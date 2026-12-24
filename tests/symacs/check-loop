@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Check the same unmodified Common Lisp source on SBCL and SXCL.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+base=$(cd "$(dirname "$0")/../.." && pwd)
+port=$base/runtime
+out=${SXCL_BUILD_ROOT:-$port/.build}/loop
+mkdir -p "$out"
+export SXCL_LOOP_SOURCE="$base/tests/symacs/loop-tests.lisp" SXCL_LOOP_OBJECT="$out/tests.sxclc"
+export SXCL_LOOP_COMPILER="$out/control.sxclc"
+reference=("${SBCL:-sbcl}")
+if [[ -z ${SBCL:-} ]] && ! command -v sbcl >/dev/null; then
+    reference=(guix shell sbcl -- sbcl)
+fi
+"${reference[@]}" --noinform --no-sysinit --no-userinit --non-interactive \
+    --load "$SXCL_LOOP_SOURCE" --eval '
+      (let ((*print-pretty* nil) (*print-case* :downcase))
+        (format *error-output* "SBCL final indices ~S~%" (loop-tests:final-index))
+        (dolist (row (loop-tests:results)) (write-line (prin1-to-string row))))' > "$out/sbcl.txt"
+test -s "$out/sbcl.txt"
+
+# Compile the LOOP expander itself in isolation, then load it in fresh
+# editors.  The normal editor image and its compiled library are untouched.
+editor=("$base/tools/run" --source -batch)
+"${editor[@]}" -eval '
+    (let ((*package* sxcl--runtime) (sxcl--loading-library t))
+      (sxcl-compile-file (expand-file-name "control.lisp" sxcl-directory)
+                         (getenv "SXCL_LOOP_COMPILER")))' </dev/null
+compiled=("${editor[@]}" -eval '(let ((sxcl--loading-library t)) (sxcl-load-file (getenv "SXCL_LOOP_COMPILER")))')
+"${compiled[@]}" -eval '
+    (sxcl-compile-file (getenv "SXCL_LOOP_SOURCE") (getenv "SXCL_LOOP_OBJECT"))' </dev/null
+compare() {
+    local mode=$1
+    shift
+    SXCL_LOOP_MODE=$mode SXCL_LOOP_RESULTS="$out/$mode.txt" "$@" -eval '
+      (let* ((mode (getenv "SXCL_LOOP_MODE"))
+             (memory (equal mode "memory")))
+        (sxcl-load-file (getenv (if (equal mode "disk") "SXCL_LOOP_OBJECT"
+                                  "SXCL_LOOP_SOURCE")) memory)
+        (let ((indices (car (sxcl-eval-string "(loop-tests:final-index)" memory))))
+          (unless (equal indices (quote (2 3)))
+            (error "Unexpected %s final indices %S" mode indices)))
+        (with-temp-buffer
+          (dolist (row (car (sxcl-eval-string "(loop-tests:results)" memory)))
+            (insert (prin1-to-string row) "\n"))
+          (write-region (point-min) (point-max) (getenv "SXCL_LOOP_RESULTS") nil (quote silent))))' </dev/null
+    diff -u "$out/sbcl.txt" "$out/$mode.txt"
+}
+compare source "${editor[@]}"
+compare memory "${compiled[@]}"
+compare disk "${compiled[@]}"
+echo "SXCL final indices (2 3) in all three modes, following ANSI-TEST LOOP.1.40-43."
+echo "$(wc -l < "$out/sbcl.txt") LOOP results agree in SBCL, source SXCL, memory bytecode and reloaded bytecode."

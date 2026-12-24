@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+base=$(cd "$(dirname "$0")/../.." && pwd)
+port=$base/runtime
+out=${SXCL_BUILD_ROOT:-$port/.build}/jsonrpc
+if [[ -n ${SXCL_TEST_EXECUTABLE:-} ]]; then out+=-external; fi
+mkdir -p "$out"
+cp "$base/tests/symacs/jsonrpc-tests.el" "$out/client.el"
+export SXCL_RPC_PEER=$base/tests/symacs/jsonrpc-peer.py
+gnu=(guix shell emacs-minimal -- emacs)
+if [[ -n ${GNU_EMACS:-} ]]; then gnu=("$GNU_EMACS"); fi
+tests=(-f sxcl-test-native-json -f sxcl-test-rpc)
+"${gnu[@]}" -Q --batch -l "$out/client.el" "${tests[@]}" >"$out/gnu.txt"
+editor=("${SXCL_TEST_EXECUTABLE:-$base/symacs}" -Q --batch)
+"${editor[@]}" -f batch-byte-compile "$out/client.el" </dev/null
+for ext in el elc; do
+    timeout -k 3 30 "${editor[@]}" -l "$out/client.$ext" "${tests[@]}" </dev/null >"$out/$ext.txt"
+    diff -u "$out/gnu.txt" "$out/$ext.txt"
+done
+echo 'GNU jsonrpc passed UTF-8 framing, notifications, async requests, errors and timeout recovery.'

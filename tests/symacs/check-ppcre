@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Compile trusted upstream sources. The second editor only loads bytecode.
+set -euo pipefail
+base=$(cd "$(dirname "$0")/../.." && pwd)
+port=$base/runtime
+if [[ $# -lt 1 || $# -gt 2 || ! -f "$1/cl-ppcre.asd" ||
+      (${2:-} && $2 != --simple && $2 != --simple-bmp) ]]; then
+    echo 'usage: check-ppcre CL-PPCRE-DIRECTORY [--simple|--simple-bmp]' >&2
+    exit 2
+fi
+export SXCL_PPCRE_SYSTEM=$(realpath "$1/cl-ppcre.asd")
+export SXCL_PPCRE_OUTPUT=${SXCL_BUILD_ROOT:-$port/.build}/ppcre
+export SXCL_PPCRE_SUITE=${2:-}
+mkdir -p "$SXCL_PPCRE_OUTPUT"
+export CL_SOURCE_REGISTRY='(:source-registry :ignore-inherited-configuration)'
+export ASDF_OUTPUT_TRANSLATIONS='(:output-translations :ignore-inherited-configuration)'
+export XDG_CACHE_HOME="$SXCL_PPCRE_OUTPUT"
+for stage in build reload; do
+    SXCL_PPCRE_STAGE=$stage "${SXCL_TEST_EXECUTABLE:-$base/symacs}" -Q --batch \
+        -l "$base/tests/symacs/ppcre-tests.el" </dev/null
+done

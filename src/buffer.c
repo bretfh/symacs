@@ -2427,6 +2427,7 @@ static void common_init_complex_vars_of_buffer(void)
 	defs->left_margin = Qzero;
 	defs->saved_size = Qzero;	/* lisp code wants int-or-nil */
 	defs->modtime = 0;
+	defs->modtime_nsec = -1;
 	defs->auto_save_modified = 0;
 	defs->auto_save_failure_time = -1;
 	defs->invisibility_spec = Qt;
@@ -2904,11 +2905,10 @@ An entry (TEXT . POSITION) represents the deletion of the string TEXT
 from (abs POSITION).  If POSITION is positive, point was at the front
 of the text being deleted; if negative, point was at the end.
 
-An entry (t HIGH . LOW) indicates that the buffer previously had
-"unmodified" status.  HIGH and LOW are the high and low 16-bit portions
-of the visited file's modification time, as of that time.  If the
-modification time of the most recent save is different, this entry is
-obsolete.
+An entry (t HIGH LOW GENERATION) records a previously unmodified buffer.
+HIGH and LOW hold the file modification time in seconds.  GENERATION
+identifies the visit or save, even if two saves have identical times.
+Older entries of the form (t HIGH . LOW) are also accepted.
 
 An entry of the form EXTENT indicates that EXTENT was attached in
 the buffer.  Undoing an entry of this form detaches EXTENT.
