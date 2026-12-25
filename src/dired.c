@@ -243,8 +243,8 @@ dfr_inner(dirent_t *res,
 	symlink_p = (res->d_type == DT_LNK);
 #else  /* defined(_DIRENT_HAVE_D_TYPE) && USE_D_TYPE */
 	if (lstat(statnam, &st) == 0) {
-		dir_p     = (st.st_mode & S_IFMT) == S_IFDIR);
-		symlink_p = (st.st_mode & S_IFMT) == S_IFLNK);
+		dir_p     = S_ISDIR(st.st_mode);
+		symlink_p = S_ISLNK(st.st_mode);
 	}
 #endif /* defined(_DIRENT_HAVE_D_TYPE) && USE_D_TYPE */
 	if (symlink_p && !opts->symlink_file_p) {
@@ -969,7 +969,7 @@ file_name_completion(Lisp_Object file, Lisp_Object directory, int all_flag,
 			if (file_name_completion_stat(directory, dp, &st) < 0)
 				continue;
 
-			directoryp = ((st.st_mode & S_IFMT) == S_IFDIR);
+			directoryp = (S_ISDIR(st.st_mode);
 			if (directoryp) {
 				/* "." and ".." are never interesting as completions, but are
 				   actually in the way in a directory containing only one file.  */

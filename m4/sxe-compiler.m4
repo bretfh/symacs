@@ -549,7 +549,7 @@ AC_DEFUN([SXE_DEBUGFLAGS], [dnl
 	debugflags=""
 	## gdb
 	if test "$sxe_cv_c_flags__ggdb3" = "yes"; then
-		debugflags="$debugflags -ggdb3 -std=gnu17"
+		debugflags="$debugflags -ggdb3"
 	elif test "$sxe_cv_c_flags__ggdb" = "yes"; then
 		debugflags="$debugflags -ggdb"
 	fi
@@ -1698,8 +1698,9 @@ AC_DEFUN([SXE_CHECK_CFLAGS], [dnl
 		SXE_FEATFLAGS
 		SXE_CFLAGS="$SXE_CFLAGS $featflags"
 
-	elif test "$CFLAGS_uspecified_p" = "no" -o \
-		"$ac_test_CFLAGS" != "set"; then
+	elif test "$CFLAGS_uspecified_p" = "no"; then
+		## The language standard is independent of debugger availability.
+		SXE_CFLAGS="$SXE_CFLAGS -std=gnu17"
 		SXE_DEBUGFLAGS
 		SXE_WARNFLAGS
 

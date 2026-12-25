@@ -3790,7 +3790,11 @@ Use the current buffer by default. Encode text as UTF-8 across the gap.
 		INC_BYTIND(b, at);
 	}
 	sha1_update(&ctx, used, bytes);
+#ifdef HAVE_NETTLE_SHA1_FIXED_DIGEST
+	sha1_digest(&ctx, digest);
+#else
 	sha1_digest(&ctx, sizeof(digest), digest);
+#endif
 	for (size_t i = 0; i < sizeof(digest); i++) {
 		result[2*i] = hex[digest[i] >> 4];
 		result[2*i+1] = hex[digest[i] & 15];

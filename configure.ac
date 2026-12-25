@@ -3603,6 +3603,18 @@ AC_SUBST([ABS_ETCDIR])
 dnl Unicode grapheme boundaries and the GNU buffer checksum API.
 AC_CHECK_LIB([unistring], [u32_grapheme_breaks])
 AC_CHECK_LIB([nettle], [nettle_sha1_init])
+AS_IF([test "$ac_cv_lib_nettle_nettle_sha1_init" = yes], [
+  AC_MSG_CHECKING([whether sha1_digest takes a fixed-size output])
+  AC_COMPILE_IFELSE([AC_LANG_PROGRAM([[#include <nettle/sha1.h>]], [[
+    struct sha1_ctx ctx;
+    uint8_t digest@<:@SHA1_DIGEST_SIZE@:>@;
+    sha1_digest(&ctx, digest);
+  ]])], [
+    AC_MSG_RESULT([yes])
+    AC_DEFINE([HAVE_NETTLE_SHA1_FIXED_DIGEST], [1],
+              [Define if sha1_digest takes only context and output.])
+  ], [AC_MSG_RESULT([no])])
+])
 
 AC_CONFIG_FILES([src/sxe-paths.h])
 AC_CONFIG_FILES([Makefile])
