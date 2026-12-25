@@ -969,7 +969,7 @@ file_name_completion(Lisp_Object file, Lisp_Object directory, int all_flag,
 			if (file_name_completion_stat(directory, dp, &st) < 0)
 				continue;
 
-			directoryp = (S_ISDIR(st.st_mode);
+			directoryp = S_ISDIR(st.st_mode);
 			if (directoryp) {
 				/* "." and ".." are never interesting as completions, but are
 				   actually in the way in a directory containing only one file.  */
