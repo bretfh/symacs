@@ -30,6 +30,7 @@ case ${1:-} in
         # Keep deliberate compiler damage away from both the checkout and
         # the ordinary library cache. Use fresh native editor processes.
         mkdir -p "$out"
+        export SXCL_LGE=${SXCL_LGE:-$out/lge-runtime/share/lisp-graphics}
         lab=$(mktemp -d "$out/editor-test.XXXXXXXX")
         export SXCL_BUILD_ROOT="$lab/cache" HOME="$lab/home"
         mkdir -p "$HOME" "$SXCL_BUILD_ROOT"

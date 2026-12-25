@@ -5,7 +5,11 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/macos.yml'
+      - 'Brewfile'
+      - 'symacs'
+      - 'tools/build'
       - 'tools/build-host'
+      - 'tools/stage-asdf'
       - 'tools/lge.scm'
       - 'src/**'
       - 'runtime/sdl/**'
@@ -16,7 +20,7 @@ permissions:
   contents: read
 jobs:
   native:
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 30
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
@@ -26,7 +30,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install build dependencies
-        run: brew install bash coreutils gnu-sed findutils grep gawk make autoconf automake libtool m4 texinfo bison flex gcc gmp ncurses nettle libunistring pkgconf tree-sitter sdl3 cairo pango fontconfig rsync
+        run: brew bundle install --no-upgrade
       - name: Build the compiler and the SDL3 editor
         run: tools/build --host
       - name: Check Common Lisp, Elisp and the SDL3 frame

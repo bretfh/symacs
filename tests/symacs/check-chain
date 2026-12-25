@@ -5,6 +5,7 @@ set -euo pipefail
 base=$(cd "$(dirname "$0")/../.." && pwd)
 port=$base/runtime
 root=${SXCL_BUILD_ROOT:-$port/.build}
+export SXCL_LGE=${SXCL_LGE:-$root/lge-runtime/share/lisp-graphics}
 out=$root/compiler-chain
 mkdir -p "$out"/{home,a,b,c}
 export HOME=$out/home

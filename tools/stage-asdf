@@ -7,4 +7,4 @@ out=$1
 src=${2:-$(guix build --source cl-asdf)}
 mkdir -p "$out"
 install -m644 "$src" "$out/asdf.lisp.in"
-patch --batch --fuzz=0 --output="$out/asdf.lisp" "$out/asdf.lisp.in" < "$(dirname "$0")/asdf.patch"
+"${SYMACS_PATCH:-patch}" --batch --fuzz=0 --output="$out/asdf.lisp" "$out/asdf.lisp.in" < "$(dirname "$0")/asdf.patch"

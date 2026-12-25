@@ -12,6 +12,7 @@ test -x "$pkg/bin/sxcl"
 [[ -s "$pkg/share/info/sxcl.info" || -s "$pkg/share/info/sxcl.info.gz" ]]
 [[ $(head -c4 "$pkg/bin/sxcl") == $'\177ELF' ]]
 [[ ! -e "$pkg/libexec/sxcl/runtime/.build/tty/src/sxcl.dmp" ]]
+sdl_test=$PWD/tests/symacs/sdl-smoke.el
 fixtures=$PWD/tests/symacs/fixtures
 outline=$fixtures/examples/outline
 tests=$PWD/tests/symacs/extension-tests.el
@@ -23,6 +24,8 @@ mkdir -p "$home"
     installed() { env -i PATH="$pkg/bin" HOME="$home" sxcl "$@"; }
     "$pkg/bin/symacs" --version
     installed --version
+    env -i PATH="$pkg/bin" HOME="$home" SDL_VIDEO_DRIVER=dummy \
+        "$pkg/bin/symacs" -Q --compiled --sdl3 -l "$sdl_test" </dev/null
     # No profile, source checkout or external Info directory is required.
     installed -Q --batch -eval '
       (progn

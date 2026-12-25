@@ -5,12 +5,16 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
 if [[ $(uname -s) == Darwin ]]; then
+    if ! command -v brew >/dev/null; then
+        echo 'Install Homebrew, then run brew bundle install in the Symacs checkout.' >&2
+        exit 1
+    fi
     brew_root=$(brew --prefix)
     for tool in bash m4 make texinfo gnu-sed coreutils gawk findutils grep bison flex libtool; do
         export PATH="$brew_root/opt/$tool/libexec/gnubin:$brew_root/opt/$tool/bin:$PATH"
     done
     if (( BASH_VERSINFO[0] < 4 )); then exec "$brew_root/opt/bash/bin/bash" "$0" "$@"; fi
-    export LIBTOOLIZE=glibtoolize
+    export LIBTOOLIZE=glibtoolize SYMACS_PATCH=gpatch
     for lib in ncurses gmp nettle libunistring libtool; do
         export CPPFLAGS="-I$brew_root/opt/$lib/include ${CPPFLAGS:-}"
         export LDFLAGS="-L$brew_root/opt/$lib/lib ${LDFLAGS:-}"
@@ -70,7 +74,14 @@ if command -v emacs >/dev/null; then
     export GNU_EMACS=$(command -v emacs)
     tools/stage-dired "$out/gnu-dired"
 fi
-git ls-files -z -- . ':!runtime' ':!tools' ':!tests/symacs' ':!tests/wayland' |
+sources() {
+    if [[ -f SXCL-SOURCES ]]; then
+        tail -n +2 SXCL-SOURCES | grep -Ev '^(runtime|tools|tests/(symacs|wayland))/' | tr '\n' '\0'
+    else
+        git ls-files -z -- . ':!runtime' ':!tools' ':!tests/symacs' ':!tests/wayland'
+    fi
+}
+sources |
     rsync -clp --from0 --files-from=- ./ "$out/source/"
 (cd "$out/source" && GIT=false bash autogen.sh)
 mapfile -t options < tools/configure-flags

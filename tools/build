@@ -2,6 +2,9 @@
 # A separate source snapshot keeps autoreconf and generated Lisp out of Git.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+if [[ $(uname -s) == Darwin && ( $# == 0 || ${1:-} == --sdl3 || ${1:-} == --sdl ) ]]; then
+    exec tools/build-host
+fi
 case ${1:-} in
     --host) shift; exec tools/build-host "$@" ;;
     --sdl|--sdl3)
@@ -9,13 +12,13 @@ case ${1:-} in
         tools/build --tty
         exec runtime/wayland/build --sdl3 ;;
     --wayland)
-        [[ $# == 1 ]] || { echo 'usage: tools/build [--tty|--sdl3|--wayland]' >&2; exit 2; }
+        [[ $# == 1 ]] || { echo 'usage: tools/build [--tty|--sdl3|--wayland|--host]' >&2; exit 2; }
         tools/build --tty
         exec runtime/wayland/build --if-needed ;;
     --tty) shift ;;
 esac
 if [ "${1:-}" != --inside ]; then
-    [[ $# == 0 ]] || { echo 'usage: tools/build [--tty|--sdl3|--wayland]' >&2; exit 2; }
+    [[ $# == 0 ]] || { echo 'usage: tools/build [--tty|--sdl3|--wayland|--host]' >&2; exit 2; }
     lge=$(guix build -f tools/lge.scm)
     export SYMACS_LGE_PREFIX="$lge"
     exec guix shell gcc-toolchain make patch libtool autoconf automake pkg-config rsync \
@@ -33,6 +36,10 @@ out=${SXCL_BUILD_ROOT:-$port/.build}
 mapfile -t options < tools/configure-flags
 mkdir -p "$out/source" "$out/tty"
 out=$(cd "$out" && pwd)
+if [[ -f $out/host-build ]]; then
+    echo 'Use a separate SXCL_BUILD_ROOT for the Guix build.' >&2
+    exit 1
+fi
 ln -sfn "${SYMACS_LGE_PREFIX:?missing LGE package}" "$out/lge-runtime"
 exec 9<"$out/source"
 flock 9

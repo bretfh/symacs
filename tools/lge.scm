@@ -1,7 +1,7 @@
 ;;; Resolve the package definition from the same LGE channel in every checkout.
 ;;; SPDX-License-Identifier: GPL-3.0-or-later
 (use-modules (guix git))
-(define channel-revision "fe61c01854bab942e96f1bbb911dbff0f1276c42")
+(define channel-revision "7615a143abd102fd8d1131f5cb21f7a0906af8e9")
 (define lge-channel
   (update-cached-checkout "https://github.com/bretfh/lge.git"
                           #:ref (cons 'commit channel-revision)))

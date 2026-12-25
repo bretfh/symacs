@@ -2,14 +2,18 @@
 # Development checkout only. Guix installs the native editor directly.
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -eu
-root=$(dirname "$(realpath "$0")")
+if command -v realpath >/dev/null 2>&1; then
+    root=$(dirname "$(realpath "$0")")
+else
+    root=$(cd "$(dirname "$0")" && pwd -P)
+fi
 build=${SXCL_BUILD_ROOT:-$root/runtime/.build}
 if [ -f "$build/host-build" ]; then
     exec "$build/tty/src/sxemacs" --symacs-host "$root/runtime" "$build" "$@"
 fi
 image=$build/tty/src/sxcl
 if [ ! -x "$image" ]; then
-    echo "symacs: build the editor with $root/tools/build --wayland" >&2
+    echo "symacs: build the editor with tools/build --sdl3 (Guix) or tools/build --host (macOS)" >&2
     exit 1
 fi
 exec "$image" "$@"

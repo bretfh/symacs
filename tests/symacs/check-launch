@@ -3,6 +3,7 @@
 set -euo pipefail
 port=$(cd "$(dirname "$0")/../../runtime" && pwd)
 build=$(realpath "${SXCL_BUILD_ROOT:-$port/.build}")
+export SXCL_LGE=${SXCL_LGE:-$build/lge-runtime/share/lisp-graphics}
 out=$build/launch-test
 mkdir -p "$out/home" "$out/bin" "$out/work tree" "$out/missing"
 export HOME=$out/home SXCL_BUILD_ROOT=$out

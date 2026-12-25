@@ -175,6 +175,12 @@ int sxcl_start(int *argc, char ***argv)
 		env("EMACSPACKAGEPATH", "");
 	} else if (!image())
 		return 0;
+	/* Prefer the native module on Wayland. An SDL-only build also
+	   handles Wayland, and SDL can open a window on X11. */
+	if (!bootstrap && (view == WAYLAND_VIEW || (getenv("DISPLAY") && *getenv("DISPLAY")))
+	    && (view != WAYLAND_VIEW || access(join(build, "/wayland/sxview.so"), R_OK))
+	    && !access(join(build, "/sdl/sxview.so"), R_OK))
+		view = SDL_VIEW;
 	args = calloc((size_t)*argc * 4 + 4, sizeof(*args));
 	out = calloc((size_t)*argc * 4 + 24, sizeof(*out));
 	if (!args || !out)
