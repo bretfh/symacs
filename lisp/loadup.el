@@ -86,6 +86,7 @@ file .sxemacs.source.tree is found."
        ;; setting it low makes loadup incredibly fucking slow.
        ;; no need to do it when not dumping.
        (if (and purify-flag
+                (not (member "run-temacs" command-line-args))
 		(not (memq 'quick-build internal-error-checking)))
 	   30000 3000000)))
 
@@ -125,9 +126,10 @@ file .sxemacs.source.tree is found."
 	    (setq module-load-path (cdr module-load-path))))
 
 	;; message not defined yet ...
-	(external-debugging-output (format "\nUsing load-path %s" load-path))
-	(external-debugging-output (format "\nUsing module-load-path %s"
-					   module-load-path))
+	(unless (member "run-temacs" command-line-args)
+	  (external-debugging-output (format "\nUsing load-path %s" load-path))
+	  (external-debugging-output (format "\nUsing module-load-path %s"
+					     module-load-path)))
 
 	;; We don't want to have any undo records in the dumped SXEmacs.
 	(buffer-disable-undo (get-buffer "*scratch*"))
@@ -168,7 +170,8 @@ file .sxemacs.source.tree is found."
 		(prog1
 		    (load full-path)
 		  ;; but garbage collection really slows down loading.
-		  (unless (memq 'quick-build internal-error-checking)
+		  (unless (or (member "run-temacs" command-line-args)
+			      (memq 'quick-build internal-error-checking))
 		    (garbage-collect)))
 	      (external-debugging-output (format "\nLoad file %s: not found\n"
 						 file))
@@ -236,12 +239,12 @@ file .sxemacs.source.tree is found."
 
 ;; purify-flag is nil if called from loadup-el.el.
 (when purify-flag
-  (message "Finding pointers to doc strings...")
-  (Snarf-documentation (if (member "run-temacs" command-line-args)
-                           (expand-file-name "DOC" invocation-directory)
-                         "DOC"))
-  (message "Finding pointers to doc strings...done")
-  (Verify-documentation))
+  (if (member "run-temacs" command-line-args)
+      (Snarf-documentation (expand-file-name "DOC" invocation-directory))
+    (message "Finding pointers to doc strings...")
+    (Snarf-documentation "DOC")
+    (message "Finding pointers to doc strings...done")
+    (Verify-documentation)))
 
 ;; Note: You can cause additional libraries to be preloaded
 ;; by writing a site-init.el that loads them.
@@ -346,7 +349,6 @@ file .sxemacs.source.tree is found."
 (setq purify-flag nil)
 
 (when (member "run-temacs" command-line-args)
-  (message "\nBootstrapping from temacs...")
   ;; Remove all args up to and including "run-temacs"
   (apply #'run-emacs-from-temacs (cdr (member "run-temacs" command-line-args)))
   ;; run-emacs-from-temacs doesn't actually return anyway.

@@ -15,6 +15,9 @@ if [[ $(uname -s) == Darwin ]]; then
     done
     if (( BASH_VERSINFO[0] < 4 )); then exec "$brew_root/opt/bash/bin/bash" "$0" "$@"; fi
     export LIBTOOLIZE=glibtoolize SYMACS_PATCH=gpatch
+    # Current Homebrew GCC defaults to C23. The editor uses GNU C17
+    # declarations even on machines without GDB installed.
+    export CFLAGS=${CFLAGS:--std=gnu17 -O2 -fno-strict-aliasing}
     for lib in ncurses gmp nettle libunistring libtool; do
         export CPPFLAGS="-I$brew_root/opt/$lib/include ${CPPFLAGS:-}"
         export LDFLAGS="-L$brew_root/opt/$lib/lib ${LDFLAGS:-}"

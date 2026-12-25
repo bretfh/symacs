@@ -24,6 +24,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
 
 #include <config.h>
 #include "lisp.h"
+#include "sxcl-start.h"
 
 #include "buffer.h"
 #include "bytecode.h"
@@ -470,7 +471,7 @@ static Lisp_Object get_object_file_name (Lisp_Object filepos) {
 static void
 weird_doc(Lisp_Object sym, const char *weirdness, const char *type, int pos)
 {
-	if (!strcmp(weirdness, GETTEXT("duplicate")))
+	if (sxcl_host_bootstrap || !strcmp(weirdness, GETTEXT("duplicate")))
 		return;
 	message("Note: Strange doc (%s) for %s %s @ %d",
 		weirdness, type, string_data(XSYMBOL(sym)->name), pos);

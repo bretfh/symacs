@@ -26,6 +26,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>. */
 
 #include <config.h>
 #include "lisp.h"
+#include "sxcl-start.h"
 
 #include "buffer.h"
 #include "bytecode.h"
@@ -632,7 +633,7 @@ encoding detection or end-of-line detection.
 
 /*#ifdef DEBUG_SXEMACS*/
 	if (purify_flag && noninteractive) {
-		message_p = 1;
+		message_p = !sxcl_host_bootstrap;
 		last_file_loaded = file;
 	}
 /*#endif / * DEBUG_SXEMACS */
@@ -874,7 +875,7 @@ encoding detection or end-of-line detection.
 
 /*#ifdef DEBUG_SXEMACS*/
 	if (purify_flag && noninteractive) {
-		if (!EQ(last_file_loaded, file)) {
+		if (message_p && !EQ(last_file_loaded, file)) {
 			message("Loading %s ...done", XSTRING_DATA(file));
 		}
 	}

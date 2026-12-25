@@ -2533,6 +2533,7 @@ main(int argc, char **argv, char **envp)
 			main_1(vol_argc, vol_argv, vol_envp, 0);
 		}
 		/* run-emacs-from-temacs called */
+		sxcl_host_bootstrap = 0;
 		restarted = 1;
 		vol_argc = run_temacs_argc;
 		vol_argv = run_temacs_argv;

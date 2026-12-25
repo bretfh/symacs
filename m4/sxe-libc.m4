@@ -160,8 +160,8 @@ libc_version=`./conftest`], [libc_version=""],
 	 		;;
 
 	 	*-apple-darwin*)
-	 		dnl MacOS guys, does this work?
-	 		libc_version="`$LDD /usr/lib/libc.dylib | head -n1 | sed -e 's/.*current version[ ]*\([0-9.]*\).*$/\1/'`"
+			dnl Modern macOS keeps libSystem in the dyld shared cache.
+			libc_version="Darwin libSystem (`uname -r`)"
 	 		;;
 
 	 	*)

@@ -7,6 +7,7 @@
 #include <unistd.h>
 #include "sxcl-start.h"
 
+int sxcl_host_bootstrap;
 char *sxcl_image;
 size_t sxcl_image_size;
 
@@ -161,6 +162,7 @@ int sxcl_start(int *argc, char ***argv)
 	   in-process. Keep all public option handling shared with the image. */
 	int bootstrap = *argc >= 4 && !strcmp(original[1], "--symacs-host");
 	if (bootstrap) {
+		sxcl_host_bootstrap = 1;
 		port = original[2];
 		build = original[3];
 		tools = lge = "";
