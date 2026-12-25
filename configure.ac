@@ -2181,105 +2181,26 @@ AS_IF([test "$with_tty" != "no"],[
        fi
    done
 
-   # All terminal info functions needed
-   tty_funcs="tgetent tgetstr tgetflag tgetnum tparm tgoto tputs"
-   tty_libs=""
-   # Filter by existing libs, printf is sure to be available with libc, so failure
-   # would come from lib not find
-   for lib in $with_tty_libs $detect_tty_libs
-   do
-       SXE_CHECK_LINK_LIB($lib)
-       if eval "test \"\$sxe_cv_c_lib_${lib}\" != yes"
-       then
-	  if eval "test \"\$with_${lib}\" = yes"
-	  then
-	     AC_MSG_WARN(["Ignoring --with-${lib}=yes due to library not linkable"])
-	     eval "with_${lib}=no"
-	  fi
-          continue
-       fi
-
-       AC_CHECK_LIB([$lib], [$tty_funcs])
-
-       # Lets verify we have all functions
-       for func in $tty_func
-       do
-           if eval "test \"\$ac_cv_lib_${lib}_${func}\" = no"
-	   then
-              AS_MESSAGE(["Skipping ${lib}, does not support to all TTY functions"])
-              lib=""
-	      break
-	   fi
-       done
-
-       tty_libs="$tty_libs $lib"
-   done
-
-   if test -n "$tty_libs"
+   # Probe the actual symbols. Apple ld can emit warnings for successful
+   # links, so an empty test program with warnings-as-errors is unreliable.
+   tty_libs="$with_tty_libs $detect_tty_libs"
+   sxe_save_LIBS=$LIBS
+   have_tty=yes
+   m4_foreach_w([tty_func], [tgetent tgetstr tgetflag tgetnum tparm tgoto tputs], [
+      AC_SEARCH_LIBS(tty_func, [$tty_libs], [], [have_tty=no])
+   ])
+   if test "$have_tty" = yes
    then
-      AS_MESSAGE(["Considering libraries: $tty_libs"])
-   
-      # Check which preferred lib can be used
-      for func in $tty_funcs
+      for lib in $tty_libs
       do
-         # Make sure no flags are harmed during the search
-         sxe_save_LIBS=$LIBS
-         AC_SEARCH_LIBS($func, $tty_libs)
-         LIBS=$sxe_save_LIBS
-      done
-
-      # Minimize the set of libraries
-      tty_feature=""
-      tty_fun=""
-      for func in $tty_funcs
-      do
-          eval lib=\$ac_cv_search_${func}
-          if test "$lib" != no -a "$lib" != "none required"
-          then
-              for feature in $tty_feature
-              do
-       	          if test "$feature" = "$lib"
-	          then
-	             lib=""
-		     func=""
-	             break;
-                  fi
-              done
-	      tty_feature="$tty_feature $lib"
-	      tty_fun="$tty_fun $func"
-          fi
-       done
-   fi
-
-   if test -n "$tty_feature"
-   then
-      # Check all the expected functions still compile with all the added
-      # libraries
-      sxe_save_LIBS=$LIBS
-      LIBS="$LIBS $tty_feature"
-      AC_CHECK_FUNCS($tty_funcs)
-      for func in $tty_fun
-      do
-	if eval "test \"\$ac_cv_func_${func}\" = no"
-	then
-	    tty_feature=""
-	    break
-	fi
-      done
-      LIBS=$sxe_save_LIBS
-   fi
-
-   if test -n "$tty_feature"
-   then
-      SXE_PREPEND($tty_feature, LIBS)
-      for lib in $tty_feature
-      do
-         l=`echo $lib | sed -e 's/^-l//g'`
-         eval "with_${l}=yes"
+          case " $LIBS " in
+              *" -l$lib "*) eval "with_${lib}=yes" ;;
+          esac
       done
       with_builtin_tty=no
       have_tty=yes
    else
+      LIBS=$sxe_save_LIBS
       AC_MSG_WARN([Could not link all needed tty functions.]
                   [Please consider installing ncurses.])
       if test "$with_builtin_tty" = yes
