@@ -1,6 +1,14 @@
 name: macOS
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Mac to build and test on
+        type: choice
+        options:
+          - macos-latest
+          - macos-15-intel
+        default: macos-latest
   push:
     branches: [main]
     paths:
@@ -20,7 +28,7 @@ permissions:
   contents: read
 jobs:
   native:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
     timeout-minutes: 30
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
