@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the Wayland view under a private Sway without desktop access."""
+"""Exercise the SDL3 and Wayland views under a private Sway without desktop access."""
 # SPDX-License-Identifier: GPL-3.0-or-later
 import json, os, socket as sockets, pty, subprocess, sys, threading, time, signal, tempfile, termios, shutil
 from pathlib import Path
@@ -9,6 +9,7 @@ os.chdir(root)
 if set(sys.argv[1:]) - {'--inside', '--sdl3', '--frames', '--ime', '--latency', '--trace', '--compiled', '--wtype', '--clipboard', '--minibuffer', '--editing', '--geometry', '--completion', '--evil', '--elpaca', '--org', '--transient', '--magit', '--project', '--review'}:
     sys.exit('usage: tests/wayland/test [--sdl3] [--compiled] [--wtype] [--ime] [--frames] [--clipboard] [--minibuffer] [--latency] [--trace] [--editing] [--geometry] [--completion] [--evil] [--elpaca] [--org] [--transient] [--magit] [--project] [--review]')
 sdl = '--sdl3' in sys.argv
+backend_label = "SDL3" if sdl else "Wayland"
 app_id = 'symacs' if sdl else 'sxemacs-cl'
 close_target = f'[app_id="{app_id}"] kill'
 if sdl:
@@ -905,7 +906,7 @@ try:
         wait_for(lambda: seen('surfaces 1 active 1 (1120 720) *SXCL* ;; shared-two-one-done'), 'edit after close')
         shot('restored')
         close_editor()
-        print('Wayland shared buffers, frame focus, deletion and recreate passed', profile)
+        print(backend_label, 'shared buffers, frame focus, deletion and recreate passed', profile)
         sys.exit(0)
     if trace_only:
         wait_for(lambda: seen('idle 1'), 'initial idle period')
@@ -945,7 +946,7 @@ try:
         execute_extended('sxcl-room', 'selected *SXCL Heap*')
         shot('heap')
         close_editor()
-        print('Wayland trace, values, CL input, history, compiler navigation and heap report passed', profile)
+        print(backend_label, 'trace, values, CL input, history, compiler navigation and heap report passed', profile)
         sys.exit(0)
     if review_only:
         if load_asd:
@@ -978,7 +979,7 @@ try:
         expect(lambda: chord('C-x C-s','-M','ctrl','-k','x','-k','s','-m','ctrl'), 'save-buffer')
         assert target.read_text() == 'header\nnew title\nkeep\n'
         close_editor()
-        print('Wayland passed compiled Elpaca + CL review, live markers, undo and save', profile)
+        print(backend_label, 'passed compiled Elpaca + CL review, live markers, undo and save', profile)
         sys.exit(0)
     snapshot('scratch')
     if project_only:
@@ -992,7 +993,7 @@ try:
         pid, master = start_editor()
         wait_for(lambda: seen('SDL timer open' if sdl else 'watch open'), 'fresh editor')
         outline_test(True)
-        print('Wayland passed project switching, draft and cursor recovery, live class migration, marker and cached restart', profile)
+        print(backend_label, 'passed project switching, draft and cursor recovery, live class migration, marker and cached restart', profile)
         sys.exit(0)
     if magit_only:
         try:
@@ -1036,7 +1037,7 @@ try:
             shot('error')
             raise
         close_editor()
-        print('Wayland M-x magit-status, section navigation, stage, unstage and commit passed', profile)
+        print(backend_label, 'M-x magit-status, section navigation, stage, unstage and commit passed', profile)
         sys.exit(0)
     if transient_only:
         try:
@@ -1103,7 +1104,7 @@ try:
             shot('error')
             raise
         close_editor()
-        print('Wayland Transient and Magit Section passed quit, C-g, compile, values, frame-local type recovery, method inspection, array editing, folding, fringe click and source jump', profile)
+        print(backend_label, 'Transient and Magit Section passed quit, C-g, compile, values, frame-local type recovery, method inspection, array editing, folding, fringe click and source jump', profile)
         sys.exit(0)
     if org_only:
         expect(lambda: chord('C-x C-f', '-M','ctrl','-k','x','-k','f','-m','ctrl'),
@@ -1139,7 +1140,7 @@ try:
         assert org_file.read_text() == original.replace('TODO', 'DONE')
         shot('saved')
         close_editor()
-        print('Wayland Org passed visit, fold, unfold, TODO and save', profile)
+        print(backend_label, 'Org passed visit, fold, unfold, TODO and save', profile)
         sys.exit(0)
     if elpaca_only:
         execute_extended('elpaca-try', 'minibuffer')
@@ -1151,7 +1152,7 @@ try:
             execute_extended(command, command + ' shows package')
             shot(command)
         close_editor()
-        print('Wayland Elpaca selection, autoload, manager and log passed', profile)
+        print(backend_label, 'Elpaca selection, autoload, manager and log passed', profile)
         sys.exit(0)
     if evil_only:
         execute_extended('evil-mode', 'evil normal 1 ')
@@ -1186,23 +1187,23 @@ try:
         expect(lambda: type_keys('-k', 'Tab'), 'outline visible')
         shot('outline-open')
         close_editor()
-        print('Wayland Evil passed editing, clipboard, gf and Org folding', profile)
+        print(backend_label, 'Evil passed editing, clipboard, gf and Org folding', profile)
         sys.exit(0)
     if completion_only:
         completion_test()
         close_editor()
-        print('Wayland Vertico, Orderless and Consult passed rows, preview, jump and cancel', profile)
+        print(backend_label, 'Vertico, Orderless and Consult passed rows, preview, jump and cancel', profile)
         sys.exit(0)
     if geometry_only:
         geometry_test()
-        print('Wayland geometry passed terminal isolation, split grids, clicks and 1/1.25/2 scales', profile)
+        print(backend_label, 'geometry passed terminal isolation, split grids, clicks and 1/1.25/2 scales', profile)
         sys.exit(0)
     if editing_only:
         editing_test()
         if ime:
-            print('Wayland input method passed preedit, cancel, commit, save and minibuffer', profile)
+            print(backend_label, 'input method passed preedit, cancel, commit, save and minibuffer', profile)
             sys.exit(0)
-        print('Wayland editing passed visit, undo, search, save, kill, reopen, Dired jump, RET and close', profile)
+        print(backend_label, 'editing passed visit, undo, search, save, kill, reopen, Dired jump, RET and close', profile)
         sys.exit(0)
     if clipboard_only:
         clipboard_test()
@@ -1212,7 +1213,7 @@ try:
             wm.wait(timeout=5)
             # SDL reports a display disconnect as a normal quit.
             expect_exit(0 if sdl else 1)
-        print('Wayland clipboard passed', profile)
+        print(backend_label, 'clipboard passed', profile)
         sys.exit(0)
     if latency:
         latency_test()
@@ -1262,6 +1263,8 @@ try:
     expect(lambda: chord('C-c C-e', '-M','ctrl','-k','c','-k','e','-m','ctrl'),
            'sxcl-eval-other-window', *values)
     window_key('1', 'delete-other-windows', 'layout single', 'windows (*SXCL*)')
+    # A split can inherit a scrolled start from the evaluation at EOF.
+    expect(lambda: chord('C-Home', '-M','ctrl','-k','Home','-m','ctrl'), 'source-point 1')
     for key, command, layout in [('2', 'split-window-vertically', 'vertical'),
                                  ('3', 'split-window-horizontally', 'horizontal')]:
         start = len(probe.read_text())
@@ -1285,10 +1288,17 @@ try:
             expect(lambda: drag(1107, 510, 1107, 400), 'lower-start 1')
             expect(lambda: click(1107, 638), 'lower-start 66')
             expect(lambda: point_device('u'), 'lower-start 1')
+            # Move far enough to leave blank rows even when the split
+            # starts at line one and a single click fills the viewport.
+            def lower_grids():
+                return [tuple(map(int, line.split()[2:]))
+                        for line in probe.read_text()[start:].splitlines()
+                        if line.startswith(f'grid {yy} ')]
+            initial_rows = lower_grids()[-1][0]
+            point_device('m 800 510 d d')
+            wait_for(lambda: lower_grids()[-1][0] < initial_rows, 'short viewport near EOF')
             # Fewer display lines near EOF must leave the grid unchanged.
-            grids = [tuple(map(int, line.split()[2:]))
-                     for line in probe.read_text()[start:].splitlines()
-                     if line.startswith(f'grid {yy} ')]
+            grids = lower_grids()
             assert len({rows for rows, pitch, cell in grids}) > 1, grids
             assert len({(pitch, cell) for rows, pitch, cell in grids}) == 1, grids
         else:
@@ -1300,6 +1310,7 @@ try:
             window_key('2', 'windows (*SXCL* *SXCL* *SXCL*)', 'display rows 3')
             shot('nested')
         window_key('1', 'delete-other-windows', 'layout single', 'windows (*SXCL*)')
+    expect(lambda: chord('C-End', '-M','ctrl','-k','End','-m','ctrl'), 'end-of-buffer')
     start = len(probe.read_text())
     chord('M-:','-M','alt','-k','colon','-m','alt')
     meta = wait_for(lambda: {'expression input', 'literal-colon'}.intersection(
@@ -1350,10 +1361,13 @@ try:
     run('swaymsg','output HEADLESS-1 mode 900x600')
     wait_for(lambda: seen('size 900 600'),'resize')
     shot('resized')
-    run('swaymsg',close_target)
-    wait_for(lambda: seen('closed'),'xdg close')
-    wait_for(lambda: seen('watch closed'),'Wayland input detached')
-    print('Wayland', profile, 'passed map, toolbar, menu, keys, values, click, borders, both scrollbars, splits, macro expansion, stepping, inspector, resize, clipboard and close')
+    if standalone:
+        close_editor()
+    else:
+        run('swaymsg', close_target)
+        wait_for(lambda: 'closed' in probe.read_text().splitlines(), 'xdg close')
+        wait_for(lambda: seen('watch closed'), 'Wayland input detached')
+    print(backend_label, profile, 'passed map, toolbar, menu, keys, values, click, borders, both scrollbars, splits, macro expansion, stepping, inspector, resize, clipboard and close')
     print('Event log and screenshots in', out)
 finally:
     if pid:

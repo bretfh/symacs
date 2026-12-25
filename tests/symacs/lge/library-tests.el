@@ -38,7 +38,11 @@
         (let ((target (sxcl-lge-path entry))
               (source (expand-file-name (cadr entry) original)))
           (make-directory (file-name-directory target) t)
-          (copy-file source target t t))))
+          ;; Store sources are read-only. Replace a previous copy without
+          ;; opening the old inode for writing or changing its permissions.
+          (let ((tmp (make-temp-file (concat target "."))))
+            (copy-file source tmp t t)
+            (rename-file tmp target t)))))
     (when (sxcl-lge-current-p) (error "Ignored LGE override"))
     (sxcl-lge-load :source)
     (unless (equal (nth 2 (sxcl-definition symbol)) (expand-file-name "src/ui/layout.lisp" sxcl-lge-source))
