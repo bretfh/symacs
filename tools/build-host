@@ -88,7 +88,20 @@ sources |
     rsync -clp --from0 --files-from=- ./ "$out/source/"
 (cd "$out/source" && GIT=false bash autogen.sh)
 mapfile -t options < tools/configure-flags
-(cd "$out/tty" && bash ../source/configure "${options[@]}" && make -j"${JOBS:-4}")
+(
+    cd "$out/tty"
+    bash ../source/configure "${options[@]}"
+    # The host launcher bootstraps Lisp in-process. Do not reload a dump
+    # from a different process at build time on a PIE-only platform.
+    jobs=-j${JOBS:-4}
+    if [[ -f libltdl/Makefile ]]; then make "$jobs" -C libltdl; fi
+    make "$jobs" -C lib-src
+    make "$jobs" -C src noinst_DATA=
+    make "$jobs" -C lisp update-elc.stamp
+    make -C src DOC
+    make -C modules auto-autoloads.el
+    make "$jobs" -C info
+)
 touch "$out/host-build"
 runtime/wayland/build --inside --sdl3
 ./symacs -Q --source --batch -f sxcl-compile-library
