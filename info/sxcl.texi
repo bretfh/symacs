@@ -85,7 +85,7 @@ match and @kbd{C-g} restores your original position.
 Run @kbd{M-x evil-mode} for modal editing.  In normal state @kbd{p}
 pastes after point and @kbd{P} before it.  Use @kbd{C-y} in insert
 state, or @kbd{\ C-y} in normal state.  These commands read the
-Wayland clipboard.  @kbd{gf} visits a local filename at point.
+system clipboard in graphical frames.  @kbd{gf} visits a local filename at point.
 On an Org heading, @key{TAB} cycles visibility.  Magit retains its
 own keys for refresh, staging and unstaging.
 
@@ -170,7 +170,8 @@ can also be called from Elisp with @code{(call-interactively 'draft:tag)}.
 @node Startup
 @chapter Startup and scripts
 
-On Linux, @command{symacs} uses Wayland when available.  Use
+Use @command{symacs --sdl3} to open an LGE window.  On Linux,
+@command{symacs --wayland} selects the native Wayland view.  Use
 @command{symacs -nw} for a terminal.  @command{symacs -Q} skips the
 init file and session history.
 

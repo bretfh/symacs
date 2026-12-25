@@ -10,7 +10,7 @@
 (setq command-error-function 'studio-error)
 
 ;; Studio's SDL host cannot own this Wayland surface. Run its inspector
-;; in the editor's image, with the vendored UI package and plist output.
+;; in the editor's image, with the LGE channel UI package and plist output.
 (with-temp-buffer
   (let ((*package* sxcl--runtime))
     (insert-file-contents (expand-file-name "native/application/tools.lisp" (getenv "STUDIO_ROOT")))

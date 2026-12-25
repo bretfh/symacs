@@ -67,8 +67,8 @@ layout, including the correspondence between text and buffer positions.
 
 [[file:guix.scm][The Guix package]] builds an editor you can run from any directory.
 Use a Git checkout or unpack a release and run the commands below
-in its top directory. Both include the [[file:runtime/vendor/README.org][LGE2 UI sources]]. Set =SXCL_LGE= before
-building to test another trusted revision.
+in its top directory. [[file:tools/lge.scm][The pinned LGE channel]] supplies the UI and the
+native SDL3 host through =lisp-graphics-embed=.
 
 #+begin_src sh
 guix shell -f guix.scm -- symacs SXCL.org
@@ -103,7 +103,7 @@ address ELF executable keeps its original PID. No shell interpreter,
 separate dump file or second Lisp process is needed to launch it.
 
 This is a Linux build and reads =/proc/self/exe=. The editor still
-uses shared libraries, a Wayland module, external Lisp sources and
+uses shared libraries, SDL3 and Wayland modules, Lisp sources and
 compiled SXCL units in its store closure. Copying only the executable
 to a different machine does not bring those files along.
 
@@ -112,8 +112,9 @@ the editor, its compiled library and LGE. Neither checkout is needed
 at run time. The shell command leaves the user's profile alone.
 
 For development, build in the checkout. The [[file:symacs][checkout script]] runs
-=runtime/.build/tty/src/sxcl=. The editor selects Wayland when =WAYLAND_DISPLAY= is set and otherwise uses the
-terminal. It uses the prebuilt view, never invoking Guix at launch.
+=runtime/.build/tty/src/sxcl=. Use =--sdl3= for SDL3, =--wayland= for native Wayland
+or =-nw= for a terminal. The launcher uses prebuilt views. See
+[[file:INSTALL][INSTALL]] for the macOS build.
 If a library unit is missing or stale it starts the library from source.
 
 #+begin_src sh
@@ -4367,7 +4368,7 @@ Gray80. The text cursor reported Gray80 on Red3. X resources and
 user customization could change that. See =x-init-global-faces= in
 =git show e7878a2:lisp/x-faces.el=.
 
-The X11 device, Xt widgets, X-specific Lisp and SDL experiment are in
+The X11 device, Xt widgets, X-specific Lisp and the earlier SDL experiment are in
 Git at =e7878a2=. We kept [[file:lisp/x-color.el][x-color.el]] because the terminal and minibuffer
 also use those color names. Keep the look of the old editor in the LGE view
 and let the command loop decide what a menu item or key does.
@@ -4495,7 +4496,7 @@ Follow the first entry under SXCL in a Wayland frame.
    availability predicate in the current buffer. Try Evaluate Region
    with no region. It is disabled.
 2. [[file:runtime/lge/controls.lisp][LGE controls]] build a column of buttons and separators.
-   [[file:runtime/vendor/lge2/src/ui/layout.lisp][The layout pass]] places each row inside the frame. Mouse and keyboard
+   [[https://github.com/bretfh/lge/blob/main/src/ui/layout.lisp][The layout pass]] places each row inside the frame. Mouse and keyboard
    activation share a row index. Disabled rows have no action.
 3. The action calls back into Elisp with the row index. =command-execute=
    resolves the command symbol when you choose it. Redefine the command
@@ -4506,7 +4507,7 @@ controls, their roles and their clipped bounds, evaluate this in a CL
 buffer in the graphical frame.
 
 #+begin_src lisp
-(lge2/core:inspect-tree sxcl-lge-pane)
+(lisp-graphics/core:inspect-tree sxcl-lge-pane)
 #+end_src
 
 The toolbar is another LGE row. [[file:runtime/wayland/icons.awk][The build]] converts the original
@@ -4527,13 +4528,14 @@ Visibility from the package. It then changes a TODO and saves.
 Menus use a single panel with a Back row. Package-supplied icons,
 floating context menus and hover-open cascading panels remain open.
 
-The [[file:runtime/wayland/view.el][native driver]] connects the editor to the same =lge2/core= and
-=lge2/ui= protocols that Studio uses. Each frame mounts an
+The [[file:runtime/wayland/view.el][native driver]] connects the editor to the same =lisp-graphics/core= and
+=lisp-graphics/ui/runtime= protocols that Studio uses. Each frame mounts an
 [[file:runtime/lge/scene.lisp][editor scene]] on the shared Lisp heap. LGE lays out the menu, toolbar,
 viewport and echo area. The [[file:runtime/lge/pane.lisp][viewport]] paints completed editor rows,
 so both dialects see the same buffers, markers, windows and selection.
-The native device owns Wayland, fonts, clipboard and IME. The editor
-keeps its event loop. This configuration has no SDL or SBCL dependency.
+The [[file:runtime/sdl/view.c][SDL3 client]] uses LGE's raster host for windows and presentation.
+The [[file:runtime/wayland/view.c][Wayland client]] talks to the compositor directly. Symacs owns
+the event loop and runs the scene on its own Lisp heap in both cases.
 
 * Where to go next
 
@@ -4618,19 +4620,17 @@ The [[file:symacs][standalone command]] asks the editor to save and exit.
 *** What runs where
 
 - [[file:runtime/lge/library.el][The LGE loader]] reads the scene, fault, registry and UI modules from
-  [[file:runtime/vendor/README.org][the bundled LGE2 sources]]. Set =SXCL_LGE= to the root of a trusted
+  [[file:tools/lge.scm][the LGE channel package]]. Set =SXCL_LGE= to the root of a trusted
   LGE2 checkout to try changes. The editor supplies single-threaded
   [[file:runtime/lge/data.lisp][registry snapshots]] and its own backtrace in place of the SBCL call.
   The original files keep their offsets for source jumps.
-- A batch =sxcl-compile-library= builds 13 UI modules after the 40
-  core modules. [[file:runtime/lge/import.el][Startup]] checks source roots, contents, compiler
+- A batch =sxcl-compile-library= builds the LGE modules after the compiler. [[file:runtime/lge/import.el][Startup]] checks source roots, contents, compiler
   generation and bytecode before loading the set. Changed inputs
   select source for the entire UI. =tests/symacs/check --lge= exercises
   both paths without a display. =tests/symacs/check-chain= compares all
-  53 units and checks source jumps and relocation.
+  compiled units and checks source jumps and relocation.
 - The native files under =runtime/wayland/= retain the original path
-  for existing development launchers. The LGE view uses the Wayland
-  device and renderer there. It loads no Harbor packages.
+  for existing development launchers. Both clients use the shared Cairo renderer there. It loads no Harbor packages.
 - [[file:runtime/lge/pane.lisp][The editor tree]] and its methods run on the editor heap. [[file:runtime/wayland/paint.el][The paint code]]
   takes the edges, point and scroll position from each editor window.
   [[file:runtime/wayland/module.c][The module]] copies its last completed display rows and modeline.

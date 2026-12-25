@@ -13,6 +13,7 @@ esac
 suite=$1
 root=${SXCL_BUILD_ROOT:-$port/.build}
 exe=$root/tty/src/sxemacs
+export SXCL_LGE=${SXCL_LGE:-$root/lge-runtime/share/lisp-graphics}
 export SXCL_BUILD_ROOT=$root/$suite-stage
 mkdir -p "$SXCL_BUILD_ROOT"
 unset EMACSLOADPATH EMACSNATIVELOADPATH SXCL_COMPILED_LIBRARY

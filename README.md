@@ -5,20 +5,31 @@ command in Common Lisp, bind it in an Emacs Lisp mode, and change its
 definition while you edit. Both languages see the same live buffers,
 markers, windows and undo history.
 
-Symacs builds on SXEmacs. It runs on Linux in a terminal or on Wayland
-with [LGE](runtime/vendor/README.org). The compiler and editor are in
-active development. [Language coverage](SYMBOLS.org) and compatibility
+Symacs builds on SXEmacs. Its SDL3 and native Wayland windows share
+an [LGE](https://github.com/bretfh/lge) scene with the editor. You can
+also run it in a terminal. The compiler and editor are in active development. [Language coverage](SYMBOLS.org) and compatibility
 with GNU Emacs packages are still incomplete.
 
 ## Try it
 
-From a checkout with [GNU Guix](https://guix.gnu.org/), run
+Both builds fetch the same pinned LGE sources. Start in the Symacs checkout.
+
+**Linux with [GNU Guix](https://guix.gnu.org/)**
 
 ```sh
-guix shell -f guix.scm -- symacs -Q
+guix shell -f guix.scm -- symacs -Q --sdl3
 ```
 
-Add `-nw` for a terminal. For a development build, see [INSTALL](INSTALL).
+**macOS with Homebrew** (experimental)
+
+```sh
+brew bundle install --no-upgrade
+tools/build --host
+./symacs -Q --sdl3
+```
+
+Replace `--sdl3` with `-nw` for a terminal or `--wayland` for native
+Wayland on Linux. See [INSTALL](INSTALL) for build options and limitations.
 In the editor, `C-h S` opens the manual and `C-h n` shows [what changed](etc/NEWS).
 
 ## Write a command you can use immediately

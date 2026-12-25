@@ -1,17 +1,5 @@
 #+title: Editor packages shipped with Symacs
 
-** LGE2
-
-The nine files under =lge2/src/= come from Bret Horne's local
-=lisp-game-engine-v2= working tree, including the scene and UI updates
-after =2900f5aa48ecfb5ad1616a1b669f44cf8f5ec795=. Its =lge2.asd= declares
-the GPL. See [[file:../../COPYING][COPYING]]. The source files are unchanged. The
-[[file:../lge/library.el][loader]] uses the editor's backtrace facility for fault reports.
-[[file:../lge/data.lisp][The editor adapter]] provides the registry and fault log with snapshots
-on the editor thread. The SDL, GPU and Studio application systems stay
-in LGE2. Run =tests/symacs/check --lge= and =tests/symacs/check --wayland --compiled=
-when refreshing the snapshot.
-
 ** Harbor archive
 
 The four Common Lisp files under =harbor/src/= are unmodified sources from

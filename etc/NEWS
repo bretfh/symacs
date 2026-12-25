@@ -3,6 +3,9 @@ Symacs NEWS                                                     -*- text -*-
 Development snapshot
 ====================
 
+* Run symacs --sdl3 to open an LGE window or symacs --wayland for
+  native Wayland. Both views use the same editing commands and buffers.
+
 * Compile a Common Lisp definition with C-u C-M-x in M-x sxcl-scratch.
   C-c C-i inspects the value of the preceding expression. C-h S opens
   the guide to editing and evaluating code.
@@ -20,5 +23,5 @@ Development snapshot
 * Common Lisp preserves single and double precision in compiled files.
   SYMACS-MOP supports custom slot access and generic dispatch.
 
-* On Wayland, use C-y or Evil's p and P to paste from other applications.
+* In graphical frames, use C-y or Evil's p and P to paste from other applications.
   TAB cycles an Org heading and gf visits a local path in Evil normal state.

@@ -134,7 +134,7 @@
               (invoke (string-append #$output "/bin/sxcl") "--compiled" "--batch"
                       "-eval" "(progn (unless sxcl-restored-p (error \"Missing saved CL heap\")) (require 'timer) (load (expand-file-name \"lge/import.el\" sxcl-directory) nil t) (unless (equal (sxcl-eval-string \"(+ 40 2)\") '(42)) (error \"SXCL startup failed\")))")))))))
   (synopsis "Emacs editor extensible in Common Lisp and Emacs Lisp")
-  (description "Symacs is a standalone editor for Wayland and terminals.
+  (description "Symacs is a standalone editor with SDL3, Wayland and terminal views.
 Its Common Lisp and Emacs Lisp compilers share a bytecode VM, buffers, markers
 and commands.  You can load Common Lisp systems with ASDF and redefine
 commands while editing.  Symacs is a development fork of SXEmacs.")

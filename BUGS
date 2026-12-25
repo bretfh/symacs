@@ -8,7 +8,7 @@ If the problem only happens with your configuration, reduce the example
 to the relevant settings and extensions.
 
 Include the output of symacs --version, your operating system, whether
-you used Wayland or a terminal, and the exact keys or Lisp forms that
+you used SDL3, Wayland or a terminal, and the exact keys or Lisp forms that
 triggered the problem.  Describe what you expected and what happened.
 For build problems, include the first error and the build command.
 For an editor error, M-x describe-last-error can help.

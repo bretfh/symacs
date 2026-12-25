@@ -13,8 +13,9 @@ Does the problem depend on the display?
 
     symacs -Q -nw
 
-This opens a terminal session. When reporting a Wayland problem,
-include the compositor and the keys or mouse actions that trigger it.
+Compare the terminal with symacs -Q --sdl3 and, on Wayland, with
+symacs -Q --wayland. Include the desktop, display backend and keys
+or mouse actions that trigger the problem.
 
 Does a checkout fail after an update?
 

@@ -3,6 +3,9 @@ Symacs development history
 
 2026-12-24   Unreleased
 
+  Build the editor against the published LGE channel. Add the SDL3
+  view, a Homebrew build and an installed frame test.
+
   Add an optional SLY client for external SBCL sessions. Exercise
   evaluation and ASDF operations over a live Slynk connection. Clamp
   overlay endpoints to the underlying buffer, including when narrowed.

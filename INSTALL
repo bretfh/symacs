@@ -1,10 +1,34 @@
-Building Symacs on Linux
-========================
+Building Symacs
+===============
+
+Both builds fetch LGE from https://github.com/bretfh/lge. The channel
+revision in tools/lge.scm selects the package and its source commit.
+You only need the Symacs checkout and network access for the first build.
+
+macOS with Homebrew (experimental)
+----------------------------------
+
+Install the Xcode command line tools and Homebrew. In the checkout, run
+
+    brew bundle install --no-upgrade
+    tools/build --host
+    ./symacs -Q --sdl3
+
+The host build uses the LGE SDL3 window and bootstraps Lisp on startup.
+Keep the checkout and runtime/.build together. Use ./symacs -Q -nw for
+a terminal. This build includes ASDF. It stages Dired if GNU Emacs is on
+PATH and omits the Guix package's additional Org and Magit libraries.
+To test a frame without opening a desktop window, run
+
+    SDL_VIDEO_DRIVER=dummy ./symacs -Q --compiled --sdl3 -l "$PWD/tests/symacs/sdl-smoke.el"
+
+Linux with Guix
+---------------
 
 Use GNU Guix from the root of a trusted checkout or source archive.
 For a first session, run
 
-    guix shell -f guix.scm -- symacs -Q
+    guix shell -f guix.scm -- symacs -Q --sdl3
 
 To keep the package available after you leave the shell, install it
 in a Guix profile, or run the executable in its store directory.
@@ -16,17 +40,17 @@ in a Guix profile, or run the executable in its store directory.
 The package includes a saved Lisp image. Keep the complete Guix store
 closure available when launching it from another directory.
 
-Development build
------------------
+Linux development build
+-----------------------
 
 From the top of the checkout, build the editor and compile its library.
 
-    tools/build --wayland
+    tools/build --sdl3
     ./symacs -Q --source --batch -f sxcl-compile-library
-    ./symacs -Q --compiled
+    ./symacs -Q --compiled --sdl3
 
-For a terminal-only build, replace --wayland with --tty and add -nw
-to the last command. Guix supplies the build tools, upstream ASDF
+For native Wayland, use --wayland in both commands. For a terminal,
+build with --tty and launch with -nw. Guix supplies the build tools, upstream ASDF
 and Elisp sources. The first build may need network access.
 
 The checkout launcher uses runtime/.build. Use --source to try changes
@@ -35,8 +59,9 @@ after changing C, the bundled editor Lisp, or the Info manual. The build
 uses the working contents of Git-tracked files. Stage new sources before
 building. See SXCL.org for saving a custom image.
 
-Wayland uses the bundled LGE2 scene and widget sources. To work on LGE2
-alongside Symacs, set SXCL_LGE to a trusted LGE2 checkout.
+To test edits to the LGE Lisp modules, set SXCL_LGE to an LGE checkout
+and use ./symacs -Q --source --sdl3. The native host still comes from
+the pinned package.
 
 Verification
 ------------
@@ -45,6 +70,7 @@ Verification
     tests/symacs/check --all              Self-build and compiled tests
     tests/symacs/check-asdf               Load, rebuild and test an ASDF system
     tests/symacs/check --lge              LGE scenes without a display
+    tests/symacs/check --sdl3 --editing   SDL3 editing under private Sway
     tests/symacs/check-package --wayland  Guix package under private Sway
 
 See info/SLY.md for the optional SBCL integration test. To verify a
