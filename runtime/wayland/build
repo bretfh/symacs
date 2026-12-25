@@ -15,24 +15,60 @@ module_current() {
 }
 if [[ ${1-} == --if-needed ]] && module_current; then exit 0; fi
 if [[ ${1-} != --inside ]]; then
-  exec guix shell gcc-toolchain gmp ncurses pkg-config tree-sitter cairo pango fontconfig font-gnu-unifont wayland wayland-protocols libxkbcommon libunistring -- bash "$src/build" --inside
+  backend=${1:---wayland}
+  libs=(wayland wayland-protocols libxkbcommon)
+  if [[ $backend == --sdl3 ]]; then libs=(sdl3); fi
+  exec guix shell gcc-toolchain gmp ncurses pkg-config tree-sitter cairo pango fontconfig font-gnu-unifont libunistring "${libs[@]}" -- bash "$src/build" --inside "$backend"
 fi
 mkdir -p "$out"
-exec 9<"$out"
-flock 9
+if command -v flock >/dev/null; then
+  exec 9<"$out"
+  flock 9
+fi
+cc=${CC:-gcc}
+module=(-shared)
+loader=(-ldl)
+if [[ $(uname -s) == Darwin ]]; then
+  module=(-bundle -Wl,-undefined,dynamic_lookup)
+  loader=()
+fi
+cpp=()
+read -r -a cpp <<< "${CPPFLAGS:-}"
+ld=()
+read -r -a ld <<< "${LDFLAGS:-}"
+editor=("$inc/tty/src/sxemacs" -vanilla -batch)
+if [[ -f $inc/host-build ]]; then editor=("$PWD/symacs" -Q --source --batch); fi
 # Compile the hot per-glyph and per-span Elisp against this editor.
 SXCL_PAINT_SOURCE="$src/paint.el" SXCL_PAINT_OUTPUT="$out/paint.elc.tmp" \
-  "$inc/tty/src/sxemacs" -vanilla -batch -eval \
+  "${editor[@]}" -eval \
   '(progn (require (quote bytecomp))
           (let ((byte-compile-warnings nil))
             (flet ((byte-compile-dest-file (file) (getenv "SXCL_PAINT_OUTPUT")))
               (unless (byte-compile-file (getenv "SXCL_PAINT_SOURCE")) (kill-emacs 1)))))'
 mv -f "$out/paint.elc.tmp" "$out/paint.elc"
-gcc -std=gnu17 -O2 -Wall -fno-strict-aliasing -fPIC -shared -I"$inc/tty/src" -I"$inc/tty" \
+"$cc" "${cpp[@]}" -std=gnu17 -O2 -Wall -fno-strict-aliasing -fPIC "${module[@]}" "${ld[@]}" -I"$inc/tty/src" -I"$inc/tty" \
   -I"$inc/source/src" -I"$inc/source" -o "$out/sxtreesit.so.tmp" "$src/../treesit.c" \
-  -ldl -lunistring $(pkg-config --cflags --libs tree-sitter)
+  "${loader[@]}" -lunistring $(pkg-config --cflags --libs tree-sitter)
 mv -f "$out/sxtreesit.so.tmp" "$out/sxtreesit.so"
 LC_ALL=C awk -f "$src/icons.awk" etc/toolbar/*-up.xpm > "$out/icons.h"
+"$cc" "${cpp[@]}" -std=gnu17 -O2 -Wall -fno-strict-aliasing -fPIC -I"$inc/tty/src" -I"$inc/tty" \
+  -I"$inc/source/src" -I"$inc/source" -c "$src/module.c" -o "$out/module.o"
+fonts=${SXCL_UNIFONT:-${GUIX_ENVIRONMENT:-}/share/fonts/opentype}
+unifont= upper=
+if [[ -f $fonts/unifont.otf ]]; then unifont=$(realpath "$fonts/unifont.otf"); fi
+if [[ -f $fonts/unifont_upper.otf ]]; then upper=$(realpath "$fonts/unifont_upper.otf"); fi
+if [[ ${2:-} == --sdl3 || ${2:-} == --both ]]; then
+  host=${SYMACS_LGE_PREFIX:-$inc/lge-runtime}
+  mkdir -p "$inc/sdl"
+  "$cc" "${cpp[@]}" -std=gnu17 -O2 -Wall -Wextra -fPIC "${module[@]}" "${ld[@]}" -I"$out" -I"$src" \
+    -I"$host/include" -I"$(pkg-config --variable=includedir sdl3)" \
+    -DSXCL_UNIFONT="\"$unifont\"" -DSXCL_UNIFONT_UPPER="\"$upper\"" \
+    -o "$inc/sdl/sxview.so.tmp" "$out/module.o" "$src/draw.c" "$src/../sdl/view.c" \
+    "$host/lib/liblge-sdl.a" -L"$(pkg-config --variable=libdir sdl3)" -lSDL3 \
+    -lunistring $(pkg-config --cflags --libs cairo pangocairo fontconfig)
+  mv -f "$inc/sdl/sxview.so.tmp" "$inc/sdl/sxview.so"
+  if [[ $2 == --sdl3 ]]; then exit 0; fi
+fi
 protocols=$(pkg-config --variable=pkgdatadir wayland-protocols)
 xdg=$protocols/stable/xdg-shell/xdg-shell.xml
 activation=$protocols/staging/xdg-activation/xdg-activation-v1.xml
@@ -55,12 +91,7 @@ wayland-scanner client-header "$decoration" "$out/decoration.h"
 wayland-scanner private-code "$decoration" "$out/decoration.c"
 wayland-scanner client-header "$xdg" "$out/xdg.h"
 wayland-scanner private-code "$xdg" "$out/xdg.c"
-gcc -std=gnu17 -O2 -Wall -fno-strict-aliasing -fPIC -I"$inc/tty/src" -I"$inc/tty" \
-  -I"$inc/source/src" -I"$inc/source" -c "$src/module.c" -o "$out/module.o"
-fonts=${SXCL_UNIFONT:-$GUIX_ENVIRONMENT/share/fonts/opentype}
-unifont=$(realpath "$fonts/unifont.otf")
-upper=$(realpath "$fonts/unifont_upper.otf")
-gcc -std=gnu17 -O2 -Wall -Wextra -fPIC -shared -I"$out" \
+"$cc" "${cpp[@]}" -std=gnu17 -O2 -Wall -Wextra -fPIC "${module[@]}" "${ld[@]}" -I"$out" \
   -DSXCL_UNIFONT="\"$unifont\"" -DSXCL_UNIFONT_UPPER="\"$upper\"" -o "$out/sxview.so.tmp" \
   "$out/module.o" "$out/text-input.c" "$src/draw.c" "$src/view.c" "$src/clipboard.c" "$out/primary.c" "$out/xdg.c" "$out/decoration.c" \
   "$out/fractional.c" "$out/viewporter.c" "$out/activation.c" \

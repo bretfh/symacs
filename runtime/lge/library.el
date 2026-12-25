@@ -2,18 +2,24 @@
 (defconst sxcl-lge-dir (expand-file-name "lge/" sxcl-directory))
 (defvar sxcl-lge-source
   (file-name-as-directory
-   (expand-file-name (or (getenv "SXCL_LGE") "vendor/lge2") sxcl-directory)))
+   (or (getenv "SXCL_LGE")
+       (expand-file-name "lge-runtime/share/lisp-graphics"
+                         (or (getenv "SXCL_BUILD_ROOT")
+                             (expand-file-name ".build" sxcl-directory))))))
 
 ;; Name, upstream source relative to SXCL_LGE, or editor adapter.
 (defconst sxcl-lge-modules
   '(("data" nil "data.lisp")
     ("core" "src/core.lisp")
+    ("app-runtime" "src/app/runtime.lisp")
+    ("app-context" "src/app/context.lisp")
     ("fault" "src/run/fault.lisp")
     ("registry" "src/gl/registry.lisp")
     ("metrics" "src/ui/metrics.lisp")
     ("widget" "src/ui/widget.lisp")
     ("layout" "src/ui/layout.lisp")
     ("runtime" "src/ui/runtime.lisp")
+    ("events" "src/ui/events.lisp")
     ("input" "src/ui/input.lisp")
     ("presentation" "src/ui/presentation.lisp")
     ("scene" nil "scene.lisp")
@@ -27,16 +33,6 @@
 (defun sxcl-lge-backtrace ()
   (let ((print-length 8) (print-level 4))
     (with-output-to-string (backtrace))))
-
-(defun sxcl-lge-fault-source (file)
-  ;; LGE asks SB-Debug for a stack trace. Keep source positions intact.
-  (let* ((text (sxcl--file-input file))
-         (old "(with-output-to-string (s) (sb-debug:print-backtrace :stream s :count 25))")
-         (new "(elisp:sxcl-lge-backtrace)")
-         (at (string-match (regexp-quote old) text)))
-    (if (not at) text
-      (concat (substring text 0 at) new (make-string (- (length old) (length new)) 32)
-              (substring text (+ at (length old)))))))
 
 (defun sxcl-lge-artifact (name)
   (sxcl--library-file (concat "lge/" name) t))
@@ -80,14 +76,12 @@
   (dolist (entry sxcl-lge-modules)
     (let* ((path (sxcl-lge-path entry))
            (output (sxcl-lge-artifact (car entry)))
-           (*package* sxcl--user)
-           (selected (and (not (eq mode :bytecode)) (equal (car entry) "fault")
-                          (sxcl-lge-fault-source path))))
+           (*package* sxcl--user))
       (when (eq mode :build)
-        (sxcl--compile-file-1 path output selected))
-      (cond ((not (eq mode :source)) (sxcl-load-compiled-file output))
-            (selected (sxcl-eval-string selected nil path))
-            (t (sxcl-load-file path))))))
+        (sxcl--compile-file-1 path output nil))
+      (if (eq mode :source) (sxcl-load-file path) (sxcl-load-compiled-file output))
+      (when (equal (car entry) "fault")
+        (sxcl-eval-string "(setq lisp-graphics/run/fault:*backtrace-function* #'elisp:sxcl-lge-backtrace)")))))
 
 (defun sxcl-lge-build ()
   "Compile the LGE modules in a fresh editor, loading each prerequisite."

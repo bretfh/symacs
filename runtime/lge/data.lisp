@@ -2,11 +2,11 @@
 ;;;; Only the registry and fault log use LGE's data layer in the editor.
 ;;;; The command loop is single threaded. Keep immutable snapshots so
 ;;;; a listener may change subscriptions while an event is in flight.
-(defpackage #:lge2/data
+(defpackage #:lisp-graphics/data
   (:use #:cl)
   (:export #:box #:held #:put! #:swap! #:table #:all #:keep! #:drop!
            #:keys #:at #:do-map))
-(in-package #:lge2/data)
+(in-package #:lisp-graphics/data)
 
 (defun box (value) (list value))
 (defun held (box) (car box))

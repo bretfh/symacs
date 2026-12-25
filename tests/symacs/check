@@ -12,6 +12,7 @@ case ${1:-} in
         "$base/tools/run" -batch -f sxcl-compile-library </dev/null
         "$base/tools/run" --compiled -batch -eval '(setq sxcl-lge-require-compiled t)' -l "$base/tests/symacs/lge/tests.el" </dev/null
         exit ;;
+    --sdl3) exec "$base/tests/wayland/test" "$@" ;;
     --wayland) shift; exec "$base/tests/wayland/test" "$@" ;;
     --packages)
         (unset SXCL_EVIL_DIR SXCL_COMPLETION_DIR
@@ -174,7 +175,7 @@ case ${1:-} in
         echo "SXCL and SBCL agree on the reader, destructuring and EVAL-WHEN at compile time, compiled load and source load."
         exit ;;
     ""|--all) ;;
-    *) echo "usage: tests/symacs/check [--wayland|--lge|--all|--self|--ert|--ansi|--symbols|--compat|--packages|--reference|--editor-api|--editing|--face|--menu-keys|--identity-hash|--struct-slots|--timer|--cl-lib|--cl-generator|--lexical|--lexical-cl-lib|--alist|--lexical-alist|--fundoc|--libraries|--properties]" >&2; exit 2 ;;
+    *) echo "usage: tests/symacs/check [--sdl3|--wayland|--lge|--all|--self|--ert|--ansi|--symbols|--compat|--packages|--reference|--editor-api|--editing|--face|--menu-keys|--identity-hash|--struct-slots|--timer|--cl-lib|--cl-generator|--lexical|--lexical-cl-lib|--alist|--lexical-alist|--fundoc|--libraries|--properties]" >&2; exit 2 ;;
 esac
 mkdir -p "$out/home"
 export HOME="$out/home"

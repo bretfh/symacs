@@ -12,7 +12,8 @@ while [ "$#" -gt 0 ]; do
         --source) unset SXCL_COMPILED_LIBRARY ;;
         --auto) export SXCL_COMPILED_LIBRARY=auto ;;
         --tty) view= ;;
-        --x11|--sdl3) echo 'Use --wayland for a graphical session or --tty for a terminal.' >&2; exit 2 ;;
+        --sdl3|--sdl) view=sdl ;;
+        --x11) echo 'Use --wayland for a graphical session or --tty for a terminal.' >&2; exit 2 ;;
         --compiled) export SXCL_COMPILED_LIBRARY=1 ;;
         *) break ;;
     esac
@@ -41,7 +42,9 @@ if [ -n "$view" ]; then
     set -- -l "$port/wayland/view.el" "$@" -f sxcl-lge-open
 fi
 set -- -l "$port/sxcl.el" -l "$port/native.el" "$@"
-if [ "$view" = native ]; then
+if [ "$view" = sdl ]; then
+    set -- --sxcl-sdl "$SXCL_BUILD_ROOT/sdl/sxview.so" "$@"
+elif [ "$view" = native ]; then
     set -- --sxcl-wayland "$SXCL_BUILD_ROOT/wayland/sxview.so" "$@"
 fi
 exec "$exe" -vanilla "$@"

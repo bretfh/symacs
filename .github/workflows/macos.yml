@@ -1,0 +1,36 @@
+name: macOS
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/macos.yml'
+      - 'tools/build-host'
+      - 'tools/lge.scm'
+      - 'src/**'
+      - 'runtime/sdl/**'
+      - 'runtime/wayland/**'
+      - 'm4/**'
+      - 'configure.ac'
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        run: brew install bash coreutils gnu-sed findutils grep gawk make autoconf automake libtool m4 texinfo bison flex gcc gmp ncurses nettle libunistring pkgconf tree-sitter sdl3 cairo pango fontconfig rsync
+      - name: Build the compiler and the SDL3 editor
+        run: tools/build --host
+      - name: Check Common Lisp, Elisp and the SDL3 frame
+        run: |
+          ./symacs -Q --eval '(values 42 1/3)'
+          ./symacs -Q --batch -eval '(unless (= (+ 19 23) 42) (error "Elisp evaluation failed"))'
+          SDL_VIDEO_DRIVER=dummy ./symacs -Q --compiled --sdl3 -l "$PWD/tests/symacs/sdl-smoke.el"

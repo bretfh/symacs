@@ -240,8 +240,8 @@ static PangoLayout *text_layout(cairo_t *cr, const char *buf, int length, int si
 	static int initialized;
 	if (!initialized) {
 		FcConfig *config = FcConfigGetCurrent();
-		FcConfigAppFontAddFile(config, (const FcChar8 *)SXCL_UNIFONT);
-		FcConfigAppFontAddFile(config, (const FcChar8 *)SXCL_UNIFONT_UPPER);
+		if (*SXCL_UNIFONT) FcConfigAppFontAddFile(config, (const FcChar8 *)SXCL_UNIFONT);
+		if (*SXCL_UNIFONT_UPPER) FcConfigAppFontAddFile(config, (const FcChar8 *)SXCL_UNIFONT_UPPER);
 		initialized = 1;
 	}
 	PangoLayout *layout = pango_cairo_create_layout(cr);

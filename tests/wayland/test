@@ -6,8 +6,15 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
 os.chdir(root)
-if set(sys.argv[1:]) - {'--inside', '--frames', '--ime', '--latency', '--trace', '--compiled', '--wtype', '--clipboard', '--minibuffer', '--editing', '--geometry', '--completion', '--evil', '--elpaca', '--org', '--transient', '--magit', '--project', '--review'}:
-    sys.exit('usage: tests/wayland/test [--compiled] [--wtype] [--ime] [--frames] [--clipboard] [--minibuffer] [--latency] [--trace] [--editing] [--geometry] [--completion] [--evil] [--elpaca] [--org] [--transient] [--magit] [--project] [--review]')
+if set(sys.argv[1:]) - {'--inside', '--sdl3', '--frames', '--ime', '--latency', '--trace', '--compiled', '--wtype', '--clipboard', '--minibuffer', '--editing', '--geometry', '--completion', '--evil', '--elpaca', '--org', '--transient', '--magit', '--project', '--review'}:
+    sys.exit('usage: tests/wayland/test [--sdl3] [--compiled] [--wtype] [--ime] [--frames] [--clipboard] [--minibuffer] [--latency] [--trace] [--editing] [--geometry] [--completion] [--evil] [--elpaca] [--org] [--transient] [--magit] [--project] [--review]')
+sdl = '--sdl3' in sys.argv
+app_id = 'symacs' if sdl else 'sxemacs-cl'
+close_target = f'[app_id="{app_id}"] kill'
+if sdl:
+    os.environ['SXCL_TEST_LAUNCHER'] = '2'
+    os.environ['SDL_VIDEO_DRIVER'] = 'wayland'
+    os.environ['SDL_VIDEO_WAYLAND_PREFER_LIBDECOR'] = '0'
 frames_only = '--frames' in sys.argv
 trace_only = '--trace' in sys.argv
 latency = '--latency' in sys.argv
@@ -25,7 +32,7 @@ magit_only = '--magit' in sys.argv
 project_only = '--project' in sys.argv
 review_only = '--review' in sys.argv
 load_asd = review_only and bool(os.environ.get('SXCL_REVIEW_LIBRARY'))
-launcher = frames_only or ime or trace_only or latency or review_only or project_only or magit_only or transient_only or org_only or evil_only or elpaca_only or geometry_only or completion_only or ((editing_only or clipboard_only or mini_only) and os.environ.get('SXCL_TEST_LAUNCHER') in ('1', '2'))
+launcher = sdl or frames_only or ime or trace_only or latency or review_only or project_only or magit_only or transient_only or org_only or evil_only or elpaca_only or geometry_only or completion_only or ((editing_only or clipboard_only or mini_only) and os.environ.get('SXCL_TEST_LAUNCHER') in ('1', '2'))
 no_tty = frames_only or ime or trace_only or latency or review_only or project_only or launcher and os.environ.get('SXCL_TEST_LAUNCHER') == '2'
 installed = launcher and os.environ.get('SXCL_TEST_EXECUTABLE')
 standalone = launcher or os.environ.get('SXCL_EXIT_ON_CLOSE') == '1'
@@ -42,7 +49,7 @@ if '--inside' not in sys.argv:
     if completion_only:
         os.environ['SXCL_PROBE_COMPLETION'] = '1'
     if not installed:
-        subprocess.run(['runtime/wayland/build', '--if-needed'], check=True)
+        subprocess.run(['runtime/wayland/build', '--sdl3' if sdl else '--if-needed'], check=True)
     if compiled and not installed:
         subprocess.run(['tools/run', '-batch', '-f', 'sxcl-compile-library'], check=True)
     if ime:
@@ -96,6 +103,8 @@ if editing_only:
             profile += '-clean'
 if ime:
     profile += '-ime'
+if sdl:
+    profile += '-sdl3'
 if installed:
     profile += '-installed'
 build = Path(os.environ.get('SXCL_BUILD_ROOT') or root / 'runtime/.build')
@@ -142,6 +151,7 @@ def wait_for(test, label, timeout=8):
         if result:
             return result
         time.sleep(0.06)
+    if "probe" in globals(): shot("timeout")
     raise RuntimeError(label + ' timed out. See ' + str(out))
 
 def run(*args):
@@ -395,7 +405,7 @@ def expect_exit(status=0):
     assert result.si_code == os.CLD_EXITED and result.si_status == status, result
 
 def close_editor():
-    run('swaymsg', '[app_id="sxemacs-cl"] kill')
+    run('swaymsg', close_target)
     try:
         expect_exit()
     except RuntimeError:
@@ -450,7 +460,7 @@ def geometry_test():
         expect(lambda: click(30, 82), 'source-point 3')
         expect(lambda: click(50, 82), 'source-point 5')
         shot(f'scale-{scale}')
-    run('swaymsg','[app_id="sxemacs-cl"] kill')
+    run('swaymsg',close_target)
     expect_exit()
 
 def editing_test():
@@ -495,7 +505,7 @@ def editing_test():
             expect(lambda: chord('C-g', *ctrl('g')), 'selected harbor.txt')
             method.stdin.close()
             assert method.wait(5) == 0
-        run('swaymsg','[app_id="sxemacs-cl"] kill')
+        run('swaymsg',close_target)
         expect_exit()
         return
     visit()
@@ -509,14 +519,14 @@ def editing_test():
     assert target.read_bytes() == original.encode()
     expect(lambda: chord('C-x C-s', *ctrl('x', 's')), 'save-buffer', f'edit clean {len(edited)} {end}')
     assert target.read_bytes() == edited.encode()
-    chord('C-x k', *ctrl('x'), 'k')
+    expect(lambda: chord('C-x k', *ctrl('x'), 'k'), 'minibuffer')
     expect(lambda: type_keys('-k', 'Return'), 'selected *SXCL*')
     visit()
     expect(lambda: chord('C-x C-j', *ctrl('x', 'j')), 'dired-jump', 'selected ' + str(target.parent) + '/')
     expect(lambda: type_keys('-k', 'Return'), 'selected harbor.txt')
     assert target.read_bytes() == edited.encode()
     if standalone and os.environ.get('SXCL_TEST_CLEAN_EXIT') == '1':
-        run('swaymsg','[app_id="sxemacs-cl"] kill')
+        run('swaymsg',close_target)
         expect_exit()
         assert target.read_bytes() == edited.encode()
         return
@@ -525,7 +535,7 @@ def editing_test():
     chord('C-Home', '-M','ctrl','-k','Home','-m','ctrl')
     expect(lambda: type_keys('pending '), f'edit dirty {len(edited)+8} 9')
     def close_window():
-        run('swaymsg','[app_id="sxemacs-cl"] kill')
+        run('swaymsg',close_target)
     if standalone:
         expect(close_window, 'save prompt')
         expect(lambda: chord('C-g', *ctrl('g')), 'save prompt dismissed')
@@ -606,12 +616,12 @@ def clipboard_test():
                  'logical order of Hebrew selection')
     expect(lambda: type_keys('-M','ctrl','-k','x','-m','ctrl','h'),
            'mark-whole-buffer', f'region 1 {1+2*len(sample)}')
-    expect(lambda: type_keys('-M','alt','-k','w','-m','alt'), 'kill-ring-save')
+    expect(lambda: chord('M-w', '-M','alt','-k','w','-m','alt'), 'kill-ring-save')
     assert run('wl-paste', '--no-newline') == sample * 2
     run('wl-copy', '--type', 'text/plain', 'outside')
     expect(lambda: type_keys('-M','ctrl','-M','shift','-k','v','-m','shift','-m','ctrl'),
            'yank', f'clip {2*len(sample)+7} ring 3')
-    expect(lambda: type_keys('-M','alt','-k','y','-m','alt'), f'clip {4*len(sample)} ring 3')
+    expect(lambda: chord('M-y', '-M','alt','-k','y','-m','alt'), f'clip {4*len(sample)} ring 3')
     # Drag across the first four characters, then copy through the toolbar.
     grid = [line.split() for line in probe.read_text().splitlines()
             if line.startswith('grid 70 ')][-1]
@@ -643,7 +653,7 @@ def clipboard_test():
     expect(lambda: point_device('m 9 78 p'), 'clip 6 ring 6')
     expect(lambda: point_device('m 9 78 p'), 'clip 8 ring 6')
     expect(lambda: type_keys('-M','ctrl','-k','x','-m','ctrl','h'), 'region 1 9')
-    expect(lambda: type_keys('-M','alt','-k','w','-m','alt'), 'kill-ring-save')
+    expect(lambda: chord('M-w', '-M','alt','-k','w','-m','alt'), 'kill-ring-save')
     assert run('wl-paste', '--no-newline') == 'λ🙂λ🙂café'
     assert run('wl-paste', '--primary', '--no-newline') == 'λ🙂'
     run('wl-copy', '--primary', '--clear')
@@ -768,6 +778,7 @@ try:
                 os.environ.pop('SXCL_BUILD_ROOT', None)
                 os.environ.pop('SXCL_LGE', None)
             command = [installed or './symacs'] if launcher else ['tools/run', '--wayland']
+            if sdl: command.append('--sdl3')
             fixtures = root/'tests/symacs/fixtures'
             action = ['-f', 'sxcl-scratch']
             if project_only or (review_only and not load_asd):
@@ -802,12 +813,16 @@ try:
             (out / (name + '-memory.json')).write_text(data)
             print(name, 'KiB', json.loads(data))
     wait_for(lambda: seen('size 1120 720'), 'map')
-    wait_for(lambda: seen('watch open'), 'Wayland input descriptor')
-    wait_for(lambda: seen('decoration server'), 'server-side decorations')
+    if sdl:
+        wait_for(lambda: seen('SDL timer open'), 'SDL input pump')
+    else:
+        wait_for(lambda: seen('watch open'), 'Wayland input descriptor')
+        wait_for(lambda: seen('decoration server'), 'server-side decorations')
     time.sleep(.35)
     wait_for(lambda: seen('interior 3 70 1114 617'), 'single window border')
     if launcher:
-        assert seen('device wayland wayland wayland wayland'), 'expected a native Wayland frame'
+        backend = 'sdl' if sdl else 'wayland'
+        assert seen('device' + (' ' + backend) * 4), 'expected a native ' + backend + ' frame'
         assert not seen('set-mark-command'), 'spurious C-@ at graphical startup'
         # The graphical editor itself must own the launcher's PID. There
         # must be no PTY forwarding process behind the Wayland surface.
@@ -824,7 +839,7 @@ try:
             type_keys('-M', 'ctrl', '-k', 'x', '-m', 'ctrl', '5' + key)
         def tree():
             def editors(node):
-                if node.get('app_id') == 'sxemacs-cl':
+                if node.get('app_id') == app_id:
                     yield node
                 for child in node.get('nodes', []) + node.get('floating_nodes', []):
                     yield from editors(child)
@@ -858,8 +873,12 @@ try:
         wait_for(lambda: seen('surfaces 2 active 1 (560 720) *SXCL* ;; shared-two'), 'shared edit in first')
         type_keys('-M','ctrl','-k','e','-m','ctrl','-k','minus','one')
         shot('both')
-        run('swaymsg', 'focus right')
-        wait_for(lambda: seen('surfaces 2 active 2 (560 720) *SXCL* ;; shared-two-one'), 'shared edit in second')
+        # An empty seat has no keyboard focus event for SDL to deliver.
+        with input_device('minibuffer') as seat_keyboard:
+            wait_for(lambda: any(s['capabilities'] & 2 for s in json.loads(run('swaymsg','-rt','get_seats'))),
+                     'keyboard capability')
+            run('swaymsg', 'focus right')
+            wait_for(lambda: seen('surfaces 2 active 2 (560 720) *SXCL* ;; shared-two-one'), 'shared edit in second')
         frame_key('0')
         wait_for(lambda: len(tree()) == 1, 'delete second frame')
         wait_for(lambda: seen('surfaces 1 active 1 (1120 720) *SXCL* ;; shared-two-one'), 'first restored')
@@ -873,7 +892,8 @@ try:
         type_keys('~/frame.lisp', '-k', 'Return')
         wait_for(lambda: seen('surfaces 2 active 3 (560 720) frame.lisp'), 'visit in recreated frame')
         wait_for(lambda: any('frame.lisp' in x['name'] for x in tree()), 'file frame title')
-        type_keys('-M','alt','-k','greater','-m','alt', '-k','Return','(values 42 :ok)')
+        chord('M->', '-M','alt','-k','greater','-m','alt')
+        type_keys('-k','Return','(values 42 :ok)')
         expect(lambda: chord('C-x C-s','-M','ctrl','-k','x','-k','s','-m','ctrl'), 'save-buffer')
         assert source.read_text().rstrip() == body + '\n(values 42 :ok)'
         expect(lambda: chord('C-c C-e', '-M','ctrl','-k','c','-k','e','-m','ctrl'),
@@ -970,7 +990,7 @@ try:
         probe.write_text('')
         os.environ['SXCL_VIEW_PROBE'] = str(probe)
         pid, master = start_editor()
-        wait_for(lambda: seen('watch open'), 'fresh Wayland editor')
+        wait_for(lambda: seen('SDL timer open' if sdl else 'watch open'), 'fresh editor')
         outline_test(True)
         print('Wayland passed project switching, draft and cursor recovery, live class migration, marker and cached restart', profile)
         sys.exit(0)
@@ -1190,7 +1210,8 @@ try:
             # A compositor disconnect must not strand a hidden editor.
             wm.terminate()
             wm.wait(timeout=5)
-            expect_exit(1)
+            # SDL reports a display disconnect as a normal quit.
+            expect_exit(0 if sdl else 1)
         print('Wayland clipboard passed', profile)
         sys.exit(0)
     if latency:
@@ -1329,7 +1350,7 @@ try:
     run('swaymsg','output HEADLESS-1 mode 900x600')
     wait_for(lambda: seen('size 900 600'),'resize')
     shot('resized')
-    run('swaymsg','[app_id="sxemacs-cl"] kill')
+    run('swaymsg',close_target)
     wait_for(lambda: seen('closed'),'xdg close')
     wait_for(lambda: seen('watch closed'),'Wayland input detached')
     print('Wayland', profile, 'passed map, toolbar, menu, keys, values, click, borders, both scrollbars, splits, macro expansion, stepping, inspector, resize, clipboard and close')

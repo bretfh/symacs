@@ -734,8 +734,9 @@ when doc strings are referred to in the dumped Emacs.
 		int alloca_sz = 2 + XSTRING_LENGTH(filename) + 3 + 9 + 1;
 		int prt;
 		name = (char *)alloca(alloca_sz);
-		prt = snprintf(name, alloca_sz, "./%s",
-			 (char*)XSTRING_DATA(filename));
+		prt = snprintf(name, alloca_sz, "%s%s",
+			       NILP(Ffile_name_absolute_p(filename)) ? "./" : "",
+			       (char*)XSTRING_DATA(filename));
 		assert(prt >= 0 && prt < alloca_sz);
 	}
 

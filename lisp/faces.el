@@ -1486,7 +1486,7 @@ If FRAME is nil or omitted, the selected frame is used."
 		      (type       (memq type options))
                       (min-colors
                        (let* ((device (frame-device (or frame (selected-frame))))
-                              (cells (if (eq (device-type device) 'wayland)
+                              (cells (if (memq (device-type device) '(wayland sdl))
                                          #x1000000
                                        (device-color-cells device))))
                          (and (integerp cells) (integerp (car options))

@@ -9012,6 +9012,10 @@ void init_redisplay(void)
 	Lisp_Object args = XCDR(Vcommand_line_args);
 	if (CONSP(args) && !strcmp((char *)XSTRING_DATA(XCAR(args)), "-vanilla"))
 		args = XCDR(args);
+	if (CONSP(args) && !strcmp((char *)XSTRING_DATA(XCAR(args)), "--sxcl-sdl")) {
+		Vinitial_window_system = intern("sdl");
+		return;
+	}
 	if (CONSP(args) && !strcmp((char *)XSTRING_DATA(XCAR(args)), "--sxcl-wayland")) {
 		Vinitial_window_system = intern("wayland");
 		return;

@@ -103,7 +103,7 @@ file .sxemacs.source.tree is found."
 		;; insert-file-contents-internal bogusly calls
 		;; format-decode without checking if it's defined.
 		(fset 'format-decode #'(lambda (f l &optional v) l))
-		(insert-file-contents-internal "../Installation")
+		(insert-file-contents-internal (expand-file-name "../Installation" invocation-directory))
 		(fmakunbound 'format-decode)
 		(prog1 (buffer-substring)
 		  (kill-buffer (current-buffer)))))
@@ -237,7 +237,9 @@ file .sxemacs.source.tree is found."
 ;; purify-flag is nil if called from loadup-el.el.
 (when purify-flag
   (message "Finding pointers to doc strings...")
-  (Snarf-documentation "DOC")
+  (Snarf-documentation (if (member "run-temacs" command-line-args)
+                           (expand-file-name "DOC" invocation-directory)
+                         "DOC"))
   (message "Finding pointers to doc strings...done")
   (Verify-documentation))
 

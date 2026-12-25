@@ -22,7 +22,7 @@
     (sxcl--file-output (sxcl-lge-artifact "pane") " " :append)
     (when (sxcl-lge-current-p) (error "Ignored changed bytecode after relocation"))))
 
-(let* ((symbol (car (sxcl-eval-string "'lge2/ui/layout:arrange")))
+(let* ((symbol (car (sxcl-eval-string "'lisp-graphics/ui/layout:arrange")))
        (info (sxcl-definition symbol))
        (path (expand-file-name "src/ui/layout.lisp" sxcl-lge-source)))
   (unless (and (equal path (nth 2 info))

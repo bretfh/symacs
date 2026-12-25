@@ -15,6 +15,7 @@ size_t sxcl_image_size;
 #include <link.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#endif
 
 /* tools/make-image adds non-loadable sections after dumping.
    Keep the same addresses in the editor's loadable segments. Only the
@@ -28,6 +29,7 @@ static void fail(const char *message)
 	exit(2);
 }
 
+#if defined(__linux__) && defined(__ELF__)
 static char *field(char **pos, size_t *size)
 {
 	char *p = *pos, *end = memchr(p, 0, *size);
@@ -112,6 +114,10 @@ plain:
 	return 0;
 }
 
+#else
+static int image(void) { return 0; }
+#endif
+
 static char *join(const char *a, const char *b)
 {
 	char *s;
@@ -132,7 +138,8 @@ static void help(void)
 	     "       symacs --eval FORM\n"
 	     "       symacs --script FILE [ARG...]\n"
 	     "       symacs --batch [-L DIR] [-l FILE] [-eval ELISP]\n\n"
-	     "  --wayland       Open the LGE view (default on Wayland)\n"
+	     "  --sdl3          Open an LGE SDL3 window\n"
+	     "  --wayland       Open the native Wayland view\n"
 	     "  --tty, -nw      Edit in a terminal\n"
 	     "  --compiled      Require the compiled SXCL library\n"
 	     "  --source        Use library sources instead of automatic selection\n"
@@ -147,9 +154,26 @@ static void help(void)
 int sxcl_start(int *argc, char ***argv)
 {
 	int i, n = 0, count = 0, batch = 0, init = 1, script = 0, show_version = 0;
-	const char *wayland = getenv("WAYLAND_DISPLAY"), *library = "auto";
+	const char *display = getenv("WAYLAND_DISPLAY"), *library = "auto";
+	enum { TTY_VIEW, WAYLAND_VIEW, SDL_VIEW } view = display && *display ? WAYLAND_VIEW : TTY_VIEW;
 	char **args, **out, **original = *argv, *form = NULL;
-	if (!image())
+	/* Hosts without fixed executable addresses bootstrap the editor
+	   in-process. Keep all public option handling shared with the image. */
+	int bootstrap = *argc >= 4 && !strcmp(original[1], "--symacs-host");
+	if (bootstrap) {
+		port = original[2];
+		build = original[3];
+		tools = lge = "";
+		version = "development (source bootstrap)";
+		if (*port != '/' || *build != '/') fail("invalid checkout paths");
+		original += 3;
+		*argc -= 3;
+		view = SDL_VIEW;
+		env("SXCL_BUILD_ROOT", build);
+		env("SOURCE_TREE_ROOT", join(build, "/source"));
+		env("BUILD_TREE_ROOT", join(build, "/tty"));
+		env("EMACSPACKAGEPATH", "");
+	} else if (!image())
 		return 0;
 	args = calloc((size_t)*argc * 4 + 4, sizeof(*args));
 	out = calloc((size_t)*argc * 4 + 24, sizeof(*out));
@@ -165,9 +189,11 @@ int sxcl_start(int *argc, char ***argv)
 			show_version = 1;
 			break;
 		} else if (IS("--tty") || IS("-nw"))
-			wayland = NULL;
+			view = TTY_VIEW;
 		else if (IS("--wayland"))
-			wayland = "1";
+			view = WAYLAND_VIEW;
+		else if (IS("--sdl3") || IS("--sdl"))
+			view = SDL_VIEW;
 		else if (IS("--compiled"))
 			library = "1";
 		else if (IS("--source"))
@@ -220,7 +246,14 @@ int sxcl_start(int *argc, char ***argv)
 	} else if (!getenv("SXCL_BUILD_ROOT") || !*getenv("SXCL_BUILD_ROOT"))
 		env("SXCL_BUILD_ROOT", build);
 
-	out[n++] = join(build, "/tty/src/sxcl");
+	out[n++] = join(build, bootstrap ? "/tty/src/sxemacs" : "/tty/src/sxcl");
+	if (bootstrap) {
+		out[n++] = "-nd";
+		out[n++] = "-batch";
+		out[n++] = "-l";
+		out[n++] = join(build, "/source/lisp/loadup.el");
+		out[n++] = "run-temacs";
+	}
 	out[n++] = "-vanilla";
 	if (show_version) {
 		printf("Symacs %s\n", version);
@@ -230,11 +263,12 @@ int sxcl_start(int *argc, char ***argv)
 	}
 	if (batch)
 		out[n++] = "-batch";
-	else if (wayland && *wayland) {
-		out[n++] = "--sxcl-wayland";
-		out[n++] = join(build, "/wayland/sxview.so");
+	else if (view != TTY_VIEW) {
+		out[n++] = view == SDL_VIEW ? "--sxcl-sdl" : "--sxcl-wayland";
+		out[n++] = join(build, view == SDL_VIEW ? "/sdl/sxview.so" : "/wayland/sxview.so");
 		if (access(out[n-1], R_OK))
-			fail("Wayland module unavailable, build with --wayland or use --tty");
+			fail(view == SDL_VIEW ? "SDL3 module unavailable, build with --sdl3 or use --tty"
+			                      : "Wayland module unavailable, build with --wayland or use --tty");
 	}
 #define LOAD(file) do { out[n++] = "-l"; out[n++] = join(port, file); } while (0)
 #define CALL(fn) do { out[n++] = "-f"; out[n++] = fn; } while (0)
@@ -248,7 +282,7 @@ int sxcl_start(int *argc, char ***argv)
 		LOAD("/sxcl.el");
 	if (!batch) {
 		LOAD("/native.el");
-		if (wayland && *wayland)
+		if (view != TTY_VIEW)
 			LOAD("/wayland/view.el");
 	}
 	if ((!batch && init) || script || form)
@@ -266,7 +300,7 @@ int sxcl_start(int *argc, char ***argv)
 	}
 	for (i = 0; i < count; i++)
 		out[n++] = args[i];
-	if (!batch && wayland && *wayland)
+	if (!batch && view != TTY_VIEW)
 		CALL("sxcl-lge-open");
 #undef LOAD
 #undef CALL
@@ -276,6 +310,3 @@ done:
 	*argc = n;
 	return 1;
 }
-#else
-int sxcl_start(int *argc, char ***argv) { return 0; }
-#endif

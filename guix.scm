@@ -36,16 +36,8 @@
             (error "Use a Git checkout or a tools/source-archive release"))
           select))))
 
-(define lge
-  ;; Keep the installed scene independent of the Studio checkout.
-  (let ((path (or (getenv "SXCL_LGE") (string-append root "/runtime/vendor/lge2"))))
-    (file-union "lge-ui-sources"
-                (map (lambda (name)
-                       (list name (local-file (canonicalize-path
-                                               (string-append path "/" name)))))
-                     '("src/core.lisp" "src/run/fault.lisp" "src/gl/registry.lisp"
-                       "src/ui/metrics.lisp" "src/ui/widget.lisp" "src/ui/layout.lisp"
-                       "src/ui/runtime.lisp" "src/ui/input.lisp" "src/ui/presentation.lisp")))))
+(define lge-package (primitive-load (string-append root "/tools/lge.scm")))
+(define lge (file-append lge-package "/share/lisp-graphics"))
 
 (package
   (name "symacs")
@@ -58,9 +50,9 @@
         '("autoconf" "automake" "libtool" "pkg-config" "texinfo@6.8"
           "emacs-minimal" "patch" "git-minimal" "gzip" "flex" "bison" "wayland-protocols" "perl" "util-linux")))
   (inputs
-   (map specification->package
-        '("bash" "coreutils" "ncurses" "gmp" "zlib" "libunistring" "nettle"
-          "tree-sitter" "wayland" "libxkbcommon" "cairo" "pango" "fontconfig")))
+   (cons lge-package (map specification->package
+        '("sdl3" "bash" "coreutils" "ncurses" "gmp" "zlib" "libunistring" "nettle"
+          "tree-sitter" "wayland" "libxkbcommon" "cairo" "pango" "fontconfig"))))
   (arguments
    (list
     #:phases
@@ -112,7 +104,9 @@
             (setenv "SXCL_UNIFONT"
                     (string-append #$(specification->package "font-gnu-unifont")
                                    "/share/fonts/opentype"))
-            (invoke "bash" "runtime/wayland/build" "--inside")))
+            (setenv "SYMACS_LGE_PREFIX" #$lge-package)
+            (setenv "SXCL_LGE" #$lge)
+            (invoke "bash" "runtime/wayland/build" "--inside" "--both")))
         (replace 'check
           (lambda* (#:key tests? #:allow-other-keys)
             (when tests?

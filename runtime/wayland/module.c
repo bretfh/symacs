@@ -1,4 +1,4 @@
-/* SXEmacs primitives for native Wayland frames. SPDX-License-Identifier: GPL-3.0-or-later */
+/* SXEmacs primitives for native graphical frames. SPDX-License-Identifier: GPL-3.0-or-later */
 #include "config.h"
 #include "sxemacs.h"
 #include "ui/faces.h"
@@ -22,7 +22,7 @@ Open the graphical view. Return nil if the display is unavailable.
 }
 
 DEFUN("sxview-frame", Fsxview_frame, 1, 1, 0, /*
-Select FRAME for drawing and return its stable Wayland event identity.
+Select FRAME for drawing and return its stable graphical event identity.
 */
       (frame))
 {
@@ -32,7 +32,7 @@ Select FRAME for drawing and return its stable Wayland event identity.
 }
 
 DEFUN("sxview-watch-fd", Fsxview_watch_fd, 0, 0, 0, /*
-Duplicate the Wayland descriptor for connect-file-descriptor, or nil.
+Duplicate the graphical descriptor for connect-file-descriptor, or nil.
 The process filter must let sxview-event read the input.
 */
       ())
@@ -76,7 +76,7 @@ static Lisp_Object view_string(const unsigned char *raw, size_t size)
 	for (size_t i = 0; i < size;) {
 		ucs4_t code;
 		int n = u8_mbtoucr(&code, raw + i, size - i);
-		if (n < 0) error("Invalid UTF-8 from Wayland");
+		if (n < 0) error("Invalid UTF-8 from graphical");
 		i += n;
 		if (code == '\r' && i < size && raw[i] == '\n') continue;
 		Emchar c = code;
@@ -147,7 +147,7 @@ With PRIMARY non-nil, fetch the current primary selection on every call.
 	size_t size = 0;
 	int status = view_paste(&raw, &size, !NILP(primary));
 	if (!status) return Qnil;
-	if (status < 0) error("Cannot read Wayland clipboard (timeout or size limit)");
+	if (status < 0) error("Cannot read graphical clipboard (timeout or size limit)");
 	int depth = specpdl_depth();
 	record_unwind_protect(free_malloced_ptr, make_opaque_ptr(raw));
 	return unbind_to(depth, view_string(raw, size));
@@ -178,7 +178,7 @@ static Lisp_Object send_text(Lisp_Object string, Lisp_Object primary, int title)
 		used += n;
 	}
 	if (title) {
-		/* Wayland limits the size of a single protocol message. */
+		/* graphical limits the size of a single protocol message. */
 		if (used >= 2048) return unbind_to(depth, Qnil);
 		text[used] = 0;
 		view_title((const char *)text);
@@ -188,7 +188,7 @@ static Lisp_Object send_text(Lisp_Object string, Lisp_Object primary, int title)
 }
 
 DEFUN("sxview-copy", Fsxview_copy, 1, 2, 0, /*
-Offer STRING to other Wayland clients, keeping a private UTF-8 copy.
+Offer STRING to other graphical clients, keeping a private UTF-8 copy.
 With PRIMARY non-nil, offer it as the primary selection.
 */
       (string, primary))
@@ -205,7 +205,7 @@ Update the compositor title of the current surface.
 }
 
 DEFUN("sxview-pixel-size", Fsxview_pixel_size, 0, 0, 0, /*
-Return (WIDTH HEIGHT) in pixels of the last committed Wayland buffer.
+Return (WIDTH HEIGHT) in pixels of the last committed graphical buffer.
 */
       ())
 {
@@ -410,60 +410,61 @@ Commit the frame and return the number of physical pixel rows repainted.
       ())
 {
 	int rows = view_end();
-	if (rows < 0) error("Harbor partial repaint failed");
+	if (rows < 0) error("LGE partial repaint failed");
 	return make_int(rows);
 }
 
-/* The compositor and the Wayland fd belong to Harbor. The editor owns
+/* The compositor and the graphical fd belong to LGE. The editor owns
    the grid, its window mirrors, and all layout and cursor calculations.
    No terminal modes, terminal descriptors, or byte stream output. */
 DECLARE_CONSOLE_TYPE(stream);
 DECLARE_CONSOLE_TYPE(tty);
 extern Lisp_Object Vinitial_window_system;
-static struct console_methods wayland;
+static struct console_methods graphical;
 
-static void wayland_init_device(struct device *d, Lisp_Object props)
+static void graphical_init_device(struct device *d, Lisp_Object props)
 {
-	if (!view_open()) error("Cannot connect to the Wayland display");
+	if (!view_open()) error("Cannot connect to the graphical display");
 	DEVICE_INFD(d) = DEVICE_OUTFD(d) = -1;
 	DEVICE_CLASS(d) = intern("color");
 }
 
-static void wayland_init_frame(struct frame *f, Lisp_Object props)
+static void graphical_init_frame(struct frame *f, Lisp_Object props)
 {
-	if (!view_add(f)) error("Cannot create Wayland frame");
-	/* Initial grid until the first xdg_surface configure event. */
+	if (!view_add(f)) error("Cannot create graphical frame");
+	/* Initial grid until the first window size event. */
 	f->height = 24;
 	f->width = 80;
 	f->visible = 1;
 }
 
-static void wayland_delete_frame(struct frame *f)
+static void graphical_delete_frame(struct frame *f)
 {
 	view_remove(f);
 }
 
-static void wayland_focus_frame(struct frame *f)
+static void graphical_focus_frame(struct frame *f)
 {
 	view_focus(f);
 }
 
-static void register_wayland(void)
+static void register_graphical(void)
 {
-	wayland.name = "wayland";
-	wayland.symbol = intern("wayland");
-	wayland.predicate_symbol = intern("console-wayland-p");
-	wayland.image_conversion_list = Qnil;
-	wayland.init_device_method = wayland_init_device;
-	wayland.init_frame_1_method = wayland_init_frame;
-	wayland.delete_frame_method = wayland_delete_frame;
-	wayland.focus_on_frame_method = wayland_focus_frame;
-	wayland.raise_frame_method = wayland_focus_frame;
+	int sdl = EQ(Vinitial_window_system, intern("sdl"));
+	graphical.name = sdl ? "sdl" : "wayland";
+	graphical.symbol = Vinitial_window_system;
+	graphical.predicate_symbol = intern(sdl ? "console-sdl-p" : "console-wayland-p");
+	graphical.image_conversion_list = Qnil;
+	graphical.init_device_method = graphical_init_device;
+	graphical.init_frame_1_method = graphical_init_frame;
+	graphical.delete_frame_method = graphical_delete_frame;
+	graphical.focus_on_frame_method = graphical_focus_frame;
+	graphical.raise_frame_method = graphical_focus_frame;
 
 	/* Reuse the editor's fixed cell metrics and charset selection.
-	   The stream's damage callbacks intentionally write nothing. Harbor
+	   The stream's damage callbacks intentionally write nothing. LGE
 	   paints completed window mirrors at the next compositor update. */
-#define SHARE(type, name) wayland.name##_method = type##_console_methods->name##_method
+#define SHARE(type, name) graphical.name##_method = type##_console_methods->name##_method
 	SHARE(stream, left_margin_width);
 	SHARE(stream, right_margin_width);
 	SHARE(stream, divider_height);
@@ -481,15 +482,16 @@ static void register_wayland(void)
 	SHARE(tty, find_charset_font);
 #endif
 #undef SHARE
-	add_entry_to_console_type_list(wayland.symbol, &wayland);
+	add_entry_to_console_type_list(graphical.symbol, &graphical);
 }
 
 void EMOD_PUBINIT(void)
 {
 	/* A development view mirrors an existing terminal. Only the standalone
 	   session owns a device. The registry retains its method addresses. */
-	if (EQ(Vinitial_window_system, intern("wayland")) && !wayland.name)
-		register_wayland();
+	if (!graphical.name && (EQ(Vinitial_window_system, intern("wayland")) ||
+	                       EQ(Vinitial_window_system, intern("sdl"))))
+		register_graphical();
 	DEFSUBR(Fsxview_open);
 	DEFSUBR(Fsxview_frame);
 	DEFSUBR(Fsxview_watch_fd);
@@ -518,7 +520,7 @@ void EMOD_PUBINIT(void)
 }
 void EMOD_PUBDEINIT(void)
 {
-	if (wayland.name) error("Cannot unload the active Wayland device");
+	if (graphical.name) error("Cannot unload the active graphical device");
 	view_close();
 	Frevoke(intern("sxview"));
 }

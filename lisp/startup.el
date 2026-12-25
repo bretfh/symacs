@@ -723,18 +723,20 @@ If this is nil, no message will be displayed.")
       ;; a type of window system for this purpose.  This creates the
       ;; initial (non stdio) device.
       (when (and initial-window-system (not noninteractive))
-	;; Standalone Harbor selects its device before the first frame.
+	;; Standalone LGE selects its device before the first frame.
 	;; The development view still attaches to an existing terminal.
-	(if (eq initial-window-system 'wayland)
+	(if (memq initial-window-system '(wayland sdl))
 	    (progn
 	      (pop command-line-args-left)
 	      (load-module-file (pop command-line-args-left))
-	      ;; Harbor supplies its own faces. X resource initialization
+	      ;; LGE supplies its own faces. X resource initialization
 	      ;; tries to allocate fonts before the cell font is installed.
 	      (let* ((init-face-from-resources nil)
-		     (device (make-device 'wayland (getenv "WAYLAND_DISPLAY"))))
+		     (device (make-device initial-window-system
+                                          (if (eq initial-window-system 'sdl)
+                                              "SDL3" (getenv "WAYLAND_DISPLAY")))))
 		(set-face-font 'default "normal" device)
-		;; Harbor draws each divider outside the text grid.
+		;; LGE draws each divider outside the text grid.
 		(set-specifier vertical-divider-line-width 0 device)))
 	  (funcall (intern (concat "init-"
 				   (symbol-name initial-window-system)

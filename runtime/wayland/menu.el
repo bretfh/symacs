@@ -14,7 +14,7 @@
      ["%_Replace..." query-replace])
     ("View" 47 ["%_Other Window" other-window] ["Split %_Vertically" split-window-vertically]
      ["Split %_Horizontally" split-window-horizontally] ["%_Delete Other Windows" delete-other-windows]
-     "---" ["New %_Frame" make-frame :active (eq (frame-type) 'wayland)]
+     "---" ["New %_Frame" make-frame :active (memq (frame-type) '(wayland sdl))]
      ["%_Next Frame" other-frame :active (cdr (frame-list))]
      ["%_Inspect LGE Pane" sxcl-lge-inspect])
     ("Cmds" 52 ["%_Execute Command..." execute-extended-command]

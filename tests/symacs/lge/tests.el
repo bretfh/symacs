@@ -50,6 +50,6 @@
     (sxcl-lge-release scene)
     (sxcl-lge-release other))
   (sxcl-lge-expect nil (sxcl-view-buffer scene))
-  (sxcl-lge-expect nil (car (sxcl-eval-string "(lge2/core:context sxcl-lge-pane)"))))
+  (sxcl-lge-expect nil (car (sxcl-eval-string "(lisp-graphics/core:context sxcl-runtime::sxcl-lge-pane)"))))
 (princ (if sxcl-lge-compiled "Compiled" "Source"))
 (princ " LGE frame isolation, clipped controls, popup actions, capture and release passed.\n")

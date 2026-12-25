@@ -3,7 +3,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -eu
 root=$(dirname "$(realpath "$0")")
-image=${SXCL_BUILD_ROOT:-$root/runtime/.build}/tty/src/sxcl
+build=${SXCL_BUILD_ROOT:-$root/runtime/.build}
+if [ -f "$build/host-build" ]; then
+    exec "$build/tty/src/sxemacs" --symacs-host "$root/runtime" "$build" "$@"
+fi
+image=$build/tty/src/sxcl
 if [ ! -x "$image" ]; then
     echo "symacs: build the editor with $root/tools/build --wayland" >&2
     exit 1

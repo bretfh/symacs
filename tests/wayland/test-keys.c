@@ -49,6 +49,17 @@ static void tap(int code)
 
 static int shortcut(const char *name)
 {
+	if (!strcmp(name, "M->")) {
+		send_key(KEY_LEFTALT, 1); send_key(KEY_LEFTSHIFT, 1); tap(KEY_DOT);
+		send_key(KEY_LEFTSHIFT, 0); send_key(KEY_LEFTALT, 0);
+		return 1;
+	}
+	if (!strcmp(name, "M-w") || !strcmp(name, "M-y") || !strcmp(name, "M-x")) {
+		send_key(KEY_LEFTALT, 1);
+		tap(name[2] == 'w' ? KEY_W : name[2] == 'y' ? KEY_Y : KEY_X);
+		send_key(KEY_LEFTALT, 0);
+		return 1;
+	}
 	static const struct { const char *name; int prefix, key; } commands[] = {
 		{"C-x C-e", KEY_X, KEY_E}, {"Caps-x Caps-e", KEY_X, KEY_E},
 		{"C-x C-j", KEY_X, KEY_J},

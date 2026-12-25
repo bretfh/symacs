@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Build from host libraries with no Guix or ELF tools.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root=$PWD
+if [[ $(uname -s) == Darwin ]]; then
+    brew_root=$(brew --prefix)
+    for tool in bash m4 make texinfo gnu-sed coreutils gawk findutils grep bison flex libtool; do
+        export PATH="$brew_root/opt/$tool/libexec/gnubin:$brew_root/opt/$tool/bin:$PATH"
+    done
+    if (( BASH_VERSINFO[0] < 4 )); then exec "$brew_root/opt/bash/bin/bash" "$0" "$@"; fi
+    export LIBTOOLIZE=glibtoolize
+    for lib in ncurses gmp nettle libunistring libtool; do
+        export CPPFLAGS="-I$brew_root/opt/$lib/include ${CPPFLAGS:-}"
+        export LDFLAGS="-L$brew_root/opt/$lib/lib ${LDFLAGS:-}"
+        export PKG_CONFIG_PATH="$brew_root/opt/$lib/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+    done
+    if [[ -z ${CC:-} ]]; then
+        compilers=("$brew_root"/opt/gcc/bin/gcc-[0-9]*)
+        export CC=${compilers[0]}
+    fi
+fi
+export CC=${CC:-gcc}
+out=${SXCL_BUILD_ROOT:-$root/runtime/.build}
+mkdir -p "$out"
+export SXCL_BUILD_ROOT=$(cd "$out" && pwd)
+out=$SXCL_BUILD_ROOT
+if [[ -f $out/tty/src/sxcl && ! -f $out/host-build ]]; then
+    echo 'Use a separate SXCL_BUILD_ROOT for the host build.' >&2
+    exit 1
+fi
+mkdir -p "$out"/{source,tty,lge-runtime}
+unset EMACSLOADPATH EMACSNATIVELOADPATH
+# Fetch the package definition by immutable revision. The package points
+# to the exact source revision used by the Guix builder.
+channel=$(awk -F'"' '/^\(define channel-revision / {print $2}' tools/lge.scm)
+[[ $channel =~ ^[a-f0-9]{40}$ ]]
+repo="$out/lge.git"
+if [[ ! -d $repo ]]; then git init --bare -q "$repo"; fi
+fetch_lge() {
+    if ! git --git-dir="$repo" cat-file -e "$1^{commit}" 2>/dev/null; then
+        git --git-dir="$repo" fetch -q --depth=1 https://github.com/bretfh/lge.git "$1"
+    fi
+}
+fetch_lge "$channel"
+src=$(git --git-dir="$repo" show "$channel:guix/lge2/packages/embed.scm" |
+      awk -F'"' '/\(commit "/ {print $2}')
+[[ $src =~ ^[a-f0-9]{40}$ ]]
+fetch_lge "$src"
+host=$out/lge-runtime
+tree=$out/lge-$src
+if [[ ! -f $tree/.ready ]]; then
+    mkdir -p "$tree"
+    git --git-dir="$repo" archive "$src" src native/embed | tar -xf - -C "$tree"
+    touch "$tree/.ready"
+fi
+make -C "$tree/native/embed" CC="$CC" PREFIX="$host" check install
+mkdir -p "$host/share"
+ln -sfn "$tree" "$host/share/lisp-graphics"
+
+if [[ ! -f $out/asdf-3.3.7.lisp ]]; then
+    curl --fail --location --retry 2 https://common-lisp.net/project/asdf/archives/asdf-3.3.7.lisp \
+        -o "$out/asdf-3.3.7.lisp.tmp"
+    mv "$out/asdf-3.3.7.lisp.tmp" "$out/asdf-3.3.7.lisp"
+fi
+echo "874e8f235ea633a090c7ab2665b1f624d1910eb7f6fc10349a596085c1cbb189  $out/asdf-3.3.7.lisp" | sha256sum -c -
+tools/stage-asdf "$out" "$out/asdf-3.3.7.lisp"
+if command -v emacs >/dev/null; then
+    export GNU_EMACS=$(command -v emacs)
+    tools/stage-dired "$out/gnu-dired"
+fi
+git ls-files -z -- . ':!runtime' ':!tools' ':!tests/symacs' ':!tests/wayland' |
+    rsync -clp --from0 --files-from=- ./ "$out/source/"
+(cd "$out/source" && GIT=false bash autogen.sh)
+mapfile -t options < tools/configure-flags
+(cd "$out/tty" && bash ../source/configure "${options[@]}" && make -j"${JOBS:-4}")
+touch "$out/host-build"
+runtime/wayland/build --inside --sdl3
+./symacs -Q --source --batch -f sxcl-compile-library
+./symacs -Q --compiled --batch -l "$root/tools/compile-asdf.el"
+echo 'Start the editor with ./symacs -Q --sdl3'

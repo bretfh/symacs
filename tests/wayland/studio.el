@@ -23,9 +23,9 @@
        (concat "(defparameter *scene-name* \"Symacs\") "
                (replace-regexp-in-string
                 "(object " "(list "
-                (replace-regexp-in-string "a:" "lge2/ui/runtime:" source t t) t t))
+                (replace-regexp-in-string "a:" "lisp-graphics/ui/runtime:" source t t) t t))
        nil))
-  (sxcl-eval-string "(defun studio-inspect () (describe-ui (lge2/core:context sxcl-lge-pane)))")))
+  (sxcl-eval-string "(defun studio-inspect () (describe-ui (lisp-graphics/core:context sxcl-runtime::sxcl-lge-pane)))")))
 
 (require 'cl-ts-mode)
 (require 'readtable-switch)

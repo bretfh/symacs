@@ -84,7 +84,7 @@ With no argument test the selected display, including its Harbor view."
                       ((devicep display) display)
                       ((null display) (selected-device)))))
     (and device
-         (or (memq (device-type device) '(wayland x ns gtk mswindows))
+         (or (memq (device-type device) '(wayland sdl x ns gtk mswindows))
              (and (eq device (selected-device)) (bound-and-true-p sxcl-view-timer)))
          t)))
 

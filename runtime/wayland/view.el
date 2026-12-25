@@ -75,9 +75,9 @@
     (when key (character-to-event (append flags (list key))))))
 
 (defun sxcl-lge-close ()
-  "Close the Wayland window. A standalone frame asks to save first."
+  "Close the graphical window. A standalone frame asks to save first."
   (interactive)
-  (if (eq initial-window-system 'wayland)
+  (if (memq initial-window-system '(wayland sdl))
       (sxcl-lge-request-close)
     (sxcl-view-detach)))
 
@@ -108,10 +108,10 @@
 (defun sxcl-lge-request-close ()
   "Close one native frame, prompting to save on exit from the last frame."
   (interactive)
-  (if (not (or (eq initial-window-system 'wayland)
+  (if (not (or (memq initial-window-system '(wayland sdl))
                (equal (getenv "SXCL_EXIT_ON_CLOSE") "1")))
       (sxcl-lge-close)
-    (if (and (eq initial-window-system 'wayland)
+    (if (and (memq initial-window-system '(wayland sdl))
              (find-if (lambda (entry) (and (frame-live-p (cadr entry))
                                            (not (eq (selected-frame) (cadr entry)))))
                       sxcl-view-frames))
@@ -352,7 +352,7 @@
                      ;; The compositor has gone away. A standalone session
                      ;; has no other input. kill-emacs performs auto-save.
                      (sxcl-view-detach)
-                     (when (eq initial-window-system 'wayland)
+                     (when (memq initial-window-system '(wayland sdl))
                        (kill-emacs 1)))
                     ((and sxcl-view-exit-query (not (memq (car event) '(key size decoration))))
                      nil)
@@ -404,7 +404,7 @@
               (mapc #'enqueue-command-event (nreverse input)))
             (when sxcl-lge-pane (sxcl-view-arm-input)))
         (error (sxcl-view-restore)
-               (unless (eq initial-window-system 'wayland)
+               (unless (memq initial-window-system '(wayland sdl))
                  (sxcl-view-detach))
                (message "LGE view: %s" (error-message-string problem)))))))
 
@@ -414,7 +414,7 @@
 (defalias 'sxcl-harbor-inspect 'sxcl-lge-inspect)
 
 (defun sxcl-lge-open ()
-  "Connect this session to the Wayland display."
+  "Open the LGE editor view."
   (interactive)
   (unless sxcl-view-timer
     (unless (featurep 'sxview)
@@ -428,11 +428,11 @@
           (unless sxcl-view-defaults
             (setq sxcl-view-defaults (vconcat (mapcar 'symbol-value sxcl-view-locals))))
           (sxcl-view-register (selected-frame))
-          (when (eq initial-window-system 'wayland)
+          (when (memq initial-window-system '(wayland sdl))
             (dolist (frame (frame-list))
               (unless (eq frame (selected-frame)) (sxcl-view-register frame)))
             (add-hook 'create-frame-hook 'sxcl-view-register))
-          (setq sxcl-view-cell (and (eq (frame-type) 'wayland)
+          (setq sxcl-view-cell (and (memq (frame-type) '(wayland sdl))
                                     (sxview-cell-width sxcl-view-font-size))
                 sxcl-view-stamp nil)
           (let ((fd (sxview-watch-fd)))
@@ -442,11 +442,11 @@
               (process-kill-without-query sxcl-view-watch)))
           ;; The fallback services clipboard transfers and changes
           ;; made outside the command loop, even on a quiet seat.
-          (let ((interval (if sxcl-view-watch 0.05 0.02)))
+          (let ((interval (cond (sxcl-view-watch 0.05) ((eq initial-window-system 'sdl) 0.008) (t 0.02))))
             (setq sxcl-view-timer (add-timeout interval 'sxcl-view-pump nil interval)))
           (add-hook 'pre-command-hook 'sxcl-view-check-arrow)
           (add-hook 'after-idle-redisplay-hook 'sxcl-view-present)
-          (when (eq initial-window-system 'wayland)
+          (when (memq initial-window-system '(wayland sdl))
             (setq sxcl-view-idle-gc (run-with-idle-timer 0.35 t 'sxcl-view-collect)))
           (sxcl-view-clipboard t)
           (add-hook 'kill-emacs-hook 'sxcl-view-detach))

@@ -1,4 +1,4 @@
-;;;; The native Wayland device owns the surface, LGE owns the scene.
+;;;; The native display device owns the surface, LGE owns the scene.
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 (in-package :sxcl-runtime)
 
@@ -6,7 +6,7 @@
 (defvar sxcl-menu-specs)
 (defvar sxcl-tool-specs)
 
-(defclass sxcl-editor-scene (lge2/ui:ui-scene)
+(defclass sxcl-editor-scene (lisp-graphics/ui/runtime:ui-scene)
   ((buffer :initarg :buffer :accessor sxcl-view-buffer)
    (windows :initform nil :accessor sxcl-view-windows)
    (menus :initarg :menus :accessor sxcl-lge-menus)
@@ -20,13 +20,13 @@
 (defun sxcl-lge-new (buffer)
   (let* ((scene (make-instance 'sxcl-editor-scene :buffer buffer
                                :menus sxcl-menu-specs :tools sxcl-tool-specs))
-         (app (lge2/ui:make-app :title "Symacs" :scene scene)))
-    (lge2/core:mount scene app)
+         (app (lisp-graphics/ui/runtime:make-app :title "Symacs" :scene scene)))
+    (lisp-graphics/core:mount scene app)
     scene))
 
 (defun sxcl-lge-release (scene)
   (when scene
-    (lge2/core:unmount scene)
+    (lisp-graphics/core:unmount scene)
     (setf (sxcl-view-buffer scene) nil (sxcl-view-windows scene) nil)))
 
 (defun sxcl-lge-inspect ()
