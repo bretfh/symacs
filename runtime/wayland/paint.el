@@ -1,4 +1,5 @@
 ;;; LGE drawing for SXEmacs display lines. GPL-3.0-or-later
+(load (expand-file-name "display.el" sxcl-directory) nil t)
 
 ;; A frame snapshot is a list of SXEmacs leaf windows in reading order.
 ;; No split ratios, scroll positions or cursors are owned by this view.
@@ -16,84 +17,6 @@
 (defvar sxcl-view-mini nil "Count, inline suffix and styled rows from minibuffer overlays.")
 (defvar sxcl-view-echo-height 30)
 
-(defvar sxcl-view-scheme
-  '((paper . #x020405) (silver . #xd9d9d9) (ink . #x171717) (cyan . #x28e4e5)
-    (gleam . #x60fcfd) (deep . #x158487)
-    (text . #xefefed) (cursor . #xff6161)
-    (name . #x36eeee) (major . #x770000) (minor . #x085828)
-    (raised . #xffffff) (shadow . #x828282) (button . #xcccccc)
-    (rim . #xf5f5f5) (shade . #x7a7a7a) (trough . #xa9a9a9)
-    (selection . #x214d79) (match . #xffcf55) (annotation . #xa6b4bb)
-    (zmacs-region . #x214d79) (highlight . #x154655) (isearch . #xffcc33)
-    (font-lock-comment-face . #x45c6ca) (font-lock-doc-string-face . #xa7e8a1)
-    (font-lock-string-face . #xa7e8a1) (font-lock-function-name-face . #xffcf55)
-    (font-lock-variable-name-face . #x88d8ff) (font-lock-keyword-face . #xff95dd)
-    (font-lock-builtin-face . #xdab4ff) (font-lock-constant-face . #xffa985)
-    (magit-section-heading . #xffcf55) (magit-section-heading-selection . #xffcf55)
-    (magit-branch-local . #x36eeee) (magit-hash . #xa6b4bb)
-    (magit-diff-file-heading . #x88d8ff) (magit-diff-file-heading-highlight . #x88d8ff)
-    (magit-diff-hunk-heading . #xdab4ff) (magit-diff-hunk-heading-highlight . #xdab4ff)
-    (magit-diff-added . #xa7e8a1) (magit-diff-added-highlight . #xa7e8a1)
-    (magit-diff-removed . #xff8585) (magit-diff-removed-highlight . #xff8585)
-    (font-lock-type-face . #x72d9ff) (font-lock-reference-face . #x72d9ff)))
-
-(defvar sxcl-view-theme-colors (make-hash-table :test 'eq))
-(defvar sxcl-view-theme-revision -1)
-
-(defun sxcl-view-theme-color (key)
-  ;; This runs once per style span (or cell for shaped text).
-  (when custom-enabled-themes
-    (unless (eq sxcl-view-theme-revision custom-theme-revision)
-      (clrhash sxcl-view-theme-colors)
-      (setq sxcl-view-theme-revision custom-theme-revision))
-    (let ((color (gethash key sxcl-view-theme-colors 'missing)))
-      (when (eq color 'missing)
-        (let* ((face (cond ((memq key '(text paper nil)) 'default)
-                           ((memq key '(selection zmacs-region)) 'region)
-                           (t key)))
-               (attr (if (memq key '(selection zmacs-region highlight isearch paper cursor))
-                         :background :foreground))
-               (rgb (custom-enabled-face-attribute face attr t)))
-          (setq color (and (stringp rgb) (= (length rgb) 7) (= (aref rgb 0) ?#)
-                           (string-to-number (substring rgb 1) 16)))
-          (puthash key color sxcl-view-theme-colors)))
-      color)))
-
-(defun sxcl-view-face (face)
-  "Choose a named foreground, respecting relative faces and old face names."
-  (when (consp face)
-    (let ((layers face))
-      (while (and custom-enabled-themes (cdr-safe layers)
-                  (not (sxcl-view-theme-color (car layers))))
-        (setq layers (cdr layers)))
-      (setq face (car layers))))
-  (when (facep face) (setq face (face-name face)))
-  (when (symbolp face)
-    (let ((specs (and (boundp 'face-remapping-alist)
-                      (cdr (assq face face-remapping-alist)))))
-      (while (consp specs)
-        (let ((spec (car specs)))
-          (when (consp spec) (setq spec (car spec)))
-          (if (assq spec sxcl-view-scheme)
-              (setq face spec specs nil)
-            (setq specs (cdr specs))))))
-    ;; Follow the unconditional defface fallback until it names a color
-    ;; known by the current scheme. Avoid loops in user-defined faces.
-    (let (seen parent)
-      (while (and face (symbolp face) (not (sxcl-view-theme-color face))
-                  (not (assq face sxcl-view-scheme))
-                  (not (memq face seen))
-                  (setq parent (or (get face 'face-alias)
-                                   (let ((attrs (cdr (assq t (get face 'face-defface-spec)))))
-                                     (plist-get (if (consp (car attrs)) (car attrs) attrs)
-                                                :inherit)))))
-        (push face seen)
-        (setq face (if (consp parent) (car parent) parent)))
-      (if (eq face 'region) 'zmacs-region face))))
-
-(defun sxcl-view-color (key)
-  (or (sxcl-view-theme-color key) (cdr (assq key sxcl-view-scheme))
-      (sxcl-view-theme-color 'text) (cdr (assq 'text sxcl-view-scheme))))
 (defun sxcl-view-box (x y w h color)
   (sxview-fill x y w h (sxcl-view-color color)))
 (defun sxcl-view-write (x y text color &optional size)
@@ -332,15 +255,6 @@ An empty prompt can have both a count and a candidate overlay at point."
             (sxcl-view-write cx baseline (substring text cursor (1+ cursor)) 'paper size))
           (when selected (setq sxcl-view-caret (list cx y cell (+ size 3)))))))))
 
-(defun sxcl-view-row-point (row column)
-  "Translate COLUMN in a redisplay ROW to its buffer position."
-  (setq column (max 0 (min column (length (aref row 1)))))
-  (let ((offset (aref row 0)))
-    (dolist (change (aref row 3))
-      (when (<= (car change) column)
-        (setq offset (- (cdr change) (car change)))))
-    (+ column offset)))
-
 (defun sxcl-view-visual-column (map index)
   "Find the first cell of the grapheme containing logical INDEX."
   (if (or (null map) (>= index (length map))) index
@@ -354,12 +268,6 @@ An empty prompt can have both a count and a candidate overlay at point."
 (defun sxcl-view-visual-point (row map column)
   (sxcl-view-row-point row (if (and map (< column (length map)))
                                (aref map column) column)))
-
-(defun sxcl-view-visual-style (row index)
-  (let ((pos (sxcl-view-row-point row index)))
-    (when (and (<= (point-min) pos) (< pos (point-max)))
-      (sxcl-view-face (or (get-char-property pos 'face)
-                          (get-char-property pos 'font-lock-face))))))
 
 (defun sxcl-view-shaped-row (row map left top cell size skip selected right height)
   ;; Clip the intact shaped line to each visual style span. Re-shaping

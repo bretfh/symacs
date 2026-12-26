@@ -1,9 +1,17 @@
 Building Symacs
 ===============
 
-Both builds fetch LGE from https://github.com/bretfh/lge. The channel
-revision in tools/lge.scm selects the package and its source commit.
-You only need the Symacs checkout and network access for the first build.
+The Guix build exports the desktop client with LGE Studio and Miser.
+tools/desktop.scm pins both sources. If your Guix store lacks the LGE
+revision and it is still unpublished, provide a repository containing
+commit 9d13acc0b74f82759cd0c58f8d4b250c8e070374 at build time.
+
+    export LGE_ROOT=/path/to/lisp-game-engine-v2
+
+The build reads the pinned Git commit and verifies its content hash.
+Working-tree edits stay out of the export. The running editor needs
+neither this variable nor an engine checkout. tools/lge.scm pins the
+channel for the embedded views.
 
 macOS with Homebrew (experimental)
 ----------------------------------
@@ -28,16 +36,17 @@ Linux with Guix
 Use GNU Guix from the root of a trusted checkout or source archive.
 For a first session, run
 
-    guix shell -f guix.scm -- symacs -Q --sdl3
+    guix shell -f guix.scm -- symacs -Q
 
 To keep the package available after you leave the shell, install it
 in a Guix profile, or run the executable in its store directory.
 
     app=$(guix build -f guix.scm)
-    "$app/bin/symacs" --version
+    "$app/bin/symacs" README.md
     "$app/bin/symacs" -Q -nw
 
-The package includes a saved Lisp image. Keep the complete Guix store
+The desktop entry opens files with symacs --gui. With no display, symacs
+defaults to the terminal. The package includes a saved Lisp image. Keep the complete Guix store
 closure available when launching it from another directory.
 
 Linux development build
@@ -45,11 +54,12 @@ Linux development build
 
 From the top of the checkout, build the editor and compile its library.
 
-    tools/build --sdl3
+    tools/build
     ./symacs -Q --source --batch -f sxcl-compile-library
-    ./symacs -Q --compiled --sdl3
+    ./symacs -Q --compiled
 
-For native Wayland, use --wayland in both commands. For a terminal,
+Use --sdl3 or --wayland on both build and launch commands to choose
+one of the embedded views. For a terminal,
 build with --tty and launch with -nw. Guix supplies the build tools, upstream ASDF
 and Elisp sources. The first build may need network access.
 
@@ -71,6 +81,7 @@ Verification
     tests/symacs/check-asdf               Load, rebuild and test an ASDF system
     tests/symacs/check --lge              LGE scenes without a display
     tests/symacs/check --sdl3 --editing   SDL3 editing under private Sway
+    tests/symacs/check-package --gui      Desktop application under private Sway
     tests/symacs/check-package --wayland  Guix package under private Sway
 
 See info/SLY.md for the optional SBCL integration test. To verify a

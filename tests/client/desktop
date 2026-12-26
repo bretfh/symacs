@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Exercise the delivered application through a private Wayland compositor.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+exe=$(realpath -s "${1:-./symacs}")
+work=$(mktemp -d "${TMPDIR:-/tmp}/symacs-desktop.XXXXXXXX")
+echo "Desktop test output in $work"
+cd "$work"
+unset SWAYSOCK WAYLAND_DISPLAY DISPLAY WAYLAND_SOCKET I3SOCK XDG_CONFIG_HOME \
+      DBUS_SESSION_BUS_ADDRESS CL_SOURCE_REGISTRY ASDF_OUTPUT_TRANSLATIONS \
+      SYMACS_EDITOR SYMACS_CWD LGE_ROOT SXCL_BUILD_ROOT LD_LIBRARY_PATH
+export XDG_CONFIG_HOME=$work/config-home XDG_STATE_HOME=$work/state XDG_CACHE_HOME=$work/cache
+export HOME=$work XDG_RUNTIME_DIR=$work SDL_VIDEO_DRIVER=wayland SDL_AUDIO_DRIVER=dummy
+export WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 WLR_HEADLESS_OUTPUTS=1
+printf '%s\n' 'output * mode 1024x720' 'default_border none' 'xwayland disable' > config
+sway -c "$work/config" >sway.log 2>&1 &
+wm=$!
+finish() {
+    if [[ -n ${app:-} ]]; then kill "$app" 2>/dev/null || :; fi
+    if [[ -n ${keyboard:-} ]]; then kill "$keyboard" 2>/dev/null || :; fi
+    kill "$wm" 2>/dev/null || :
+    wait "$wm" || :
+}
+trap finish EXIT
+wait_for() {
+    for ((i=0;i<160;i++)); do
+        if "$@"; then return; fi
+        sleep .05
+    done
+    tail -n 10 sway.log editor.log >&2 || :
+    return 1
+}
+ready() {
+    for socket in "$work"/wayland-*; do
+        if [[ -S $socket && -S $work/sway-ipc.$UID.$wm.sock ]]; then return 0; fi
+    done
+    return 1
+}
+wait_for ready
+export WAYLAND_DISPLAY=${socket##*/} SWAYSOCK=$work/sway-ipc.$UID.$wm.sock
+file="example file.lisp"
+printf '(defun square (x) (* x x))\n' > "$file"
+# Keep the virtual keyboard connected so Wayland retains input focus.
+wtype -M shift -m shift -s 60000 &
+keyboard=$!
+printf 'from clipboard' | wl-copy 2>clipboard.log
+mkdir -p "$XDG_CONFIG_HOME/sxcl"
+cat > "$XDG_CONFIG_HOME/sxcl/init.lisp" <<'LISP'
+(with-open-file (out "init.loaded" :direction :output :if-exists :append :if-does-not-exist :create)
+  (write-line "started" out))
+LISP
+"$exe" "$file" >editor.log 2>&1 &
+app=$!
+mapped() { swaymsg -t get_tree -r | grep -i 'Symacs"' >/dev/null; }
+wait_for mapped
+wait_for test -s init.loaded
+sleep 1.2
+wtype -s 150 -d 40 '; edited ' -s 200 -M ctrl -k y -m ctrl -s 450 -k Return -s 350 -M ctrl -k x -k s -m ctrl
+saved() { grep -Fxq '; edited from clipboard' "$file"; }
+wait_for saved
+wtype -M ctrl -k x -m ctrl -k 2
+sleep .4
+grim "$work/window.png"
+wtype -M ctrl -k x -k c -m ctrl
+stopped() { ! kill -0 "$app" 2>/dev/null; }
+wait_for stopped
+wait "$app"
+app=
+printf '; edited from clipboard\n(defun square (x) (* x x))\n' | cmp - "$file"
+# Use the application menu's argument order, then request a window close
+# on a modified file. A layout update must not consume the save prompt.
+"$exe" --gui -- "$work/$file" >>editor.log 2>&1 &
+app=$!
+wait_for mapped
+sleep 2.5
+wtype -s 100 -d 50 '; save on close' -k Return
+sleep .5
+swaymsg kill >/dev/null
+sleep 1
+kill -0 "$app"
+grim "$work/confirm.png"
+wtype -k y
+wait_for stopped
+wait "$app"
+app=
+grep -Fxq '; save on close' "$file"
+echo 'Desktop editing and save on close passed'

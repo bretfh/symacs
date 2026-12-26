@@ -22,7 +22,23 @@ ln -s symacs "$prefix/bin/sxcl"
 install -m644 runtime/{*.el,*.lisp} "$port/"
 install -m644 runtime/wayland/{view,paint,menu}.el "$port/wayland/"
 install -m644 runtime/lge/{data,scene,controls,pane}.lisp runtime/lge/{library,import}.el "$port/lge/"
-install -m644 "$build/wayland/paint.elc" "$port/.build/wayland/"
+install -m644 "$build/wayland/"{display-rows,paint}.elc "$port/.build/wayland/"
+install -Dm755 "$build/client/sxview.so" "$port/.build/client/sxview.so"
+ln -s "${SYMACS_DESKTOP:?expected Studio export}" "$port/.build/client/symacs-client"
+install -Dm644 etc/sxemacs-icon.png "$prefix/share/pixmaps/symacs.png"
+mkdir -p "$prefix/share/applications"
+cat > "$prefix/share/applications/symacs.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Symacs
+GenericName=Text Editor
+Exec=$prefix/bin/symacs --gui -- %F
+Icon=symacs
+Terminal=false
+Categories=Development;TextEditor;
+MimeType=text/plain;text/x-lisp;text/x-emacs-lisp;
+DESKTOP
+install -Dm644 runtime/client/device.el "$port/client/device.el"
 install -Dm755 "$build/sdl/sxview.so" "$port/.build/sdl/sxview.so"
 install -m755 "$build/wayland/sxview.so" "$build/wayland/sxtreesit.so" "$port/.build/wayland/"
 install -m644 "$build"/tty/src/{DOC,config.values} "$tty/src/"

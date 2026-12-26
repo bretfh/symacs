@@ -9,19 +9,19 @@
      ["Close Window" sxcl-lge-request-close])
     ("Edit" 41 ["%_Undo" undo] "---" ["Cu%_t" kill-region :active (region-exists-p)]
      ["%_Copy" copy-region-as-kill :active (region-exists-p)]
-     ["%_Paste" yank :active (or kill-ring (sxview-clipboard-p))]
+     ["%_Paste" yank :active (or kill-ring (eq initial-window-system 'client) (sxview-clipboard-p))]
      ["Select %_All" mark-whole-buffer] "---" ["%_Search..." isearch-forward]
      ["%_Replace..." query-replace])
     ("View" 47 ["%_Other Window" other-window] ["Split %_Vertically" split-window-vertically]
      ["Split %_Horizontally" split-window-horizontally] ["%_Delete Other Windows" delete-other-windows]
      "---" ["New %_Frame" make-frame :active (memq (frame-type) '(wayland sdl))]
      ["%_Next Frame" other-frame :active (cdr (frame-list))]
-     ["%_Inspect LGE Pane" sxcl-lge-inspect])
+     ["%_Inspect LGE Pane" sxcl-lge-inspect :active (fboundp 'sxcl-lge-inspect)])
     ("Cmds" 52 ["%_Execute Command..." execute-extended-command]
      ["Go to %_Line..." goto-line] ["%_Evaluate Expression..." eval-expression]
      ["%_Shell Command..." shell-command])
     ("Tools" 51 ["%_Compile Definition" sxcl-compile-defun] ["%_Debug Definition" sxcl-debug-defun]
-     ["%_Inspect Buffer" sxcl-inspect-buffer] ["Inspect %_LGE" sxcl-lge-inspect])
+     ["%_Inspect Buffer" sxcl-inspect-buffer] ["Inspect %_LGE" sxcl-lge-inspect :active (fboundp 'sxcl-lge-inspect)])
     ("Options" 69 ["%_Read Only" toggle-read-only] ["%_Font Lock" font-lock-mode]
      ["%_Truncate Lines" toggle-truncate-lines] ["%_Customize..." customize])
     ("Buffers" 64 ["%_Switch to Buffer..." switch-to-buffer] ["%_List Buffers" list-buffers]
@@ -142,7 +142,8 @@
         (setq titles (append (nreverse titles) '(nil ("Help" 50))))
         (unless (equal titles sxcl-menu-titles)
           (sxcl-menu-close)
-          (sxcl-lge-set-menus sxcl-lge-pane titles width)
+          (unless (eq initial-window-system 'client)
+            (sxcl-lge-set-menus sxcl-lge-pane titles width))
           (setq sxcl-menu-titles titles sxcl-menu-layouts nil))
         (setq sxcl-menu-maps signature sxcl-menu-groups groups)))))
 
@@ -219,15 +220,23 @@
          (key (list (mapcar (lambda (item) (and item (if (cadr item) t :disabled))) visible)
                     x width height))
          (prior (assoc key sxcl-menu-layouts))
-         (rows (if prior (cdr prior)
-                 (let ((new (sxcl-lge-popup
-                             (mapcar (lambda (item)
-                                       (if item (cons (car item) (and (cadr item) t)) :separator))
-                                     visible) (+ x 2) 30 (- width 4) height)))
-                   (push (cons key new) sxcl-menu-layouts)
-                   (when (> (length sxcl-menu-layouts) 24)
-                     (setcdr (nthcdr 23 sxcl-menu-layouts) nil))
-                   new))))
+         (rows (cond ((eq initial-window-system 'client)
+                      ;; The external client owns the widgets. Only retain
+                      ;; row bounds here for menu paging and navigation.
+                      (let ((y 30))
+                        (mapcar (lambda (item)
+                                  (list y (setq y (+ y (if item height 2)))))
+                                visible)))
+                     (prior (cdr prior))
+                     (t
+                       (let ((new (sxcl-lge-popup
+                                   (mapcar (lambda (item)
+                                             (if item (cons (car item) (and (cadr item) t)) :separator))
+                                           visible) (+ x 2) 30 (- width 4) height)))
+                         (push (cons key new) sxcl-menu-layouts)
+                         (when (> (length sxcl-menu-layouts) 24)
+                           (setcdr (nthcdr 23 sxcl-menu-layouts) nil))
+                         new)))))
     (setq sxcl-menu-source items sxcl-menu-accelerating nil sxcl-menu-items visible sxcl-menu-left x
           sxcl-menu-width width sxcl-menu-rows rows
           sxcl-menu-index (or selected (position-if 'cadr visible))
@@ -282,7 +291,9 @@
 
 (defun sxcl-menu-invoke (index)
   (when (cadr (nth index sxcl-menu-items))
-    (sxcl-lge-activate (nth 2 (nth index sxcl-menu-rows)))))
+    (if (eq initial-window-system 'client)
+        (sxcl-menu-choose index)
+      (sxcl-lge-activate (nth 2 (nth index sxcl-menu-rows))))))
 
 (defun sxcl-control-pointer (event)
   (let* ((type (car event)) (x (cadr event)) (y (nth 2 event))

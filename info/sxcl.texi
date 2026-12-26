@@ -170,8 +170,10 @@ can also be called from Elisp with @code{(call-interactively 'draft:tag)}.
 @node Startup
 @chapter Startup and scripts
 
-Use @command{symacs --sdl3} to open an LGE window.  On Linux,
-@command{symacs --wayland} selects the native Wayland view.  Use
+On a graphical desktop, @command{symacs} opens the desktop client when
+installed.  Use @command{symacs --gui} to request it explicitly.
+The embedded views are available with @command{symacs --sdl3} or
+@command{symacs --wayland} on supported builds.  Use
 @command{symacs -nw} for a terminal.  @command{symacs -Q} skips the
 init file and session history.
 

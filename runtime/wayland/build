@@ -7,8 +7,8 @@ out=$inc/wayland
 src=$PWD/runtime/wayland
 test -x "$inc/tty/src/sxemacs" || tools/build --tty
 module_current() {
-  [[ $out/paint.elc -nt $src/paint.el && -f $out/sxview.so && $out/sxtreesit.so -nt $src/../treesit.c ]] || return 1
-  for file in "$src"/{build,clipboard.c,clipboard.h,draw.c,icons.awk,module.c,view.h,view.c} \
+  [[ $out/display-rows.elc -nt $src/../display-rows.el && $out/paint.elc -nt $src/paint.el && -f $out/sxview.so && $out/sxtreesit.so -nt $src/../treesit.c ]] || return 1
+  for file in "$src/../display.h" "$src"/{build,clipboard.c,clipboard.h,draw.c,icons.awk,module.c,view.h,view.c} \
               etc/toolbar/*-up.xpm "$inc"/tty/src/{config.h,sxemacs}; do
     [[ $out/sxview.so -nt $file ]] || return 1
   done
@@ -39,13 +39,16 @@ read -r -a ld <<< "${LDFLAGS:-}"
 editor=("$inc/tty/src/sxemacs" -vanilla -batch)
 if [[ -f $inc/host-build ]]; then editor=("$PWD/symacs" -Q --source --batch); fi
 # Compile the hot per-glyph and per-span Elisp against this editor.
-SXCL_PAINT_SOURCE="$src/paint.el" SXCL_PAINT_OUTPUT="$out/paint.elc.tmp" \
-  "${editor[@]}" -eval \
-  '(progn (require (quote bytecomp))
-          (let ((byte-compile-warnings nil))
-            (flet ((byte-compile-dest-file (file) (getenv "SXCL_PAINT_OUTPUT")))
-              (unless (byte-compile-file (getenv "SXCL_PAINT_SOURCE")) (kill-emacs 1)))))'
-mv -f "$out/paint.elc.tmp" "$out/paint.elc"
+for source in "$src/../display-rows.el" "$src/paint.el"; do
+  output=$out/$(basename "$source")c
+  SXCL_PAINT_SOURCE="$source" SXCL_PAINT_OUTPUT="$output.tmp" \
+    "${editor[@]}" -eval \
+    '(progn (require (quote bytecomp))
+            (let ((byte-compile-warnings nil))
+              (flet ((byte-compile-dest-file (file) (getenv "SXCL_PAINT_OUTPUT")))
+                (unless (byte-compile-file (getenv "SXCL_PAINT_SOURCE")) (kill-emacs 1)))))'
+  mv -f "$output.tmp" "$output"
+done
 "$cc" "${cpp[@]}" -std=gnu17 -O2 -Wall -fno-strict-aliasing -fPIC "${module[@]}" "${ld[@]}" -I"$inc/tty/src" -I"$inc/tty" \
   -I"$inc/source/src" -I"$inc/source" -o "$out/sxtreesit.so.tmp" "$src/../treesit.c" \
   "${loader[@]}" -lunistring $(pkg-config --cflags --libs tree-sitter)

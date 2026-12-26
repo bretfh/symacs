@@ -725,7 +725,7 @@ If this is nil, no message will be displayed.")
       (when (and initial-window-system (not noninteractive))
 	;; Standalone LGE selects its device before the first frame.
 	;; The development view still attaches to an existing terminal.
-	(if (memq initial-window-system '(wayland sdl))
+	(if (memq initial-window-system '(wayland sdl client))
 	    (progn
 	      (pop command-line-args-left)
 	      (load-module-file (pop command-line-args-left))
@@ -733,8 +733,10 @@ If this is nil, no message will be displayed.")
 	      ;; tries to allocate fonts before the cell font is installed.
 	      (let* ((init-face-from-resources nil)
 		     (device (make-device initial-window-system
-                                          (if (eq initial-window-system 'sdl)
-                                              "SDL3" (getenv "WAYLAND_DISPLAY")))))
+                                          (case initial-window-system
+                                            (client "LGE")
+                                            (sdl "SDL3")
+                                            (t (getenv "WAYLAND_DISPLAY"))))))
 		(set-face-font 'default "normal" device)
 		;; LGE draws each divider outside the text grid.
 		(set-specifier vertical-divider-line-width 0 device)))

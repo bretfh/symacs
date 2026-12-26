@@ -104,6 +104,7 @@ mapfile -t options < tools/configure-flags
 )
 touch "$out/host-build"
 runtime/wayland/build --inside --sdl3
+bash runtime/client/build
 ./symacs -Q --source --batch -f sxcl-compile-library
 ./symacs -Q --compiled --batch -l "$root/tools/compile-asdf.el"
 echo 'Start the editor with ./symacs -Q --sdl3'

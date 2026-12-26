@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+build=${SXCL_BUILD_ROOT:-$PWD/runtime/.build}
+mkdir -p "$build/client"
+module=(-shared)
+if [[ $(uname -s) == Darwin ]]; then module=(-bundle -Wl,-undefined,dynamic_lookup); fi
+read -r -a cpp <<< "${CPPFLAGS:-}"
+read -r -a ld <<< "${LDFLAGS:-}"
+"${CC:-gcc}" "${cpp[@]}" -std=gnu17 -O2 -Wall -fno-strict-aliasing -fPIC "${module[@]}" "${ld[@]}" \
+    -I"$build/tty/src" -I"$build/tty" -I"$build/source/src" -I"$build/source" \
+    -o "$build/client/sxview.so.tmp" runtime/client/module.c
+mv -f "$build/client/sxview.so.tmp" "$build/client/sxview.so"

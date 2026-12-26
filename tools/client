@@ -1,0 +1,27 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -eu
+root=$(cd "$(dirname "$0")/.." && pwd)
+export SYMACS_EDITOR="${SYMACS_EDITOR:-$root/symacs}"
+export SYMACS_CWD="$PWD"
+export CL_SOURCE_REGISTRY="$root/client/:${CL_SOURCE_REGISTRY:-}"
+script="$root/client/start.lisp"
+case ${1:-} in
+    --development) shift ;;
+    --studio) export LGE_LISP=sbcl; shift; script="$root/client/studio.lisp" ;;
+    --check)
+        shift
+        : "${LGE_ROOT:?Set LGE_ROOT to the LGE checkout for Studio checks}"
+        export LGE_LISP=sbcl
+        script="$root/tests/client/check.lisp"
+        export SDL_VIDEO_DRIVER=offscreen SDL_AUDIO_DRIVER=dummy MESA_SHADER_CACHE_DISABLE=true ;;
+    *) exec "$root/symacs" --gui "$@" ;;
+esac
+if [ -n "${LGE_ROOT:-}" ]; then
+    cd "$LGE_ROOT"
+    if [ "$script" = "$root/tests/client/check.lisp" ]; then
+        exec sbcl --script native/test-run.lisp sh native/lisp --script "$script" "$@"
+    fi
+    exec sh native/lisp --script "$script" "$@"
+fi
+exec sbcl --noinform --no-userinit --no-sysinit --script "$script" "$@"

@@ -5,20 +5,25 @@ command in Common Lisp, bind it in an Emacs Lisp mode, and change its
 definition while you edit. Both languages see the same live buffers,
 markers, windows and undo history.
 
-Symacs builds on SXEmacs. Its SDL3 and native Wayland windows share
-an [LGE](https://github.com/bretfh/lge) scene with the editor. You can
-also run it in a terminal. The compiler and editor are in active development. [Language coverage](SYMBOLS.org) and compatibility
+Symacs builds on SXEmacs. Its [desktop client](client/README.md) is an
+SDL3 application designed in [LGE Studio](https://github.com/bretfh/lge).
+You can also run Symacs in a terminal. The compiler and editor are in active development. [Language coverage](SYMBOLS.org) and compatibility
 with GNU Emacs packages are still incomplete.
 
 ## Try it
 
-Both builds fetch the same pinned LGE sources. Start in the Symacs checkout.
+Start in the Symacs checkout. See [INSTALL](INSTALL) for build dependencies.
 
 **Linux with [GNU Guix](https://guix.gnu.org/)**
 
 ```sh
-guix shell -f guix.scm -- symacs -Q --sdl3
+guix shell -f guix.scm -- symacs -Q
 ```
+
+The package includes a **Symacs** application menu entry. On a graphical
+desktop, `symacs file.lisp` opens the client and loads your init file.
+Use `symacs -nw` for a terminal. To build in place, run `tools/build`
+and then `./symacs`.
 
 **macOS with Homebrew** (experimental)
 
@@ -28,9 +33,11 @@ tools/build --host
 ./symacs -Q --sdl3
 ```
 
-Replace `--sdl3` with `-nw` for a terminal or `--wayland` for native
-Wayland on Linux. See [INSTALL](INSTALL) for build options and limitations.
 In the editor, `C-h S` opens the manual and `C-h n` shows [what changed](etc/NEWS).
+
+To develop the [desktop client](client/README.md), open
+[its ASDF system](client/symacs-client.asd) in LGE Studio. Press **Run**
+to edit a live Symacs buffer and **Pick a control** to inspect its view.
 
 ## Write a command you can use immediately
 

@@ -28,13 +28,8 @@
 (defvar sxcl-view-size nil)
 (defvar sxcl-view-decoration nil
   "Negotiated Wayland decoration mode, or nil when unsupported.")
-(defvar sxcl-view-exit-query nil
-  "Minibuffer depth before a standalone close request, or nil when idle.")
 (defvar sxcl-view-main nil)
 (defvar sxcl-view-title nil)
-(defconst sxcl-view-keys
-  [nil return backspace tab escape left right up down home end delete prior next f10 insert])
-
 (defun sxcl-view-cut (string new)
   (unless (sxview-copy string)
     (message "Text retained in the kill ring only")))
@@ -49,30 +44,6 @@
     (setq interprogram-cut-function (if enable 'sxcl-view-cut 'own-clipboard)))
   (when (eq interprogram-paste-function (if enable 'get-clipboard-foreign 'sxcl-view-paste))
     (setq interprogram-paste-function (if enable 'sxcl-view-paste 'get-clipboard-foreign))))
-
-(defun sxcl-view-event (n mods)
-  ;; The backend supplies an event-time keysym, with Shift already applied
-  ;; to printable characters. Leave prefix state entirely to SXEmacs.
-  ;; A physical Escape in the graphical minibuffer cancels like C-g.
-  ;; Keep the terminal ESC prefix and modified Escape events intact.
-  (when (and (= n -4) (zerop mods)
-             (or sxcl-view-exit-query (> (minibuffer-depth) 0)))
-    (setq n (char-int ?g) mods 1))
-  ;; Shift-Insert and C-S-v follow the same local bindings as C-y.
-  (when (or (and (= n -15) (= mods 8))
-            (and (= mods 9) (memq n (list (char-int ?v) (char-int ?V)))))
-    (setq n (char-int ?y) mods 1))
-  (let ((key (cond ((and (<= -50 n) (<= n -16))
-                    (intern (format "f%d" (- -15 n))))
-                   ((< n 0) (aref sxcl-view-keys (- n)))
-                   ((and (= n 32) (zerop mods)) 'space)
-                   (t (ucs-char n))))
-        flags)
-    (when (/= 0 (logand mods 1)) (push 'control flags))
-    (when (/= 0 (logand mods 2)) (push 'meta flags))
-    (when (/= 0 (logand mods 4)) (push 'super flags))
-    (when (/= 0 (logand mods 8)) (push 'shift flags))
-    (when key (character-to-event (append flags (list key))))))
 
 (defun sxcl-lge-close ()
   "Close the graphical window. A standalone frame asks to save first."

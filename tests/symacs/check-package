@@ -3,12 +3,18 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-if [[ $# -gt 1 || (${1:-} && $1 != --wayland) ]]; then
-    echo 'usage: tests/symacs/check-package [--wayland]' >&2
+if [[ $# -gt 1 || (${1:-} && $1 != --wayland && $1 != --gui) ]]; then
+    echo 'usage: tests/symacs/check-package [--wayland|--gui]' >&2
     exit 2
 fi
 pkg=${SXCL_PACKAGE:-$(guix build -f guix.scm)}
 test -x "$pkg/bin/sxcl"
+test -x "$pkg/libexec/sxcl/runtime/.build/client/symacs-client"
+test -s "$pkg/share/pixmaps/symacs.png"
+grep -Fxq "Exec=$pkg/bin/symacs --gui -- %F" "$pkg/share/applications/symacs.desktop"
+if [[ ${1:-} == --gui ]]; then
+    exec guix shell sway grim wtype wl-clipboard -- tests/client/desktop "$pkg/bin/symacs"
+fi
 [[ -s "$pkg/share/info/sxcl.info" || -s "$pkg/share/info/sxcl.info.gz" ]]
 [[ $(head -c4 "$pkg/bin/sxcl") == $'\177ELF' ]]
 [[ ! -e "$pkg/libexec/sxcl/runtime/.build/tty/src/sxcl.dmp" ]]

@@ -37,6 +37,7 @@
           select))))
 
 (define lge-package (primitive-load (string-append root "/tools/lge.scm")))
+(define desktop (primitive-load (string-append root "/tools/desktop.scm")))
 (define lge (file-append lge-package "/share/lisp-graphics"))
 
 (package
@@ -106,6 +107,7 @@
                                    "/share/fonts/opentype"))
             (setenv "SYMACS_LGE_PREFIX" #$lge-package)
             (setenv "SXCL_LGE" #$lge)
+            (invoke "bash" "runtime/client/build")
             (invoke "bash" "runtime/wayland/build" "--inside" "--both")))
         (replace 'check
           (lambda* (#:key tests? #:allow-other-keys)
@@ -117,6 +119,7 @@
               (invoke "bash" "tests/symacs/check-magit"))))
         (replace 'install
           (lambda* (#:key inputs #:allow-other-keys)
+            (setenv "SYMACS_DESKTOP" #$(file-append desktop "/bin/symacs-client"))
             (invoke "bash" "tools/install-image" #$output #$lge
                     ;; Support With-Editor and GNU VC with an empty profile.
                     (string-append (dirname (search-input-file inputs "/bin/realpath"))

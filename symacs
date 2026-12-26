@@ -13,7 +13,7 @@ if [ -f "$build/host-build" ]; then
 fi
 image=$build/tty/src/sxcl
 if [ ! -x "$image" ]; then
-    echo "symacs: build the editor with tools/build --sdl3 (Guix) or tools/build --host (macOS)" >&2
+    echo "symacs: build the editor with tools/build (Guix) or tools/build --host (macOS)" >&2
     exit 1
 fi
 exec "$image" "$@"

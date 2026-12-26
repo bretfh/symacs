@@ -6,19 +6,36 @@ if [[ $(uname -s) == Darwin && ( $# == 0 || ${1:-} == --sdl3 || ${1:-} == --sdl 
     exec tools/build-host
 fi
 case ${1:-} in
+    --client|--gui|"")
+        [[ $# -le 1 ]] || exit 2
+        if [[ $(uname -s) == Darwin ]]; then exec tools/build-host; fi
+        tools/build --tty
+        guix shell gcc-toolchain gmp ncurses -- bash runtime/client/build
+        out=${SXCL_BUILD_ROOT:-$PWD/runtime/.build}
+        # Guix registers the link path once. On rebuilds update its target.
+        root=$out/client/desktop
+        if [[ -L $root ]]; then
+            desktop=$(guix build -f tools/desktop.scm)
+            ln -sfn "$desktop" "$root"
+        else
+            guix build -f tools/desktop.scm --root="$root"
+        fi
+        ln -sfn desktop/bin/symacs-client "$out/client/symacs-client"
+        echo "$PWD/symacs"
+        exit 0 ;;
     --host) shift; exec tools/build-host "$@" ;;
     --sdl|--sdl3)
         [[ $# == 1 ]] || exit 2
         tools/build --tty
         exec runtime/wayland/build --sdl3 ;;
     --wayland)
-        [[ $# == 1 ]] || { echo 'usage: tools/build [--tty|--sdl3|--wayland|--host]' >&2; exit 2; }
+        [[ $# == 1 ]] || { echo 'usage: tools/build [--tty|--gui|--client|--sdl3|--wayland|--host]' >&2; exit 2; }
         tools/build --tty
         exec runtime/wayland/build --if-needed ;;
     --tty) shift ;;
 esac
 if [ "${1:-}" != --inside ]; then
-    [[ $# == 0 ]] || { echo 'usage: tools/build [--tty|--sdl3|--wayland|--host]' >&2; exit 2; }
+    [[ $# == 0 ]] || { echo 'usage: tools/build [--tty|--gui|--client|--sdl3|--wayland|--host]' >&2; exit 2; }
     lge=$(guix build -f tools/lge.scm)
     export SYMACS_LGE_PREFIX="$lge"
     exec guix shell gcc-toolchain make patch libtool autoconf automake pkg-config rsync \
